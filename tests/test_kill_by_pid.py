@@ -78,17 +78,17 @@ def test_a_long_harmless_command_is_read_quickly() -> None:
     import time
 
     text = "printf '%s' '" + "pgrep | xargs echo " * 2000 + "'"
-    started = time.monotonic()
+    started = time.process_time()
     assert find_kill_by_name_refusal(text) is None
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 def test_a_long_shell_flag_is_read_quickly() -> None:
     import time
 
-    started = time.monotonic()
+    started = time.process_time()
     find_kill_by_name_refusal("bash -c : -- -" + "c" * 64000 + "1 pkill")
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize("command", ["pkill -f suite", "killall node", "pgrep -f w | xargs kill"])

@@ -204,9 +204,9 @@ def test_a_mention_a_negation_or_an_independent_pr_makes_no_pair(body: str) -> N
     ids=["one-long-prefix", "many-deploys"],
 )
 def test_a_long_run_before_a_deploy_is_read_in_linear_time(body: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     assert map_markdown_to_dependency(body, APP, 205) is None
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize(
@@ -220,9 +220,9 @@ def test_a_long_run_before_a_deploy_is_read_in_linear_time(body: str) -> None:
     ids=["many-triggers", "many-before", "many-lists", "long-subject"],
 )
 def test_a_body_of_many_pairing_words_is_read_in_linear_time(body: str) -> None:
-    started = time.monotonic()
+    started = time.process_time()
     found = map_markdown_to_goes_with(body, APP, 205)
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
     assert [ref for ref, _ in found] == ([] if body.endswith("and goes with this") else [f"{APP}#4"])
 
 
@@ -419,9 +419,9 @@ def test_a_body_of_many_unclosed_brackets_is_read_quickly() -> None:
     from bridge.review_deps import _MD_LINK_RE  # pyright: ignore[reportPrivateUsage]
 
     body = "[" * 64_000
-    started = time.monotonic()
+    started = time.process_time()
     _MD_LINK_RE.sub(r"\1", body)
-    assert time.monotonic() - started < 0.5
+    assert time.process_time() - started < 0.5
     assert _MD_LINK_RE.sub(r"\1", "see [[the other PR](https://github.com/o/r/pull/7)") == (
         "see [https://github.com/o/r/pull/7"
     )

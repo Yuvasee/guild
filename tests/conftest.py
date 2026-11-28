@@ -100,6 +100,38 @@ def _hermetic_bridge_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyt
 
 
 @pytest.fixture(autouse=True)
+def _no_slow_lock_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A write lock held past a second on a loaded machine is no test's subject; the test of that log sets it back."""
+    monkeypatch.setattr("bridge.db.SLOW_HOLD_MS", 600_000)
+
+
+class VirtualClock:
+    """The real clock plus an offset that sleep() advances instead of waiting: waits cost nothing, and every
+    deadline in code that reads this clock sees the time pass."""
+
+    def __init__(self) -> None:
+        self.offset = 0.0
+
+    def sleep(self, seconds: float) -> None:
+        self.offset += seconds
+
+    def monotonic(self) -> float:
+        return time.monotonic() + self.offset
+
+    def time(self) -> float:
+        return time.time() + self.offset
+
+
+@pytest.fixture(autouse=True)
+def virtual_clock(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> VirtualClock:
+    """Typing into a tab waits seconds between screen reads; the fake agterm answers at once: no wait."""
+    clock = VirtualClock()
+    if "real_clock" not in request.keywords:
+        monkeypatch.setattr("bridge.tabinput.time", clock)
+    return clock
+
+
+@pytest.fixture(autouse=True)
 def _no_claude_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     """Code that edits Claude Code's own config finds it under HOME, which tests point at tmp_path."""
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
@@ -336,7 +368,7 @@ def http_request(
 
 
 def wait_up(base: str) -> None:
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30
     while True:
         try:
             urllib.request.urlopen(base + "/api/state", timeout=1).close()

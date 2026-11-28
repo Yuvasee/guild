@@ -488,6 +488,7 @@ def test_hook_outlasts_a_lock_held_past_its_first_wait(
 def test_a_lock_held_too_long_is_logged_with_its_caller(bridge_env: BridgeEnv, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(bridge_env.state_dir))
     conn = bridge_env.connect()
+    monkeypatch.setattr(db, "SLOW_HOLD_MS", 1000)
     clock = iter([0.0, 1.0, 1.5, 1.5])
     monkeypatch.setattr(db.time, "monotonic", lambda: next(clock))
     with db.transaction(conn):

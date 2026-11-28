@@ -323,6 +323,17 @@ def test_the_users_messages_keep_their_order_when_one_is_long(
     assert -1 < context.find("First: hold the deploy.") < context.find("Then: w0x")
 
 
+def post_refused_before_its_body_is_read(url: str, data: dict[str, object], expect: int) -> str:
+    """The service answers a body over its limit without reading it, so a client still sending may get a broken pipe."""
+    for _ in range(4):
+        try:
+            return http_request(url, post=True, data=data, expect=expect)
+        except urllib.error.URLError as exc:
+            if not isinstance(exc.reason, BrokenPipeError):
+                raise
+    return http_request(url, post=True, data=data, expect=expect)
+
+
 def test_the_owners_words_past_the_cap_are_refused_with_why(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, dashboard: str
 ) -> None:
@@ -343,7 +354,7 @@ def test_the_owners_words_past_the_cap_are_refused_with_why(
         assert refused == {"ok": False, "detail": why}, path
     [still] = items(dashboard)
     assert still["answered_at"] is None
-    huge = json.loads(http_request(dashboard + "/api/room", post=True, data={"text": "ж" * 40_000}, expect=413))
+    huge = json.loads(post_refused_before_its_body_is_read(dashboard + "/api/room", {"text": "ж" * 40_000}, 413))
     assert huge["ok"] is False and "too long to send" in huge["detail"]
     assert answer_on_page(dashboard, item["id"], "y" * 8_000) == "sent"
 

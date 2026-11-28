@@ -13,7 +13,12 @@ bridge-hook = "bridge.entry:hook_main"
 guild = "bridge.entry:guild_main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6", "pyright>=1.1.380"]
+dev = [
+    "pytest>=8",
+ "ruff>=0.6",
+ "pyright>=1.1.380",
+ "pytest-xdist>=3.8.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -33,3 +38,6 @@ select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
 include = ["src", "tests"]
 typeCheckingMode = "strict"
 pythonVersion = "3.12"
+
+[tool.pytest.ini_options]
+markers = ["real_clock: the test waits in real time: it does not run on the virtual clock of tests/conftest.py"]

@@ -441,9 +441,9 @@ def test_the_rule_checks_load_no_module_beyond_the_hooks_own() -> None:
 )
 def test_a_64_kb_command_is_read_quickly(command: str) -> None:
     assert len(command) > 60_000
-    started = time.monotonic()
+    started = time.process_time()
     find_rule_refusal(command, PROD)
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 TYPED_INTO_TAB = [

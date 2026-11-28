@@ -204,9 +204,9 @@ def test_the_hook_denies_it_with_the_reason(tmp_path: Path) -> None:
 )
 def test_a_64_kb_command_is_read_quickly(command: str) -> None:
     assert len(command) > 60_000
-    started = time.monotonic()
+    started = time.process_time()
     find_unnamed_cluster_refusal(command)
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 @pytest.mark.parametrize("command", ["kubectl get pods", "helm list", "kubectx shop-prod", "kubens shop", "k9s"])

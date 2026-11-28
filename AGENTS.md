@@ -1,7 +1,8 @@
 # For coding agents
 
 - Asked to install or set up Guild for the user: follow [SETUP.md](SETUP.md) step by step.
-- Working on Guild's code: Python 3.12, `uv sync`, then `uv run pytest` and `uv run ruff check`.
+- Working on Guild's code: Python 3.12, `uv sync`, then `uv run pytest -n auto` (xdist; about 9 min on 8 cores, 35 min serial) and `uv run ruff check`.
+  A test that sleeps or waits uses the `virtual_clock` fixture of tests/conftest.py (on for every test; `@pytest.mark.real_clock` opts out).
   Never run `bridge install-hooks`, `install-service` or `uv tool install` from a development checkout on a machine
   where Guild is already in use: they replace the user's live setup. Run tests and `bridge serve --port <spare>` with
   `HOME`, `BRIDGE_STATE_DIR` and `BRIDGE_CONFIG` pointing at a temp dir.

@@ -556,6 +556,7 @@ def _deliver(bridge_env: BridgeEnv, message_id: int, fake: FakeClaudeBox) -> str
         thread.join()
 
 
+@pytest.mark.real_clock
 def test_a_typer_leaves_an_idle_tab_to_its_waiter(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     team.enroll()
@@ -578,6 +579,7 @@ def test_a_typer_leaves_an_idle_tab_to_its_waiter(bridge_env: BridgeEnv, spawn_p
     assert fake.typed == []
 
 
+@pytest.mark.real_clock
 def test_a_typer_types_when_the_waiter_does_not_take_the_mail_and_says_so(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
@@ -619,6 +621,7 @@ def test_held_back_typing_presses_no_key_and_reads_no_screen(tmp_path: Path) -> 
     assert calls == []
 
 
+@pytest.mark.real_clock
 def test_a_typer_waits_out_a_running_turn_and_leaves_its_end_to_the_waiter(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:

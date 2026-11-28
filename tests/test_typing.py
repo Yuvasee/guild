@@ -9,9 +9,11 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess, free_port, http_request, wait_for, wait_up
 from test_leads import Team
 
+from bridge import tabinput
 from bridge.compaction import map_screen_to_busy, map_screen_to_dialog, map_screen_to_draft, map_screen_to_idle
 from bridge.config import Config
 from bridge.feed import (
@@ -133,12 +135,12 @@ class LateText(FakeClaudeBox):
 
     def run(self, _: Config, args: list[str]) -> str | None:
         session = args[args.index("--target") + 1]
-        if (landing := self.landing.get(session)) and time.monotonic() >= landing[1]:
+        if (landing := self.landing.get(session)) and tabinput.time.monotonic() >= landing[1]:
             del self.landing[session]
             self.boxes[session] = self.boxes.get(session, "") + landing[0]
         if args[:2] == ["session", "type"] and args[-1] not in (ENTER, ".", "\x7f"):
             self.typed.append(args[-1])
-            self.landing[session] = (args[-1], time.monotonic() + self.late_s)
+            self.landing[session] = (args[-1], tabinput.time.monotonic() + self.late_s)
             return "ok"
         return super().run(_, args)
 
@@ -398,11 +400,11 @@ def test_a_mode_marker_quoted_in_a_submitted_prompt_does_not_read_as_busy(tmp_pa
 def _busy_for(fake: FakeClaudeBox, seconds: float) -> list[float]:
     """In a turn until the returned deadline, which the test may move."""
     run = fake.run
-    idle_at = [time.monotonic() + seconds]
+    idle_at = [tabinput.time.monotonic() + seconds]
 
     def in_a_turn(config: Config, args: list[str]) -> str | None:
         screen = run(config, args)
-        if args[:2] == ["session", "text"] and time.monotonic() < idle_at[0]:
+        if args[:2] == ["session", "text"] and tabinput.time.monotonic() < idle_at[0]:
             return f"{SPINNER}\n\n{screen}"
         return screen
 
@@ -427,12 +429,12 @@ def test_past_the_wait_a_turn_that_takes_the_box_ends_the_enter_rounds(tmp_path:
     fake = FakeClaudeBox(dropped_enters=99)
     idle_at = _busy_for(fake, 1)
     _after_the_first_round(fake, lambda: idle_at.__setitem__(0, float("inf")))
-    started = time.monotonic()
+    started = tabinput.time.monotonic()
 
     result = _type(tmp_path, fake, wait_s=5)
 
     assert result == "stuck"
-    assert time.monotonic() - started < ENTER_BUDGET_S / 2
+    assert tabinput.time.monotonic() - started < ENTER_BUDGET_S / 2
     assert fake.typed == ["hello", *[ENTER] * (SUBMIT_RETRIES + 1)]
     assert fake.boxes["S"] == "hello"
 
@@ -523,11 +525,11 @@ def test_no_enter_goes_into_a_dialog_that_opened_after_the_text(tmp_path: Path) 
 def test_text_held_by_a_dialog_gets_its_enter_once_the_dialog_closes(tmp_path: Path) -> None:
     fake = FakeClaudeBox()
     run = fake.run
-    closes_at = time.monotonic() + 4
+    closes_at = tabinput.time.monotonic() + 4
 
     def dialog_for_a_while(config: Config, args: list[str]) -> str | None:
         screen = run(config, args)
-        if args[:2] == ["session", "text"] and fake.boxes.get("S") and time.monotonic() < closes_at:
+        if args[:2] == ["session", "text"] and fake.boxes.get("S") and tabinput.time.monotonic() < closes_at:
             return f"{screen}\n  Esc to cancel"
         return screen
 
@@ -831,6 +833,7 @@ def test_text_that_never_shows_is_released_after_the_longer_watch(tmp_path: Path
     assert released == [True]
 
 
+@pytest.mark.real_clock
 def test_a_long_wait_on_one_tab_does_not_hold_back_typing_into_the_same_pane(tmp_path: Path) -> None:
     fake = FakeClaudeBox({"WAITS": "a draft"})
     waiter = threading.Thread(target=_type, args=(tmp_path, fake, "/compact", "WAITS", 6))

@@ -5,6 +5,7 @@ from conftest import BridgeEnv, SpawnProcess, http_request
 from test_reviews import REF, add_session, make_pr
 
 from bridge.db import transaction
+from bridge.procinfo import process_start_ms
 from bridge.reviews import store_open_prs
 
 
@@ -102,11 +103,16 @@ def test_foreign_host_origin_and_missing_header_are_refused(dashboard: str) -> N
     http_request(dashboard + "/api/items/1/resolve", post=True, headers={"X-Bridge": ""}, expect=403)
 
 
-def test_merge_ok_needs_a_trusted_request_and_the_shown_head(bridge_env: BridgeEnv, dashboard: str) -> None:
+def test_merge_ok_needs_a_trusted_request_and_the_shown_head(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, dashboard: str
+) -> None:
+    pid = spawn_process()
     conn = bridge_env.connect()
     with transaction(conn):
         store_open_prs(conn, [make_pr(bot_cleared=True, bot_approved=True)], 500)
         add_session(conn, "c1", "worker", branch="dev/x")
+        # The running service ends a session whose process is not alive, so the owner needs a live one.
+        conn.execute("UPDATE instances SET pid = ?, proc_start_ms = ?", (pid, process_start_ms(pid)))
     url = dashboard + "/api/reviews/Org/app/7/merge-ok"
     port = dashboard.rsplit(":", 1)[1]
 

@@ -143,9 +143,9 @@ def test_mentioning_the_bar_in_text_does_not_suppress_it() -> None:
 
 def test_many_heading_literals_in_a_script_scan_quickly() -> None:
     doc = b"<body><h2>A</h2><h2>B</h2><script>var s='" + b"<h2>" * 50_000 + b"';</script></body>"
-    started = time.monotonic()
+    started = time.process_time()
     assert nav_links(convert_doc_to_viewable(doc)) == [("h2", "a"), ("h2", "b")]
-    assert time.monotonic() - started < 1
+    assert time.process_time() - started < 1
 
 
 def test_non_utf8_bytes_survive_the_rewrite() -> None:
