@@ -356,6 +356,32 @@ def find_kill_by_name_refusal(command: str, depth: int = 0) -> str | None:
     return None
 
 
+# agtermctl acts on the tab the owner is looking at when no --target is given.
+_AGTERM_TAB_WRITES = frozenset({"rename", "close", "context", "info", "tint", "type", "restart", "restore", "move"})
+UNTARGETED_AGTERM_REFUSAL = (
+    "agtermctl session {verb} without --target acts on the tab the owner has selected, not on yours. Add "
+    '--target "$AGTERM_SESSION_ID" for your own tab, or the tab\'s id.'
+)
+
+
+def find_untargeted_agterm_refusal(command: str, depth: int = 0) -> str | None:
+    for tokens, _ in segment_command(command):
+        words = strip_prefixes(_drop_command_prefix(tokens))
+        program = os.path.basename(words[0]) if words else ""
+        if (
+            program == "agtermctl"
+            and words[1:2] == ["session"]
+            and words[2:3] and words[2] in _AGTERM_TAB_WRITES
+            and not any(w == "--target" or w.startswith("--target=") or w in ("-h", "--help") for w in words[3:])
+        ):  # fmt: skip
+            return UNTARGETED_AGTERM_REFUSAL.format(verb=words[2])
+        if depth < 2:
+            for text in _list_inner_commands(program, words):
+                if refusal := find_untargeted_agterm_refusal(text, depth + 1):
+                    return refusal
+    return None
+
+
 def _list_inner_commands(program: str, words: list[str]) -> list[str]:
     """The command lines an ssh or a shell's -c runs."""
     if program == "ssh":
@@ -1464,6 +1490,8 @@ def _check_pre_tool_use(
         return ""
     if kill := find_kill_by_name_refusal(command):
         return _deny(kill)
+    if untargeted := find_untargeted_agterm_refusal(command):
+        return _deny(untargeted)
     if is_card_answer(command):
         return _deny(CARD_ANSWER_REFUSAL)
     if rule := find_rule_refusal(command, config):

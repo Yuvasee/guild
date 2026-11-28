@@ -39,6 +39,8 @@ _PR_ANSWER_GLOBS = ("*gh*pr*comment*", "*gh*pr*review*", "*gh*api*comments*", "*
 _GH_QUOTA_GLOBS = tuple(f"*gh*{sub}*" for sub in ("api", "run", "pr", "issue", "repo", "release", "search"))
 # Killing processes by name or pattern is refused whether or not a claim exists.
 _KILL_GLOBS = ("*pkill*", "*killall*", "*pgrep*")
+# So is an agtermctl session write that names no tab: it would land on the owner's selected tab.
+_AGTERM_GLOBS = ("*agtermctl*session*",)
 # So is a kubectl, helm or k9s command that names no cluster, and one that changes the machine's default cluster.
 _CLUSTER_GLOBS = ("*kubectl*", "*kubectx*", "*kubens*", "*helm*", "*k9s*")
 # An answer to the owner's card from a shell, or a hand write of the cards' table.
@@ -64,7 +66,7 @@ _HEAVY_GLOBS = ("*uv*sync*", "*docker*build*")
 _CODEX_READ_GLOBS = ("*git*rebase*", "*git*reset*", "*git*checkout*", "*git*switch*", "*git*pull*")
 """Moves of a worktree's files, refused while Codex reads it; only the Mac's gate has them, as Codex runs there."""
 _PYTHON_GLOBS = (
-    *_LABEL_GLOBS, *_PR_ISSUE_GLOBS, *_PR_ANSWER_GLOBS, *_GH_QUOTA_GLOBS, *_KILL_GLOBS, *_CLUSTER_GLOBS,
+    *_LABEL_GLOBS, *_PR_ISSUE_GLOBS, *_PR_ANSWER_GLOBS, *_GH_QUOTA_GLOBS, *_KILL_GLOBS, *_AGTERM_GLOBS, *_CLUSTER_GLOBS,
     *_LOGIN_PROBE_GLOBS, *_ADMIN_GLOBS, *_RUN_WATCH_GLOBS, *_CARD_ANSWER_GLOBS, *_PIPE_GLOBS, *_HEAVY_GLOBS,
     *_CODEX_READ_GLOBS,
 )  # fmt: skip

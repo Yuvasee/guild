@@ -445,6 +445,7 @@ def reconcile(conn: sqlite3.Connection, config: Config, at_ms: int) -> None:
 def sync_tabs(conn: sqlite3.Connection, config: Config, at_ms: int) -> None:
     tabs = name_tabs_after_sessions(conn, config, read_agterm_tabs(config.agtermctl))
     tabs = name_lead_tabs_after_labels(conn, config, tabs, at_ms)
+    tabs = name_assistant_tab_after_title(conn, config, tabs, at_ms)
     with transaction(conn):
         for surface, tab in tabs.items():
             conn.execute(
@@ -753,6 +754,34 @@ def name_lead_tabs_after_labels(
             if other.session_id == tab.session_id:
                 renamed[pane] = replace(other, tab_name=name)
     return renamed
+
+
+def name_assistant_tab_after_title(
+    conn: sqlite3.Connection, config: Config, tabs: dict[str, AgtermTab], at_ms: int
+) -> dict[str, AgtermTab]:
+    """Puts the name 'guild assistant sync' gave Right Hand's tab back, throttled as a lead's tab is."""
+    row = conn.execute(
+        "SELECT s.surface FROM surfaces s WHERE s.handle = ? AND s.handle_explicit = 1 "
+        "AND EXISTS (SELECT 1 FROM instances i WHERE i.surface = s.surface AND i.ended_at IS NULL)",
+        (config.assistant_handle,),
+    ).fetchone()
+    surface = str(row["surface"]) if row else ""
+    tab = tabs.get(surface)
+    name = map_config_to_assistant_title(config)
+    if not tab or not tab.session_id or tab.tab_name == name or config.hides(tab.tab_name, tab.workspace_name):
+        return tabs
+    # The serve loop and hook processes sync at once; the one that takes the slot renames, a failure keeps it too.
+    with transaction(conn):
+        taken = conn.execute(
+            "UPDATE surfaces SET tab_renamed_at = ?1 WHERE surface = ?2 AND coalesce(tab_renamed_at, 0) <= ?1 - ?3",
+            (at_ms, surface, LEAD_TAB_RENAME_EVERY_MS),
+        ).rowcount
+    if not taken or not rename_agterm_tab(config.agtermctl, tab.session_id, name):
+        return tabs
+    return {
+        pane: replace(other, tab_name=name) if other.session_id == tab.session_id else other
+        for pane, other in tabs.items()
+    }
 
 
 def is_english_name(name: str) -> bool:

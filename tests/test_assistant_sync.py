@@ -97,3 +97,23 @@ def test_a_lead_cannot_take_right_hands_yellow(bridge_env: BridgeEnv, spawn_proc
         2,
         refused.stderr.strip().removeprefix("guild: "),
     )
+
+
+def test_right_hands_tab_renamed_by_another_session_gets_its_name_back_once_per_ten_minutes(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    pid = spawn_process(env={"AGTERM_PANE_ID": "PANE-R", "AGTERM_SESSION_ID": "TAB-R"})
+    bridge_env.write_session_file(pid, "conv-r")
+    write_tab(bridge_env, "TAB-R", "aide", "PANE-R")
+    bridge_env.cli("sessions")
+    assert run_guild(bridge_env, "assistant", "sync").returncode == 0
+    # A worker's agtermctl session rename without --target lands on the tab the owner has selected.
+    write_tab(bridge_env, "TAB-R", "O ark-share", "PANE-R")
+    bridge_env.stub_log.write_text("")
+
+    bridge_env.cli("sessions")
+    bridge_env.cli("sessions")
+
+    renames = [line for line in bridge_env.stub_log.read_text().splitlines() if line.startswith("session rename")]
+    assert renames == ["session rename Aide · Right Hand --target TAB-R"]
+    assert handles(bridge_env) == ["aide"]

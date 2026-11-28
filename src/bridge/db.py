@@ -999,6 +999,8 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE messages ADD COLUMN prod_alarm TEXT;
     """,
+    # Spaces out putting Right Hand's tab name back, as leads.tab_renamed_at does for a lead's.
+    "ALTER TABLE surfaces ADD COLUMN tab_renamed_at INTEGER;",
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200
