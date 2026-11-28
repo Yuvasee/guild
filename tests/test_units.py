@@ -129,8 +129,9 @@ def test_install_hooks_preserves_foreign_hooks_and_is_idempotent(tmp_path: Path)
         "Notification", "PreToolUse", "StopFailure",
     }  # fmt: skip
     assert installed["hooks"]["Notification"][0]["matcher"] == "permission_prompt"
+    # The gate keeps the payload it read, so the hook gets it from printf rather than from the shell's stdin.
     assert installed["hooks"]["PostToolUse"][0]["hooks"][0]["command"].endswith(
-        "exec /home/u/.local/bin/bridge-hook PostToolUse; exit 0"
+        "printf '%s' \"$p\" | /home/u/.local/bin/bridge-hook PostToolUse; exit 0"
     )
 
     uninstall_hooks(settings)
