@@ -139,7 +139,10 @@ function drawSub() {
   if (gh.incomplete) problems.push(`History incomplete: ${gh.incomplete}.`);
   if (gh.write_error) problems.push(`GitHub ${gh.write_error}.`);
   const typed = DATA.agent_typed;
-  sub.append(typed.since ? `Messages leave out what agents typed into tabs from ${typed.since}. ` : "What agents type into tabs is not recorded yet. ");
+  // Days before the first record still hold agents' typing, and the owner reads this line, not the fold.
+  sub.append(typed.since
+    ? `Messages leave out what agents typed into tabs from ${typed.since}; days before still count those prompts as yours (for example, a restart prompt typed into every lead's tab). `
+    : "Messages still count prompts agents typed into tabs as yours (for example, a restart prompt typed into every lead's tab): bridge leaves them out only from its first record. ");
   document.getElementById("agent-typed").textContent = typed.since
     ? `Recorded from ${typed.since}; ${typed.left_out} prompts left out so far. Before that day only the exclusions above apply.`
     : "Nothing recorded yet: until then only the exclusions above apply.";
