@@ -21,6 +21,17 @@ keep=5
 check=${BRIDGE_DEPLOY_CHECK:-deploy-check}
 # Tests set a type check that needs no network: pyright fetches its own Node package on first use under a new HOME.
 typecheck=${BRIDGE_DEPLOY_TYPECHECK:-uv run --frozen pyright}
+# The full suite, in parallel; tests set one that runs nothing. Its state and config point at a temp dir, so no test
+# reaches the live install even if its own isolation slips.
+tests=${BRIDGE_DEPLOY_TESTS:-run_suite}
+run_suite() {
+  local tmp
+  tmp=$(mktemp -d)
+  BRIDGE_STATE_DIR=$tmp/state BRIDGE_CONFIG=$tmp/config.toml uv run --frozen pytest -q -n auto -p no:cacheprovider
+  local rc=$?
+  rm -rf "$tmp"
+  return $rc
+}
 export PATH="$bin:$PATH"
 mkdir -p "$root"
 # One deploy or rollback at a time; the kernel drops the lock when the script exits, however it ends.
@@ -107,6 +118,8 @@ url=$(git -C "$repo" remote get-url --push origin 2>/dev/null) || url=
 
 step="pyright"
 (cd "$repo" && $typecheck) >"$logs/$sha-pyright.txt" 2>&1 || fail $? "type errors: see $logs/$sha-pyright.txt"
+step="tests"
+(cd "$repo" && $tests) >"$logs/$sha-tests.txt" 2>&1 || fail $? "tests failed: see $logs/$sha-tests.txt"
 step="find the installed bridge"
 command -v bridge >/dev/null || fail 1 "no bridge on PATH; install it once with uv tool install (README)"
 
