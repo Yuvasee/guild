@@ -61,6 +61,8 @@ _PIPE_GLOBS = (
     "*pre-commit*", "*pytest*", "*ruff*", "*mypy*", "*pyright*", "*git*commit*", "*npm*", "*pnpm*", "*yarn*",
     "*go*test*", "*cargo*", "*jest*", "*vitest*", "*eslint*", "*tsc*", "*tox*", "*nox*", "*make*",
 )  # fmt: skip
+_AGENT_TYPING_GLOBS = "*agtermctl*session*type*"
+"""A command typing into a tab: PostToolUse records its text for the stats page."""
 _HEAVY_GLOBS = ("*uv*sync*", "*docker*build*")
 """Heavy jobs the pipe globs miss; only the Mac's gate has them, since a host's own load is not the Mac's."""
 _CODEX_READ_GLOBS = ("*git*rebase*", "*git*reset*", "*git*checkout*", "*git*switch*", "*git*pull*")
@@ -150,11 +152,17 @@ def convert_event_to_command(executable: str, event: str) -> str:
     if event not in _GUARDED_EVENTS:
         return direct
     # Tool hooks fire constantly; a shell test of the hint file keeps the common case to a few ms.
-    return (
+    due = (
         'h="${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/hints/$CLAUDE_PID"; '
-        '{ [ ! -f "$h" ] || { read -r due < "$h"; [ "$(date +%s)" -ge "${due:-0}" ]; }; } && exec '
-        f"{direct}; exit 0"
+        '{ [ ! -f "$h" ] || { read -r due < "$h"; [ "$(date +%s)" -ge "${due:-0}" ]; }; }'
     )
+    if event == "PostToolUse":
+        # Text an agent typed into a tab is recorded once the command ran, whatever the hint says.
+        return (
+            f'p=$(cat); case "$p" in {_AGENT_TYPING_GLOBS}) ;; *) {due} || exit 0;; esac; '
+            f"printf '%s' \"$p\" | {direct}; exit 0"
+        )
+    return f"{due} && exec {direct}; exit 0"
 
 
 def list_guard_globs() -> list[str]:

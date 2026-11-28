@@ -1860,7 +1860,7 @@ def segment_command(
             j = i + 2
             while j < n and command[j] != "'":
                 if command[j] == "\\" and j + 1 < n:
-                    word.append({"n": "\n", "t": "\t"}.get(command[j + 1], command[j + 1]))
+                    word.append({"n": "\n", "t": "\t", "r": "\r"}.get(command[j + 1], command[j + 1]))
                     j += 2
                     continue
                 word.append(command[j])

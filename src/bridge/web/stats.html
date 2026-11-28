@@ -33,9 +33,11 @@ button:hover { border-color: var(--faint); color: var(--ink); }
 button[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); }
 #legend { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 .group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.group > button:first-child { min-width: 112px; text-align: left; font-weight: 600; }
 .chip { display: inline-flex; align-items: center; gap: 6px; }
-.chip[aria-pressed="false"], .group > button[aria-pressed="false"] { color: var(--faint); }
+.chip.main { min-width: 190px; }
+.chip.main b { font-weight: 600; color: var(--ink); }
+.chip[aria-pressed="false"], .chip[aria-pressed="false"] b { color: var(--faint); }
+.more { border-style: dashed; }
 .chip[aria-pressed="false"] svg { opacity: .3; }
 .chip svg { width: 22px; height: 8px; flex: none; }
 #chart { position: relative; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 8px 4px 4px; }
@@ -72,13 +74,14 @@ tr:hover td { background: var(--row); }
   <details><summary>Numbers by day</summary><div class="wrap"><table id="table"></table></div></details>
   <details><summary>What each line counts</summary>
     <ul class="notes">
-      <li><b>Messages</b>: prompts you typed into a tab (bridge's mail, worker briefs, slash commands, tool results and headless runs left out; a paste counts), plus your dashboard messages, once under each agent they went to. A worker counts under its lead. Locked tabs and workers on another host are not read. Claude Code keeps transcripts 180 days, so these lines cover the last 180 days of logs, and older days blank out as their logs are deleted.</li>
+      <li><b>Messages</b>: prompts you typed into a tab (bridge's mail, worker briefs, slash commands, tool results and headless runs left out; a paste counts), plus your dashboard messages, once under each agent they went to. Text an agent or bridge typed into a tab reads in the transcript as yours: bridge records what bridge types and what an agent's agtermctl session type typed once the command succeeded, with the conversation live in that tab, and leaves out that conversation's next prompt with the same text within 30 minutes. Not filtered: typing through tmux, from stdin or a shell variable, into a tab bridge cannot tie to one conversation, and a skipped branch of a command that succeeded as a whole. <span id="agent-typed"></span> A worker counts under its lead. Locked tabs and workers on another host are not read. Claude Code keeps transcripts 180 days, so these lines cover the last 180 days of logs, and older days blank out as their logs are deleted.</li>
       <li><b>Questions</b>: blocked and decision posts by the day you answered: by a button, of those the one the post recommended (My pick), in your own words, or settled in chat with the assistant. Withdrawn or dismissed: closed with no answer. Median hours: from the post to your answer, for the questions answered that day.</li>
       <li><b>Answers opened</b>: done and insight posts you opened on the page; recorded since that feature shipped.</li>
-      <li><b>Asks</b>: asks recorded from your words, verified, and reopened, by the day it happened.</li>
+      <li><b>Asks</b>: asks recorded from your words; resolved: an ask became verified or closed (closing a verified ask is not a second one); verified and reopened, by the day it happened.</li>
       <li><b>PRs</b>: published for review is the review channel's post of one of your PRs, by when it was posted. Opened, merged and closed unmerged are PRs by the GitHub account in any repo, agents' included, read from GitHub at most hourly.</li>
       <li><b>Lines of code</b>: additions plus deletions, lockfiles and generated files left out as in the review queue; written is the PRs opened that day at their size now, merged the PRs merged that day.</li>
       <li><b>Comments</b>: PR comments the review queue judged yours (not an agent's under the shared account), on PRs it tracks.</li>
+      <li>Each group shows its main line; its button with the count of lines opens the breakdown, each line toggled on its own.</li>
       <li>A line starts on the first day its source has a record; before that it is blank, not zero.</li>
     </ul>
   </details>
@@ -88,14 +91,18 @@ const DATA = /*STATS*/null;
 const GROUP_COLORS = { "Messages": "--g1", "Questions": "--g2", "Asks": "--g3", "PRs": "--g4", "Lines of code": "--g5", "Comments": "--g6" };
 const DASHES = ["", "6 3", "2 3", "9 3 2 3", "12 4", "2 6", "6 2 2 2", "1 2", "14 3 3 3"];
 const UNITS = { count: "per day", kloc: "kLOC", hours: "hours" };
-const SHOWN_BY_DEFAULT = new Set(["msg_all", "q_button", "q_typed", "q_chat", "pr_published", "pr_merged", "loc_merged", "comments"]);
-const STORE = "guild-stats-hidden";
+const STORE = "guild-stats-hidden-2";
+const OPEN_STORE = "guild-stats-open";
 const svgNS = "http://www.w3.org/2000/svg";
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
-let hidden;
-try { hidden = new Set(JSON.parse(localStorage.getItem(STORE))); } catch { hidden = null; }
-if (!(hidden instanceof Set) || !localStorage.getItem(STORE)) hidden = new Set(DATA.lines.filter(l => !SHOWN_BY_DEFAULT.has(l.key)).map(l => l.key));
+function readSet(name) {
+  try { return new Set(JSON.parse(localStorage.getItem(name) || "[]")); } catch { return new Set(); }
+}
+const hidden = readSet(STORE);
+const open = readSet(OPEN_STORE);
+let refocus = null;
+const isDrawn = (l) => !hidden.has(l.key) && (l.main || open.has(l.group));
 let span = Number(localStorage.getItem(STORE + "-span")) || 0;
 
 const groups = [...new Set(DATA.lines.map(l => l.group))];
@@ -116,7 +123,10 @@ function key(line) {
   el("line", { x1: 1, y1: 4, x2: 21, y2: 4, stroke: css(line.color), "stroke-width": 2, "stroke-dasharray": line.dash, "stroke-linecap": "round" }, s);
   return s;
 }
-function save() { localStorage.setItem(STORE, JSON.stringify([...hidden])); }
+function save() {
+  localStorage.setItem(STORE, JSON.stringify([...hidden]));
+  localStorage.setItem(OPEN_STORE, JSON.stringify([...open]));
+}
 
 function drawSub() {
   const sub = document.getElementById("sub");
@@ -128,6 +138,11 @@ function drawSub() {
   if (gh.error) problems.push(`GitHub not read: ${gh.error}.`);
   if (gh.incomplete) problems.push(`History incomplete: ${gh.incomplete}.`);
   if (gh.write_error) problems.push(`GitHub ${gh.write_error}.`);
+  const typed = DATA.agent_typed;
+  sub.append(typed.since ? `Messages leave out what agents typed into tabs from ${typed.since}. ` : "What agents type into tabs is not recorded yet. ");
+  document.getElementById("agent-typed").textContent = typed.since
+    ? `Recorded from ${typed.since}; ${typed.left_out} prompts left out so far. Before that day only the exclusions above apply.`
+    : "Nothing recorded yet: until then only the exclusions above apply.";
   if (DATA.skipped_records) problems.push(`Messages undercounted: ${DATA.skipped_records} transcript lines over 64 MB skipped unread.`);
   if (problems.length) { const e = document.createElement("span"); e.className = "err"; e.textContent = problems.join(" "); sub.append(e); }
 }
@@ -151,26 +166,38 @@ function drawRange() {
 function drawLegend() {
   const box = document.getElementById("legend");
   box.textContent = "";
+  const chip = (line) => {
+    const b = document.createElement("button");
+    b.className = line.main ? "chip main" : "chip";
+    b.setAttribute("aria-pressed", String(!hidden.has(line.key)));
+    if (line.main) { const g = document.createElement("b"); g.textContent = `${line.group} `; b.append(key(line), g, line.label); }
+    else b.append(key(line), line.label);
+    b.dataset.focus = `line:${line.key}`;
+    b.onclick = () => { hidden.has(line.key) ? hidden.delete(line.key) : hidden.add(line.key); refocus = b.dataset.focus; save(); drawAll(); };
+    return b;
+  };
   for (const group of groups) {
     const lines = DATA.lines.filter(l => l.group === group);
+    const rest = lines.filter(l => !l.main);
     const row = document.createElement("div");
     row.className = "group";
-    const g = document.createElement("button");
-    const anyShown = lines.some(l => !hidden.has(l.key));
-    g.textContent = group;
-    g.setAttribute("aria-pressed", String(anyShown));
-    g.onclick = () => { lines.forEach(l => anyShown ? hidden.add(l.key) : hidden.delete(l.key)); save(); drawAll(); };
-    row.appendChild(g);
-    for (const line of lines) {
-      const b = document.createElement("button");
-      b.className = "chip";
-      b.setAttribute("aria-pressed", String(!hidden.has(line.key)));
-      b.append(key(line), line.label);
-      b.onclick = () => { hidden.has(line.key) ? hidden.delete(line.key) : hidden.add(line.key); save(); drawAll(); };
-      row.appendChild(b);
+    lines.filter(l => l.main).forEach(l => row.appendChild(chip(l)));
+    if (rest.length) {
+      const isOpen = open.has(group);
+      const more = document.createElement("button");
+      more.className = "more";
+      more.setAttribute("aria-expanded", String(isOpen));
+      more.textContent = isOpen ? "▾ hide breakdown" : `▸ ${rest.length} more`;
+      more.dataset.focus = `more:${group}`;
+      more.onclick = () => { isOpen ? open.delete(group) : open.add(group); refocus = more.dataset.focus; save(); drawAll(); };
+      row.appendChild(more);
+      if (isOpen) rest.forEach(l => row.appendChild(chip(l)));
     }
     box.appendChild(row);
   }
+  // The legend is rebuilt on each click: keep keyboard focus on the button that was pressed.
+  if (refocus) for (const b of box.querySelectorAll("button")) if (b.dataset.focus === refocus) b.focus();
+  refocus = null;
 }
 
 function niceMax(v) {
@@ -190,7 +217,7 @@ function drawChart() {
   svg.textContent = "";
   const start = span ? Math.max(0, DATA.days.length - span) : 0;
   const days = DATA.days.slice(start);
-  const shown = DATA.lines.filter(l => !hidden.has(l.key));
+  const shown = DATA.lines.filter(isDrawn);
   const W = svg.clientWidth || 900, H = 360;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   if (!shown.length || !days.length) {

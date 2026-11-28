@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from bridge import owner_stats
+from bridge.agent_typing import map_text_to_hash
 from bridge.board import USER_CONVERSATION
 from bridge.config import Config
 from bridge.db import connect, transaction
@@ -105,7 +106,14 @@ def test_only_what_the_owner_typed_counts_and_a_paste_is_his_unless_bridge_paste
         json.dumps({"type": "assistant", "uuid": "reply", "message": {"content": "ok"}}).encode(),
         b"not json",
     ]
-    assert [uuid for uuid, _ in list_owner_prompts(lines)] == ["typed", "markup", "paste", "old"]
+    assert [uuid for uuid, *_ in list_owner_prompts(lines)] == ["typed", "markup", "paste", "old"]
+
+
+def test_typed_text_and_its_transcript_prompt_hash_alike() -> None:
+    assert map_text_to_hash("Restarted fresh\r") == map_text_to_hash("  Restarted\nfresh ")
+    assert map_text_to_hash('<pasted_content id="1">long text</pasted_content>') == map_text_to_hash("long text")
+    assert map_text_to_hash("\r") is None
+    assert map_text_to_hash("ok") != map_text_to_hash("ok.")
 
 
 def test_a_transcript_is_read_from_where_the_last_read_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -113,11 +121,11 @@ def test_a_transcript_is_read_from_where_the_last_read_stopped(tmp_path: Path, m
     path = tmp_path / "t.jsonl"
     path.write_bytes(entry("one", uuid="a") + b"\n" + entry("two", uuid="b")[:20])
     reader = PromptReader()
-    assert [u for u, _ in reader.read(path)] == ["a"], "a half-written last line waits for the next read"
+    assert [u for u, *_ in reader.read(path)] == ["a"], "a half-written last line waits for the next read"
     path.write_bytes(entry("one", uuid="a") + b"\n" + entry("two", uuid="b") + b"\n")
-    assert [u for u, _ in reader.read(path)] == ["a", "b"]
+    assert [u for u, *_ in reader.read(path)] == ["a", "b"]
     path.write_bytes(entry("new", uuid="c") + b"\n")
-    assert [u for u, _ in reader.read(path)] == ["c"], "a shorter file was replaced: read anew"
+    assert [u for u, *_ in reader.read(path)] == ["c"], "a shorter file was replaced: read anew"
     missing = reader.read(tmp_path / "gone.jsonl")
     assert missing == []
 
@@ -131,9 +139,9 @@ def test_a_runaway_transcript_line_is_skipped_to_its_end_and_counted(
     head = entry("one", uuid="a") + b"\n" + b"x" * 300
     path.write_bytes(head)
     reader = PromptReader()
-    assert ([u for u, _ in reader.read(path)], reader.skipped) == (["a"], 1)
+    assert ([u for u, *_ in reader.read(path)], reader.skipped) == (["a"], 1)
     path.write_bytes(head + b"y" * 300 + b"\n" + entry("two", uuid="b") + b"\n")
-    assert ([u for u, _ in reader.read(path)], reader.skipped) == (["a", "b"], 1), "one line, skipped once"
+    assert ([u for u, *_ in reader.read(path)], reader.skipped) == (["a", "b"], 1), "one line, skipped once"
     whole, parts = tmp_path / "whole.jsonl", tmp_path / "parts.jsonl"
     big = entry("x" * 300, uuid="big")
     whole.write_bytes(big + b"\n")
@@ -172,15 +180,73 @@ def test_a_conversation_counts_for_its_lead_its_workers_lead_or_the_assistant_an
     }
 
 
-def test_tab_prompts_count_once_per_entry_though_a_resumed_transcript_repeats_them(tmp_path: Path) -> None:
+def test_tab_prompts_count_once_per_entry_though_a_resumed_transcript_repeats_them(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
     first, second = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
     first.write_bytes(entry("hi", uuid="x") + b"\n")
     second.write_bytes(entry("hi", uuid="x") + b"\n" + entry("more", "2026-11-27T09:00:00Z", uuid="y") + b"\n")
     reader = PromptReader()
     found = count_tab_prompts(
-        {"c1": first, "c2": second, "c3": first}, {"c1": "bea", "c2": "bea"}, reader.read, T0, None
+        {"c1": first, "c2": second, "c3": first},
+        {"c1": "bea", "c2": "bea"},
+        reader.read,
+        owner_stats.AgentTyping(conn, T0),
+        T0,
+        None,
     )
     assert found == {"bea": {"2026-11-26": 1, "2026-11-27": 1}}
+
+
+def add_typing(c: sqlite3.Connection, conversation_id: str, text: str, at: int) -> None:
+    c.execute(
+        "INSERT INTO agent_typing (conversation_id, text_hash, typed_at) VALUES (?, ?, ?)",
+        (conversation_id, map_text_to_hash(text), at),
+    )
+
+
+def test_a_prompt_an_agent_typed_into_that_conversation_soon_after_is_left_out_once(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    with transaction(conn):
+        add_typing(conn, "c-bea", "Restarted fresh.\r", T0 + 10 * HOUR - 30_000)
+        add_typing(conn, "c-bea", "later", T0 + 11 * HOUR)
+    bea, sam = tmp_path / "bea.jsonl", tmp_path / "sam.jsonl"
+    bea.write_bytes(
+        b"\n".join(
+            [
+                entry("Restarted fresh.", uuid="b1"),
+                entry("Restarted fresh.", "2026-11-26T10:01:00Z", uuid="b2"),
+                entry("Restarted fresh.", "2026-11-26T12:00:00Z", uuid="b3"),
+                entry("later", "2026-11-26T10:30:00Z", uuid="b4"),
+                b"",
+            ]
+        )
+    )
+    sam.write_bytes(entry("Restarted fresh.", uuid="s1") + b"\n")
+    typing = owner_stats.AgentTyping(conn, T0)
+    found = count_tab_prompts(
+        {"c-bea": bea, "c-sam": sam}, {"c-bea": "bea", "c-sam": "sam"}, PromptReader().read, typing, T0, None
+    )
+    assert found == {"bea": {"2026-11-26": 3}, "sam": {"2026-11-26": 1}}, (
+        "one record leaves out one prompt of its conversation; another conversation, a prompt before the typing and "
+        "one two hours on count"
+    )
+    assert (typing.left_out, typing.first_at) == (1, T0 + 10 * HOUR - 30_000)
+
+
+def test_a_resumed_conversation_keeps_its_left_out_prompts_whatever_order_the_transcripts_are_read(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    with transaction(conn):
+        add_typing(conn, "c-old", "continue", T0 + 10 * HOUR)
+    old, new = tmp_path / "old.jsonl", tmp_path / "new.jsonl"
+    old.write_bytes(entry("continue", uuid="r1") + b"\n")
+    new.write_bytes(entry("continue", uuid="r1") + b"\n" + entry("continue", "2026-11-26T10:05:00Z", uuid="r2") + b"\n")
+    agents = {"c-old": "bea", "c-new": "bea"}
+    for transcripts in ({"c-new": new, "c-old": old}, {"c-old": old, "c-new": new}):
+        found = count_tab_prompts(transcripts, agents, PromptReader().read, owner_stats.AgentTyping(conn, T0), T0, None)
+        assert found == {"bea": {"2026-11-26": 1}}
 
 
 def test_dashboard_messages_count_once_per_agent_and_once_in_all_and_never_for_a_locked_tab(
@@ -311,20 +377,32 @@ def test_his_comments_are_the_ones_the_review_queue_judged_his(conn: sqlite3.Con
     assert count_owner_comments(conn, T0, None) == {"2026-11-26": 1}
 
 
-def test_asks_count_recorded_verified_and_reopened(conn: sqlite3.Connection) -> None:
+def test_asks_count_recorded_resolved_verified_and_reopened(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         conn.execute(
             "INSERT INTO asks (id, owner, recorded_by, words, source, state, created_at, updated_at) "
             "VALUES (1, 'bea', 'aide', 'w', 's', 'open', ?, ?)",
             (T0, T0),
         )
-        events = [("verified", "ok"), ("open", "reopened: still broken"), ("open", None), ("done_claimed", "x")]
-        for state, note in events:
+        events = [
+            (T0 + DAY, "verified", "ok"),
+            (T0 + DAY + 1, "closed", "auto"),
+            (T0 + DAY + 2, "open", "reopened: still broken"),
+            (T0 + DAY + 3, None, "a note"),
+            (T0 + DAY + 4, "done_claimed", "x"),
+            (T0 + 2 * DAY, "closed", "owner"),
+        ]
+        for at, state, note in events:
             conn.execute(
-                "INSERT INTO ask_events (ask_id, at, by, state, note) VALUES (1, ?, 'v', ?, ?)", (T0 + DAY, state, note)
+                "INSERT INTO ask_events (ask_id, at, by, state, note) VALUES (1, ?, 'v', ?, ?)", (at, state, note)
             )
     found = count_asks(conn, T0, None)
-    assert found == {"recorded": {"2026-11-26": 1}, "verified": {"2026-11-27": 1}, "reopened": {"2026-11-27": 1}}
+    assert found == {
+        "recorded": {"2026-11-26": 1},
+        "resolved": {"2026-11-27": 1, "2026-11-28": 1},
+        "verified": {"2026-11-27": 1},
+        "reopened": {"2026-11-27": 1},
+    }, "closing a verified ask is not a second resolution; resolving it again after a reopen is"
 
 
 def test_prs_count_by_the_day_each_thing_happened() -> None:
@@ -638,6 +716,10 @@ def test_the_page_data_has_every_line_over_every_day(conn: sqlite3.Connection, t
     assert by_key["msg_all"]["values"] == [1, 1]
     assert by_key["loc_merged"]["unit"] == "kloc"
     assert by_key["q_hours"]["unit"] == "hours"
+    assert [line["key"] for line in lines if line["main"]] == [
+        "msg_all", "q_answered", "asks_recorded", "pr_merged", "loc_merged", "comments",
+    ]  # fmt: skip
+    assert stats["agent_typed"] == {"since": None, "left_out": 0}
     assert {line["group"] for line in lines} == {"Messages", "Questions", "Asks", "PRs", "Lines of code", "Comments"}
 
 

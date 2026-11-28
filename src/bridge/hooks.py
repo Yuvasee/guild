@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import cast
 
 from bridge.agent_prefix import is_artifact_publish
+from bridge.agent_typing import record_agent_typing
 from bridge.board import (
     HINT_SENT,
     INJECT_BUDGET_BYTES,
@@ -248,6 +249,8 @@ def run_hook(event: str) -> int:
                     result = handle_failed_start(conn, payload, os.environ, config, event_ns)
             else:
                 result = handle_hook(conn, event, payload, os.environ, config, event_ns, measure=True)
+            if event == "PostToolUse":
+                record_typing_that_ran(conn, payload, os.environ)
         finally:
             conn.close()
         output = result.output
@@ -959,6 +962,57 @@ def _list_typed_words(program: str, args: list[str]) -> list[str]:
             typed.append(args[at])
             at += 1
     return typed
+
+
+def list_agent_typing(command: str, own_session: str | None) -> list[tuple[str | None, str | None, str]]:
+    """(agterm session, pane id, text) of each agtermctl session type in the command; the session is None when the
+    command does not name one this hook can read. Text from stdin is not seen, and tmux targets are not tabs."""
+    found: list[tuple[str | None, str | None, str]] = []
+    if "agtermctl" not in command:
+        return found
+    # The lexer takes the redirections out while it still knows what was quoted: '<b>hi</b>' is text.
+    for tokens, _ in segment_command(command, redirections=[]):
+        words = _drop_timeout(_drop_command_prefix(tokens))
+        if not words or os.path.basename(words[0]) != "agtermctl":
+            continue
+        args = words[1:]
+        typed = _list_typed_words("agtermctl", args)
+        if typed[:2] != ["session", "type"] or "--stdin" in args:
+            continue
+        target = _read_option_value(args, "--target")
+        if target in ("$AGTERM_SESSION_ID", "${AGTERM_SESSION_ID}"):
+            target = own_session
+        pane = _read_option_value(args, "--pane-id")
+        known = [None if value is None or "$" in value else value for value in (target, pane)]
+        # --pane left|right|scratch picks a pane by place, which the database does not know.
+        if _read_option_value(args, "--pane") is None or known[1] is not None:
+            found.append((known[0], known[1], "".join(typed[2:])))
+    return found
+
+
+def _read_option_value(args: list[str], option: str) -> str | None:
+    for at, arg in enumerate(args):
+        if arg == option and at + 1 < len(args):
+            return args[at + 1]
+        if arg.startswith(f"{option}="):
+            return arg.removeprefix(f"{option}=")
+    return None
+
+
+def record_typing_that_ran(conn: sqlite3.Connection, payload: dict[str, object], env: Mapping[str, str]) -> None:
+    """At PostToolUse, which a Bash command reaches only when it exited 0, so a refused, failed or interrupted one
+    records nothing. A compound command that succeeded is taken as a whole: a branch it skipped still counts."""
+    raw_input = payload.get("tool_input")
+    command = cast(dict[str, object], raw_input).get("command") if isinstance(raw_input, dict) else None
+    response = payload.get("tool_response")
+    interrupted = isinstance(response, dict) and bool(cast(dict[str, object], response).get("interrupted"))
+    if payload.get("tool_name") != "Bash" or not isinstance(command, str) or interrupted:
+        return
+    if typed := list_agent_typing(command, env.get("AGTERM_SESSION_ID")):
+        try:
+            record_agent_typing(conn, typed, now_ms())
+        except sqlite3.OperationalError:
+            log_error("hook PostToolUse", f"agent typing not recorded: {traceback.format_exc(limit=1)}")
 
 
 def _map_typed_to_refusal(program: str, args: list[str], config: Config, depth: int) -> str | None:

@@ -1001,6 +1001,17 @@ MIGRATIONS: tuple[str, ...] = (
     """,
     # Spaces out putting Right Hand's tab name back, as leads.tab_renamed_at does for a lead's.
     "ALTER TABLE surfaces ADD COLUMN tab_renamed_at INTEGER;",
+    # Text an agent or bridge typed into a conversation's tab, which its transcript keeps as typed by a person: the
+    # stats page leaves out the prompts that match. A hash, not the text.
+    """
+    CREATE TABLE agent_typing (
+        id INTEGER PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        text_hash TEXT NOT NULL,
+        typed_at INTEGER NOT NULL
+    );
+    CREATE INDEX agent_typing_match ON agent_typing (conversation_id, text_hash, typed_at);
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

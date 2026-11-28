@@ -15,6 +15,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from bridge import review_github
+from bridge.agent_typing import map_text_to_hash
 from bridge.board import USER_CONVERSATION
 from bridge.config import Config, claude_projects_dir
 from bridge.errlog import log_error
@@ -45,6 +46,10 @@ READ_CHUNK = 4 << 20
 MAX_RECORD = 64 << 20
 """A transcript line longer than this is skipped unread, so one runaway record cannot fill memory."""
 OTHER = "other tabs"
+AGENT_TYPED_WINDOW_MS = 30 * 60_000
+"""How long after agent typing its prompt may come: a prompt typed into a busy tab waits for the turn to end."""
+AGENT_TYPED_SKEW_MS = 60_000
+"""How long before its record the prompt may come: the record is written once the command or delivery ended."""
 TRANSCRIPT_KEEP_DAYS = 180
 """Claude Code's cleanupPeriodDays here: older transcripts are deleted, so their days have no Messages count."""
 # Text bridge or Claude Code types into a tab: mail (and its older form), worker briefs, a lead's wake-up, another
@@ -120,10 +125,14 @@ def is_owner_prompt(entry: dict[str, object], text: str) -> bool:
     return not (stripped.startswith(_NOT_OWNER_PREFIXES) or _SLASH_COMMAND_RE.match(stripped))
 
 
-def list_owner_prompts(lines: Iterable[bytes]) -> list[tuple[str, int]]:
-    """(entry uuid, epoch ms) of each prompt the owner typed; a resumed transcript repeats earlier entries with the
-    same uuid, so callers dedupe by it."""
-    found: list[tuple[str, int]] = []
+Prompt = tuple[str, int, str | None]
+"""A prompt's entry uuid, epoch ms and text hash."""
+
+
+def list_owner_prompts(lines: Iterable[bytes]) -> list[Prompt]:
+    """Each prompt the owner typed; a resumed transcript repeats earlier entries with the same uuid, so callers dedupe
+    by it."""
+    found: list[Prompt] = []
     for line in lines:
         # Most of a transcript is tool output: skip it unparsed.
         if b'"toolUseResult"' in line or not (b'"type":"user"' in line or b'"type": "user"' in line):
@@ -140,7 +149,7 @@ def list_owner_prompts(lines: Iterable[bytes]) -> list[tuple[str, int]]:
         text = map_message_to_text(data.get("message"))
         at = map_iso_to_ms(str(data.get("timestamp") or "").replace("Z", "+00:00"))
         if text and at is not None and is_owner_prompt(data, text):
-            found.append((str(data.get("uuid") or f"{at}:{text[:80]}"), at))
+            found.append((str(data.get("uuid") or f"{at}:{text[:80]}"), at, map_text_to_hash(text)))
     return found
 
 
@@ -150,12 +159,12 @@ class PromptReader:
     MAX_RECORD is skipped and counted in `skipped`, whether it arrived whole or in parts."""
 
     def __init__(self) -> None:
-        self._seen: dict[Path, tuple[int, bool, list[tuple[str, int]]]] = {}
+        self._seen: dict[Path, tuple[int, bool, list[Prompt]]] = {}
         """Per file: the offset read to, whether it stopped inside a skipped line, the prompts so far."""
         self._lock = threading.Lock()
         self.skipped = 0
 
-    def read(self, path: Path) -> list[tuple[str, int]]:
+    def read(self, path: Path) -> list[Prompt]:
         with self._lock:
             offset, dropping, prompts = self._seen.get(path, (0, False, []))
             try:
@@ -247,24 +256,62 @@ def find_transcripts(conn: sqlite3.Connection, since: int) -> dict[str, Path]:
     return known
 
 
+class AgentTyping:
+    """Text agents and bridge typed into a conversation's tab, by (conversation, text hash). Each record leaves out
+    one prompt of that conversation with that text, typed from AGENT_TYPED_SKEW_MS before it (the record is written
+    once the typing ran) to AGENT_TYPED_WINDOW_MS after it."""
+
+    def __init__(self, conn: sqlite3.Connection, since: int) -> None:
+        self.typed: dict[tuple[str, str], list[int]] = {}
+        for conversation_id, text_hash, at in conn.execute(
+            "SELECT conversation_id, text_hash, typed_at FROM agent_typing WHERE typed_at >= ? ORDER BY typed_at",
+            (since - AGENT_TYPED_WINDOW_MS,),
+        ):
+            self.typed.setdefault((str(conversation_id), str(text_hash)), []).append(int(at))
+        first = conn.execute("SELECT min(typed_at) FROM agent_typing").fetchone()
+        self.first_at: int | None = int(first[0]) if first and first[0] is not None else None
+        self.left_out = 0
+
+    def take(self, conversations: Iterable[str], text_hash: str, at: int) -> bool:
+        """Whether an agent typed this prompt into one of the conversations whose transcript holds it; the record that
+        matches it matches no other."""
+        for conversation_id in conversations:
+            stamps = self.typed.get((conversation_id, text_hash), [])
+            for n, typed_at in enumerate(stamps):
+                if typed_at - AGENT_TYPED_SKEW_MS <= at <= typed_at + AGENT_TYPED_WINDOW_MS:
+                    del stamps[n]
+                    self.left_out += 1
+                    return True
+        return False
+
+
 def count_tab_prompts(
     transcripts: dict[str, Path],
     agents: dict[str, str],
-    read: Callable[[Path], list[tuple[str, int]]],
+    read: Callable[[Path], list[Prompt]],
+    typing: AgentTyping,
     since: int,
     zone: ZoneInfo | None,
 ) -> dict[str, Counter[str]]:
-    seen: set[str] = set()
-    per_agent: dict[str, Counter[str]] = {}
+    """A prompt counts for the agent of the first transcript that holds it, and is matched against typing into any
+    conversation whose transcript holds it, oldest prompt first: the result does not depend on the order read."""
+    found: dict[str, tuple[int, str | None, str, list[str]]] = {}
     for conversation_id, path in transcripts.items():
         agent = agents.get(conversation_id)
         if agent is None:
             continue
-        for key, at in read(path):
-            if key in seen or at < since:
+        for key, at, text_hash in read(path):
+            if at < since:
                 continue
-            seen.add(key)
-            per_agent.setdefault(agent, Counter())[convert_ms_to_day(at, zone)] += 1
+            if key in found:
+                found[key][3].append(conversation_id)
+            else:
+                found[key] = (at, text_hash, agent, [conversation_id])
+    per_agent: dict[str, Counter[str]] = {}
+    for at, text_hash, agent, conversations in sorted(found.values(), key=lambda prompt: prompt[0]):
+        if text_hash is not None and typing.take(conversations, text_hash, at):
+            continue
+        per_agent.setdefault(agent, Counter())[convert_ms_to_day(at, zone)] += 1
     return per_agent
 
 
@@ -428,9 +475,25 @@ def count_asks(conn: sqlite3.Connection, since: int, zone: ZoneInfo | None) -> d
     )
     return {
         "recorded": count_per_day((int(r[0]) for r in recorded), zone),
+        "resolved": count_per_day(list_ask_resolutions(conn, since), zone),
         "verified": count_per_day((int(r[0]) for r in verified), zone),
         "reopened": count_per_day((int(r[0]) for r in reopened), zone),
     }
+
+
+def list_ask_resolutions(conn: sqlite3.Connection, since: int) -> list[int]:
+    """When an ask became verified or closed from any other state: closing a verified ask resolves it once, and an
+    ask reopened and resolved again counts again."""
+    resolved: dict[int, bool] = {}
+    found: list[int] = []
+    for ask_id, at, state in conn.execute(
+        "SELECT ask_id, at, state FROM ask_events WHERE state IS NOT NULL ORDER BY at, id"
+    ):
+        done = state in ("verified", "closed")
+        if done and not resolved.get(int(ask_id)) and int(at) >= since:
+            found.append(int(at))
+        resolved[int(ask_id)] = done
+    return found
 
 
 def count_prs(prs: Iterable[OwnerPr], since: int, zone: ZoneInfo | None) -> dict[str, Counter[str]]:
@@ -727,7 +790,7 @@ def map_db_to_stats(
     conn: sqlite3.Connection,
     config: Config,
     now: int,
-    read: Callable[[Path], list[tuple[str, int]]],
+    read: Callable[[Path], list[Prompt]],
     load_prs: Callable[[int], PrCache],
 ) -> dict[str, object]:
     zone = ZoneInfo(config.work_timezone) if config.work_timezone else None
@@ -738,16 +801,25 @@ def map_db_to_stats(
     transcripts = find_transcripts(conn, since)
     recipients = {str(r[0]) for r in conn.execute("SELECT DISTINCT conversation_id FROM message_recipients")}
     agents = map_conversations_to_agents(conn, config, set(transcripts) | recipients)
-    typed = count_tab_prompts(transcripts, agents, read, since, zone)
+    typing = AgentTyping(conn, max(since, now - TRANSCRIPT_KEEP_DAYS * 24 * 3_600_000))
+    typed = count_tab_prompts(transcripts, agents, read, typing, since, zone)
     posted, posted_total = count_dashboard_messages(conn, config, agents, since, zone)
     lines: list[dict[str, object]] = []
     kept_from = convert_ms_to_day(now - TRANSCRIPT_KEEP_DAYS * 24 * 3_600_000, zone)
 
-    def add(group: str, key: str, label: str, counts: dict[str, float], unit: str = "count", scale: float = 1) -> None:
+    def add(
+        group: str,
+        key: str,
+        label: str,
+        counts: dict[str, float],
+        unit: str = "count",
+        scale: float = 1,
+        main: bool = False,
+    ) -> None:
         values = map_counts_to_values(counts, days, scale)
         if group == "Messages":
             values = [None if day < kept_from else value for day, value in zip(days, values, strict=True)]
-        lines.append({"key": key, "group": group, "label": label, "unit": unit, "values": values})
+        lines.append({"key": key, "group": group, "label": label, "unit": unit, "values": values, "main": main})
 
     names = [(config.assistant_handle, config.assistant_handle.capitalize())]
     names += [(lead.name, lead.display_name) for lead in list_leads(conn)]
@@ -755,10 +827,12 @@ def map_db_to_stats(
     total: Counter[str] = Counter(posted_total)
     for counts in typed.values():
         total.update(counts)
-    add("Messages", "msg_all", "All agents", dict(total))
+    add("Messages", "msg_all", "all", dict(total), main=True)
     for name, label in names:
         add("Messages", f"msg_{name}", label, dict(typed.get(name, Counter()) + posted.get(name, Counter())))
     answers = count_answers(conn, config, since, zone)
+    answered = answers["button"] + answers["typed"] + answers["chat"]
+    add("Questions", "q_answered", "answered", dict(answered), main=True)
     add("Questions", "q_button", "Answered by a button", dict(answers["button"]))
     add("Questions", "q_pick", "…the recommended answer", dict(answers["pick"]))
     add("Questions", "q_typed", "Answered in your words", dict(answers["typed"]))
@@ -768,23 +842,31 @@ def map_db_to_stats(
     )
     hours = map_measures_to_values(map_answers_to_median_hours(conn, config, since, zone), days)
     lines.append(
-        {"key": "q_hours", "group": "Questions", "label": "Median hours to answer", "unit": "hours", "values": hours}
+        {
+            "key": "q_hours",
+            "group": "Questions",
+            "label": "Median hours to answer",
+            "unit": "hours",
+            "values": hours,
+            "main": False,
+        }
     )
     add("Questions", "a_opened", "Answers opened", dict(count_answers_opened(conn, config, since, zone)))
     asks = count_asks(conn, since, zone)
-    add("Asks", "asks_recorded", "Recorded", dict(asks["recorded"]))
+    add("Asks", "asks_recorded", "recorded", dict(asks["recorded"]), main=True)
+    add("Asks", "asks_resolved", "Resolved (verified or closed)", dict(asks["resolved"]))
     add("Asks", "asks_verified", "Verified", dict(asks["verified"]))
     add("Asks", "asks_reopened", "Reopened", dict(asks["reopened"]))
     cache = load_prs(since)
     prs = count_prs(cache.prs.values(), since, zone)
     published = count_published_prs(conn, config, cache.prs, since, zone) if cache.fetched_at else Counter[str]()
+    add("PRs", "pr_merged", "merged", dict(prs["merged"]), main=True)
     add("PRs", "pr_published", "Published for review", dict(published))
     add("PRs", "pr_opened", "Opened", dict(prs["opened"]))
-    add("PRs", "pr_merged", "Merged", dict(prs["merged"]))
     add("PRs", "pr_closed", "Closed unmerged", dict(prs["closed"]))
+    add("Lines of code", "loc_merged", "merged", dict(prs["loc_merged"]), "kloc", 1000, main=True)
     add("Lines of code", "loc_written", "Written (PRs opened)", dict(prs["loc_written"]), "kloc", 1000)
-    add("Lines of code", "loc_merged", "Merged", dict(prs["loc_merged"]), "kloc", 1000)
-    add("Comments", "comments", "Your PR comments", dict(count_owner_comments(conn, since, zone)))
+    add("Comments", "comments", "yours, on PRs", dict(count_owner_comments(conn, since, zone)), main=True)
     return {
         "days": days,
         "lines": lines,
@@ -798,4 +880,8 @@ def map_db_to_stats(
             "prs": len(cache.prs),
         },
         "transcripts": len(transcripts),
+        "agent_typed": {
+            "since": None if typing.first_at is None else convert_ms_to_day(typing.first_at, zone),
+            "left_out": typing.left_out,
+        },
     }

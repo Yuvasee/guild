@@ -12,6 +12,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import Literal
 
+from bridge.agent_typing import record_own_typing
 from bridge.compaction import (
     is_box_text_hidden,
     map_screen_to_box_lines,
@@ -499,6 +500,8 @@ def type_when_idle(
     result = attempt()
     if claimed and result != "typed" and release is not None:
         release()
+    if result == "typed":
+        record_own_typing(session, pane, command)
     return result
 
 
