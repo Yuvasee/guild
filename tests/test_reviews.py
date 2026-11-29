@@ -3665,3 +3665,11 @@ def test_a_billing_failure_older_than_the_orgs_newest_job_that_ran_is_no_stop_an
         fresh = add_pr(4, "FAILURE", 400, True)
     assert sorted(post(2000, *old, fresh)) == ["aide", "alex"], "a failure newer than any job that ran is a stop"
     assert post(3000, *old, fresh) == [], "and is told once"
+
+
+def test_a_bot_approval_of_an_older_commit_shows_the_approval_still_needed_instead_of_failing(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET bot_approved = 1, bot_cleared = 0, reviewed_at = 600, reviewed_by = 'theo'")
+    view, _ = ready_view(conn)
+    assert view["approval_left"] == "an approval"
