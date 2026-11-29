@@ -125,6 +125,36 @@ def map_arg_to_link(text: str) -> FeedLink:
 PICK_LABEL = "My pick"
 
 
+_NUMBER_RE = re.compile(r"(?<![\w#./:\-])\d+(?:[.,]\d+)*(?:\s?(?:%|kLOC|k|M|ms|s|min|h|GB|MB))?(?![\w:\-]|[.,]\d)")
+_NOT_A_COUNT_RE = re.compile(r"\b\d{4}-\d\d-\d\d\b|\bv\d[\d.]*|\b\d{1,2}:\d\d\b|\b[0-9a-f]{7,40}\b")
+_ORIGIN_RE = re.compile(r"\b(?:measured|derived|guess(?:ed)?|OBSERVED|REPRODUCED|FROM CODE)\b", re.I)
+ORIGIN_WORDS = "measured, derived or guess"
+ORIGIN_NEAR_WORDS = 5
+
+
+def find_unlabeled_numbers(lines: list[str]) -> list[str]:
+    """Each number in a card's What and cost lines with no origin word (measured, derived, guess, OBSERVED, REPRODUCED,
+    FROM CODE) within a few words; ids, refs, versions, dates, times and shas are not numbers here."""
+    found: list[str] = []
+    for line in lines:
+        plain = _NOT_A_COUNT_RE.sub(lambda m: " " * len(m.group()), line)
+        for match in _NUMBER_RE.finditer(plain):
+            near = (
+                plain[: match.start()].split()[-ORIGIN_NEAR_WORDS:] + plain[match.end() :].split()[:ORIGIN_NEAR_WORDS]
+            )
+            if not _ORIGIN_RE.search(" ".join(near)):
+                found.append(match.group(0))
+    return list(dict.fromkeys(found))
+
+
+def find_card_number_lines(body: str, what: str | None, costs: list[str | None]) -> list[str]:
+    return [
+        *(line for line in body.splitlines() if line.startswith("What:") or " cost: " in line),
+        *([what] if what else []),
+        *(cost for cost in costs if cost),
+    ]
+
+
 def build_decision_body(
     body: str,
     what: str | None,

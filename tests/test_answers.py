@@ -523,3 +523,23 @@ def test_a_reply_is_refused_while_the_assistants_tab_is_locked(
 
     assert "locked" in str(refused["detail"])
     assert answers(dashboard)[0]["unread"] is True, "a refused reply does not mark the answer read"
+
+
+def test_a_workers_card_numbers_without_origin_are_warned_and_named_to_its_lead(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    with bridge_env.connect() as db:
+        db.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('TAB-B', 'TAB-A')")
+
+    post = bridge_env.cli(
+        "post", "decision", "Build it?", "--option", "Build", "--cost", "0.2 kLOC",
+        "--what", "Add 3 retries to the importer today and tomorrow, 5 measured", pid=team.b,
+    )  # fmt: skip
+
+    assert post.returncode == 0, post.stderr
+    assert "warning: numbers without origin: 3, 0.2 kLOC;" in post.stderr
+    with bridge_env.connect() as db:
+        body = str(db.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0])
+    assert body.endswith("numbers without origin: 3, 0.2 kLOC")

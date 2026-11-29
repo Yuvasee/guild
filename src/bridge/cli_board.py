@@ -44,7 +44,9 @@ from bridge.feed import (
     batch_grace_ms,
     build_decision_body,
     convert_command_to_waiver_text,
+    find_card_number_lines,
     find_leads_to_wake,
+    find_unlabeled_numbers,
     is_batch_ripe,
     map_arg_to_link,
     post_to_board,
@@ -405,6 +407,13 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         raise UsageError(problem)
     if estimates := find_day_estimates("\n".join([shown, *in_buttons])):
         print(f"warning: {map_estimates_to_problem(estimates)}", file=sys.stderr)
+    unlabeled = (
+        find_unlabeled_numbers(find_card_number_lines(body, args.what, list(args.cost)))
+        if args.kind in OPEN_KINDS
+        else []
+    )
+    if unlabeled:
+        print(f"warning: {map_numbers_to_warning(unlabeled)}", file=sys.stderr)
     if to := find_post_route(conn, config, me, str(args.kind), args.ask, bool(args.pin)):
         flags = [*(["urgent"] if args.urgent else []), *(["pin its link"] if args.pin else [])]
         fields = [
@@ -412,6 +421,7 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
             *([f"{COMMAND_FIELD}{convert_command_to_waiver_text(args.command)}"] if args.command else []),
             *(f"Link: {link.label}={link.url}" if link.label else f"Link: {link.url}" for link in links),
             *([f"Answers ask #{args.ask}"] if args.ask is not None else []),
+            *([f"{NUMBERS_WITHOUT_ORIGIN}: {', '.join(unlabeled)}"] if unlabeled else []),
         ]
         return send_draft(conn, config, me, to, str(args.kind), str(args.title), body, fields, flags)
     try:
@@ -434,6 +444,16 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     pin = (f"; pinned as #{pinned.id}" if pinned else "; its link was already pinned") if args.pin else ""
     print(f"post #{item_id} ({args.kind}{urgent}) is in the user's feed{waits}{pin}")
     return 0
+
+
+NUMBERS_WITHOUT_ORIGIN = "numbers without origin"
+
+
+def map_numbers_to_warning(numbers: list[str]) -> str:
+    return (
+        f"{NUMBERS_WITHOUT_ORIGIN}: {', '.join(numbers[:5])}; put one word next to each in the What and cost lines: "
+        "measured, derived or guess"
+    )
 
 
 def find_post_route(
