@@ -67,6 +67,18 @@ def test_set_minutes_zero_is_off_and_keeps_the_last_on_value(config_file: Path) 
     assert (config.batch_age_min, config.batch_on_age_min) == (0, 5)
 
 
+def test_a_linked_config_stays_a_link_and_its_target_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = tmp_path / "kept" / "config.toml"
+    target.parent.mkdir()
+    target.write_text(CONFIG)
+    link = tmp_path / "config.toml"
+    link.symlink_to(target)
+    monkeypatch.setenv("BRIDGE_CONFIG", str(link))
+    run_guild_batch("off")
+    assert link.is_symlink() and link.resolve() == target
+    assert "batch_age_min = 0\n" in target.read_text()
+
+
 def test_missing_config_file_is_created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "new.toml"
     monkeypatch.setenv("BRIDGE_CONFIG", str(path))

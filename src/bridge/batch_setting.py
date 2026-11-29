@@ -51,6 +51,8 @@ def map_command_to_values(
 
 def write_top_level_keys(path: Path, values: dict[str, int | float]) -> None:
     """Sets top-level keys in a TOML file, the rest byte for byte; refuses a result that changes anything else."""
+    # A config kept elsewhere and linked in stays linked: the temp file replaces the link's target, not the link.
+    path = path.resolve()
     old = path.read_text() if path.exists() else ""
     lines = old.splitlines(keepends=True)
     end = next((i for i, line in enumerate(lines) if _TABLE_HEADER.match(line)), len(lines))
