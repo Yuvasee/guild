@@ -1949,6 +1949,7 @@ _APPROVAL_LEFT = {
     CONFLICTS_UNKNOWN: "conflicts unknown",
     BLOCKED_ON_GITHUB: "blocked on GitHub",
     WAITS_ON_PR: "waits on another PR",
+    NOT_APPROVED: "an approval",
 }
 
 
@@ -1960,7 +1961,8 @@ def map_row_to_approval_left(row: sqlite3.Row, threads_to_resolve: int, waits_on
     if threads_to_resolve:
         return "resolve your threads"
     waits = list_merge_waits(map_row_to_merge_facts(row, row["merge_block"], waits_on))
-    return _APPROVAL_LEFT[waits[0]] if waits else "ready to merge (lead)"
+    # A wait this table lacks is shown by its own name: one unknown wait must not take the whole page down.
+    return _APPROVAL_LEFT.get(waits[0], waits[0]) if waits else "ready to merge (lead)"
 
 
 def tell_ready_to_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
