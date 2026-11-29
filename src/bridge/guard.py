@@ -176,6 +176,7 @@ NOT_OWNER_REVIEWED = "not reviewed by the owner"
 CI_RED = "CI red"
 CI_PENDING = "CI pending"
 CONFLICTS = "conflicts"
+CONFLICTS_UNKNOWN = "conflicts not known yet"
 BLOCKED_ON_GITHUB = "blocked on GitHub"
 WAITS_ON_PR = "waits on another PR"
 _CI_RED_STATES = ("FAILURE", "ERROR")
@@ -1084,6 +1085,9 @@ def list_merge_waits(facts: MergeFacts) -> tuple[str, ...]:
         waits.append(CI_PENDING)
     if facts.merge_state == "DIRTY":
         waits.append(CONFLICTS)
+    # GitHub recomputes mergeability after a push to the base or head and says UNKNOWN until it has.
+    if facts.merge_state == "UNKNOWN":
+        waits.append(CONFLICTS_UNKNOWN)
     # Branch protection can want more than the rule does, such as a person's approval where the review bot's does not
     # count: GitHub would refuse the merge.
     if facts.merge_state == "BLOCKED":
@@ -1528,7 +1532,7 @@ def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeF
     waits = list(list_merge_waits(facts))
     if not live.bot_cleared:
         waits.append(f"{config.review_bot_name} has not reviewed the head without asking for changes")
-    if live.merge_state != "CLEAN" and CONFLICTS not in waits and BLOCKED_ON_GITHUB not in waits:
+    if live.merge_state != "CLEAN" and not {CONFLICTS, CONFLICTS_UNKNOWN, BLOCKED_ON_GITHUB} & set(waits):
         waits.append(f"GitHub's merge state is {live.merge_state or 'unknown'}, not CLEAN")
     if live.head_oid != row["head_oid"]:
         waits.append("new commits since the queue read it")
@@ -1592,6 +1596,8 @@ def map_wait_to_reason(wait: str, refusal: MergeRefusal, owner: str) -> str:
         return f"{refusal.waits_on} (the PRs its body names merge first, or together once all are ready)"
     if wait == CI_RED and refusal.ci_blocked_by:
         return f"{refusal.ci_blocked_by} (not a code failure; rerun the failed jobs once GitHub runs them again)"
+    if wait == CONFLICTS_UNKNOWN:
+        return "GitHub has not yet computed whether it conflicts with its base (merge state UNKNOWN); retry in a minute"
     if wait == HELD:
         return (
             f"held for {owner}'s review ({refusal.held_why}); the hold ends once {owner} comments or reviews on "

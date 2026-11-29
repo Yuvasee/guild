@@ -2175,6 +2175,7 @@ def test_the_review_bots_approval_counts_and_owners_settled_comments_free_the_me
         ({"checks": "PENDING"}, "CI pending"),
         ({"checks": "EXPECTED"}, "CI pending"),
         ({"merge_state": "DIRTY"}, "conflicts"),
+        ({"merge_state": "UNKNOWN"}, "conflicts unknown"),
         ({"merge_state": "BLOCKED"}, "blocked on GitHub"),
         ({"checks": None}, "ready to merge (lead)"),
     ],
@@ -2186,6 +2187,23 @@ def test_an_approved_pr_waits_for_green_ci_and_no_conflicts_and_no_ci_counts_as_
     view, _ = ready_view(conn)
     assert view["approval_left"] == left
     assert (view["merge_path"] == READY) == (left == "ready to merge (lead)")
+
+
+def test_a_conflicted_pr_is_not_told_ready_while_github_recomputes_after_a_push_to_its_base(tmp_path: Path) -> None:
+    conn = setup_reviewed_pr(tmp_path, approved_by=("mira",), merge_state="DIRTY")
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    for merge_state in ("DIRTY", "UNKNOWN", "DIRTY"):
+        with transaction(conn):
+            store_open_prs(conn, [make_pr(approved_by=("mira",), merge_state=merge_state)], 500)
+        view, sent = ready_view(conn)
+        assert view["merge_path"] is None and sent == [], merge_state
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(approved_by=("mira",), merge_state="CLEAN")], 7_200_000)
+    view, sent = ready_view(conn)
+    assert view["merge_path"] == READY and len(sent) == 1
+    body = conn.execute("SELECT body FROM messages WHERE id = ?", (sent[0][0],)).fetchone()[0]
+    assert "no conflicts (GitHub's merge state CLEAN as read at 02:00 UTC)" in body
 
 
 def test_owners_open_thread_keeps_an_approved_pr_from_merging(tmp_path: Path) -> None:

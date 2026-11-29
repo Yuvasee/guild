@@ -34,6 +34,7 @@ from bridge.guard import (
     CI_RED,
     COLLEAGUE_COMMENTS_OPEN,
     CONFLICTS,
+    CONFLICTS_UNKNOWN,
     GITHUB_STALE_S,
     HELD,
     NOT_APPROVED,
@@ -1945,6 +1946,7 @@ _APPROVAL_LEFT = {
     CI_RED: "CI red",
     CI_PENDING: "CI pending",
     CONFLICTS: "conflicts",
+    CONFLICTS_UNKNOWN: "conflicts unknown",
     BLOCKED_ON_GITHUB: "blocked on GitHub",
     WAITS_ON_PR: "waits on another PR",
 }
@@ -1971,9 +1973,11 @@ def tell_ready_to_merge(conn: sqlite3.Connection, config: Config, now: int) -> l
         if owner is None:
             continue
         ready = read_overlay(config, "ready-to-merge", "ready to merge")
+        read_at = time.strftime("%H:%M UTC", time.gmtime(int(row["fetched_at"]) / 1000))
         text = (
             f"{row['url']} ({row['title']}) is {ready}: {map_row_to_approval_words(row, config)}, CI green or none, "
-            f"no conflicts, and no comment of {config.owner_name}'s open. Merge it once you judge it safe: "
+            f"no conflicts (GitHub's merge state {row['merge_state']} as read at {read_at}), and no comment of "
+            f"{config.owner_name}'s open. Merge it once you judge it safe: "
             f"gh pr merge {row['url']}. Deploys still need {config.owner_name}."
         )
         sent.append(tell_owner(conn, owner, text, now))

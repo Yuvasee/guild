@@ -149,6 +149,17 @@ def test_the_live_check_refuses_what_the_queue_copy_did_not_see(tmp_path: Path, 
     assert row(conn)["auto_merge_oid"] is None, "a refusal is not an attempt: it is checked again next round"
 
 
+def test_a_merge_state_github_has_not_computed_yet_refuses_with_one_reason_to_retry(tmp_path: Path) -> None:
+    from bridge.auto_merge import find_live_block_alone
+
+    conn = setup(tmp_path)
+    with mock.patch("bridge.auto_merge.read_live_merge_facts", return_value=replace(LIVE, merge_state="UNKNOWN")):
+        reason = find_live_block_alone(conn, ON, row(conn))
+    assert reason == (
+        "GitHub has not yet computed whether it conflicts with its base (merge state UNKNOWN); retry in a minute"
+    )
+
+
 def test_github_unreadable_merges_nothing(tmp_path: Path) -> None:
     conn = setup(tmp_path)
     with (
