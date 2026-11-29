@@ -2092,7 +2092,7 @@ def handle_hook(
                 # Close to the warning, one long tool run could reach compaction between 30 s checks.
                 hint_due = int(time.time())
         if measure:
-            record_hook_run(conn, event, instance_id, at_ms)
+            record_hook_run(conn, event, instance_id, at_ms, None if caller is None else event_ns)
     if start_recorded and conversation_id:
         try:
             clear_pending_start(conversation_id)
@@ -2243,9 +2243,12 @@ def is_harness_prompt(text: str) -> bool:
     return text.lstrip().startswith(_HARNESS_PROMPT_PREFIXES)
 
 
-def record_hook_run(conn: sqlite3.Connection, event: str, instance_id: str, at_ms: int) -> None:
-    """Records wall time since this process started, so interpreter start-up and lock waits are included."""
-    duration_us = process_age_us(os.getpid()) or 0
+def record_hook_run(
+    conn: sqlite3.Connection, event: str, instance_id: str, at_ms: int, since_ns: int | None = None
+) -> None:
+    """Records wall time since this process started, so interpreter start-up and lock waits are included; for a host
+    worker's hook, which runs in the service, since_ns is when it happened on the host."""
+    duration_us = (time.time_ns() - since_ns) // 1000 if since_ns is not None else process_age_us(os.getpid()) or 0
     cursor = conn.execute(
         "INSERT INTO hook_runs (at, event, instance_id, duration_us, outcome) VALUES (?, ?, ?, ?, 'ok')",
         (at_ms, event, instance_id, duration_us),

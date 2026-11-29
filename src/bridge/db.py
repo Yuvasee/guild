@@ -1012,6 +1012,12 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX agent_typing_match ON agent_typing (conversation_id, text_hash, typed_at);
     """,
+    # The few typing claims among all recipients: each hook and serve's maintenance pass, inside its write lock, looked
+    # for them by reading every row.
+    """
+    CREATE INDEX message_recipients_typing ON message_recipients (conversation_id)
+        WHERE typing_started_at IS NOT NULL;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

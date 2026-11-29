@@ -881,6 +881,22 @@ def test_a_replayed_hook_is_dated_back_so_a_newer_one_wins(
     assert conn.execute("SELECT status FROM instances").fetchone()["status"] == "active"
 
 
+def test_a_host_workers_hook_is_timed_from_when_it_happened_not_from_the_services_start(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bridge.worker_api import handle_host_hook
+
+    record = _host_worker_with_loop(bridge_env, spawn_process, monkeypatch)
+    payload: dict[str, object] = {"session_id": CONV}
+    handle_host_hook(record, load_config(), "SessionStart", {**payload, "source": "startup"}, None)
+    handle_host_hook(record, load_config(), "Stop", payload, None, age_ns=2 * 10**9)
+
+    conn = connect(bridge_env.db)
+    durations = dict(conn.execute("SELECT event, duration_us FROM hook_runs").fetchall())
+    assert 0 < durations["SessionStart"] < 2_000_000
+    assert 2_000_000 <= durations["Stop"] < 4_000_000, "the host's own delay counts, the service's age does not"
+
+
 def test_a_reopened_tab_takes_over_the_workers_conversation_at_once(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
 ) -> None:
