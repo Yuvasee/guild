@@ -53,8 +53,10 @@ def test_without_a_worker_host_the_suite_runs_here_on_the_commit_and_names_a_fla
     assert f"host-suite: {sha} here: no worker host is set" in result.stdout
     assert "host-suite: FLAKY: the failures above passed alone" in result.stdout
     calls_made = [line.split("|") for line in calls.read_text().splitlines()]
-    config, sync, *pytest_runs = [args for _, _, args in calls_made]
+    config, sync, *pytest_runs, typecheck = [args for _, _, args in calls_made]
     assert (config, sync, pytest_runs) == ("run --frozen --quiet", "sync --frozen --quiet", ["run --frozen pytest"] * 2)
+    assert typecheck == "run --frozen pyright"
+    assert "host-suite: pyright clean" in result.stdout
     runs = calls_made[1:]
     assert all(cwd.endswith("/src") and env_marks == "1" for cwd, env_marks, _ in runs), "no deploy lock mark"
     assert not Path(runs[0][0]).exists(), "the worktree is removed"
