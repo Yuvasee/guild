@@ -2161,9 +2161,8 @@ def handle_hook(
                 set_attention(conn, instance_id, "permission", event_ns)
             # The next tool call must reach Python so the attention flag clears promptly.
             hint_due = 0
-        elif event == "SessionEnd":
-            if observed.current and _str(payload, "reason") not in _NON_TERMINAL_END_REASONS:
-                mark_ended(conn, instance_id, at_ms, event_ns)
+        elif event == "SessionEnd" and observed.current and _str(payload, "reason") not in _NON_TERMINAL_END_REASONS:
+            mark_ended(conn, instance_id, at_ms, event_ns)
         # A cut turn's failure counts at once: a context over its window is then compaction's to cure, not a resume's.
         failure_counts = reads_context or (event == "StopFailure" and bool(config.compact_at_tokens))
         if failure_counts and tail is not None and conversation_id and observed.current:

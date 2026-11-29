@@ -164,8 +164,10 @@ def test_a_command_that_spends_no_core_quota_never_reads_it(
 
 @pytest.mark.parametrize(
     "command",
-    ["gh api repos/o/r", "gh run watch 12 --interval 60", "gh pr view 3 -R o/r", "gh issue list", "gh repo view", "gh release list",
-     "gh search prs x", "cd /w && gh pr checks 4"],
+    [
+        "gh api repos/o/r", "gh run watch 12 --interval 60", "gh pr view 3 -R o/r", "gh issue list", "gh repo view",
+        "gh release list", "gh search prs x", "cd /w && gh pr checks 4",
+    ],
 )  # fmt: skip
 def test_every_spending_command_reaches_the_guard_and_is_refused(
     conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, command: str
