@@ -201,15 +201,23 @@ def add_ask(
     return get_ask(conn, ask_id)
 
 
+_BRIEF_PATH = re.compile(r"brief-[\w.-]+\.md")
+
+
 def _normalize_words(words: str) -> str:
     return " ".join(words.split()).strip("\"'\u00ab\u00bb\u201c\u201d\u2018\u2019 ").casefold()
 
 
 def find_open_duplicate(conn: sqlite3.Connection, words: str, refs: list[str]) -> Ask | None:
-    """An open ask with the same words (case, spacing and surrounding quotes aside) or sharing a ref."""
+    """An open ask with the same words (case, spacing and surrounding quotes aside), a shared ref or a shared brief."""
     wanted = _normalize_words(words)
+    briefs = set(_BRIEF_PATH.findall(words))
     for ask in list_asks(conn):
-        if _normalize_words(ask.words) == wanted or set(ask.refs) & set(refs):
+        if (
+            _normalize_words(ask.words) == wanted
+            or set(ask.refs) & set(refs)
+            or briefs & set(_BRIEF_PATH.findall(ask.words))
+        ):
             return ask
     return None
 

@@ -257,14 +257,18 @@ def test_cli_refuses_an_ask_an_open_one_already_holds_unless_again(
     assert same_ref.returncode == 2 and "ask #1" in same_ref.stderr
     paraphrase = team.guild("ask", "add", "old-b", "--words", "Give me a sandbox", pid=team.a)
     assert paraphrase.returncode == 0, paraphrase.stderr
+    brief = team.guild("ask", "add", "Alex", "--words", "Do X. Brief: brief-x.md", pid=team.b)
+    assert brief.returncode == 0, brief.stderr
+    same_brief = team.guild("ask", "add", "old-b", "--words", "Redo X (brief-x.md)", pid=team.a)
+    assert same_brief.returncode == 2 and "ask #3" in same_brief.stderr
     again = team.guild("ask", "add", "old-b", "--words", "Need a sandbox to play", "--again", pid=team.a)
     assert again.returncode == 0, again.stderr
 
     assert team.guild("ask", "drop", "1", "obsolete", pid=team.b).returncode == 0
     assert (
         team.guild("ask", "add", "old-b", "--words", "Need a sandbox to play", pid=team.a).returncode == 2
-    )  # #3 holds it
-    assert team.guild("ask", "drop", "3", "obsolete", pid=team.b).returncode == 0
+    )  # #4 holds it
+    assert team.guild("ask", "drop", "4", "obsolete", pid=team.b).returncode == 0
     closed_only = team.guild(
         "ask", "add", "Alex", "--words", "Need a sandbox to play", "--ref", "https://x.example/1", pid=team.b
     )
