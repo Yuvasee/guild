@@ -1342,13 +1342,13 @@ def test_a_host_workers_linear_title_goes_to_the_macs_title_check_and_fails_clos
         return capsys.readouterr().out
 
     monkeypatch.setattr(gbridge, "post", fake_post)
+    answers.append({"checked": True, "output": ""})
     assert save("Fix the login bug") == ""
-    assert sent == []
+    assert sent[0]["payload"]["tool_input"] == {"title": "Fix the login bug", "id": None, "description": "long text"}
     answers.append({"checked": True, "output": '{"denied": 1}'})
     assert save("🤖 Claude: Fix the login bug") == '{"denied": 1}'
-    assert sent[0]["payload"]["tool_name"] == LINEAR_ISSUE_TOOLS[0]
-    assert sent[0]["payload"]["tool_input"] == {"title": "🤖 Claude: Fix the login bug"}
-    assert sent[0]["checkouts"] == []
+    assert sent[1]["payload"]["tool_name"] == LINEAR_ISSUE_TOOLS[0]
+    assert sent[1]["checkouts"] == []
     answers.append(OSError("connection refused"))
     out = save("🤖 Claude: Fix the login bug")
     assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"

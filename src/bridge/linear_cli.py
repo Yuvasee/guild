@@ -62,6 +62,7 @@ def add_linear_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser
     p.add_argument("--title", required=True)
     p.add_argument("--project", help="the project's name")
     p.add_argument("--description", help="its text, or - to read it from stdin")
+    p.add_argument("--ok", help="the Q#N of the owner's card that approved it")
     p.set_defaults(func=run_linear, linear_run=create_issue)
     p = linear_sub.add_parser("comment", help="a comment on an issue")
     p.add_argument("key")
@@ -134,6 +135,9 @@ def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> li
         raise LinearCliError("the title is empty")
     if is_prefixed(title):
         raise LinearCliError(f"{TITLE_RULE}; retitle it")
+    if not (args.ok and re.fullmatch(r"Q#\d+", str(args.ok))):
+        raise LinearCliError("no new Linear issue without the owner's OK: pass --ok Q#N (his card)")
+    basis = f"Basis: {args.ok}"
     team = str(args.team).upper()
     teams = _nodes(_get(api.query(_TEAM, {"key": team}), "teams"))
     if len(teams) != 1:
@@ -145,9 +149,9 @@ def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> li
             found = "none" if not projects else f"{len(projects)}"
             raise LinearCliError(f"{team}'s projects named '{args.project}': {found}; give its exact name")
         issue_input["projectId"] = projects[0].get("id")
-    if args.description is not None:
-        # The owner's rule: a tracker description carries no agent prefix (GitHub bodies keep theirs).
-        issue_input["description"] = strip_agent_prefix(_read_text(args.description).strip())
+    # The owner's rule: a tracker description carries no agent prefix (GitHub bodies keep theirs).
+    text = strip_agent_prefix(_read_text(args.description).strip()) if args.description is not None else ""
+    issue_input["description"] = f"{text}\n\n{basis}" if text else basis
     created = _get(api.query(_CREATE, {"input": issue_input}), "issueCreate")
     if _get(created, "success") is not True:
         raise LinearCliError("Linear did not confirm the new issue")

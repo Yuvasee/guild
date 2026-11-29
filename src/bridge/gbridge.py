@@ -216,8 +216,11 @@ def run_guard(home: Path) -> None:
             if refusal:
                 write_denial(refusal)
                 return
+        # A Linear create is always checked on the Mac (it needs a basis), whatever its title matches.
+        linear = tool in LINEAR_ISSUE_TOOLS
+        creates = linear and not tool_input.get("id")
         globs = read_globs(home)
-        if not publish and (not isinstance(text, str) or not may_need_guard(globs, text)):
+        if not publish and not creates and (not isinstance(text, str) or not may_need_guard(globs, text)):
             return
         if isinstance(text, str) and len(text) > GUARD_COMMAND_MAX_CHARS:
             write_denial(f"this {field} is over {GUARD_COMMAND_MAX_CHARS} characters, too long for bridge's guard to "
@@ -227,7 +230,9 @@ def run_guard(home: Path) -> None:
             "event": "PreToolUse",
             "payload": {
                 "session_id": payload.get("session_id"), "cwd": cwd, "tool_name": tool,
-                "tool_input": {field: text} if field else {},
+                "tool_input": {field: text, **({k: tool_input.get(k) for k in ("id", "description")} if linear else {})}
+                if field
+                else {},
             },
             "checkouts": read_guard_checkouts(home, text, cwd, lambda: expired)
             if field == "command" and isinstance(text, str) and isinstance(cwd, str)

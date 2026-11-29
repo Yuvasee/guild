@@ -8,7 +8,12 @@ from conftest import VENV_BIN, BridgeEnv
 from bridge.agent_prefix import strip_agent_prefix
 from bridge.enrich import map_node_to_pr
 from bridge.install import convert_event_to_command, install_hooks
-from bridge.title_guard import find_owner_label_writes, find_prefixed_linear_title, find_prefixed_titles
+from bridge.title_guard import (
+    find_owner_label_writes,
+    find_prefixed_linear_title,
+    find_prefixed_titles,
+    find_unbased_linear_create,
+)
 
 LABEL = "owner-reviewed"
 
@@ -228,3 +233,31 @@ def test_the_hook_refuses_the_owners_label_with_no_claim_held(bridge_env: Bridge
     assert "only Theo's Publish sets the label owner-reviewed" in reason
     assert json.loads(short)["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert other == ""
+
+
+def test_a_linear_create_needs_a_card_and_an_update_does_not() -> None:
+    tool = "mcp__claude_ai_Linear__save_issue"
+    assert find_unbased_linear_create(tool, {"title": "Bug", "team": "PROJ", "description": "No basis, issue #7"})
+    assert find_unbased_linear_create(tool, {"title": "Bug", "team": "PROJ"})
+    assert not find_unbased_linear_create(tool, {"title": "Bug", "description": "Basis: Q#12"})
+    pr = "Opened for https://github.com/Org/app/pull/7"
+    assert find_unbased_linear_create(tool, {"title": "Bug", "description": pr})
+    assert not find_unbased_linear_create(tool, {"id": "PROJ-1", "description": "text"})
+    assert not find_unbased_linear_create("mcp__claude_ai_Linear__save_comment", {"body": "x"})
+
+
+def test_the_hook_denies_a_linear_create_without_a_basis_and_lets_the_rest_through(
+    bridge_env: BridgeEnv, tmp_path: Path
+) -> None:
+    tool = "mcp__claude_ai_Linear__save_issue"
+    create = {"title": "Bug", "team": "PROJ", "description": "Export fails"}
+
+    denied = _run_guard(bridge_env, tmp_path, tool, create)
+    based = _run_guard(bridge_env, tmp_path, tool, {**create, "description": "Export fails. Basis: Q#12"})
+    update = _run_guard(bridge_env, tmp_path, tool, {"id": "PROJ-1", "description": "Export fails"})
+
+    output = json.loads(denied)["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
+    assert "no new Linear issue without the owner's OK" in output["permissionDecisionReason"]
+    assert "Q#N" in output["permissionDecisionReason"]
+    assert based == "" and update == ""

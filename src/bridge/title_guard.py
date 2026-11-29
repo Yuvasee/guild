@@ -180,6 +180,20 @@ def find_prefixed_linear_title(tool: str, tool_input: dict[str, object]) -> str 
     return None
 
 
+_BASIS_RE = re.compile(r"\bQ#\d+")
+CREATE_RULE = "bridge: no new Linear issue without the owner's OK. Cite the Q#N of his card in the description."
+
+
+def find_unbased_linear_create(tool: str, tool_input: dict[str, object]) -> bool:
+    """A save_issue without an id creates an issue; the format of Q#N is checked, not that the card exists."""
+    description = tool_input.get("description")
+    return (
+        tool in LINEAR_ISSUE_TOOLS
+        and not tool_input.get("id")
+        and not (isinstance(description, str) and _BASIS_RE.search(description))
+    )
+
+
 def map_titles_to_denial(titles: list[str]) -> str:
     shown = titles[0].strip().splitlines()[0][:120]
     return (

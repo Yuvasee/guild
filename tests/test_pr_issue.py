@@ -298,20 +298,36 @@ def test_create_finds_team_and_project_and_keeps_the_description_unprefixed(monk
     )
     monkeypatch.setattr("sys.stdin", io.StringIO("Export fails on empty rows.\n"))
     lines = create_issue(
-        cast(LinearApi, api), args(team="acme", title="Export fails", project="Exports", description="-"), CONFIG
+        cast(LinearApi, api),
+        args(team="acme", title="Export fails", project="Exports", description="-", ok="Q#12"),
+        CONFIG,
     )
     assert lines == ["ACME-13  https://t/13"]
     assert api.calls[1][1] == {"name": "Exports", "team": "ACME"}
     sent = api.calls[-1][1]["input"]
     assert sent == {
         "teamId": "team-1", "title": "Export fails", "projectId": "proj-1",
-        "description": "Export fails on empty rows.",
+        "description": "Export fails on empty rows.\n\nBasis: Q#12",
     }  # fmt: skip
     with pytest.raises(LinearCliError, match="never at the start of a PR, issue or commit title"):
-        create_issue(api, args(team="ACME", title="🤖 Claude: x", project=None, description=None), CONFIG)  # type: ignore[arg-type]
+        create_issue(api, args(team="ACME", title="🤖 Claude: x", project=None, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
     none = FakeLinear({"teams(": {"teams": {"nodes": []}}})
     with pytest.raises(LinearCliError, match="no team with the key NOPE"):
-        create_issue(none, args(team="nope", title="x", project=None, description=None), CONFIG)  # type: ignore[arg-type]
+        create_issue(none, args(team="nope", title="x", project=None, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
+
+
+def test_create_is_refused_without_the_owners_card_and_records_the_basis() -> None:
+    created = {
+        "teams(": {"teams": {"nodes": [{"id": "team-1"}]}},
+        "issueCreate": {"issueCreate": {"success": True, "issue": {"identifier": "ACME-14", "url": "u"}}},
+    }
+    api = FakeLinear(created)
+    for ok in (None, "yes"):
+        with pytest.raises(LinearCliError, match="no new Linear issue without the owner's OK: pass --ok Q#N"):
+            create_issue(api, args(team="acme", title="x", project=None, description=None, ok=ok), CONFIG)  # type: ignore[arg-type]
+    assert api.calls == []
+    create_issue(api, args(team="acme", title="x", project=None, description="Why.", ok="Q#12"), CONFIG)  # type: ignore[arg-type]
+    assert api.calls[-1][1]["input"]["description"] == "Why.\n\nBasis: Q#12"  # type: ignore[index]
 
 
 def test_an_issues_first_comment_has_no_prefix_and_a_reply_gets_one() -> None:
