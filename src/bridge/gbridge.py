@@ -135,21 +135,38 @@ def send_write(home: Path, argv: list[str], stdin: str, request_id: str) -> int:
     started = time.monotonic()
     deadline = started + WRITE_RETRY_FOR_S
     delays = iter(WRITE_RETRY_DELAYS_S)
-    while True:
-        try:
-            return print_answer(post_write(home, argv, stdin, request_id, deadline - time.monotonic()))
-        except OSError as exc:
-            error = exc
-            delay = next(delays, WRITE_RETRY_DELAYS_S[-1])
-            if time.monotonic() + delay >= deadline:
-                break
-            time.sleep(delay)
+    answer: dict[str, Any] | None = None
+    error: Exception | None = None
+
+    def out_of_time(signum: int, frame: object) -> None:
+        raise GuardDeadline(f"no answer in {WRITE_RETRY_FOR_S} s")
+
+    # urlopen's timeout bounds each read, not the request: a trickling answer would run past the window.
+    previous = signal.signal(signal.SIGALRM, out_of_time)
+    signal.setitimer(signal.ITIMER_REAL, WRITE_RETRY_FOR_S)
+    try:
+        while answer is None:
+            try:
+                answer = post_write(home, argv, stdin, request_id, deadline - time.monotonic())
+            except OSError as exc:
+                error = exc
+                delay = next(delays, WRITE_RETRY_DELAYS_S[-1])
+                if time.monotonic() + delay >= deadline:
+                    break
+                time.sleep(delay)
+    except GuardDeadline as exc:
+        error = exc
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    if answer is not None:
+        return print_answer(answer)
     again = shlex.join(["gbridge", "--request-id", request_id, *argv])
     print(
-        f"gbridge: not delivered: the Mac's bridge was unreachable for {round(time.monotonic() - started)} s "
+        f"gbridge: delivery not confirmed: no answer from the Mac's bridge for {round(time.monotonic() - started)} s "
         f"({error}); the Mac may be asleep or offline. Your work here goes on. Run this exact command again later"
-        f"{' with the same input' if stdin else ''}; it is safe to repeat within a day, as the Mac runs this id "
-        f"once:\n{again}",
+        f"{' with the same input' if stdin else ''}. It is safe to repeat within a day, as the Mac runs this id "
+        f"once, unless the Mac's bridge restarted meanwhile; then check before repeating:\n{again}",
         file=sys.stderr,
     )
     return UNREACHABLE_EXIT

@@ -728,7 +728,8 @@ def test_a_write_not_delivered_in_the_window_says_so_and_its_repeat_runs_once(
     assert gbridge.main(["send", "eli", "the report"]) == gbridge.UNREACHABLE_EXIT
 
     err = capsys.readouterr().err
-    assert "not delivered: the Mac's bridge was unreachable for" in err
+    assert "delivery not confirmed: no answer from the Mac's bridge for" in err
+    assert "unless the Mac's bridge restarted meanwhile" in err
     assert clock.now <= gbridge.WRITE_RETRY_FOR_S
     again = shlex.split(err.strip().splitlines()[-1])
     assert again[:2] == ["gbridge", "--request-id"] and again[3:] == ["send", "eli", "the report"]
@@ -736,6 +737,28 @@ def test_a_write_not_delivered_in_the_window_says_so_and_its_repeat_runs_once(
     assert gbridge.main(again[1:]) == 0
     assert runs == [["send", "eli", "the report"]]
     assert gbridge.main(["--request-id", "not hex!", "send", "eli", "x"]) == 2
+
+
+@pytest.mark.real_clock
+def test_a_write_whose_answer_trickles_in_ends_at_the_window_not_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("GBRIDGE_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(gbridge, "WRITE_RETRY_FOR_S", 0.2)
+
+    def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        # Each read stays inside urlopen's timeout, so only a deadline around the whole call ends it.
+        time.sleep(30)
+        return {"code": 0}
+
+    monkeypatch.setattr(gbridge, "post", post)
+    started = time.monotonic()
+
+    assert gbridge.main(["send", "eli", "report"]) == gbridge.UNREACHABLE_EXIT
+
+    assert time.monotonic() - started < 5
+    assert "delivery not confirmed" in capsys.readouterr().err
 
 
 def test_the_mac_runs_a_call_id_once_for_a_day_however_many_calls_come_between(
