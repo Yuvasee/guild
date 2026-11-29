@@ -14,8 +14,8 @@ CODEX_LAUNCHER_ENV = "BRIDGE_LAUNCHER"
 """Set by the script that starts a Codex tab: the tab's restore command reruns it."""
 CODEX_INTERRUPT = "Interrupt"
 """Codex runs it instead of Stop when Esc ends the turn."""
-CODEX_SHELL_THREAD_ENV = "CODEX_THREAD_ID"
-"""Codex sets it in its tool shells, not in its own hooks: a Codex whose hooks see it was started from one."""
+AGENT_SHELL_MARKS = ("CODEX_THREAD_ID", "CLAUDECODE")
+"""Codex and Claude Code set these in their tool shells; a tab's own Codex has neither (its launcher unsets them)."""
 QUEUE_TIMEOUT_S = 30
 IDLE_POLL_S = 2
 
@@ -27,8 +27,8 @@ def map_transcript_to_agent(transcript_path: str | None) -> str | None:
 
 
 def is_nested_codex_hook(transcript_path: str | None, env: Mapping[str, str]) -> bool:
-    """A `codex exec` run in a Codex tab inherits its CLAUDE_PID and home, so its hooks would pass for the tab's."""
-    return CODEX_SHELL_THREAD_ENV in env and map_transcript_to_codex_home(transcript_path) is not None
+    """A `codex exec` run from an agent's shell inherits its CLAUDE_PID, so its hooks would pass for that agent's."""
+    return any(mark in env for mark in AGENT_SHELL_MARKS) and map_transcript_to_codex_home(transcript_path) is not None
 
 
 def map_transcript_to_codex_home(transcript_path: str | None) -> Path | None:

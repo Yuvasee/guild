@@ -169,6 +169,22 @@ def test_a_codex_exec_run_inside_a_codex_tab_leaves_the_tabs_instance_alone(
     assert children[0] == 0
 
 
+def test_a_codex_exec_run_from_a_claude_tab_leaves_the_claude_instance_alone(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    tab = spawn_process()
+    bridge_env.write_session_file(tab, "conv-claude")
+    bridge_env.hook("UserPromptSubmit", {"session_id": "conv-claude", "prompt": "review this"}, tab)
+    child = {"session_id": "child-thread", "transcript_path": _rollout(tmp_path / ".codex", "child-thread")}
+
+    for event, extra in (("SessionStart", {"source": "startup"}), ("Stop", {}), ("SessionEnd", {"reason": "other"})):
+        assert bridge_env.hook(event, {**child, **extra}, tab, {"CLAUDECODE": "1"}).returncode == 0
+
+    with bridge_env.connect() as conn:
+        row = conn.execute("SELECT conversation_id, agent, status, ended_at FROM instances WHERE pid = ?", (tab,))
+        assert tuple(row.fetchone()) == ("conv-claude", "claude", "active", None)
+
+
 def test_a_codex_tab_pins_its_launcher_to_resume_its_thread(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
 ) -> None:
@@ -226,4 +242,4 @@ def test_codex_hooks_go_into_its_homes_hooks_json_once_beside_other_hooks(tmp_pa
     assert ours == {e: [convert_event_to_command("/bin/bridge-hook", e)] for e in CODEX_HOOK_EVENTS}
     assert all("matcher" not in g for groups in hooks.values() for g in groups)
     timeouts = {event: groups[-1]["hooks"][0]["timeout"] for event, groups in hooks.items()}
-    assert timeouts == {e: 3 if e == "SessionEnd" else 5 for e in CODEX_HOOK_EVENTS}
+    assert timeouts == {e: 3 if e in ("SessionEnd", "Interrupt") else 5 for e in CODEX_HOOK_EVENTS}

@@ -331,7 +331,7 @@ def bridge_env(tmp_path: Path) -> BridgeEnv:
     claude_home.mkdir()
     trusted = {"hasTrustDialogAccepted": True}
     (claude_home / ".claude.json").write_text(json.dumps({"projects": {os.path.realpath(tmp_path): trusted}}))
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM_", "CLAUDE"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM_", "CLAUDE", "CODEX_"))}
     env.update(
         PATH=f"{stub_bin}{os.pathsep}{env.get('PATH', '')}",
         CLAUDE_CONFIG_DIR=str(claude_home),

@@ -118,8 +118,8 @@ CODEX_HOOK_EVENTS = (
 )  # fmt: skip
 """Codex has no Notification, StopFailure or PostToolUseFailure, and no rewake waiter: `codex queue` reaches its idle
 tab."""
-CODEX_SESSION_END_TIMEOUT_S = 3
-"""Codex cuts a longer one to this and says so at every start."""
+CODEX_CAPPED_TIMEOUT_S = 3
+"""Codex cuts a longer SessionEnd or Interrupt hook to this and says so at every start."""
 
 
 def install_codex_hooks(codex_home: Path, executable: str) -> Path:
@@ -131,7 +131,7 @@ def install_codex_hooks(codex_home: Path, executable: str) -> Path:
     hooks = _strip_ours(settings)
     for event in CODEX_HOOK_EVENTS:
         command = convert_event_to_command(executable, event)
-        timeout = CODEX_SESSION_END_TIMEOUT_S if event == "SessionEnd" else HOOK_TIMEOUT_S
+        timeout = CODEX_CAPPED_TIMEOUT_S if event in ("SessionEnd", CODEX_INTERRUPT) else HOOK_TIMEOUT_S
         entry: JsonObject = {"type": "command", "command": command, "timeout": timeout}
         hooks[event] = [*_groups(hooks, event), {"hooks": [entry]}]
     settings["hooks"] = hooks
