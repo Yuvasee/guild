@@ -206,7 +206,8 @@ def test_a_second_deploy_waits_for_nobody_and_stops_while_one_runs(deploy: Deplo
     try:
         # Until the holder has the lock, lockf -t 0 still gets it; wait for that, not for a fixed time.
         lock = str(deploy.root / "deploy.lock")
-        wait_for(lambda: subprocess.run(["lockf", "-t", "0", lock, "true"], check=False).returncode != 0)
+        held = wait_for(lambda: subprocess.run(["lockf", "-t", "0", lock, "true"], check=False).returncode != 0, 60)
+        assert held, "the holder never took the lock"
         result = deploy.run()
     finally:
         holder.kill()
