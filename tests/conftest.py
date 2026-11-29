@@ -76,6 +76,7 @@ sys.addaudithook(_record_live_access)
 
 def pytest_configure(config: pytest.Config) -> None:
     """Collection and session fixtures run outside any test: they get a state dir and config of their own too."""
+    refuse_suite_on_mac(config)
     take_suite_lock(config)
     session = Path(tempfile.mkdtemp(prefix="bridge-tests-"))
     os.environ["BRIDGE_STATE_DIR"] = str(session / "state")
@@ -106,20 +107,36 @@ SUITE_LOCK = Path(tempfile.gettempdir()) / f"guild-test-suite-{os.getuid()}.lock
 """Outside HOME, which callers point at temp dirs: every parallel run on this machine finds the same lock."""
 
 
-SUITE_IGNORE_LOAD_ENV = "GUILD_TESTS_IGNORE_LOAD"
+SUITE_ON_MAC_ENV = "GUILD_TESTS_ON_MAC"
+ON_MAC = sys.platform == "darwin"
 _SUITE_LOCK_KEY = pytest.StashKey[object]()
 
 
 def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
-    """-n auto takes half the cores, at most four: the owner's and the agents' sessions share this machine."""
+    """-n auto takes half the cores, at most four: sessions on the worker host share it too."""
     return max(1, min(SUITE_MAX_WORKERS, (os.cpu_count() or 2) // 2))
+
+
+def refuse_suite_on_mac(config: pytest.Config) -> None:
+    """The owner works on the Mac, which a whole or parallel suite overheats: those run on the worker host."""
+    if not ON_MAC or hasattr(config, "workerinput") or os.environ.get(SUITE_ON_MAC_ENV) == "1":
+        return
+    parallel = bool(getattr(config.option, "numprocesses", None))
+    whole = config.args_source != pytest.Config.ArgsSource.ARGS or any(
+        Path(arg.split("::")[0]).is_dir() for arg in config.args
+    )
+    if parallel or whole:
+        raise pytest.UsageError(
+            "guild tests: no parallel or whole-suite run on this Mac: run scripts/host-suite.sh [<commit>], which runs "
+            f"the suite on the worker host; here, name test files or node ids, without -n. {SUITE_ON_MAC_ENV}=1 runs "
+            "it here anyway."
+        )
 
 
 def take_suite_lock(config: pytest.Config) -> None:
     """One parallel run at a time per machine: a second one waits here rather than doubling the load."""
     if hasattr(config, "workerinput") or not getattr(config.option, "numprocesses", None):
         return
-    refuse_when_overloaded()
     handle = SUITE_LOCK.open("a")
     try:
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -127,18 +144,6 @@ def take_suite_lock(config: pytest.Config) -> None:
         print(f"guild tests: another parallel run holds {SUITE_LOCK}; waiting for it", file=sys.stderr, flush=True)
         fcntl.flock(handle, fcntl.LOCK_EX)
     config.stash[_SUITE_LOCK_KEY] = handle
-
-
-def refuse_when_overloaded() -> None:
-    """Under thermal throttling another parallel run only slows everyone: the owner works on this machine too."""
-    load, cores = os.getloadavg()[0], os.cpu_count() or 1
-    if load <= cores or os.environ.get(SUITE_IGNORE_LOAD_ENV) == "1":
-        return
-    raise pytest.UsageError(
-        f"guild tests: this machine's load is {load:.0f} on {cores} cores, so a parallel run would starve it. "
-        "Run one test file serially (no -n), run the suite on the worker host, or wait for the load to fall; "
-        f"{SUITE_IGNORE_LOAD_ENV}=1 runs it anyway."
-    )
 
 
 @pytest.fixture(autouse=True)

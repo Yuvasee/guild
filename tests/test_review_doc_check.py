@@ -118,7 +118,7 @@ def test_where_to_look_names_each_file_once_by_its_path_from_the_repo_root() -> 
     assert len(problems(make_doc(worktree_row))) == 1, "the worktree path in a row instead of a paragraph"
 
 
-def test_markup_a_browser_shows_is_read_as_it_shows_it() -> None:
+def test_markup_a_browser_shows_is_read_as_it_shows_it(monkeypatch: pytest.MonkeyPatch) -> None:
     story = STORY.encode() + f"<h2>Where to look</h2><h2>Checks</h2><h3>Verified</h3>{PASSED}".encode()
     docs = strip("Docs only").encode()
     assert len(problems(docs + b"<h2>Why<h2>In short</h2>" + story)) == 2, "a heading left open ends at the next one"
@@ -130,6 +130,13 @@ def test_markup_a_browser_shows_is_read_as_it_shows_it() -> None:
     assert problems(make_doc(WHERE + nested), files=FILES) == [], "the outer row already has its path"
     example = "<textarea><h2>Changes since the last review</h2></textarea><h2>Changes since startup</h2>"
     assert problems(make_doc(last=example)) == [], "a textarea's text and an app's own changes are not that section"
+
+    def refuse(self: object, data: str) -> None:
+        raise AssertionError("unknown status keyword 'bogus' in marked section")
+
+    # Python 3.13.11 reads '<![bogus]>' as a comment where 3.13.3 raised; the error stands in for any it still raises.
+    monkeypatch.setattr("bridge.review_doc_check._DocOutline.unknown_decl", refuse)
+    monkeypatch.setattr("bridge.review_doc_check._DocOutline.handle_comment", refuse)
     assert problems(b"<h2>In short</h2>" + STORY.encode() + b"<![bogus]>")[0].startswith(
         "its HTML cannot be read past line 1"
     )

@@ -302,8 +302,9 @@ def test_hook_latency(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> Non
         rows = conn.execute("SELECT duration_us FROM hook_runs WHERE event = 'UserPromptSubmit'")
         in_process = [r[0] / 1000 for r in rows]
     print(f"hook wall p50={statistics.median(wall):.1f}ms, in-process p50={statistics.median(in_process):.1f}ms")
-    # Recorded durations run from process start, so they include interpreter start-up and lock waits.
-    assert statistics.median(in_process) < 100
+    # Recorded durations run from process start, so they include interpreter start-up and lock waits. The worker host's
+    # CPU imports bridge.hooks in about twice the Mac's time, 93 ms against 45.
+    assert statistics.median(in_process) < (100 if sys.platform == "darwin" else 150)
 
 
 def test_process_age_is_the_time_since_it_started() -> None:

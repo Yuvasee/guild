@@ -19,7 +19,6 @@ def test_auto_workers_take_half_the_cores_and_never_more_than_four(monkeypatch: 
 def test_a_second_parallel_run_waits_for_the_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lock = tmp_path / "suite.lock"
     monkeypatch.setattr(conftest, "SUITE_LOCK", lock)
-    monkeypatch.setattr(conftest, "refuse_when_overloaded", lambda: None)
     held = lock.open("a")
     fcntl.flock(held, fcntl.LOCK_EX)
     config: Any = SimpleNamespace(option=SimpleNamespace(numprocesses=4), stash={})
@@ -38,15 +37,31 @@ def test_a_second_parallel_run_waits_for_the_first(tmp_path: Path, monkeypatch: 
     assert serial.stash == {}, "a serial run takes no lock"
 
 
-def test_a_parallel_run_refuses_while_the_load_passes_the_core_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(conftest.os, "cpu_count", lambda: 8)
-    monkeypatch.delenv(conftest.SUITE_IGNORE_LOAD_ENV, raising=False)
-    monkeypatch.setattr(conftest.os, "getloadavg", lambda: (43.0, 40.0, 36.0))
-    with pytest.raises(pytest.UsageError, match="load is 43 on 8 cores"):
-        conftest.refuse_when_overloaded()
+def test_on_a_mac_a_parallel_or_whole_suite_run_refuses_and_a_named_file_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(conftest.SUITE_ON_MAC_ENV, raising=False)
+    monkeypatch.setattr(conftest, "ON_MAC", True)
+    named, rootdir = pytest.Config.ArgsSource.ARGS, pytest.Config.ArgsSource.INVOCATION_DIR
+    test_file = tmp_path / "test_x.py"
+    test_file.touch()
 
-    monkeypatch.setenv(conftest.SUITE_IGNORE_LOAD_ENV, "1")
-    conftest.refuse_when_overloaded()
-    monkeypatch.delenv(conftest.SUITE_IGNORE_LOAD_ENV)
-    monkeypatch.setattr(conftest.os, "getloadavg", lambda: (8.0, 30.0, 36.0))
-    conftest.refuse_when_overloaded()
+    def run(numprocesses: int | None, source: pytest.Config.ArgsSource, *args: str) -> str:
+        config: Any = SimpleNamespace(option=SimpleNamespace(numprocesses=numprocesses), args_source=source, args=args)
+        try:
+            conftest.refuse_suite_on_mac(config)
+        except pytest.UsageError as exc:
+            assert "scripts/host-suite.sh" in str(exc)
+            return "refused"
+        return "runs"
+
+    assert run(None, named, str(test_file)) == "runs"
+    assert run(None, named, f"{test_file}::test_y") == "runs"
+    assert run(4, named, str(test_file)) == "refused"
+    assert run(None, rootdir) == "refused"
+    assert run(None, named, str(tmp_path)) == "refused"
+    monkeypatch.setenv(conftest.SUITE_ON_MAC_ENV, "1")
+    assert run(4, rootdir) == "runs"
+    monkeypatch.delenv(conftest.SUITE_ON_MAC_ENV)
+    monkeypatch.setattr(conftest, "ON_MAC", False)
+    assert run(4, rootdir) == "runs"

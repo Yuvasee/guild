@@ -6,9 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from conftest import BridgeEnv, wait_for
+from conftest import ON_MAC, BridgeEnv, wait_for
 
 REPO = Path(__file__).resolve().parent.parent
+
+pytestmark = pytest.mark.skipif(
+    not ON_MAC, reason="deploy.sh deploys this Mac's install: macOS lockf, BSD mv -h, launchctl"
+)
+
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
 
 
@@ -64,7 +69,8 @@ def deploy(bridge_env: BridgeEnv, tmp_path: Path) -> Deploy:
     checkout = tmp_path / "checkout"
     subprocess.run(["git", "clone", "-q", str(REPO), str(checkout)], check=True)
     (checkout / "scripts").mkdir(exist_ok=True)
-    shutil.copy2(REPO / "scripts/deploy.sh", checkout / "scripts/deploy.sh")
+    for script in ("deploy.sh", "host-suite.sh"):
+        shutil.copy2(REPO / "scripts" / script, checkout / "scripts" / script)
     subprocess.run(["git", "add", "-A"], cwd=checkout, check=True)
     subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "deploy.sh"], cwd=checkout, check=True)
 
@@ -241,12 +247,21 @@ def test_a_failing_test_stops_the_deploy_before_anything_is_installed(deploy: De
     assert [*(bridge_env.state_dir / "deploys").glob("*-tests.txt")]
 
 
+def test_an_unreachable_worker_host_stops_the_deploy_at_tests_and_says_so(deploy: Deploy) -> None:
+    result = deploy.run(tests=f"env GUILD_SUITE_HOST=nohost.invalid {deploy.checkout}/scripts/host-suite.sh")
+
+    assert result.returncode == 1
+    assert "host-suite: cannot reach the worker host nohost.invalid (ssh failed)" in result.stderr
+    assert "stopped at 'tests' (exit 3): tests failed: see" in result.stderr
+    assert not [*(deploy.root / "releases").iterdir()], "nothing installed"
+
+
 def test_a_test_that_passed_only_alone_is_named_and_does_not_stop_the_deploy(deploy: Deploy, tmp_path: Path) -> None:
     suite = tmp_path / "suite.sh"
     suite.write_text(
         "#!/bin/sh\n"
         "echo 'FAILED tests/test_x.py::test_y - timeout'\n"
-        "echo 'deploy: FLAKY: the failures above passed alone'\n"
+        "echo 'host-suite: FLAKY: the failures above passed alone'\n"
     )
     suite.chmod(0o755)
 

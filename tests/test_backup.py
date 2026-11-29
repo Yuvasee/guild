@@ -7,12 +7,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import ON_MAC
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts/backup.sh"
 AGE = shutil.which("age") or ""
 AGE_KEYGEN = shutil.which("age-keygen") or ""
 
-pytestmark = pytest.mark.skipif(not (AGE and AGE_KEYGEN), reason="needs age and age-keygen")
+pytestmark = pytest.mark.skipif(
+    not (AGE and AGE_KEYGEN and shutil.which("sqlite3")),
+    reason="needs age, age-keygen and the sqlite3 CLI (Debian/Ubuntu: apt install age sqlite3)",
+)
 
 
 @dataclass
@@ -175,6 +179,7 @@ def test_restore_test_without_a_backup_fails(backup: Backup) -> None:
     assert "restore-test: fail: no backup" in result.stderr
 
 
+@pytest.mark.skipif(not ON_MAC, reason="installs a macOS LaunchAgent, checked with plutil")
 def test_install_writes_a_daily_agent_and_uninstall_removes_it(backup: Backup) -> None:
     plist = backup.home / "Library/LaunchAgents/dev.guild.backup.plist"
 

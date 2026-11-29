@@ -1,7 +1,7 @@
 # For coding agents
 
 - Asked to install or set up Guild for the user: follow [SETUP.md](SETUP.md) step by step.
-- Working on Guild's code: Python 3.12, `uv sync`, then `uv run pytest -n auto` (xdist; `auto` means half the cores, at most 4, and one parallel run per machine at a time: a second one waits for the first; one refuses to start while the machine's load is above its core count) and `uv run ruff check`.
+- Working on Guild's code: Python 3.12, `uv sync`, `uv run ruff check`, and tests: the whole suite runs on the worker host with `scripts/host-suite.sh [<commit>]` (it sends that commit, not the working tree, and runs `pytest -n auto` there: half the cores, at most 4, one parallel run per machine at a time). On a Mac a parallel or whole-suite run refuses to start; name test files or node ids there and run them without `-n` (`GUILD_TESTS_ON_MAC=1` overrides, for emergencies).
   A test that sleeps or waits uses the `virtual_clock` fixture of tests/conftest.py (on for every test; `@pytest.mark.real_clock` opts out).
   Never run `bridge install-hooks`, `install-service` or `uv tool install` from a development checkout on a machine
   where Guild is already in use: they replace the user's live setup. Run tests and `bridge serve --port <spare>` with

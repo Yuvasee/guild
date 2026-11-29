@@ -21,28 +21,6 @@ keep=5
 check=${BRIDGE_DEPLOY_CHECK:-deploy-check}
 # Tests set a type check that needs no network: pyright fetches its own Node package on first use under a new HOME.
 typecheck=${BRIDGE_DEPLOY_TYPECHECK:-uv run --frozen pyright}
-# The full suite, in parallel; tests set one that runs nothing. Its state and config point at a temp dir, so no test
-# reaches the live install even if its own isolation slips.
-tests=${BRIDGE_DEPLOY_TESTS:-run_suite}
-run_suite() {
-  local tmp rc=0
-  tmp=$(mktemp -d)
-  export BRIDGE_STATE_DIR=$tmp/state BRIDGE_CONFIG=$tmp/config.toml
-  # This deploy's own lock mark would tell the deploys that tests start that they hold the lock already.
-  unset BRIDGE_DEPLOY_LOCKED
-  if ! uv run --frozen pytest -q -n auto -o cache_dir="$tmp/cache"; then
-    # A heavily loaded Mac makes real-time tests miss their waits; one serial rerun of the failures tells a flake from
-    # a failure, and a flake is named in the deploy's own output so it gets fixed, not forgotten.
-    echo "deploy: rerunning the failures serially"
-    if uv run --frozen pytest -q --lf -o cache_dir="$tmp/cache"; then
-      echo "deploy: FLAKY: the failures above passed alone"
-    else
-      rc=1
-    fi
-  fi
-  rm -rf "$tmp"
-  return $rc
-}
 export PATH="$bin:$PATH"
 mkdir -p "$root"
 # One deploy or rollback at a time; the kernel drops the lock when the script exits, however it ends.
@@ -130,8 +108,12 @@ url=$(git -C "$repo" remote get-url --push origin 2>/dev/null) || url=
 step="pyright"
 (cd "$repo" && $typecheck) >"$logs/$sha-pyright.txt" 2>&1 || fail $? "type errors: see $logs/$sha-pyright.txt"
 step="tests"
-(cd "$repo" && $tests) >"$logs/$sha-tests.txt" 2>&1 || fail $? "tests failed: see $logs/$sha-tests.txt"
-if grep -q '^deploy: FLAKY' "$logs/$sha-tests.txt"; then
+# The full suite, on the worker host against this commit; tests set one that runs nothing. With the host down,
+# BRIDGE_DEPLOY_TESTS='env GUILD_TESTS_ON_MAC=1 uv run --frozen pytest -q -n auto' runs it on this Mac instead.
+tests=${BRIDGE_DEPLOY_TESTS:-$repo/scripts/host-suite.sh $sha}
+(cd "$repo" && $tests) >"$logs/$sha-tests.txt" 2>&1 \
+  || { rc=$?; tail -n 1 "$logs/$sha-tests.txt" >&2; fail $rc "tests failed: see $logs/$sha-tests.txt"; }
+if grep -q '^host-suite: FLAKY' "$logs/$sha-tests.txt"; then
   echo "deploy: flaky tests (failed in parallel, passed alone), fix them:" >&2
   grep -h '^FAILED' "$logs/$sha-tests.txt" | sort -u >&2 || true
 fi
