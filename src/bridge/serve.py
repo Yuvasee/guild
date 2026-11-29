@@ -66,7 +66,7 @@ from bridge.colleague_comments import (
     settle_unfinished_choices,
 )
 from bridge.compaction import give_up_driving, map_screen_to_draft
-from bridge.config import Config, db_path, load_config, state_dir
+from bridge.config import Config, config_path, db_path, load_config, state_dir
 from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_screen, record_context_screens
 from bridge.db import connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
@@ -952,6 +952,8 @@ class DashboardState:
     def _reload_batch_settings(self) -> None:
         """`guild batch` edits config.toml; serve holds its Config from start, so each round takes these two again."""
         try:
+            if not config_path().exists():
+                raise FileNotFoundError(f"{config_path()} is missing")
             fresh = load_config()
         except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
             if self._batch_reload_error != str(exc):

@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import tomllib
@@ -441,8 +442,8 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         host_sync_dirs=_str_list(raw, "host_sync_dirs", defaults.host_sync_dirs),
         people_dir=_str(raw, "people_dir", defaults.people_dir),
         batch_count=_positive(raw, "batch_count", defaults.batch_count),
-        batch_age_min=_non_negative(raw, "batch_age_min", defaults.batch_age_min),
-        batch_on_age_min=_non_negative(raw, "batch_on_age_min", defaults.batch_on_age_min),
+        batch_age_min=_batch_minutes(raw, "batch_age_min", defaults.batch_age_min),
+        batch_on_age_min=_batch_minutes(raw, "batch_on_age_min", defaults.batch_on_age_min),
         shadow_filter=_bool(raw, "shadow_filter", defaults.shadow_filter),
         shadow_filter_url=_str(raw, "shadow_filter_url", defaults.shadow_filter_url),
         shadow_filter_threshold=_fraction(raw, "shadow_filter_threshold", defaults.shadow_filter_threshold),
@@ -493,6 +494,16 @@ def _positive(raw: dict[str, object], key: str, default: int) -> int:
     value = _int(raw, key, default)
     if value < 1:
         raise ValueError(f"{key} must be at least 1")
+    return value
+
+
+BATCH_MAX_MIN = 1440.0
+
+
+def _batch_minutes(raw: dict[str, object], key: str, default: float) -> float:
+    value = _non_negative(raw, key, default)
+    if not math.isfinite(value) or value > BATCH_MAX_MIN:
+        raise ValueError(f"{key} must be at most {BATCH_MAX_MIN:g} minutes")
     return value
 
 

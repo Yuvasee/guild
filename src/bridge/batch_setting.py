@@ -1,9 +1,14 @@
+import fcntl
+import math
 import os
 import re
+import tempfile
 import tomllib
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
-from bridge.config import Config
+from bridge.config import BATCH_MAX_MIN, Config
 from bridge.errors import UsageError
 
 _TABLE_HEADER = re.compile(r"^\s*\[\[?[\w.\-\"' ]+\]\]?\s*(#.*)?$")
@@ -33,8 +38,8 @@ def map_command_to_values(
         raise UsageError("guild batch set needs --minutes, --messages or both")
     values: dict[str, int | float] = {}
     if minutes is not None:
-        if minutes < 0:
-            raise UsageError("--minutes is at least 0 (0 is off)")
+        if not math.isfinite(minutes) or not 0 <= minutes <= BATCH_MAX_MIN:
+            raise UsageError(f"--minutes is from 0 (off) to {BATCH_MAX_MIN:g}")
         values["batch_age_min"] = minutes
         values["batch_on_age_min"] = minutes or config.batch_age_min or config.batch_on_age_min
     if messages is not None:
@@ -66,6 +71,15 @@ def write_top_level_keys(path: Path, values: dict[str, int | float]) -> None:
     new = "".join(lines)
     if {**tomllib.loads(old), **values} != tomllib.loads(new):
         raise UsageError(f"{path} was not changed: the edit would have altered more than {', '.join(values)}")
-    temp = path.with_name(f".{path.name}.batch.tmp")
-    temp.write_text(new)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    with os.fdopen(fd, "w") as f:
+        f.write(new)
     os.replace(temp, path)
+
+
+@contextmanager
+def lock_config_edit(path: Path) -> Generator[None]:
+    """One `guild batch` edit at a time: each reads the file, decides and writes under this."""
+    with path.with_name(f".{path.name}.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield

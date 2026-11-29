@@ -257,10 +257,12 @@ def test_whole_bodies_still_leave_the_rest_waiting_when_the_budget_is_full(conn:
 
 def test_batching_off_wakes_for_each_message(conn: sqlite3.Connection) -> None:
     unbatched = Config(batch_age_min=0)
-    _send(conn, T)
+    first = _send(conn, T)
     message = _send(conn, T + 1000)
 
-    assert take_ripe_batches(conn, unbatched, T + 10 * MIN, {}) == [], "maintenance starts no typer of its own"
+    assert [m for m, _ in take_ripe_batches(conn, unbatched, T + 10 * MIN, {})] == [first], (
+        "what was held before batching went off is woken, from its oldest message"
+    )
     assert _wakes(conn, unbatched, T)
     assert _spawned(conn, unbatched, message, T) == [message]
     assert _typer_goes_for(conn, unbatched, message, T) == [message], "each message its own typer, as on main"

@@ -21,7 +21,7 @@ from bridge.attention import (
     map_page_to_ranked_page,
     store_projects,
 )
-from bridge.batch_setting import describe_batching, map_command_to_values, write_top_level_keys
+from bridge.batch_setting import describe_batching, lock_config_edit, map_command_to_values, write_top_level_keys
 from bridge.board import (
     AddressError,
     MessageStateError,
@@ -675,10 +675,12 @@ def cmd_lead_park(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
 def cmd_batch(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     action = args.batch_command
     if action is not None:
-        values = map_command_to_values(
-            config, str(action), getattr(args, "minutes", None), getattr(args, "messages", None)
-        )
-        write_top_level_keys(config_path(), values)
+        path = config_path()
+        with lock_config_edit(path):
+            values = map_command_to_values(
+                load_config(), str(action), getattr(args, "minutes", None), getattr(args, "messages", None)
+            )
+            write_top_level_keys(path, values)
         config = load_config()
     print(describe_batching(config))
     if action is not None:

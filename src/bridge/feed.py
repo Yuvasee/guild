@@ -791,9 +791,8 @@ def take_ripe_batches(
     oldest waiting message, whose typer and wake bring it, and whose turn's hooks bring the rest. A tab is left out
     while a typer holds a claim there (release_dead_typing_claims runs first, so its typer lives), and for
     DELIVERY_RETRY_EVERY_MS after it was taken (spawned_at, kept by the caller), so a typer waiting for the tab to go
-    idle is not spawned again each round."""
-    if not config.batch_age_min:
-        return []
+    idle is not spawned again each round. With batch_age_min 0 every waiting message is ripe, so those held before
+    batching went off are woken too."""
     oldest: dict[str, tuple[int, str]] = {}
     for row in conn.execute(
         f"""

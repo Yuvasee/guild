@@ -1,4 +1,5 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -73,7 +74,17 @@ def test_missing_config_file_is_created(tmp_path: Path, monkeypatch: pytest.Monk
     assert load_config().batch_age_min == 0
 
 
-@pytest.mark.parametrize("argv", [["set"], ["set", "--minutes", "-1"], ["set", "--messages", "0"]])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["set"],
+        ["set", "--minutes", "-1"],
+        ["set", "--minutes", "inf"],
+        ["set", "--minutes", "nan"],
+        ["set", "--minutes", "1441"],
+        ["set", "--messages", "0"],
+    ],
+)
 def test_bad_set_changes_nothing(config_file: Path, argv: list[str]) -> None:
     with pytest.raises(UsageError):
         run_guild_batch(*argv)
@@ -101,3 +112,28 @@ def test_serve_keeps_its_settings_when_config_is_unreadable(config_file: Path) -
     config_file.write_text("batch_age_min = ")
     state._reload_batch_settings()  # pyright: ignore[reportPrivateUsage]
     assert state.config.batch_age_min == 5
+
+
+def test_config_with_minutes_beyond_a_day_or_not_finite_is_refused(config_file: Path) -> None:
+    for text in ("batch_age_min = 1441\n", "batch_age_min = inf\n", "batch_on_age_min = 1e308\n"):
+        config_file.write_text(text)
+        with pytest.raises(ValueError, match="at most 1440"):
+            load_config()
+
+
+def test_serve_keeps_its_settings_when_config_is_missing(config_file: Path) -> None:
+    state = DashboardState(load_config())
+    config_file.unlink()
+    state._reload_batch_settings()  # pyright: ignore[reportPrivateUsage]
+    assert state.config.batch_age_min == 5
+
+
+def test_concurrent_edits_all_land_and_leave_a_valid_file(config_file: Path) -> None:
+    def edit(n: int) -> int:
+        return run_guild_batch("set", "--messages", str(n + 1))
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(edit, range(8)))
+    assert 1 <= load_config().batch_count <= 8
+    assert config_file.read_text().count("batch_count") == 1
+    assert [p.name for p in config_file.parent.iterdir() if p.name.endswith(".tmp")] == []
