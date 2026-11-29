@@ -30,13 +30,16 @@ cd "$run/src"
 uv sync --frozen --quiet
 export BRIDGE_STATE_DIR=$run/state BRIDGE_CONFIG=$run/config.toml
 rc=0
-if ! uv run --frozen pytest -q -n auto --basetemp="$run/tmp" -o cache_dir="$run/cache"; then
+uv run --frozen pytest -q -n auto --basetemp="$run/tmp" -o cache_dir="$run/cache" || rc=$?
+# Only failed tests (pytest exit 1) are rerun: a run refused or broken before its tests ran has no failures to rerun.
+if [ $rc -eq 1 ]; then
   echo "host-suite: rerunning the failures serially"
   if uv run --frozen pytest -q --lf --lfnf none --basetemp="$run/tmp" -o cache_dir="$run/cache"; then
     echo "host-suite: FLAKY: the failures above passed alone"
-  else
-    rc=1
+    rc=0
   fi
+elif [ $rc -ne 0 ]; then
+  echo "host-suite: the suite did not run its tests (pytest exit $rc); see above"
 fi
 exit $rc
 ) </dev/null
