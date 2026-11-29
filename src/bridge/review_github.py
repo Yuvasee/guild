@@ -1,7 +1,6 @@
 import contextlib
 import fnmatch
 import json
-import re
 import subprocess
 import time
 from collections.abc import Generator, Sequence
@@ -97,14 +96,6 @@ _UNSENT = (PENDING, "DISMISSED")
 REVIEW_LOCKFILES = ("uv.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock")
 APPROVED_STATE = "APPROVED"
 PERSIST_SANDBOX = "PERSIST_SANDBOX"
-# The same rule as the sandbox CI: a line of its own, so a body that only names the flag in prose keeps nothing.
-_PERSIST_SANDBOX_RE = re.compile(r"^\s*PERSIST_SANDBOX\s*=\s*true\s*$", re.I | re.M)
-
-
-def is_sandbox_kept(body: str) -> bool:
-    return bool(_PERSIST_SANDBOX_RE.search(body))
-
-
 NO_SUCH_NUMBER = "NONE"
 _FINAL_STATES: dict[str, str] = {}
 OWNER_LABEL_COLOR = "0e8a16"
@@ -404,7 +395,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
         related_prs=map_markdown_to_related_prs(body, repo, number),
         must_merge=map_pr_to_must_merge(config, repo, number, node, tuple(ref for ref, _ in dependencies)),
         preconditions=map_markdown_to_preconditions(body, repo, number),
-        persist_sandbox=is_sandbox_kept(body),
+        persist_sandbox=PERSIST_SANDBOX in body,
         issue_missing=needs_issue(config, repo)
         and not names_issue(config.issue_prefixes, str(node["headRefName"]), str(node["title"]), body),
         others_reviewed=has_review_by_others(node["latestReviews"]["nodes"], config),

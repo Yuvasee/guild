@@ -33,17 +33,17 @@ from bridge.review_deps import (
     map_states_to_blockers,
 )
 from bridge.review_github import (
+    PERSIST_SANDBOX,
     GitHubError,
     LiveMergeFacts,
     fetch_pr_states,
-    is_sandbox_kept,
     map_pr_to_must_merge,
     read_live_merge_facts,
     run_gh,
 )
 from bridge.reviews import find_owner, list_stacked_on, send_to_handle, tell_owner
 
-SANDBOX_BLOCK = "PERSIST_SANDBOX=true in its body"
+SANDBOX_BLOCK = "PERSIST_SANDBOX in its body"
 MERGE_TIMEOUT_S = 120
 LIVE_TIMEOUT_S = 30
 STACK_REFUSAL = "part of a stack"
@@ -117,7 +117,7 @@ def find_live_block_alone(conn: sqlite3.Connection, config: Config, row: sqlite3
     refusal = find_standing_rule_block(config, row, live)
     if refusal is not None:
         return map_refusal_to_reason(refusal, config)
-    if is_sandbox_kept(live.body):
+    if PERSIST_SANDBOX in live.body:
         return SANDBOX_BLOCK
     if restricted := find_pr_restricted_block(conn, config, row, live.body):
         return restricted
@@ -332,8 +332,8 @@ def tell_merged(
 
 def tell_sandbox(conn: sqlite3.Connection, config: Config, row: sqlite3.Row, now: int) -> list[tuple[int, Recipient]]:
     text = (
-        f"{row['url']} ({row['title']}) is ready to auto-merge except a PERSIST_SANDBOX=true line in its body; "
-        f"remove it (or ask {config.owner_name}) and it merges."
+        f"{row['url']} ({row['title']}) is ready to auto-merge except PERSIST_SANDBOX in its body; remove it (or ask "
+        f"{config.owner_name}) and it merges."
     )
     conn.execute("UPDATE review_prs SET sandbox_told_oid = head_oid WHERE ref = ?", (row["ref"],))
     return tell_owner_or_assistant(conn, config, row, text, now)

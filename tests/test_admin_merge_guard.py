@@ -57,7 +57,7 @@ NOT_ADMIN = [
     "gh api repos/acme/web/pulls/42 --jq .mergeable",
     "gh api repos/acme/web/rulesets",
     "gh api repos/acme/web/branches/main/protection",
-    'gh api graphql -f query=\'{ repository(owner: "acme", name: "web") { rulesets(first: 5) { totalCount } } }\'',
+    "gh api graphql -f query='{ repository(owner: \"acme\", name: \"web\") { rulesets(first: 5) { totalCount } } }'",
     "gh ruleset list -R acme/web",
     "git commit -m 'never gh pr merge --admin'",
     "grep -rn -- --admin docs/",
