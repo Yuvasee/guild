@@ -1,3 +1,4 @@
+import argparse
 import json
 import sqlite3
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 from test_review_worktree import NOW, REVIEWS_CONFIG, TOP, compare_docs, config_for, large
 from test_reviews import REF, add_lead, add_session, add_work, make_pr, setup_pr
 
+from bridge.cli_guild import cmd_review_doc
 from bridge.config import Config
 from bridge.db import transaction
 from bridge.review_github import (
@@ -20,7 +22,7 @@ from bridge.review_github import (
     map_compare_to_doc_diff,
 )
 from bridge.review_post import DOC_ESCALATE_AFTER_MS, ask_for_doc_updates, tell_assistant_of_stale_docs
-from bridge.review_worktree import map_doc_to_served, register_doc
+from bridge.review_worktree import DocError, map_doc_to_served, register_doc
 from bridge.reviews import (
     find_last_pusher,
     list_docs_to_compare,
@@ -281,3 +283,34 @@ def test_a_merge_of_the_base_counts_nothing_against_the_doc() -> None:
     ]
     assert count_own_commits_since(commits, "d0c") == 2, "merges left out"
     assert count_own_commits_since(commits, "zzz") is None
+
+
+def test_a_doc_whose_pr_head_is_behind_the_code_is_refused_and_one_behind_only_docs_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setattr("bridge.cli_guild.screen_doc_for_warnings", lambda page, config: [])
+    monkeypatch.setattr("bridge.cli_guild.check_review_doc", lambda page: ([], ""))
+    conn = setup_pr(tmp_path, head_oid="b" * 40, **large())
+    asked: list[tuple[str, str, str, int | None]] = []
+
+    def compare_with_github(repo: str, doc_commit: str, head: str, number: int | None = None) -> DocDiff:
+        assert not conn.in_transaction, "the network call must not hold the database write lock"
+        asked.append((repo, doc_commit, head, number))
+        return DocDiff(2, 0, True) if doc_commit == "d" * 40 else DocDiff(2, 9, False)
+
+    def register_by_command(commit: str) -> int:
+        source = tmp_path / "doc.html"
+        source.write_text(f'<html><head><meta name="pr-head" content="{commit}"></head><body>{TOP}</body>')
+        return cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, REVIEWS_CONFIG)
+
+    monkeypatch.setattr("bridge.review_worktree.fetch_doc_diff", compare_with_github)
+    with pytest.raises(DocError) as refused:
+        register_by_command("a" * 40)
+    assert "aaaaaaaaa" in str(refused.value) and "bbbbbbbbb" in str(refused.value)
+    assert "rebuild the doc on the current head" in str(refused.value)
+    assert asked == [("Org/app", "a" * 40, "b" * 40, 7)]
+    assert conn.execute("SELECT doc_file FROM review_prs").fetchone()[0] is None
+    assert register_by_command("d" * 40) == 0
+    assert register_by_command("b" * 40) == 0
+    assert len(asked) == 2, "the PR's own head is not compared"

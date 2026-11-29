@@ -28,7 +28,7 @@ from bridge.review_doc_check import (
     read_doc_head,
     read_reader_rounds,
 )
-from bridge.review_github import list_loc_excluded
+from bridge.review_github import GitHubError, fetch_doc_diff, list_loc_excluded
 from bridge.review_marks import convert_reviews_to_text, map_html_to_reviews
 
 FRESH_FOR_PREPARING_MS = 14 * 24 * 3_600_000
@@ -1078,6 +1078,29 @@ def register_doc(
         ),
     )
     return page
+
+
+def refuse_stale_doc_head(conn: sqlite3.Connection, ref: str, source: Path) -> None:
+    """A doc whose pr-head is not the PR's head, and whose later commits are not all comments or docs (the rule that
+    marks a doc current on the page), is refused. It asks GitHub, so it runs with no transaction open; GitHub not
+    answering lets the doc through: the page marks it later."""
+    row = conn.execute("SELECT repo, number, head_oid FROM review_prs WHERE ref = ?", (ref,)).fetchone()
+    try:
+        marker = read_doc_head(source.read_bytes())
+    except OSError:
+        return
+    if row is None or not marker or str(row["head_oid"]).lower().startswith(marker.lower()):
+        return
+    head = str(row["head_oid"])
+    try:
+        diff = fetch_doc_diff(str(row["repo"]), marker, head, int(row["number"]))
+    except GitHubError:
+        return
+    if not diff.cosmetic:
+        raise DocError(
+            f"{ref}: the doc's pr-head {marker[:DOC_SHA_CHARS]} is not the PR's head {head[:DOC_SHA_CHARS]}, "
+            "and the commits between them change code: rebuild the doc on the current head"
+        )
 
 
 def list_files_at(worktree: Path, commit: str) -> frozenset[str] | None:

@@ -20,6 +20,7 @@ import pytest
 
 from bridge.db import connect
 from bridge.procinfo import process_start_ms
+from bridge.review_github import GitHubError
 
 VENV_BIN = Path(sys.executable).parent
 
@@ -214,6 +215,16 @@ def _first_reader_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
         return [(1, [], "right")]
 
     monkeypatch.setattr("bridge.review_worktree.read_reader_rounds", one_clean_round)
+
+
+@pytest.fixture(autouse=True)
+def _github_compare_offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Registering a doc compares its pr-head with the PR's head on GitHub; tests get no answer, so it passes."""
+
+    def no_answer(*args: object, **kwargs: object) -> object:
+        raise GitHubError("offline")
+
+    monkeypatch.setattr("bridge.review_worktree.fetch_doc_diff", no_answer)
 
 
 STUB_AGTERMCTL = """#!/bin/sh
