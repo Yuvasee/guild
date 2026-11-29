@@ -111,6 +111,11 @@ def find_state_claim_problems(
     return problems
 
 
+def find_reproduced_without_log(claim: str) -> bool:
+    """A claim that says REPRODUCED and names no file or URL a verifier could open."""
+    return "REPRODUCED" in claim and not any(re.match(r"[(\"'`]*(/|~/|\./|https?://)", t) for t in claim.split())
+
+
 def map_problems_to_refusal(problems: list[str]) -> str:
     return (
         "bridge: a state word carries where it was read, and this claim does not match it:\n"

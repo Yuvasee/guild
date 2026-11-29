@@ -182,6 +182,8 @@ def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_p
     assert worker.returncode == 2 and "puts words in Sam's mouth" in worker.stderr
     with bridge_env.connect() as db:
         assert db.execute("SELECT state FROM asks WHERE id = 1").fetchone()[0] == "in_progress"
+    warned = team.guild("ask", "done", "1", "--claim", "REPRODUCED the retry bug on abc1234", pid=team.a)
+    assert warned.returncode == 0 and "cites no log path or URL" in warned.stderr
 
 
 def test_a_sentence_naming_more_than_one_pr_or_commit_is_left_unchecked() -> None:
@@ -337,3 +339,13 @@ def test_a_hedge_after_the_verb_does_not_hide_the_attribution(text: str) -> None
 def test_auxiliaries_between_the_owner_and_the_verb_still_attribute() -> None:
     assert find_unsourced_owner_words("Sam has already approved it.", ["Sam"]) == ["Sam has already approved it."]
     assert find_unsourced_owner_words("Sam уже решил.", ["Sam"]) == ["Sam уже решил."]
+
+
+def test_reproduced_claim_needs_a_path_or_url() -> None:
+    from bridge.claim_check import find_reproduced_without_log
+
+    assert find_reproduced_without_log("REPRODUCED on abc1234")
+    assert not find_reproduced_without_log("REPRODUCED, output in /var/log/run1.txt")
+    assert not find_reproduced_without_log("REPRODUCED (~/logs/a.txt)")
+    assert not find_reproduced_without_log("REPRODUCED, see https://example.org/run/3")
+    assert not find_reproduced_without_log("OBSERVED in the pod spec")

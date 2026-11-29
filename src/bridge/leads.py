@@ -237,12 +237,17 @@ def map_names_to_brief_rules(names: list[str], config: Config) -> str:
         "this will be used' comes right after them, not folded; other details folded after; "
         'a few key terms defined at first use as <ins title="definition">term</ins>.'
     )
+    evidence_log = (
+        "Raw output of a command you cite as evidence is saved to a log file outside your worktree (it is removed "
+        "when you close), and the claim cites that path."
+    )
     scope = (
         "Work beyond the task's stated scope goes to a follow-up, even if already written: say what you left out "
         "and why. When a merge from main conflicts with a narrower scope main chose on purpose, keep main's intent "
         "and read that PR before overriding it or its tests."
     )
-    return f"{claude}\n{linear}\n{EVIDENCE_RULE}\n{' '.join(t for t in (reviews, review_doc) if t)}\n{scope}"
+    docs = " ".join(t for t in (reviews, review_doc) if t)
+    return f"{claude}\n{linear}\n{EVIDENCE_RULE} {evidence_log}\n{docs}\n{scope}"
 
 
 def list_leads(conn: sqlite3.Connection, include_retired: bool = False) -> list[Lead]:

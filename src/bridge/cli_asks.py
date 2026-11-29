@@ -36,7 +36,7 @@ from bridge.asks import (
     wait_ask,
 )
 from bridge.board import Party, resolve_handle
-from bridge.claim_check import find_state_claim_problems, map_problems_to_refusal
+from bridge.claim_check import find_reproduced_without_log, find_state_claim_problems, map_problems_to_refusal
 from bridge.cli_board import nudge_recipients
 from bridge.config import Config
 from bridge.db import now_ms, transaction
@@ -260,6 +260,12 @@ def cmd_ask_done(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
     actor = current_actor(conn, config)
     if problems := find_state_claim_problems(str(args.claim), config.pr_short_names):
         raise UsageError(map_problems_to_refusal(problems))
+    if find_reproduced_without_log(str(args.claim)):
+        print(
+            "warning: the claim says REPRODUCED but cites no log path or URL; save the command's raw output "
+            "outside your worktree and cite it",
+            file=sys.stderr,
+        )
     with transaction(conn):
         ask = claim_ask_done(conn, int(args.id), actor, str(args.claim), now_ms())
         picked, sent = assign_verifiers(conn, config, [ask], now_ms())
