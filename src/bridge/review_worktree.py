@@ -9,6 +9,8 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -23,10 +25,12 @@ from bridge.review_doc_check import (
     RASTER_SUFFIXES,
     PlainLimits,
     find_doc_problems,
+    find_sandbox_problems,
     find_screenshot_problems,
     read_doc_head,
     read_reader_rounds,
 )
+from bridge.review_github import list_loc_excluded
 from bridge.review_marks import convert_reviews_to_text, map_html_to_reviews
 
 FRESH_FOR_PREPARING_MS = 14 * 24 * 3_600_000
@@ -1042,6 +1046,10 @@ def register_doc(conn: sqlite3.Connection, config: Config, ref: str, source: Pat
     images = list_doc_images(text, source.parent)
     shots = [name for name in images if Path(name).suffix.lower() in RASTER_SUFFIXES]
     problems.extend(find_screenshot_problems(text, changed, config.review_ui_paths, shots))
+    counts = count_changed_lines(wt, str(row["base"]), commit) if wt and config.review_ui_paths else None
+    problems.extend(
+        find_sandbox_problems(text, counts, config.review_ui_paths, list_loc_excluded(config), read_url_status)
+    )
     if problems:
         listed = "".join(f"\n- {problem}" for problem in problems)
         raise DocError(f"{ref}: the doc was not registered, as {REVIEW_DOC_SPEC} asks:{listed}")
@@ -1105,6 +1113,41 @@ def list_changed_files(worktree: Path, base: str, commit: str) -> list[str] | No
             continue
         return [name.decode("utf-8", "replace") for name in listed.split(b"\0") if name]
     return None
+
+
+def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int] | None:
+    """Added + deleted lines per file the PR changes against its base; None when they cannot be read."""
+    if not worktree.is_dir():
+        return None
+    for ref in (f"origin/{base}", base):
+        try:
+            listed = subprocess.run(
+                ["git", "-C", str(worktree), "diff", "--numstat", "--no-renames", f"{ref}...{commit}"],
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+                check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        counts: dict[str, int] = {}
+        for line in listed.splitlines():
+            added, deleted, path = line.split("\t", 2)
+            counts[path] = (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 0
+        return counts
+    return None
+
+
+def read_url_status(url: str) -> int | str:
+    """The status a GET of the url answers within 10 s; the reason as text when none comes."""
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            return int(response.status)
+    except urllib.error.HTTPError as exc:
+        return exc.code
+    except (OSError, ValueError) as exc:
+        return f"no answer ({exc})"
 
 
 def fill_doc_heads(conn: sqlite3.Connection) -> None:

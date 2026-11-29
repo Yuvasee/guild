@@ -13,7 +13,7 @@ from bridge import review_doc_check
 from bridge.config import Config, map_toml_to_config
 from bridge.db import transaction
 from bridge.review_doc_check import PlainLimits, find_doc_problems, read_reader_rounds, record_reader_round
-from bridge.review_worktree import DocError, list_changed_files, read_registered_doc, register_doc
+from bridge.review_worktree import DocError, count_changed_lines, list_changed_files, read_registered_doc, register_doc
 
 WHERE = """
 <h2>Where to look</h2>
@@ -802,6 +802,52 @@ def test_changed_files_that_cannot_be_read_refuse_the_doc_when_ui_paths_are_set(
     for changed in unreadable:
         (refused,) = review_doc_check.find_screenshot_problems(page, changed, UI, ["shot.png"])
         assert "changed files cannot be read" in refused and "once the PR has its review worktree" in refused
+
+
+SANDBOX = "https://pr-12.sandbox.example.com/"
+
+
+def find_sandbox(page: str, counts: dict[str, int] | None, status: int | str = 200) -> list[str]:
+    return review_doc_check.find_sandbox_problems(page, counts, UI, ("*.lock",), lambda url: status)
+
+
+def test_a_pr_with_100_ui_lines_needs_a_live_sandbox_link_that_answers_200() -> None:
+    page = make_doc().decode()
+    counts = {"web/app/Button.tsx": 70, "admin/src/Form.tsx": 50}
+    (refused,) = find_sandbox(page, counts)
+    assert "changes 120 UI lines" in refused and "no live sandbox link" in refused
+    linked = page.replace("</body>", f'<p>Try it: <a href="{SANDBOX}">sandbox</a></p></body>')
+    assert find_sandbox(linked, counts) == []
+    assert find_sandbox(page.replace("</body>", f"<p>{SANDBOX}</p></body>"), counts) == []
+    (down,) = find_sandbox(linked, counts, 502)
+    assert "answers 200" in down and f"{SANDBOX} answered 502" in down
+    (silent,) = find_sandbox(linked, counts, "no answer (timed out)")
+    assert "no answer (timed out)" in silent
+
+
+def test_a_sandbox_link_inside_a_closed_fold_does_not_count() -> None:
+    folded = (
+        make_doc().decode().replace("</body>", f"<details><summary>Links</summary><p>{SANDBOX}</p></details></body>")
+    )
+    (refused,) = find_sandbox(folded, {"web/app/Button.tsx": 120})
+    assert "no live sandbox link" in refused
+
+
+def test_tests_stories_snapshots_and_under_100_ui_lines_need_no_sandbox() -> None:
+    page = make_doc().decode()
+    noise = {"web/A.test.tsx": 60, "web/A.stories.tsx": 40, "web/__snapshots__/A.snap": 90, "web/pnpm.lock": 90}
+    assert find_sandbox(page, noise) == []
+    assert find_sandbox(page, {"web/app/Button.tsx": 99, "src/server.py": 500}) == []
+    assert find_sandbox(page, None) == []
+
+
+def test_the_lines_a_pr_changes_come_from_numstat_in_the_review_worktree(tmp_path: Path) -> None:
+    repo, second = make_worktree(tmp_path)
+    first = git("rev-parse", "HEAD", cwd=repo)
+    counts = count_changed_lines(repo, first, second)
+    assert counts is not None and set(counts) == {"tests/test_run.py"} and counts["tests/test_run.py"] > 0
+    assert count_changed_lines(repo, "no-such-base", second) is None
+    assert count_changed_lines(tmp_path / "missing", first, second) is None
 
 
 def test_the_files_a_pr_changes_come_from_the_review_worktree(tmp_path: Path) -> None:

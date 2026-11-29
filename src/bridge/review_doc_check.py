@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
@@ -935,6 +936,7 @@ def find_decision_problems(page: str, blocks: "list[_Block]", owner: str) -> lis
     return problems
 
 
+_UI_NOISE_RE = re.compile(r"\.stories\.\w+$|\.snap$|(?:^|/)__snapshots__/")
 _TEST_PATH_RE = re.compile(
     r"(?:^|/)(?:tests?|__tests__|e2e|__snapshots__)/|(?:^|/)test_[^/]*$|[._]tests?\.\w+$|\.spec\.\w+$"
 )
@@ -946,11 +948,13 @@ RASTER_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 
 
 class _VisibleImages(HTMLParser):
-    """The src of every <img> the doc shows when it opens: outside any <details> that is closed."""
+    """The src of every <img>, the href of every <a> and the text the doc shows when it opens: outside any <details>
+    that is closed."""
 
     def __init__(self) -> None:
         super().__init__()
         self.srcs: list[str] = []
+        self.links_and_text: list[str] = []
         self._details: list[bool] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -959,20 +963,71 @@ class _VisibleImages(HTMLParser):
             self._details.append("open" in values)
         elif tag == "img" and all(self._details) and values.get("src"):
             self.srcs.append(str(values["src"]))
+        elif tag == "a" and all(self._details) and values.get("href"):
+            self.links_and_text.append(str(values["href"]))
+
+    def handle_data(self, data: str) -> None:
+        if all(self._details):
+            self.links_and_text.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         if tag == "details" and self._details:
             self._details.pop()
 
 
-def read_visible_image_names(page: str) -> set[str]:
+def _read_visible(page: str) -> _VisibleImages:
     reader = _VisibleImages()
     try:
         reader.feed(page)
         reader.close()
     except (AssertionError, ValueError):
         pass
-    return set(reader.srcs)
+    return reader
+
+
+def read_visible_image_names(page: str) -> set[str]:
+    return set(_read_visible(page).srcs)
+
+
+SANDBOX_MIN_UI_LINES = 100
+_SANDBOX_URL_RE = re.compile(r"https?://[\w.-]*\bsandbox\.[\w.-]+(?::\d+)?(?:/[^\s\"'<>)]*)?", re.I)
+
+
+def find_sandbox_problems(
+    page: str,
+    line_counts: dict[str, int] | None,
+    ui_paths: tuple[str, ...],
+    skipped: tuple[str, ...],
+    read_status: Callable[[str], int | str],
+) -> list[str]:
+    """A PR with SANDBOX_MIN_UI_LINES or more changed lines in UI files (tests, stories, snapshots and `skipped` base
+    names left out) shows a live sandbox URL (a host with a `sandbox.` label, as in pr-<n>.sandbox.<domain>) outside any
+    closed <details>, and a GET of it answers 200. `line_counts` is added + deleted per changed file; None when they
+    cannot be read, which find_screenshot_problems already refuses."""
+    if not ui_paths or not line_counts:
+        return []
+    lines = sum(
+        count
+        for path, count in line_counts.items()
+        if any(fnmatch.fnmatchcase(path, glob) for glob in ui_paths)
+        and not _TEST_PATH_RE.search(path)
+        and not _UI_NOISE_RE.search(path)
+        and not any(fnmatch.fnmatchcase(path.rsplit("/", 1)[-1], name) for name in skipped)
+    )
+    if lines < SANDBOX_MIN_UI_LINES:
+        return []
+    urls = dict.fromkeys(_SANDBOX_URL_RE.findall(" ".join(_read_visible(page).links_and_text)))
+    if not urls:
+        return [
+            f"the PR changes {lines} UI lines and the doc has no live sandbox link outside a closed <details> (a "
+            "pr-<number>.sandbox.<domain> address): the owner's rule is that a medium or large UI change needs a "
+            "sandbox he can open, so put its URL in the doc"
+        ]
+    results = {url: read_status(url) for url in urls}
+    if 200 in results.values():
+        return []
+    shown = ", ".join(f"{url} answered {status}" for url, status in results.items())
+    return [f"the PR changes {lines} UI lines and no sandbox link in the doc answers 200: {shown}"]
 
 
 def find_screenshot_problems(
