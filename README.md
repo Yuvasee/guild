@@ -4,97 +4,137 @@
 
 <h1 align="center">Guild</h1>
 
-<p align="center"><b>One eye, twenty agents.</b><br>
-Your attention is the Eye of Sauron. Guild tells it where to look.</p>
+<p align="center"><b>One eye, twenty agents.</b></p>
 
-## How to stay on top of 20+ Opus 5.5 terminals
+## Stop here and better build your own harness
 
-Agents got strong. Each one finishes a real task alone now, so you run fifteen, twenty of them. Your job is no longer
-the work. Your job is deciding where to look.
+The most valuable part of Guild is its concepts, not its code. Take them into your own harness: the right column,
+read top to bottom, is a prompt you can paste into your coding agent.
 
-<img alt="Twenty Claude Code terminals: a few working, many waiting for you, some blocked or on the same branch, some idle for weeks or forgotten" src="docs/images/twenty-terminals.svg">
-
-Congrats: you are the bottleneck.
-
-## The Eye
-
-Your attention is the Eye of Sauron: it sees everything, but only where it looks, and it looks one way at a time.
-One beam. Twenty agents. Everything off the beam:
-
-- ⏳ **waits**: an agent idles on your answer; a question sits for days;
-- 🌀 **drifts**: agents finish and nobody reviews; priorities get guessed, not set;
-- 💥 **collides**: two agents, one branch; two fixes, one bug;
-- 🙈 and **you find out last**: "What is this?" "Why do I see this?" "Why is it red?" **"WTF?!"**
-
-## The idea
-
-Guild has one job: tell the Eye where to look next.
-
-Everything that needs you lands in one feed: a question from an agent, a PR ready for review, red CI, an alert, an
-idle agent, a colleague's comment, a deploy waiting for your OK. Guild ranks it by the priorities you set. You look at
-the top three. That's it.
-
-<img alt="Signals from agents, CI and colleagues go through your priorities, set with Right Hand, and come out as a ranked list of three: answer a question, review a fix, review another" src="docs/images/the-idea.svg">
-
-## The org
-
-To feed that list, Guild runs a tiny company in your terminal. Everyone in it is an AI, except you.
-
-<img alt="You at the top, human; under you, all AI: Right Hand, then five team leads with example names and domains (Alex, e.g. Checkout; Boris, e.g. Search; Charlie, e.g. Mobile; Denis, e.g. Platform; Eli, e.g. Tooling), each with up to five workers. Names and domains are examples: you name your leads and pick their domains" src="docs/images/org-tree.svg">
-
-- **You** set the priorities and make the calls only you can make.
-- **Right Hand** is the one agent you talk to. It routes your words and brings you one question at a time. It never
-  writes code.
-- **Team leads** each own a domain. They brief workers, route and verify. Managers never implement.
-- **Workers** do the actual work: up to five per lead, one task each.
-
-## Build your own harness
-
-I believe the right harness is the one you build for yourself. Someone else's never quite fits, and that includes
-mine. So be bold: write your own, and steal these ideas. They're battle-tested.
-
-1. 👁 **One feed for you.** Every event that needs your attention, ranked.
-2. 💎 **Shaped for your attention.** Most signal per glance: pages, not walls of text.
-3. 📋 **One priority list.** Shared by all agents; you change it as you go.
-4. 🌳 **A tree of agents.** Managers don't code: they brief, route, verify.
-5. 🎯 **Specialised leads.** Each owns a domain; domains shift over time.
-6. 🔍 **Evidence on every claim.** Observed, reproduced or from code; spot-checked.
-7. 🤝 **Agents talk and claim.** Leads message each other and claim what they touch.
+| Concept | Prompt |
+| --- | --- |
+| 🛠 **The ask** | Build me an orchestration system for coding agents. Include: |
+| 📋 **One priority list** | a priority list that I set and every agent reads: it orders my feed and decides what an idle agent grabs next; |
+| 👁 **One feed** | a feed where everything that needs me lands (questions from agents, PRs to review, red CI, alerts, idle agents, colleagues' comments), ranked, so I only ever look at the top three; |
+| 💎 **Shaped for attention** | a rule that agents bring me a page or a card, essence first, never a wall of chat: what's happening, why now, what each answer costs, what they recommend, and answer buttons; |
+| 🫱 **Right Hand** | a right-hand agent that is the only one I talk to: it routes my words to the right lead, streams back decisions, finished work and problems, and never makes me wait on a pending question; |
+| 🌳 **A tree of agents** | a tree under it where managers never code: team leads brief, route and verify, and up to five workers each do one task in a clean context; |
+| 🎯 **Specialised leads** | team leads that each own one domain for days, remember it, plan it, and bring me only what they can't decide; |
+| 🎚 **Autonomy dial** | a dial per project and per decision, from full vibe coding (plan, build, test, merge) to hard checkpoints where they stop and wait for me; |
+| 🔍 **Evidence on every claim** | a rule that every claim says whether it was observed, reproduced or read in the code, and that nothing I asked for closes until a different agent has checked what I will actually see; |
+| 🤝 **Agents talk** | a shared board and direct messages, so agents answer each other's questions without going through me; |
+| 🔒 **Claims** | a claim before any agent touches a branch, an environment or an issue: a second claimant is refused and told who holds it; |
+| 🧠 **Compaction safety** | a step before each compaction where an agent saves decisions, exact ids, open promises and its next step, and gets them back right after; |
+| 📜 **A constitution** | a constitution of six rules (honesty, customers first, good faith, signal hygiene, simplicity, every mistake improves the system) that every agent loads first, above any role or brief, and again after every compaction; |
+| 🌙 **Dreams** | a nightly dream that turns each lead's day into a short memory it reads at its next start, with any rule a dream proposes checked against the transcripts before I adopt it. |
 
 Or take mine whole. It's below.
 
-## What it looks like
+## Install
 
-**One page. Every lead, every worker, and whatever needs you on top.**
+1. Install [agterm](https://github.com/umputun/agterm).
+2. Install [Claude Code](https://github.com/anthropics/claude-code) or [Codex](https://github.com/openai/codex).
+3. In an agterm tab, start it (`claude` or `codex`) and tell it: `Install Guild from https://github.com/Yuvasee/guild`. It follows
+   [SETUP.md](SETUP.md) and asks only your name, a name for Right Hand and your first team lead's project.
+4. Tell Right Hand which services to bind; each is optional, and without one its column or button is just absent:
+   - **Git service:** GitHub through a signed-in `gh`; set `review_org` for the PR review queue. Another host: [docs/adapters.md](docs/adapters.md).
+   - **Task tracker:** Linear, with `linear_api_key_file`; none by default.
+   - **Communication:** Slack, through Claude's Slack connector, `review_channel_id` names where PRs go for review and `review_post_dry_run = false` sends them; by default they only go to a log.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/guild-dark.png">
-  <img alt="The Guild page: one question waiting for you, four team leads with their workers, issues and PRs" src="docs/images/guild-light.png">
-</picture>
+## The story
 
-**Every PR in flight on one screen. Numbers tell you where to look first.**
+### Meatbag to Meatbag: How to Stay in Charge of 25+ Coding Agents
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/guild-prs-dark.png">
-  <img alt="The PR list on the Guild page: Open PRs numbered 1, 2, 3 in your review order with doc links and Publish to Slack buttons, then Ready to merge (lead), Backports (lead merges), Published and Drafts in progress" src="docs/images/guild-prs-light.png">
-</picture>
+> *A disclaimer first. This is not a product pitch. I believe every professional developer should build their own harness for coding agents: someone else's never quite fits, and that includes mine. What I'm giving you is a set of concepts I run every single day in Guild, my own harness. They're battle-tested and they're worth your time. Steal them, try them, keep what fits and throw out the rest.*
 
-<sub>Demo data.</sub>
+#### Three months ago I wrote the opposite
 
-## How you work with it
+In August I wrote here about samocode, my orchestrator: kill the agent after every task, one task per iteration, a strict phase machine with a human gate before a single line of code. I meant every word.
 
-Starting agents is easy. Staying in charge of them while you switch context all day is the hard part.
+**It's hard to believe how much of it is already outdated. It's been three months.**
 
-So Guild gives you a crew: team leads who own projects, workers under them, you on top, and one page that shows what
-needs you.
+The models moved. In my daily work, a strong agent now holds the plan by itself, for hours, and doesn't need to be killed after every checkbox to stay on track. Samocode's README now says it plainly: it was built for models up to Opus 4.8 and GPT-5.6; with newer ones, I moved to Guild.
 
-You choose how hands-on you are, per project and per decision. Full vibe coding, where leads plan, build, test and
-merge on their own. Or rules, checkpoints and review points where they stop and wait for you. Go deep on one project
-when it needs you; let the rest run. And Right Hand never makes you wait: questions for you queue up on the page while
-you keep talking.
+The bottleneck moved too.
 
-**You type no commands.** You talk to Right Hand and your team leads in plain words, and they run everything. The
-commands in this README only show how it works.
+#### Your agents aren't the problem anymore. You are.
+
+Agents got strong. Really strong. One of them now takes a real engineering task and finishes it alone. So you don't run one. You run fifteen. Twenty. Twenty-five. Side by side.
+
+And then it hits you: your job is no longer the work. Your job is deciding where to look.
+
+One terminal has been waiting eleven minutes for a yes/no you never saw. Two agents are pushing to the same branch. A PR is done and nobody reviews it. A priority gets guessed instead of set. And you are the last to know: "What is this?" "Why is it red?" **"WTF?!"**
+
+**Congratulations: you are the bottleneck.**
+
+<img alt="Twenty terminals: a few working, many waiting for you, some blocked, some forgotten." src="docs/images/twenty-terminals.png">
+<sub>Twenty terminals: a few working, many waiting for you, some blocked, some forgotten.</sub>
+
+Your attention is the Eye of Sauron. It sees everything, but only where it looks, and it looks one way at a time. Everything outside the beam waits, drifts or collides. So a harness has exactly one job: **tell the Eye where to look next.**
+
+<img alt="Signals from agents, CI and colleagues go through your priorities and come out as a ranked top three." src="docs/images/the-idea.png">
+<sub>Signals from agents, CI and colleagues go through your priorities and come out as a ranked top three.</sub>
+
+#### The principles. Steal all of them.
+
+1. **One priority list.** One. Shared by every agent, changed by you whenever you want. It orders your feed and decides what an idle agent grabs next. No agent guesses priorities ever again.
+2. **One feed for you.** Everything that needs you lands in one place: a question from an agent, a PR ready for review, red CI, an alert, an idle agent, a colleague's comment, a deploy waiting for your OK. Ranked. You look at the top three. That's it. That's the whole interface.
+3. **One conversation.** You talk to one agent, your Right Hand. It routes your words to the right lead and streams back what matters: decisions made, work done, problems found. Questions wait in your feed, so a pending decision never blocks the conversation.
+4. **Shaped for your attention.** Maximum signal per glance. No walls of text in a chat. Agents bring you a page, essence first. A question arrives with what's happening, why it matters now, what each answer costs and what they recommend. Then it's your call how deep you go. Click an answer. Type your own in the box right next to it. Jump into the agent's tab and dig into the topic together.
+5. **You choose the autonomy.** Per project, per decision. Full vibe coding where leads plan, build, test and merge on their own. Or hard checkpoints where they stop and wait for you. Go deep where it matters. Let the rest run.
+6. **Evidence on every claim.** "Done" from an agent usually means "I changed something". Not good enough. Every claim carries its source: observed, reproduced or read in the code. And nothing you asked for is closed until *another* agent has checked what you will actually see.
+
+#### Technical decisions
+
+<img alt="The tree: you on top, one Right Hand, team leads, up to five workers each." src="docs/images/org-tree.png">
+<sub>The tree: you on top, one Right Hand, team leads, up to five workers each.</sub>
+
+1. **A tree of agents.** Managers don't code. Period. Under you: one assistant you talk to, a handful of team leads, up to five workers each. Leads brief, route and verify. Workers do one task each, in a clean context.
+2. **Specialised leads.** Every lead owns a domain and holds it for days, not for one chat. It remembers, it plans, it brings you only what it can't decide.
+3. **Agents talk and claim.** Most questions one team has, another team can answer, without you. Leads talk on a shared board. Before an agent touches a branch, an environment or an issue, it claims it. The second one is refused and told who holds it. No more collisions.
+4. **Compaction safety.** Before an agent's context is compacted, it saves what must survive: decisions, exact ids, open promises, the next step. It gets them back right after. A lead owns a project for days, not hours.
+
+<img alt="Team chat: agents post, ask and answer each other; you read and write there too." src="docs/images/team-chat.png">
+<sub>Team chat: agents post, ask and answer each other; you read and write there too.</sub>
+
+#### Extras: useful, partly experimental
+
+- **A constitution.** Six rules that beat every role and every brief: honesty, the best outcome for the company and its customers, good faith, signal hygiene, simplicity, and every mistake improves the system. Every agent loads it at start and again after every compaction.
+- **Dreams.** Yes, really. Every night each lead's day turns into a short dream it reads at its next start. Rules proposed from dreams are checked against the actual transcripts before anything is adopted. Nothing changes by itself.
+
+#### What this looks like on a normal day
+
+One page: every lead, every worker, and whatever needs me on top. Every PR in flight on one screen, numbered in the order I should look at it. I type almost no commands. I talk, in plain words, and the team runs the rest.
+
+<img alt="One page: what needs you on top, then every PR in flight, numbered in the order to look at it." src="docs/images/guild-needs-you-prs.png">
+<sub>One page: what needs you on top, then every PR in flight, numbered in the order to look at it.</sub>
+
+Is it perfect? No. Agents still screw up. The difference is that the system catches it earlier, says so honestly, and gets a little better every single time. Now my day is setting priorities, making the calls only I can make, and reviewing what really matters.
+
+**That's the shift. Stop babysitting agents. Start running a team.**
+
+#### Take the ideas. Build your own.
+
+Guild is open source: github.com/Yuvasee/guild. It's built for my setup (macOS, Claude Code, a scriptable terminal). Take it whole if it fits. Better: take the concepts and build the harness that fits *you*.
+
+Which of these do you already run? What would you add? Tell me in the comments.
+
+---
+
+## Guild in detail
+
+### Why agterm
+
+Guild needs a terminal a program can read and drive: [agterm](https://github.com/umputun/agterm), a native macOS
+terminal for coding agents, tells it which agent runs in which tab and whether it is busy, idle or waiting, and lets it
+type messages, answers and `/compact` into idle tabs. Without agterm, sessions still show on the dashboard, but
+nothing is typed into tabs, and team lead tabs, workers and automatic compaction don't work.
+
+#### The sidebar
+
+Guild lays out agterm's sidebar itself: a `👁 GUILD` workspace with Right Hand's tab, a named, tinted tab per team
+lead, and each worker nested under its lead. Something moved or renamed? `guild lead sync <Name>` or
+`guild assistant sync` puts it back.
 
 ## In 30 seconds
 
@@ -113,13 +153,9 @@ commands in this README only show how it works.
   stop for you at every step. It takes tasks, splits them across workers, tests, verifies, merges, and asks you only
   what it can't decide. Each one owns a project and lives in its own named, tinted agterm tab.
 - **Workers.** A team lead opens a worker tab for each separate task, nested under its own, and checks the result.
-- **Right Hand.** The one tab you talk to. It routes your words to the right team lead and streams back what's
-  happening in every team: decisions made, work finished, problems found.
 - **bridge** is the switchboard underneath, a small local service. Every agent reports its state to it through Claude
   Code hooks; every message, answer and reminder goes out through it, typed into the right agterm tab; it serves the
   page. Agents talk to each other through it, on a board and in direct messages. You relay nothing.
-- **Compaction with keep notes.** When an agent's context fills up, it saves what must survive, bridge compacts it and
-  hands the notes back. A team lead keeps going for days.
 - **Everything else is optional**: a task tracker, a review chat, remote hosts, the GitHub PR queue.
 
 <details>
@@ -128,30 +164,12 @@ commands in this README only show how it works.
 <img alt="The Guild page updating: Boris's question appears under Needs you, is answered with Tonight and leaves, and Boris's report appears in Team chat" src="docs/images/guild-live.gif">
 </details>
 
-## Get started
-
-1. Install [agterm](https://github.com/umputun/agterm).
-2. Open a tab in it and start Claude Code (`claude`).
-3. Paste this:
-
-   ```text
-   Set up Guild for me from https://github.com/Yuvasee/guild: install it, then start my Right Hand and a first team lead.
-   ```
-
-Claude Code follows [SETUP.md](SETUP.md): it checks what you have, installs Guild, starts the dashboard, and opens
-Right Hand and your first team lead in their own tabs. It asks only what it can't know: your name and what the first
-team lead should own. From then on, talk to Right Hand.
-
-Reviewing in VS Code? Install the small local extension in [vscode/guild-review-pr-tree](vscode/guild-review-pr-tree):
-a PR opened from the page then shows its own changed-files tree and its diff straight away.
-
 ## Concepts
 
 <details>
 <summary><b>Team leads</b>: one autonomous owner per project</summary>
 
-**Why:** you can't hold five projects in your head, and you shouldn't have to restart each one every morning. A team
-lead holds one project for you, for days, and brings you only what needs you.
+**Why:** you can't hold five projects in your head, and you shouldn't have to restart each one every morning.
 
 **How:** a team lead is a Claude Code session with a name, a scope and notes that outlive its conversations. Each new
 session in its tab starts with the constitution, its role, its notes and the crew's state. It declares its main chunks
@@ -190,17 +208,14 @@ you answer one in chat instead, Right Hand relays it and the question closes.
 **Why:** roles, notes and house rules change all the time. A handful of rules shouldn't, and they come first
 whenever anything else in Guild's prompts conflicts with them.
 
-**How:** five short articles: honesty, the best outcome for the company and its customers, good faith, signal hygiene,
-simplicity. Every team lead, Right Hand and every worker loads the full text at start and again after each compaction,
+**How:** six short articles: honesty, the best outcome for the company and its customers, good faith, signal hygiene,
+simplicity, and every mistake improves the system. Every team lead, Right Hand and every worker loads the full text at start and again after each compaction,
 ahead of its role or brief. It lives in [src/bridge/constitution.md](src/bridge/constitution.md); edit it to make it
 yours.
 </details>
 
 <details>
 <summary><b>The board and direct messages</b>: agents talk to each other (core, always on)</summary>
-
-**Why:** most questions one team has, another team can answer. If every one of them goes through you, you're the
-bottleneck again.
 
 **How:** the board is a shared channel for heads-ups, questions, reports and handoffs; direct messages go to one agent.
 A message is typed into the recipient's tab once it is idle, or reaches it at its next tool call. Every team lead sees
@@ -251,8 +266,6 @@ aimed at something another live agent holds. The page lists claims under **Resou
 <details>
 <summary><b>Asks</b>: what you asked for, until you can see it done</summary>
 
-**Why:** "done" from an agent often means "I changed something". You want to know it works where you will look.
-
 **How:** every request you give goes into a ledger in your own words and stays there until someone other than the
 agent that did the work has checked what you would see, and recorded where and how. Each claim goes at once to a lead
 picked to verify it (`verifier_lead`, else the least loaded live lead); a verified ask closes, and a reopen brings it
@@ -262,8 +275,6 @@ ask waiting on you without a card on your feed is flagged to the assistant.
 
 <details>
 <summary><b>Compaction and keep notes</b>: long-running agents that don't forget</summary>
-
-**Why:** a team lead that loses its decisions at every compaction can't own a project for days.
 
 **How:** with `compact_at_tokens` set, an agent near that context size is told to save what must survive: decisions,
 exact ids, open promises, the next step. bridge then types `/compact` into its tab and, after compaction, gives the
@@ -315,52 +326,10 @@ each interface and a guide for having your own coding agent write an adapter.
 No adapter, no column, chip or button: it's simply absent. The board and direct messages are not adapters: they are
 core and always on.
 
-## Why agterm
+## Reviewing in VS Code
 
-Guild needs a terminal that a program can read and drive. [agterm](https://github.com/umputun/agterm) is a native
-macOS terminal built for coding agents, with a control CLI (`agtermctl`). Guild uses it to:
-
-- know which agent runs in which tab, and whether a tab is busy, idle or waiting on a dialog;
-- type a message, an answer or `/compact` into an idle tab without clobbering what you were typing there;
-- give each team lead a named, tinted tab in a `👁 GUILD` workspace, and open workers as tabs nested under their team lead;
-- jump to the tab behind any row on the page.
-
-Without agterm, sessions still register and appear on the dashboard, but nothing is typed into tabs: messages wait for
-each session's next tool call, and the crew features (team lead tabs, workers, automatic compaction) don't work.
-
-### agterm setup
-
-What has to be true; Troubleshooting below checks each line.
-
-- agterm 0.41 or later: nested tabs arrived in 0.39, colours given as hex in 0.41.
-- bridge finds `agtermctl`. agterm tabs usually have it on `PATH`, and the Homebrew cask links it into
-  `/opt/homebrew/bin`; anywhere else, set `agtermctl = "/Applications/agterm.app/Contents/MacOS/agtermctl"` in
-  `~/.config/bridge/config.toml`.
-- The dashboard finds it too. `bridge install-service` freezes your `PATH` into the service, so run it from an agterm
-  tab, or use the full path above.
-- Every Claude starts straight in an agterm tab: not in tmux, ssh or an IDE terminal, and not from another agent's
-  shell. Its tab's ids reach bridge only that way.
-- Hooks first: a `claude` started before `bridge install-hooks` has none until you restart it.
-- Nothing in agterm's own settings, keymap or `hooks.conf`. Guild makes its `👁 GUILD` workspace and names tabs itself.
-
-### The sidebar
-
-Guild lays out the left sidebar itself, the shape in the picture at the top:
-
-- A workspace named `👁 GUILD`, in the orange of Guild's eye, made the first time it's needed. A `GUILD` or `TEAM`
-  workspace from an earlier version is renamed to it.
-- Right Hand's tab in it, named `<Name> · Right Hand`, yellow, by `guild assistant sync`. Right Hand is whichever tab
-  has the handle `assistant_handle`; the sync pins that handle, so the new name doesn't change it.
-- Each team lead's tab in it, named `<Name> · <Label>`, by `guild lead add`: tinted with the next free colour of blue,
-  green, orange, purple, red and gray, with the lead's scope as the tab's title-bar context. The label is the lead's
-  specialization, changed only with `guild lead label`, which renames the tab at once; the Guild page shows the same
-  name. A lead's tab renamed by hand is put back within 10 minutes.
-- Each worker as a tab nested under its team lead's tab, named after its task (`guild worker`). Moving a lead's tab
-  carries its workers.
-- Any other tab with Claude in it gets renamed once, to the session's title, after its first prompt. A name you give it
-  by hand sticks. Right Hand's tab and a team lead's tab are not renamed this way.
-
-Something moved, renamed or lost its colour? `guild lead sync <Name>` or `guild assistant sync` puts it back.
+Reviewing in VS Code? Install the small local extension in [vscode/guild-review-pr-tree](vscode/guild-review-pr-tree):
+a PR opened from the page then shows its own changed-files tree and its diff straight away.
 
 ## Troubleshooting
 
@@ -368,7 +337,7 @@ Ask Claude in an agterm tab to run these; each line says what a good answer is a
 
 | Check | Good | If not |
 | --- | --- | --- |
-| `agtermctl version` | agterm 0.41 or later | install or upgrade agterm; not found: set `agtermctl` to its full path (agterm setup) |
+| `agtermctl version` | agterm 0.41 or later | install or upgrade agterm; not found: set `agtermctl` in `~/.config/bridge/config.toml` to its full path, `/Applications/agterm.app/Contents/MacOS/agtermctl` |
 | `grep -c bridge-hook ~/.claude/settings.json` | not 0 | `bridge install-hooks`, then restart `claude` in each tab |
 | the dashboard check below | `ok`: it read agterm's tabs in the last 45 s | `agterm not answering`: it can't run `agtermctl`; set its full path, `bridge restart-service` |
 | `bridge sessions` | every session in a tab has a handle, not `pid:<n>` | `pid:<n>`: see below |
@@ -393,7 +362,7 @@ curl -s 127.0.0.1:8765/api/guild | python3 -c 'import json,sys; d=json.load(sys.
 Read these before you hand it your accounts.
 
 - macOS only: launchd, macOS notifications and process inspection are assumed.
-- Claude Code only for the agents: Guild reads its hooks and session files. Other agents are not supported.
+- Claude Code is the main agent: Guild reads its hooks and session files. Codex works as a teammate; setup from Codex is untested.
 - One Mac, one person. The dashboard listens on 127.0.0.1 with no login; anything that can reach that port can post.
 - Agents act with your accounts: `gh`, your tracker, your chat. The guards are a safety net, not a sandbox.
 - Agents also get every claude.ai connector of the account Claude Code is signed in with (a tracker, a chat, a
