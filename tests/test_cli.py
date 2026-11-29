@@ -190,6 +190,31 @@ def test_numbered_tab_renamed_to_plain_name_takes_the_plain_handle(
     assert [s["handle"] for s in listed] == ["work"]
 
 
+def test_worker_tab_keeps_its_handle_when_something_renames_the_tab_to_its_title(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    pid = spawn_process(env={"AGTERM_PANE_ID": "PANE-W", "AGTERM_SESSION_ID": "S-W"})
+    bridge_env.write_session_file(pid, "conv-w")
+    bridge_env.stub_tree.write_text(json.dumps(_worker_tree("O batch-command")))
+    bridge_env.cli("sessions")
+
+    bridge_env.stub_tree.write_text(json.dumps(_worker_tree("Bridge worker brief")))
+    listed = json.loads(bridge_env.cli("sessions", "--json").stdout)
+
+    assert [(s["handle"], s["tab_name"]) for s in listed] == [("batch-command", "Bridge worker brief")]
+
+
+def _worker_tree(name: str) -> dict[str, object]:
+    tab = {
+        "id": "S-W",
+        "name": name,
+        "title": "✳ Bridge worker brief",
+        "parent": "S-LEAD",
+        "surfaces": [{"paneID": "PANE-W"}],
+    }
+    return {"ok": True, "result": {"tree": {"workspaces": [{"name": "WS", "sessions": [tab]}]}}}
+
+
 def test_new_session_renames_its_tab_once_and_a_later_rename_by_hand_stays(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:

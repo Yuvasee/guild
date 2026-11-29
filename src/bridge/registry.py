@@ -846,11 +846,19 @@ def assign_handles(conn: sqlite3.Connection, at_ms: int) -> None:
         str(r["surface"])
         for r in conn.execute("SELECT DISTINCT surface FROM instances WHERE ended_at IS NULL AND surface IS NOT NULL")
     }
-    rows = conn.execute("SELECT surface, tab_name, handle, handle_explicit FROM surfaces ORDER BY surface").fetchall()
+    rows = conn.execute(
+        """
+        SELECT s.surface, s.tab_name, s.handle, s.handle_explicit, t.agterm_session IS NOT NULL AS child
+        FROM surfaces s LEFT JOIN tab_parents t ON t.agterm_session = s.agterm_session ORDER BY s.surface
+        """
+    ).fetchall()
     taken = {str(r["handle"]) for r in rows if r["handle"] and (r["handle_explicit"] or r["surface"] in live)}
     taken |= protected_lead_handles(conn)
     for row in rows:
         if row["handle_explicit"] or row["surface"] not in live or not row["tab_name"]:
+            continue
+        # A worker's handle is its task name from launch; a tab renamed later, even to its title, keeps it.
+        if row["child"] and row["handle"]:
             continue
         base = convert_tab_name_to_handle(str(row["tab_name"]))
         current = row["handle"]
