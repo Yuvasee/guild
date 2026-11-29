@@ -804,8 +804,8 @@ _ATTRIBUTION_VERBS = (
     r"(?:\b(?:decided|decides|approved|approves|asked|said|says|wants|wanted|requested)\b"
     r"|(?:решил|одобрил|просил|сказал|хочет|хотел)\w*)"
 )
-_NOT_SAID_RE = re.compile(r"\b(?:not|never|no)\b|n't", re.I)
-_CONDITION_RE = re.compile(r"\b(?:once|if|when|until|after|before|unless)\b(?:\s+\S+){0,2}\s*$", re.I)
+# A negation or a condition anywhere makes a sentence too unclear to check: it may say something is still pending.
+HEDGE_RE = re.compile(r"\b(?:not|never|no longer|once|if|when|until|after|before|unless|will|yet to)\b|n't", re.I)
 # A wrapped line goes on its sentence; a blank line or a list item starts a new one.
 _WRAP_RE = re.compile(r"\n(?![ \t]*(?:\n|[-*\u2022]\s|\d+[.)]\s))")
 
@@ -819,22 +819,16 @@ def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]
     if not names:
         return []
     owner = "(?<!\\w)(?:" + "|".join(re.escape(n) for n in names) + ")(?!\\w)"
-    subject_re = re.compile(rf"{owner}(?P<between>(?:\s+[^\s.!?]+){{0,2}}?)\s+{_ATTRIBUTION_VERBS}", re.I)
-    agent_re = re.compile(rf"{_ATTRIBUTION_VERBS}\s+by\s+{owner}", re.I)
-
-    def says_owner(sentence: str) -> bool:
-        if sentence.rstrip().endswith("?"):
-            return False
-        for m in subject_re.finditer(sentence):
-            if not (_NOT_SAID_RE.search(m["between"]) or _CONDITION_RE.search(sentence[: m.start()])):
-                return True
-        return any(not _NOT_SAID_RE.search(sentence[: m.start()][-12:]) for m in agent_re.finditer(sentence))
-
+    said_re = re.compile(
+        rf"{owner}(?:\s+[^\s.!?]+){{0,2}}?\s+{_ATTRIBUTION_VERBS}|{_ATTRIBUTION_VERBS}\s+by\s+{owner}", re.I
+    )
     return [
         " ".join(sentence.split())
         for line in _WRAP_RE.sub(" ", text).splitlines()
         for sentence in _SENTENCE_END_RE.split(line)
-        if says_owner(sentence)
+        if said_re.search(sentence)
+        and not sentence.rstrip().endswith("?")
+        and not HEDGE_RE.search(sentence)
         and not (_OWNER_WORDS_RE.search(sentence) or _OWNER_SOURCE_RE.search(sentence) or _QUOTE_RE.search(sentence))
     ]
 

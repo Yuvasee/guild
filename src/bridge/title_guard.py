@@ -864,7 +864,10 @@ def _read_gh_texts(call: _GhCall, command: str, read_files: bool) -> list[str]:
             for key, (name, eq, value) in fields
             if name == "body" and eq and not (key == "field" and value.startswith("@"))
         ]
-    found, positional = _scan(call.args, _GH_ISSUE_PR)
+    # A review's -r and -a are switches; in the issue and PR schema they take a value and would swallow --body.
+    found, positional = _scan(call.args, _GH_PR_ANSWER)
+    if positional[:2] != ["pr", "review"]:
+        found, positional = _scan(call.args, _GH_ISSUE_PR)
     if tuple(positional[:2]) not in _GH_TEXT_COMMANDS:
         return []
     values: dict[str, list[str]] = {}

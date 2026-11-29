@@ -22,7 +22,7 @@ def problems(text: str, prs: dict[str, str] | None = None, live: str | None = "f
     return find_state_claim_problems(
         text,
         SHORT,
-        read_pr_state=lambda repo, n: (prs or {}).get(f"{repo}#{n}", "OPEN"),
+        read_pr_state=lambda repo, n, timeout_s: (prs or {}).get(f"{repo}#{n}", "OPEN"),
         read_live=lambda: live,
         read_url=lambda url: urls.get(url, "nothing (URLError)"),
     )
@@ -31,7 +31,7 @@ def problems(text: str, prs: dict[str, str] | None = None, live: str | None = "f
 def test_a_pr_called_merged_is_read_on_github_in_each_spelling() -> None:
     (url,) = problems("Merged https://github.com/acme/web/pull/2232 and deployed")
     assert url == "acme/web#2232 is called merged, but GitHub says OPEN (gh pr view)"
-    assert len(problems("acme/web#2225 merged, web#7 merged")) == 2
+    assert len(problems("acme/web#2225 merged. web#7 merged.")) == 2
     assert problems("web#7 merged", {"acme/web#7": "MERGED"}) == []
     assert problems("web#7 is not merged yet; merges once web#8 is merged") == []
     assert problems("#2232 merged") == [], "a lone #N is no PR: asks and messages are numbered too"
@@ -75,8 +75,8 @@ def test_a_url_called_ready_answers_200_now() -> None:
 def test_ready_for_manual_test_lists_the_owners_asks_with_where_each_is() -> None:
     (none,) = problems("sandbox https://sb-1.example/app ready for manual test")
     assert "names none of the owner's asks it covers" in none
-    (nowhere,) = problems("ready for manual test: https://sb-1.example/app\nQ#935 multi-run export: done")
-    assert "'Q#935 multi-run export: done' names an ask with no place to test it" in nowhere
+    (nowhere,) = problems("Ready for manual test: Q#935 multi-run export")
+    assert "'Ready for manual test: Q#935 multi-run export' names an ask with no place to test it" in nowhere
     covered = "ready for manual test: https://sb-1.example/app\n- Q#935 export: https://sb-1.example/app/export\n"
     assert problems(covered + "- ask #496: ~/projects/web/report.md") == []
 
@@ -181,15 +181,43 @@ def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_p
         assert db.execute("SELECT state FROM asks WHERE id = 1").fetchone()[0] == "in_progress"
 
 
-def test_each_pr_takes_the_state_word_nearest_it() -> None:
-    assert problems("web#1 merged, web#2 is not merged yet", {"acme/web#1": "MERGED"}) == []
-    assert problems("web#1 merged. web#2 waits", {"acme/web#1": "MERGED"}) == []
-    assert len(problems("web#1 and web#2 merged", {"acme/web#1": "MERGED"})) == 1
+def test_a_sentence_naming_more_than_one_pr_or_commit_is_left_unchecked() -> None:
+    assert problems("web#1 merged, web#2 still in review", {"acme/web#1": "MERGED"}) == []
+    assert problems("web#1 merged and web#2 is not merged yet") == []
+    assert problems("bridge a9d4726 is live (previously f895d42)") == []
 
 
-def test_the_commit_called_live_is_the_one_checked() -> None:
-    (wrong,) = problems("bridge a9d4726 is live (previously f895d42)")
-    assert wrong.startswith("a9d4726 is called live")
+def test_one_pr_is_looked_up_once_whatever_its_spelling() -> None:
+    asked: list[str] = []
+    find_state_claim_problems(
+        "web#1 merged. acme/web#1 merged. https://github.com/acme/web/pull/1 merged.",
+        SHORT,
+        read_pr_state=lambda repo, n, timeout_s: asked.append(f"{repo}#{n}") or "MERGED",
+    )
+    assert asked == ["acme/web#1"]
+
+
+def test_github_lookups_that_fail_or_run_out_of_time_let_the_claim_through(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def outage(repo: str, n: int, timeout_s: float) -> str | None:
+        return None
+
+    assert find_state_claim_problems("web#1 merged.", SHORT, read_pr_state=outage) == []
+    assert "web#1 not verified" in capsys.readouterr().err
+    monkeypatch.setattr(claim_check, "_GH_BUDGET_S", 0.0)
+    assert find_state_claim_problems("web#2 merged.", SHORT, read_pr_state=lambda repo, n, timeout_s: "OPEN") == []
+    assert "web#2 not verified" in capsys.readouterr().err
+
+
+def test_ready_is_checked_only_for_one_url_said_plainly() -> None:
+    assert problems("Ready: https://sb-1.example/app. Not ready: https://sb-2.example/") == []
+    assert problems("Ready at https://sb-1.example/app and https://sb-2.example/") == []
+    assert problems("Ready at http://[::1]:9/")[0].startswith("http://[::1]:9/ is called ready")
+
+
+def test_only_an_ask_beside_ready_for_manual_test_needs_a_place() -> None:
+    assert problems("Ready for manual test: Q#1 at ./report.html\nQ#2 is still pending") == []
 
 
 def test_a_manual_test_not_yet_ready_needs_no_asks() -> None:
@@ -204,7 +232,14 @@ def test_a_short_or_quoted_path_is_a_place() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["I asked Sam to review this.", "Sam has not approved this.", "Once Sam approves, deploy this.", "Has Sam said?"],
+    [
+        "I asked Sam to review this.",
+        "Sam has not approved this.",
+        "Once Sam approves, deploy this.",
+        "Has Sam said?",
+        "Once approved by Sam, deploy it.",
+        "It has not yet been approved by Sam.",
+    ],
 )
 def test_requests_to_the_owner_and_pending_approvals_pass(text: str) -> None:
     assert find_unsourced_owner_words(text, ["Sam"]) == []
@@ -220,6 +255,8 @@ def test_review_bodies_and_raw_fields_starting_with_at_are_read() -> None:
     config = Config(owner_name="Sam")
     for command in (
         "gh pr review 7 --comment --body 'Sam approved this.'",
+        "gh pr review 7 -r --body 'Sam wants this changed.'",
+        "gh pr review 7 -a -b 'Sam approved this.'",
         "gh api repos/acme/web/issues/7/comments -f body='@Sam approved the plan.'",
     ):
         assert find_unsourced_owner_refusal(config, "Bash", {"command": command}, None), command
