@@ -3462,8 +3462,8 @@ def test_the_review_bots_third_round_tells_each_owner_once_per_pr_in_one_message
         "ReviewBot is at round 3 or later on:\n"
         "- https://github.com/Org/app/pull/7 (T): round 3\n"
         "- https://x/8 (U): round 9\n"
-        "From now on, a finding that is not a defect the PR introduced gets a follow-up issue or an accepted-risk "
-        "reply, not code."
+        "From now on, a finding that is not a defect the PR introduced gets an accepted-risk reply or a comment on an "
+        "existing issue, not code; a new issue only with the owner's OK."
     )
 
 

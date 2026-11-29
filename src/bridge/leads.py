@@ -45,9 +45,10 @@ CLAUDE_RULE = (
     f"name nothing of ours (no lead's or {{assistant}}'s name, nor {', '.join(INTERNAL_WORDS)})."
 )
 LINEAR_CREATE_RULE = (
-    "Create an issue only if a search finds no duplicate; never a sub-issue; rather none than one. Out of scope: "
-    "only after {owner} confirms through {assistant}."
+    "No new issue without {owner}'s OK (their Q#N or verbatim words); search for duplicates first; never a "
+    "sub-issue. Out of scope: only after {owner} confirms through {assistant}."
 )
+WORKER_ISSUE_RULE = "Propose a new issue to your lead; never create one."
 REVIEW_DOC_SPEC = "~/.claude/skills/bridge/review-doc.md"
 ROLE_TEMPLATE = "\n".join(
     (
@@ -212,7 +213,7 @@ def map_names_to_brief_rules(names: list[str], config: Config) -> str:
         f"On all three it names nothing of ours: not {', '.join(names)}."
     )
     grooming = read_overlay(config, "grooming", owner=owner, assistant=assistant)
-    linear = "\n".join(t for t in (LINEAR_CREATE_RULE.format(assistant=assistant, owner=owner), grooming) if t)
+    linear = "\n".join(t for t in (WORKER_ISSUE_RULE, grooming) if t)
     reviews = read_overlay(config, "brief-reviews", BRIEF_REVIEWS_RULE, owner=owner)
     review_doc = (
         f"A PR's review doc follows {REVIEW_DOC_SPEC}: its sections, order and rules. It opens with the plain story "

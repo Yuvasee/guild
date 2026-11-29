@@ -507,7 +507,7 @@ def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     assert "On GitHub, comments and descriptions start with '🤖 Claude:'; on Linear only replies do" in role
     assert "never titles (nor Slack)" in role
     assert "name nothing of ours (no lead's or aide's name" in role
-    assert "search finds no duplicate; never a sub-issue" in role and "only after Sam confirms through aide" in role
+    assert "No new issue without Sam's OK (their Q#N or verbatim words)" in role and "only after Sam confirms through aide" in role
     assert "approves the answers" not in role
     assert "A PR doc follows ~/.claude/skills/bridge/review-doc.md" in role
     assert "reasons OBSERVED, REPRODUCED or FROM CODE" in role

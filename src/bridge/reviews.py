@@ -2203,7 +2203,8 @@ def tell_bot_round_cap(
         listed = "\n".join(f"- {line}" for _, line in prs)
         text = (
             f"{config.review_bot_name} is at round 3 or later on:\n{listed}\nFrom now on, a finding that is not a "
-            "defect the PR introduced gets a follow-up issue or an accepted-risk reply, not code."
+            "defect the PR introduced gets an accepted-risk reply or a comment on an existing issue, not code; a new "
+            f"issue only with {config.owner_name}'s OK."
         )
         message_id, recipient = tell_owner(conn, owner, text, now)
         sent.append((message_id, recipient))
