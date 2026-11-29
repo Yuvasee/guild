@@ -248,3 +248,18 @@ def test_a_round_whose_weekly_task_delivery_raises_ends_no_loop_and_counts_as_no
     assert spawned.call_count == 2, "the next round ran"
     assert finished == [False, True]
     assert logged.call_args_list[0][0][0] == "post_signals_forever"
+
+
+def test_a_console_that_cannot_be_written_still_lets_a_failed_round_log_and_rest(tmp_path: Path) -> None:
+    def once() -> None:
+        raise RuntimeError("round failed")
+
+    with (
+        mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
+        mock.patch("bridge.serve.print", side_effect=OSError(28, "No space left on device"), create=True),
+        mock.patch("bridge.serve.log_error") as logged,
+        mock.patch("bridge.serve.time.sleep", side_effect=Stop),
+        pytest.raises(Stop),
+    ):
+        DashboardState(GUARDED).run_loop("read_tree_forever", once, 10)
+    assert logged.call_args_list[0][0][0] == "read_tree_forever"

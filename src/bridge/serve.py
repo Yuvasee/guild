@@ -1,3 +1,4 @@
+import contextlib
 import hashlib
 import json
 import mimetypes
@@ -514,7 +515,9 @@ class DashboardState:
             try:
                 once()
             except Exception as exc:
-                print(f"{name} failed: {exc}", flush=True)
+                # A full disk fails the console write too, and the loop must still reach its rest.
+                with contextlib.suppress(OSError):
+                    print(f"{name} failed: {exc}", flush=True)
                 log_error(name, traceback.format_exc())
                 self._rest(name, every_s, finished=False)
             else:
