@@ -45,10 +45,10 @@ CLAUDE_RULE = (
     f"name nothing of ours (no lead's or {{assistant}}'s name, nor {', '.join(INTERNAL_WORDS)})."
 )
 LINEAR_CREATE_RULE = (
-    "No new issue without {owner}'s OK (their Q#N or verbatim words); search for duplicates first; never a "
-    "sub-issue. Out of scope: only after {owner} confirms through {assistant}."
+    "No new issue without {owner}'s OK (Q#N or verbatim words): a fix PR uses an open issue's id, none fits: ask; "
+    "never a sub-issue. Out of scope: only once {owner} confirms."
 )
-WORKER_ISSUE_RULE = "Propose a new issue to your lead; never create one."
+WORKER_ISSUE_RULE = "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue."
 REVIEW_DOC_SPEC = "~/.claude/skills/bridge/review-doc.md"
 ROLE_TEMPLATE = "\n".join(
     (
