@@ -888,8 +888,8 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         if down is None:
             return _start_host_worker(conn, config, me.handle, parent, name, tab_name, model, prompt, cwd)
         print(f"starting {name!r} on this Mac: {down}")
-    # Claude's trust dialog: the Codex launcher bypasses Codex's own.
-    if codex_home is None and (marked := ensure_worker_folder_trusted(cwd, config.worker_trust_roots)):
+    # Claude's trust record is the owner's list of trusted folders, for Codex workers too: their launcher trusts cwd.
+    if marked := ensure_worker_folder_trusted(cwd, config.worker_trust_roots):
         print(marked)
     brief = state_dir() / "worker-briefs" / f"{uuid.uuid4().hex}.md"
     brief.parent.mkdir(parents=True, exist_ok=True)

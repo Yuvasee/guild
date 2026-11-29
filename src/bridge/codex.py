@@ -115,14 +115,17 @@ def write_worker_launcher(launchers_dir: Path, codex_home: Path, model: str, eff
         ]
     )  # fmt: skip
     # Codex runs SessionStart only at a first prompt, and until then bridge knows no thread to queue mail to.
+    # guild worker checked the folder is the owner's. Codex keys trust by the resolved path, and on codex-cli 0.167 a
+    # dotted projects."<path>".trust_level override left the prompt up where this inline table did not.
     script = f"""#!/bin/bash
 set -euo pipefail
 unset {" ".join(AGENT_SHELL_MARKS)}
 export CLAUDE_PID=$$ {CODEX_LAUNCHER_ENV}="$0" CODEX_HOME={shlex.quote(str(codex_home))}
+trust="projects={{\\"$(pwd -P)\\"={{trust_level=\\"trusted\\"}}}}"
 if [ "${{1:-}}" = resume ] && [ -n "${{2:-}}" ]; then
-  exec codex {flags} resume "$2" {shlex.quote(CODEX_RESUME_PROMPT)}
+  exec codex {flags} -c "$trust" resume "$2" {shlex.quote(CODEX_RESUME_PROMPT)}
 fi
-exec codex {flags} "$@"
+exec codex {flags} -c "$trust" "$@"
 """
     path = launchers_dir / f"codex-{hashlib.sha256(script.encode()).hexdigest()[:16]}.sh"
     if not path.exists():

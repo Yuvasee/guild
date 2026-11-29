@@ -86,6 +86,22 @@ def test_a_codex_leads_worker_is_refused_until_its_home_has_a_login_and_told_the
     assert not bridge_env.stub_log.exists() or "session new" not in bridge_env.stub_log.read_text()
 
 
+def test_a_codex_leads_worker_is_refused_in_a_folder_the_owner_never_trusted(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    _use_codex_home(bridge_env, bridge_env.root / "codex-workers")
+    (Path(bridge_env.env["CLAUDE_CONFIG_DIR"]) / ".claude.json").write_text('{"projects": {}}')
+
+    assert _run_worker(bridge_env, team, monkeypatch) == 2
+
+    assert "worker_trust_roots" in capsys.readouterr().err
+    assert not bridge_env.stub_log.exists() or "session new" not in bridge_env.stub_log.read_text()
+
+
 def test_a_lead_back_on_claude_starts_claude_workers_though_a_codex_home_is_set(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -116,10 +132,13 @@ def test_the_launcher_is_the_pid_bridge_knows_and_resumes_its_thread_with_a_prom
     out = tmp_path / "out.txt"
     _write_fake_codex(tmp_path / "bin", out)
     launcher = write_worker_launcher(tmp_path / "launchers", tmp_path / "home", "gpt-6-astra", "medium")
+    (tmp_path / "repo v1.2").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "repo v1.2")
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "CLAUDECODE": "1", "CODEX_THREAD_ID": "x"}
+    env["PWD"] = str(tmp_path / "link")
     args = ["resume", "thread-1"] if resume else ["Your brief is in b.md. Read it and do it."]
 
-    subprocess.run([str(launcher), *args], env=env, timeout=10, check=True)
+    subprocess.run([str(launcher), *args], env=env, cwd=tmp_path / "link", timeout=10, check=True)
 
     lines = out.read_text().splitlines()
     pid = lines[0].removeprefix("pid=")
@@ -133,6 +152,11 @@ def test_the_launcher_is_the_pid_bridge_knows_and_resumes_its_thread_with_a_prom
         "gpt-6-astra",
         "-c",
         "model_reasoning_effort=medium",
+    ]
+    real = os.path.realpath(tmp_path / "repo v1.2")
+    assert passed[passed.index("-m") + 4 : passed.index("-m") + 6] == [
+        "-c",
+        f'projects={{"{real}"={{trust_level="trusted"}}}}',
     ]
     if resume:
         assert passed[-3:-1] == ["resume", "thread-1"] and passed[-1].startswith("[bridge] This tab was reopened")
