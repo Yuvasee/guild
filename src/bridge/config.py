@@ -250,10 +250,6 @@ class Config:
     """A message the model gives at least this chance of needing the lead now would go at once."""
     shadow_filter_key_file: str = ""
     """File holding the classifier's API key (~ allowed); read for each call, never copied; doc_screen uses it too."""
-    shadow_filter_live: bool = False
-    """No longer holds anything: batch_count and batch_age_min hold wakes now, and the filter only logs."""
-    shadow_filter_hold_min: int = 30
-    """The longest a batched message waits before it wakes its lead anyway."""
     shadow_filter_refusal_phrases: tuple[str, ...] = ("Live now:", "is refused unless", "now refuses")
     """A message to a lead containing one of these (any case) announces a new refusal or rule and goes at once."""
     ask_autoclose_decision: str = ""
@@ -471,8 +467,6 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         shadow_filter_url=_str(raw, "shadow_filter_url", defaults.shadow_filter_url),
         shadow_filter_threshold=_fraction(raw, "shadow_filter_threshold", defaults.shadow_filter_threshold),
         shadow_filter_key_file=_str(raw, "shadow_filter_key_file", defaults.shadow_filter_key_file),
-        shadow_filter_live=_bool(raw, "shadow_filter_live", defaults.shadow_filter_live),
-        shadow_filter_hold_min=_positive(raw, "shadow_filter_hold_min", defaults.shadow_filter_hold_min),
         shadow_filter_refusal_phrases=_str_list(
             raw, "shadow_filter_refusal_phrases", defaults.shadow_filter_refusal_phrases
         ),
@@ -488,9 +482,6 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         auto_merge_decision=_str(raw, "auto_merge_decision", defaults.auto_merge_decision),
         auto_merge_failures_to=_str(raw, "auto_merge_failures_to", defaults.auto_merge_failures_to),
     )
-    if config.shadow_filter_live and not config.shadow_filter:
-        # Only the filter's loop lets a held message through before its hold runs out.
-        raise ValueError("shadow_filter_live needs shadow_filter = true")
     named = [w for w in config.watchers if w.name == config.worker_host_watcher]
     if config.worker_host_watcher and len(named) != 1:
         raise ValueError(f"worker_host_watcher {config.worker_host_watcher!r} must name exactly one [[watchers]] entry")

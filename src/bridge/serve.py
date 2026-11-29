@@ -735,17 +735,16 @@ class DashboardState:
             self._rest("notify_urgent_forever", NOTIFY_EVERY_S)
 
     def shadow_filter_forever(self) -> None:
-        """Its own thread: a slow or failing model call holds up nothing else. It only logs: batches hold wakes now."""
+        """Its own thread: a slow or failing model call holds up nothing else. It only logs."""
         url, key_file = self.config.shadow_filter_url, self.config.shadow_filter_key_file
-        logging_only = replace(self.config, shadow_filter_live=False)
         after: int | None = None
         while True:
             try:
                 with self._connection() as conn:
                     if after is None:
-                        after = find_shadow_start_id(conn, logging_only, now_ms())
+                        after = find_shadow_start_id(conn)
                     after = run_shadow_tick(
-                        conn, logging_only, after, now_ms(), lambda state: ask_shadow_model(url, key_file, state)
+                        conn, self.config, after, now_ms(), lambda state: ask_shadow_model(url, key_file, state)
                     )
             except Exception as exc:
                 # Any failure: an escaped exception would end the filter until restart. The log says how far it got.
