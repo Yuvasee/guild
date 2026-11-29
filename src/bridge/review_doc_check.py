@@ -800,26 +800,41 @@ _PRODUCT_LINE_RE = re.compile(r"^\W*product decisions?\b\W*(?P<rest>.*)$", re.I)
 _NONE_RE = re.compile(r"^\W*(?:none|no\b|nothing|n/a)", re.I)
 _OWNER_SOURCE_RE = re.compile(r"\b(?:Q|A)#\d+|\bask\s*#\d+|\b(?:message|msg)s?\s*#\d+|\bbridge show \d+", re.I)
 # "asks" is left out: "the owner's asks" names a request, not words put in their mouth.
-_ATTRIBUTION_RE = re.compile(
-    r"\b(?:decided|decides|approved|approves|asked|said|says|wants|wanted|requested)\b"
-    r"|(?:решил|одобрил|просил|сказал|хочет|хотел)",
-    re.I,
+_ATTRIBUTION_VERBS = (
+    r"(?:\b(?:decided|decides|approved|approves|asked|said|says|wants|wanted|requested)\b"
+    r"|(?:решил|одобрил|просил|сказал|хочет|хотел)\w*)"
 )
+_NOT_SAID_RE = re.compile(r"\b(?:not|never|no)\b|n't", re.I)
+_CONDITION_RE = re.compile(r"\b(?:once|if|when|until|after|before|unless)\b(?:\s+\S+){0,2}\s*$", re.I)
+# A wrapped line goes on its sentence; a blank line or a list item starts a new one.
+_WRAP_RE = re.compile(r"\n(?![ \t]*(?:\n|[-*\u2022]\s|\d+[.)]\s))")
 
 
 def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]:
-    """Each sentence that says the owner decided, approved, asked, said or wants something with no source: neither
-    the Q#N of their answer, a message's id nor their words in quotes. Any quote mark counts, as for decided blocks."""
+    """Each sentence that says the owner decided, approved, asked, said or wants something, with the owner as who
+    did it ("Sam approved", "approved by Sam"), and no source: neither the Q#N of their answer, a message's id nor
+    their words in quotes. Any quote mark counts, as for decided blocks. A request to the owner ("I asked Sam"), a
+    negation, a condition and a question pass."""
     names = [n for n in dict.fromkeys(n.strip() for n in owner_names) if n]
     if not names:
         return []
-    owner_re = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in names) + r")(?!\w)", re.I)
+    owner = "(?<!\\w)(?:" + "|".join(re.escape(n) for n in names) + ")(?!\\w)"
+    subject_re = re.compile(rf"{owner}(?P<between>(?:\s+[^\s.!?]+){{0,2}}?)\s+{_ATTRIBUTION_VERBS}", re.I)
+    agent_re = re.compile(rf"{_ATTRIBUTION_VERBS}\s+by\s+{owner}", re.I)
+
+    def says_owner(sentence: str) -> bool:
+        if sentence.rstrip().endswith("?"):
+            return False
+        for m in subject_re.finditer(sentence):
+            if not (_NOT_SAID_RE.search(m["between"]) or _CONDITION_RE.search(sentence[: m.start()])):
+                return True
+        return any(not _NOT_SAID_RE.search(sentence[: m.start()][-12:]) for m in agent_re.finditer(sentence))
+
     return [
         " ".join(sentence.split())
-        for line in text.splitlines()
+        for line in _WRAP_RE.sub(" ", text).splitlines()
         for sentence in _SENTENCE_END_RE.split(line)
-        if owner_re.search(sentence)
-        and _ATTRIBUTION_RE.search(sentence)
+        if says_owner(sentence)
         and not (_OWNER_WORDS_RE.search(sentence) or _OWNER_SOURCE_RE.search(sentence) or _QUOTE_RE.search(sentence))
     ]
 

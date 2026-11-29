@@ -394,8 +394,6 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         args.option = list(COMMAND_OPTIONS)
     body = sys.stdin.read() if args.body == "-" else str(args.body)
     shown = "\n".join([str(args.title), body, args.what or "", args.why or ""])
-    if args.kind == "done" and (problems := find_state_claim_problems(shown, config.pr_short_names)):
-        raise UsageError(map_problems_to_refusal(problems))
     in_buttons = [*args.option, *(c for c in args.cost if c), args.pick_why or ""]
     try:
         if structured:
@@ -406,6 +404,12 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     except MessageStateError as exc:
         raise UsageError(str(exc)) from exc
     urls = [link.url for link in links]
+    if args.kind == "done":
+        # A --link or --ask sits beside the title as if written on its line.
+        said = [str(args.title), *([f"ask #{args.ask}"] if args.ask is not None else []), *urls]
+        claim = "\n".join([" ".join(said), *shown.splitlines()[1:]])
+        if problems := find_state_claim_problems(claim, config.pr_short_names):
+            raise UsageError(map_problems_to_refusal(problems))
     if problem := find_unlinked_page_mention(conn, shown, urls, bool(args.no_link), in_buttons):
         raise UsageError(problem)
     if estimates := find_day_estimates("\n".join([shown, *in_buttons])):

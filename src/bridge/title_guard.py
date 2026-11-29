@@ -833,7 +833,7 @@ def _is_shell_value(text: str) -> bool:
 
 _GH_TEXT_COMMANDS = frozenset(
     (group, action) for group in ("pr", "issue") for action in ("create", "new", "edit", "comment")
-)
+) | {("pr", "review")}
 _API_COMMENTS_RE = re.compile(r"/(?:comments|reviews)(?:/\d+(?:/replies)?)?/?(?:\?.*)?$")
 
 
@@ -847,7 +847,7 @@ def find_unsourced_owner_refusal(
         texts = [value for value in tool_input.values() if isinstance(value, str)]
     elif tool == "Bash" and isinstance(command := tool_input.get("command"), str) and "gh" in command:
         texts = [text for call in _list_gh_calls(command, cwd) for text in _read_gh_texts(call, command, read_files)]
-    if unsourced := find_unsourced_owner_words("\n".join(texts), config.owner_names):
+    if unsourced := find_unsourced_owner_words("\n\n".join(texts), config.owner_names):
         return map_owner_words_to_refusal(unsourced, config.owner_name)
     return None
 
@@ -857,8 +857,13 @@ def _read_gh_texts(call: _GhCall, command: str, read_files: bool) -> list[str]:
         found, positional = _scan(call.args[1:], _GH_API)
         if not positional or not _API_COMMENTS_RE.search(positional[0]):
             return []
-        fields = (value.partition("=") for key, value in found if key in ("field", "raw-field"))
-        return [_unwrap(value) for name, eq, value in fields if name == "body" and eq and not value.startswith("@")]
+        fields = ((key, value.partition("=")) for key, value in found if key in ("field", "raw-field"))
+        # Only -F/--field reads @file; -f/--raw-field sends "@Sam …" as written.
+        return [
+            _unwrap(value)
+            for key, (name, eq, value) in fields
+            if name == "body" and eq and not (key == "field" and value.startswith("@"))
+        ]
     found, positional = _scan(call.args, _GH_ISSUE_PR)
     if tuple(positional[:2]) not in _GH_TEXT_COMMANDS:
         return []

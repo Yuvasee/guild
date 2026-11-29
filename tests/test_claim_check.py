@@ -9,8 +9,10 @@ from test_leads import Team
 
 from bridge import claim_check
 from bridge.claim_check import find_state_claim_problems, read_live_sha
+from bridge.config import Config
 from bridge.install import convert_event_to_command, install_hooks
 from bridge.review_doc_check import find_unsourced_owner_words
+from bridge.title_guard import find_unsourced_owner_refusal
 
 SHORT = {"web": "acme/web"}
 
@@ -177,3 +179,72 @@ def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_p
     assert worker.returncode == 2 and "puts words in Sam's mouth" in worker.stderr
     with bridge_env.connect() as db:
         assert db.execute("SELECT state FROM asks WHERE id = 1").fetchone()[0] == "in_progress"
+
+
+def test_each_pr_takes_the_state_word_nearest_it() -> None:
+    assert problems("web#1 merged, web#2 is not merged yet", {"acme/web#1": "MERGED"}) == []
+    assert problems("web#1 merged. web#2 waits", {"acme/web#1": "MERGED"}) == []
+    assert len(problems("web#1 and web#2 merged", {"acme/web#1": "MERGED"})) == 1
+
+
+def test_the_commit_called_live_is_the_one_checked() -> None:
+    (wrong,) = problems("bridge a9d4726 is live (previously f895d42)")
+    assert wrong.startswith("a9d4726 is called live")
+
+
+def test_a_manual_test_not_yet_ready_needs_no_asks() -> None:
+    assert problems("Tests pass; sandbox is not ready for manual test") == []
+    assert problems("Once ready for manual test, send the URL") == []
+
+
+def test_a_short_or_quoted_path_is_a_place() -> None:
+    assert problems("Ready for manual test: Q#1 at ./report.html") == []
+    assert problems("Ready for manual test: Q#1 at `/tmp/report.html`") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["I asked Sam to review this.", "Sam has not approved this.", "Once Sam approves, deploy this.", "Has Sam said?"],
+)
+def test_requests_to_the_owner_and_pending_approvals_pass(text: str) -> None:
+    assert find_unsourced_owner_words(text, ["Sam"]) == []
+
+
+def test_a_wrapped_sentence_is_read_whole() -> None:
+    assert find_unsourced_owner_words("Sam\napproved the new limit.", ["Sam"]) == ["Sam approved the new limit."]
+    assert find_unsourced_owner_words("Sam approved the new limit\n(message #24238).", ["Sam"]) == []
+    assert find_unsourced_owner_words("- Sam approved it\n- Q#5 is the export", ["Sam"]) == ["- Sam approved it"]
+
+
+def test_review_bodies_and_raw_fields_starting_with_at_are_read() -> None:
+    config = Config(owner_name="Sam")
+    for command in (
+        "gh pr review 7 --comment --body 'Sam approved this.'",
+        "gh api repos/acme/web/issues/7/comments -f body='@Sam approved the plan.'",
+    ):
+        assert find_unsourced_owner_refusal(config, "Bash", {"command": command}, None), command
+    assert (
+        find_unsourced_owner_refusal(
+            config, "Bash", {"command": "gh api repos/acme/web/issues/7/comments -F body=@notes.md"}, None
+        )
+        is None
+    )
+
+
+def test_post_links_and_ask_count_as_the_titles_line(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    down = bridge_env.cli("post", "done", "Sandbox ready", "--link", "Sandbox=http://127.0.0.1:9/app", pid=team.a)
+    assert down.returncode == 2 and "http://127.0.0.1:9/app is called ready, but answered nothing" in down.stderr
+    assert team.guild("ask", "add", "alex", "--words", "Fix the alarms", pid=team.b).returncode == 0
+    covered = bridge_env.cli(
+        "post",
+        "done",
+        "Export ready for manual test",
+        "--ask",
+        "1",
+        "--link",
+        "PR=https://github.com/acme/web/pull/5",
+        pid=team.a,
+    )
+    assert "names none of the owner's asks" not in covered.stderr and "no place to test" not in covered.stderr

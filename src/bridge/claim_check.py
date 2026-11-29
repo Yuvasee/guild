@@ -22,7 +22,7 @@ _SHA_RE = re.compile(r"\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b")
 _APPLIED_RE = re.compile(r"\b(?:applied|installed)\b", re.I)
 _CHART_RE = re.compile(r"\b(?:helm|charts?)\b", re.I)
 _URL_RE = re.compile(r"https?://[^\s<>\"'`)\]]+")
-_PATH_RE = re.compile(r"(?:^|[\s(:=])(?:~|\.{1,2})?/[\w.-]+/|\S+\.log\b")
+_PATH_RE = re.compile(r"(?:^|[\s(:=`'\"])(?:~|\.{1,2})?/[\w.-]+|\S+\.log\b")
 _RECORD_RE = re.compile(r"\b(?:helm\s+(?:status|history|list|ls|get)|gh\s+(?:run|pr|api|release))\b", re.I)
 _READY_RE = re.compile(r"\bready\b", re.I)
 _MANUAL_TEST_RE = re.compile(r"\bready for manual test", re.I)
@@ -32,6 +32,8 @@ _NEGATION_RE = re.compile(
     r"(?:\s+\S+){0,3})\s*$",
     re.I,
 )
+_SENTENCE_RE = re.compile(r"(?<=[;.!?])\s+")
+_CLAUSE_RE = re.compile(r"(?<=,)\s+")
 # Their pages answer an unsigned GET with a login or a 404, whatever the PR's or issue's state.
 _SIGNED_IN_HOSTS = ("github.com", "linear.app", "slack.com")
 _URL_TIMEOUT_S = 5.0
@@ -55,19 +57,23 @@ def find_state_claim_problems(
     problems: list[str] = []
     urls_read = 0
     lines = text.splitlines()
+    looked_up: set[str] = set()
     for line in lines:
-        if _says(_MERGED_RE, line):
-            for ref, repo, number in _list_prs(line, short_names):
-                state = pr_state(repo, number)
-                if state != "MERGED":
-                    problems.append(f"{ref} is called merged, but GitHub says {state} (gh pr view)")
-        if _says(_LIVE_RE, line) and _GUILD_RE.search(line) and (shas := _SHA_RE.findall(line)):
-            live = (read_live or read_live_sha)()
-            if live is not None and not any(_same_commit(sha, live) for sha in shas):
-                problems.append(
-                    f"{', '.join(shas)} is called live or deployed, but the live release is {live} "
-                    "(~/.local/share/bridge/current)"
-                )
+        for clause, sentence in _list_clauses(line):
+            if _says(_MERGED_RE, clause if _MERGED_RE.search(clause) else sentence):
+                for ref, repo, number in _list_prs(clause, short_names):
+                    if ref.lower() in looked_up:
+                        continue
+                    looked_up.add(ref.lower())
+                    if (state := pr_state(repo, number)) != "MERGED":
+                        problems.append(f"{ref} is called merged, but GitHub says {state} (gh pr view)")
+            if _GUILD_RE.search(sentence) and (sha := _find_sha_called_live(clause)):
+                live = (read_live or read_live_sha)()
+                if live is not None and not _same_commit(sha, live):
+                    problems.append(
+                        f"{sha} is called live or deployed, but the live release is {live} "
+                        "(~/.local/share/bridge/current)"
+                    )
         if _says(_APPLIED_RE, line) and _CHART_RE.search(line) and not _names_record(line):
             problems.append(
                 f"'{_shorten(line)}' calls a chart applied or installed with nothing to check it by: put the helm "
@@ -81,7 +87,7 @@ def find_state_claim_problems(
                 status = url_status(url)
                 if status != "200":
                     problems.append(f"{url} is called ready, but answered {status} to one GET just now")
-    if any(_MANUAL_TEST_RE.search(line) for line in lines):
+    if any(_says(_MANUAL_TEST_RE, line) for line in lines):
         problems.extend(_find_manual_test_problems(lines))
     return problems
 
@@ -110,6 +116,21 @@ def _find_manual_test_problems(lines: list[str]) -> list[str]:
 
 def _says(word: re.Pattern[str], line: str) -> bool:
     return any(not _NEGATION_RE.search(line[: m.start()]) for m in word.finditer(line))
+
+
+def _list_clauses(line: str) -> list[tuple[str, str]]:
+    """(clause, its sentence): a state word in a PR's own clause is its; with none there, its sentence's is."""
+    return [(clause, sentence) for sentence in _SENTENCE_RE.split(line) for clause in _CLAUSE_RE.split(sentence)]
+
+
+def _find_sha_called_live(clause: str) -> str | None:
+    """The commit nearest an unnegated live or deployed: "a9d4726 is live (was f895d42)" calls a9d4726 live."""
+    shas = list(_SHA_RE.finditer(clause))
+    for word in _LIVE_RE.finditer(clause):
+        if shas and not _NEGATION_RE.search(clause[: word.start()]):
+            start, end = word.span()
+            return min(shas, key=lambda sha: max(sha.start() - end, start - sha.end())).group(0)
+    return None
 
 
 def _list_prs(line: str, short_names: Mapping[str, str]) -> list[tuple[str, str, int]]:

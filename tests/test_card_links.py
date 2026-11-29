@@ -207,7 +207,7 @@ def test_a_post_naming_a_page_needs_its_link(
         assert db.execute("SELECT count(*) FROM user_items").fetchone()[0] == 0
 
     assert post("done", "Lambda jobs just happened: /p/lambda-jobs", "--link", url)[0] == 0
-    assert post("done", "The analysis is ready", "--link", "Analysis=https://x.example/a")[0] == 0
+    assert post("done", "The analysis is up", "--link", "Analysis=https://x.example/a")[0] == 0
     assert post("insight", "The status page is back", "--no-link")[0] == 0
     assert post("done", "Deployed the fix to staging")[0] == 0
     assert post("decision", "Read the analysis?", "--what", "See https://x.example", "--option", "Yes")[0] == 0
