@@ -181,7 +181,7 @@ def find_prefixed_linear_title(tool: str, tool_input: dict[str, object]) -> str 
 
 
 _BASIS_RE = re.compile(r"\bQ#\d+")
-CREATE_RULE = "bridge: no new Linear issue without the owner's OK. Cite the Q#N of his card in the description."
+CREATE_RULE = "bridge: no new Linear issue without the owner's OK. Cite the Q#N of their card in the description."
 
 
 def find_unbased_linear_create(tool: str, tool_input: dict[str, object]) -> bool:

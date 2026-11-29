@@ -136,7 +136,7 @@ def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> li
     if is_prefixed(title):
         raise LinearCliError(f"{TITLE_RULE}; retitle it")
     if not (args.ok and re.fullmatch(r"Q#\d+", str(args.ok))):
-        raise LinearCliError("no new Linear issue without the owner's OK: pass --ok Q#N (his card)")
+        raise LinearCliError("no new Linear issue without the owner's OK: pass --ok Q#N (their card)")
     basis = f"Basis: {args.ok}"
     team = str(args.team).upper()
     teams = _nodes(_get(api.query(_TEAM, {"key": team}), "teams"))

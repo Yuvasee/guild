@@ -302,7 +302,7 @@ def test_a_shell_command_that_answers_a_card_is_refused(tmp_path: Path, command:
     decision = json.loads(handle_pre_tool_use(conn, payload, PROD))["hookSpecificOutput"]
 
     assert decision["permissionDecision"] == "deny"
-    assert decision["permissionDecisionReason"] == "bridge: only the owner answers his cards, on the dashboard."
+    assert decision["permissionDecisionReason"] == "bridge: only the owner answers their cards, on the dashboard."
     assert may_need_guard(list_guard_globs(), command), "the host's gate must start the guard for it"
     hook = tmp_path / "hook"
     hook.write_text("#!/bin/sh\ncat > /dev/null; echo started\n")

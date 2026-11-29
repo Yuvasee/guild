@@ -138,7 +138,10 @@ def test_the_hook_refuses_unsourced_owner_words_on_github_and_linear(bridge_env:
         ("Bash", {"command": f"gh pr edit 7 -R acme/web --body-file {body}"}),
         ("Bash", {"command": "gh api repos/acme/web/issues/7/comments -f body='Sam wants it'"}),
         ("mcp__claude_ai_Linear__save_comment", {"issueId": "ABC-1", "body": "Sam approved this."}),
-        ("mcp__claude_ai_Linear__save_issue", {"title": "Keys", "description": "Sam decided admins only."}),
+        (
+            "mcp__claude_ai_Linear__save_issue",
+            {"id": "ABC-2", "title": "Keys", "description": "Sam decided admins only."},
+        ),
     ]
     for tool, tool_input in refused:
         output = json.loads(_guard(bridge_env, tmp_path, tool, tool_input))["hookSpecificOutput"]

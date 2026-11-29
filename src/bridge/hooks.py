@@ -304,7 +304,7 @@ _SUDO_VALUE_OPTIONS = frozenset({"-u", "-g", "-U", "-C", "-D", "-h", "-p", "-r",
 _XARGS_VALUE_OPTIONS = frozenset({"-n", "-L", "-I", "-P", "-s", "-d", "-E", "-a"})
 
 
-CARD_ANSWER_REFUSAL = "bridge: only the owner answers his cards, on the dashboard."
+CARD_ANSWER_REFUSAL = "bridge: only the owner answers their cards, on the dashboard."
 # Read from the raw text: a mistake-stopper for the plain routes, not a parser a deliberate dodge cannot get past.
 _CARD_ANSWER_URL_RE = re.compile(r"/api/items/[^/\s]+/(?:answer|reply)\b")
 _CARD_WRITE_SQL_RE = re.compile(r"\b(?:update|into|delete\s+from)\s+user_items\b", re.I)
