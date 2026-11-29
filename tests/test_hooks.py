@@ -239,16 +239,16 @@ def test_session_start_pins_restore_command(bridge_env: BridgeEnv, spawn_process
     result = bridge_env.hook("SessionStart", {"session_id": "conv-p", "source": "startup"}, pid, agterm)
 
     assert result.returncode == 0
-    assert wait_for(lambda: bridge_env.stub_log.exists())
-    assert bridge_env.stub_log.read_text() == (
-        f"session restore {sys.executable} --resume conv-p --target TAB-1 --pane-id PANE-9 --socket /tmp/s.sock\n"
-    )
+    told = f"session restore {sys.executable} --resume conv-p --target TAB-1 --pane-id PANE-9 --socket /tmp/s.sock\n"
+    # The pin runs detached: on a loaded host the stub may exist before its line is written.
+    assert wait_for(lambda: bridge_env.stub_log.exists() and bridge_env.stub_log.read_text() == told, 15)
     with bridge_env.connect() as conn:
         assert wait_for(
             lambda: (
                 conn.execute("SELECT restore_command FROM instances").fetchone()[0]
                 == f"{sys.executable} --resume conv-p"
-            )
+            ),
+            15,
         )
 
 
