@@ -122,8 +122,9 @@ sharp but has never seen this code.
   (tests do not count), the doc embeds at least one screenshot as an image, today and after where both exist, taken on
   the sandbox or locally with Playwright in a hidden window; `guild review doc` refuses the doc without one.
 - **A big UI change shows a live sandbox.** A PR with 100 or more changed lines in UI files (tests, stories,
-  snapshots and generated files not counted) needs a `pr-<number>.sandbox.<domain>` link outside any closed fold that
-  answers 200; `guild review doc` refuses the doc otherwise.
+  snapshots and generated files not counted) needs a `pr-<number>.sandbox.<domain>` link outside any closed fold;
+  `guild review doc` refuses the doc without one. It checks only that the link is there, not that it opens: open it
+  yourself before registering.
 - **Scripts leave diagrams alone.** A script that edits the doc's HTML (wrapping terms, renumbering) skips `svg` and
   `pre` blocks; look at the diagrams once more before registering.
 - **An enabling PR says how it will be used.** A PR that only enables something (a flag off by default, an opt-in
