@@ -22,8 +22,8 @@ _CODEX_READING = (
 
 _OVERWRITE_BUDGET_S = 2
 _OVERWRITTEN = (
-    "bridge: git {verb} here could overwrite uncommitted changes; the repository has some in {files}. Commit or "
-    "stash first; to change branch with edits kept, use git switch <branch>."
+    "bridge: git {verb} here could overwrite uncommitted changes; the repository has some in {files}. Commit "
+    "first, or use git switch <branch> to change branch with edits kept."
 )
 
 
