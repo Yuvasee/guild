@@ -171,10 +171,12 @@ class VirtualClock:
 
 @pytest.fixture(autouse=True)
 def virtual_clock(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> VirtualClock:
-    """Typing into a tab waits seconds between screen reads; the fake agterm answers at once: no wait."""
+    """Typing into a tab waits seconds between screen reads, and a Codex tab's queue for its turn to end; the fakes
+    answer at once: no wait."""
     clock = VirtualClock()
     if "real_clock" not in request.keywords:
         monkeypatch.setattr("bridge.tabinput.time", clock)
+        monkeypatch.setattr("bridge.codex.time", clock)
     return clock
 
 
@@ -308,6 +310,12 @@ def bridge_env(tmp_path: Path) -> BridgeEnv:
     for name, log in (("osascript", "notify.log"), ("open", "open.log")):
         (stub_bin / name).write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path}/{log}"\n')
         (stub_bin / name).chmod(0o755)
+    # A Codex tab's idle mail goes through `codex queue`: the stub logs it, so no test reaches a real Codex home.
+    (stub_bin / "codex").write_text(
+        f'#!/bin/sh\n[ -f "{tmp_path}/codex-fails" ] && {{ echo "no such thread" >&2; exit 1; }}\n'
+        f'printf "%s\\n" "CODEX_HOME=$CODEX_HOME $*" >> "{tmp_path}/codex.log"\n'
+    )
+    (stub_bin / "codex").chmod(0o755)
     # serve's hourly disk check would otherwise du the real home folders for tens of seconds during a test.
     for name in ("du", "docker"):
         (stub_bin / name).write_text("#!/bin/sh\nexit 1\n")

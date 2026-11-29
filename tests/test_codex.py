@@ -1,0 +1,175 @@
+import json
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from conftest import VENV_BIN, BridgeEnv, SpawnProcess, wait_for
+from test_leads import Team
+from test_typing import _overdue_message_to  # pyright: ignore[reportPrivateUsage]
+
+from bridge.codex import map_transcript_to_agent, map_transcript_to_codex_home
+from bridge.config import Config
+from bridge.feed import deliver_typed
+from bridge.install import CODEX_HOOK_EVENTS, convert_event_to_command, install_codex_hooks
+from bridge.procinfo import process_start_ms
+
+
+def _rollout(codex_home: Path, thread: str) -> str:
+    return str(codex_home / "sessions" / "2026" / "11" / "29" / f"rollout-2026-11-29T09-53-11-{thread}.jsonl")
+
+
+def _agent(conn: sqlite3.Connection, pid: int) -> str:
+    return str(conn.execute("SELECT agent FROM instances WHERE pid = ?", (pid,)).fetchone()[0])
+
+
+def test_a_rollout_names_codex_and_its_home_and_anything_else_names_nothing(tmp_path: Path) -> None:
+    home = tmp_path / "codex-home"
+
+    assert map_transcript_to_codex_home(_rollout(home, "t-1")) == home
+    assert map_transcript_to_agent(_rollout(home, "t-1")) == "codex"
+    claude = str(tmp_path / ".claude" / "projects" / "-Users-x" / "conv.jsonl")
+    assert [map_transcript_to_agent(p) for p in (claude, None, "", str(tmp_path / "rollout-x.jsonl"))] == [None] * 4
+
+
+def test_a_codex_tabs_hooks_register_it_without_a_session_file_and_keep_it_codex(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    codex, claude = spawn_process(), spawn_process()
+    bridge_env.write_session_file(claude, "conv-claude")
+    base = {"session_id": "thread-1", "cwd": str(bridge_env.root)}
+
+    started = bridge_env.hook(
+        "SessionStart", {**base, "source": "startup", "transcript_path": _rollout(tmp_path / "ch", "thread-1")}, codex
+    )
+    bridge_env.hook("Stop", base, codex)
+    bridge_env.hook("SessionStart", {"session_id": "conv-claude", "source": "startup"}, claude)
+
+    assert started.returncode == 0, started.stderr
+    with bridge_env.connect() as conn:
+        assert (_agent(conn, codex), _agent(conn, claude)) == ("codex", "claude")
+        assert conn.execute("SELECT status FROM instances WHERE pid = ?", (codex,)).fetchone()[0] == "idle"
+
+
+def _codex_lead(bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path) -> tuple[Team, Path]:
+    team = Team(bridge_env, spawn_process)
+    home = tmp_path / "codex-home"
+    payload = {"session_id": "conv-a", "cwd": str(bridge_env.root), "transcript_path": _rollout(home, "conv-a")}
+    bridge_env.hook("Stop", payload, team.a, {"AGTERM_PANE_ID": "PANE-A"})
+    team.enroll()
+    return team, home
+
+
+def _codex_log(tmp_path: Path) -> list[str]:
+    log = tmp_path / "codex.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+def _row(conn: sqlite3.Connection, message_id: int) -> tuple[object, object]:
+    return tuple(
+        conn.execute(
+            "SELECT offered_at IS NOT NULL, typing_started_at FROM message_recipients WHERE message_id = ?",
+            (message_id,),
+        ).fetchone()
+    )
+
+
+def test_mail_to_an_idle_codex_lead_is_queued_into_its_thread_and_never_typed(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+
+    message_id = _overdue_message_to(bridge_env, "alex", team.b)
+
+    queued = _codex_log(tmp_path)
+    assert len(queued) == 1
+    assert queued[0].startswith(
+        f"CODEX_HOME={home} queue --thread conv-a --message [bridge] Peer message #{message_id}"
+    )
+    log = team.log()
+    assert "session type" not in log
+
+
+def test_a_failed_queue_puts_the_message_back_and_a_busy_codex_lead_gets_none(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team, _ = _codex_lead(bridge_env, spawn_process, tmp_path)
+    message_id = _overdue_message_to(bridge_env, "alex", team.b)
+    monkeypatch.setenv("PATH", bridge_env.env["PATH"])
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(bridge_env.state_dir))
+    config = Config(agtermctl=str(bridge_env.root / "agtermctl"))
+    (tmp_path / "codex-fails").touch()
+
+    with bridge_env.connect() as conn:
+        failed = deliver_typed(conn, config, message_id, "conv-a")
+        after_failure = _row(conn, message_id)
+        (tmp_path / "codex-fails").unlink()
+        conn.execute("UPDATE instances SET status = 'active' WHERE pid = ?", (team.a,))
+        busy = deliver_typed(conn, config, message_id, "conv-a")
+        after_busy = _row(conn, message_id)
+
+    assert (failed, after_failure) == ("failed", (0, None))
+    assert (busy, after_busy) == ("timeout", (0, None))
+    assert len(_codex_log(tmp_path)) == 1
+    assert "codex queue: no such thread" in (bridge_env.state_dir / "errors.log").read_text()
+
+
+def test_a_codex_tab_pins_its_launcher_to_resume_its_thread(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    agterm = {"AGTERM_SESSION_ID": "TAB-1", "AGTERM_PANE_ID": "PANE-9"}
+    launcher = tmp_path / "codex launcher"
+    env = {**agterm, "BRIDGE_LAUNCHER": str(launcher)}
+    pid = spawn_process(sys.executable, "-c", "import time; time.sleep(300)", env=env)
+    payload = {"session_id": "thread-1", "source": "startup", "transcript_path": _rollout(tmp_path / "ch", "thread-1")}
+
+    bridge_env.hook("SessionStart", payload, pid, env)
+
+    assert wait_for(lambda: bridge_env.stub_log.exists())
+    assert f"session restore '{launcher}' resume thread-1 --target TAB-1" in bridge_env.stub_log.read_text()
+    with bridge_env.connect() as conn:
+        pinned = conn.execute("SELECT restore_command FROM instances WHERE pid = ?", (pid,)).fetchone()[0]
+    assert pinned == f"'{launcher}' resume thread-1"
+
+
+def test_a_launcher_in_a_claude_tabs_environment_does_not_replace_its_resume(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    agterm = {"AGTERM_SESSION_ID": "TAB-1", "AGTERM_PANE_ID": "PANE-9"}
+    pid = spawn_process(sys.executable, "-c", "import time; time.sleep(300)", env=agterm)
+    bridge_env.write_session_file(pid, "conv-1")
+    bridge_env.hook("UserPromptSubmit", {"session_id": "conv-1", "prompt": "x"}, pid, agterm)
+    env = {**bridge_env.env, **agterm, "BRIDGE_LAUNCHER": str(tmp_path / "launcher")}
+
+    done = subprocess.run(
+        [str(VENV_BIN / "bridge"), "_pin-restore", f"{pid}@{process_start_ms(pid)}", "conv-1"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "--resume conv-1" in bridge_env.stub_log.read_text()
+    assert "launcher" not in bridge_env.stub_log.read_text()
+
+
+def test_codex_hooks_go_into_its_homes_hooks_json_once_beside_other_hooks(tmp_path: Path) -> None:
+    home = tmp_path / "codex-home"
+    home.mkdir()
+    theirs = {"hooks": [{"type": "command", "command": "/opt/status.sh stop"}]}
+    (home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [theirs]}}))
+
+    install_codex_hooks(home, "/bin/bridge-hook")
+    install_codex_hooks(home, "/bin/bridge-hook")
+
+    hooks = json.loads((home / "hooks.json").read_text())["hooks"]
+    assert sorted(hooks) == sorted(CODEX_HOOK_EVENTS)
+    assert hooks["Stop"][0] == theirs
+    ours = {event: [g["hooks"][0]["command"] for g in groups if g != theirs] for event, groups in hooks.items()}
+    assert ours == {e: [convert_event_to_command("/bin/bridge-hook", e)] for e in CODEX_HOOK_EVENTS}
+    assert all("matcher" not in g for groups in hooks.values() for g in groups)
+    timeouts = {event: groups[-1]["hooks"][0]["timeout"] for event, groups in hooks.items()}
+    assert timeouts == {e: 3 if e == "SessionEnd" else 5 for e in CODEX_HOOK_EVENTS}

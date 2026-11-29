@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from urllib.parse import urlparse
 
+from bridge.agent_typing import record_own_typing
 from bridge.board import (
     BODY_MAX_CHARS,
     SYSTEM_CONVERSATION,
@@ -33,6 +34,7 @@ from bridge.board import (
     resolve_handle,
     send_message,
 )
+from bridge.codex import CODEX, map_transcript_to_codex_home, queue_codex_message, queue_when_idle
 from bridge.compaction import DEAD_COMPACTABLE, FULL_CONTEXT_SQL, map_screen_to_busy, map_screen_to_draft
 from bridge.config import Config, state_dir
 from bridge.db import is_lock_error, now_ms, transaction
@@ -831,10 +833,12 @@ def _find_typable_row(
     row = conn.execute(
         f"""
         SELECT m.from_conversation, m.from_handle, m.body, m.kind, m.respond_by, m.post_type, s.agterm_session,
-               i.surface, i.instance_id, i.pid
+               i.surface, i.instance_id, i.pid, i.agent, c.transcript_path
         FROM messages m JOIN message_recipients r ON r.message_id = m.id
-        JOIN instances i ON i.conversation_id = r.conversation_id AND i.ended_at IS NULL AND i.agent = 'claude'
+        JOIN instances i ON i.conversation_id = r.conversation_id AND i.ended_at IS NULL
+                        AND i.agent IN ('claude', 'codex')
         JOIN surfaces s ON s.surface = i.surface
+        LEFT JOIN conversations c ON c.conversation_id = r.conversation_id
         WHERE m.id = ? AND r.conversation_id = ? AND r.acked_at IS NULL AND r.offered_at IS NULL
           AND s.agterm_session IS NOT NULL
           AND m.cancelled_at IS NULL
@@ -965,35 +969,84 @@ def deliver_typed(conn: sqlite3.Connection, config: Config, message_id: int, con
         if told is not None:
             spawn_typed_delivery(told[0], [told[1]])
 
-    deferral = WaiterDeferral(int(row["pid"]), f"#{message_id} to {conversation_id}")
-    try:
-        result = type_when_idle(
-            config,
-            session,
-            surface,
+    if row["agent"] == CODEX:
+        result = _queue_into_codex(
+            row,
+            message_id,
+            conversation_id,
             text,
-            wanted_or_stop,
+            is_idle=lambda: unlocked("check it is idle", lambda: _is_instance_idle(conn, instance_id), False),
+            still_wanted=wanted_or_stop,
             claim=lambda: unlocked("claim", claim, False),
-            # A claim left here is released once this typer has exited, by release_dead_typing_claims.
             release=lambda: unlocked("release the claim", release, None),
-            may_probe_box=lambda: unlocked("check the probe may go", may_probe_box, False),
-            own_pattern=map_typed_text_to_pattern(text),
-            claim_left_unsent=lambda box: unlocked(
-                "claim text left unsent", lambda: claim_unsent_message(conn, conversation_id, box), None
-            ),
-            may_type=deferral.may_type,
-            tell_unsure=tell_unsure,
         )
-    except StillLockedError:
-        # Typed, its Enter unproven: as a stuck one, the retry pass presses Enter only if it is still wanted.
-        with contextlib.suppress(StillLockedError):
-            what = f"#{message_id} to {conversation_id}: release the claim"
-            retry_when_locked(what, release, LOCKED_PATIENT_DELAYS_S)
-        return "stuck"
+    else:
+        deferral = WaiterDeferral(int(row["pid"]), f"#{message_id} to {conversation_id}")
+        try:
+            result = type_when_idle(
+                config,
+                session,
+                surface,
+                text,
+                wanted_or_stop,
+                claim=lambda: unlocked("claim", claim, False),
+                # A claim left here is released once this typer has exited, by release_dead_typing_claims.
+                release=lambda: unlocked("release the claim", release, None),
+                may_probe_box=lambda: unlocked("check the probe may go", may_probe_box, False),
+                own_pattern=map_typed_text_to_pattern(text),
+                claim_left_unsent=lambda box: unlocked(
+                    "claim text left unsent", lambda: claim_unsent_message(conn, conversation_id, box), None
+                ),
+                may_type=deferral.may_type,
+                tell_unsure=tell_unsure,
+            )
+        except StillLockedError:
+            # Typed, its Enter unproven: as a stuck one, the retry pass presses Enter only if it is still wanted.
+            with contextlib.suppress(StillLockedError):
+                what = f"#{message_id} to {conversation_id}: release the claim"
+                retry_when_locked(what, release, LOCKED_PATIENT_DELAYS_S)
+            return "stuck"
     if result == "typed":
         unlocked("close the claim", close_claim, None)
     # Stopped by the database, not by the message: the retry pass tries again.
     return "failed" if gave_up and result in ("unwanted", "timeout") else result
+
+
+def _queue_into_codex(
+    row: sqlite3.Row,
+    message_id: int,
+    conversation_id: str,
+    text: str,
+    is_idle: Callable[[], bool],
+    still_wanted: Callable[[], bool],
+    claim: Callable[[], bool],
+    release: Callable[[], None],
+) -> TypeResult:
+    codex_home = map_transcript_to_codex_home(row["transcript_path"])
+    if codex_home is None:
+        log_error("deliver", f"#{message_id} to {conversation_id}: no Codex home in {row['transcript_path']!r}")
+        return "failed"
+
+    def on_error(error: str) -> None:
+        log_error("deliver", f"#{message_id} to {conversation_id}: codex queue: {error}")
+
+    result = queue_when_idle(
+        is_idle,
+        still_wanted,
+        claim,
+        release,
+        send=lambda: queue_codex_message(codex_home, conversation_id, text),
+        on_error=on_error,
+        wait_s=TYPE_WAIT_S,
+    )
+    if result == "typed":
+        record_own_typing(str(row["agterm_session"]), str(row["surface"]), text)
+    return result
+
+
+def _is_instance_idle(conn: sqlite3.Connection, instance_id: str) -> bool:
+    row = conn.execute("SELECT status FROM instances WHERE instance_id = ?", (instance_id,)).fetchone()
+    return row is not None and row["status"] == "idle"
 
 
 def find_unsent_message(conn: sqlite3.Connection, conversation_id: str, box: str) -> int | None:

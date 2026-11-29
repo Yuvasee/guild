@@ -112,6 +112,30 @@ def install_hooks(
     return list(HOOK_EVENTS)
 
 
+CODEX_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse", "PreToolUse")
+"""Codex has no Notification, StopFailure or PostToolUseFailure, and no rewake waiter: `codex queue` reaches its idle
+tab."""
+CODEX_SESSION_END_TIMEOUT_S = 3
+"""Codex cuts a longer one to this and says so at every start."""
+
+
+def install_codex_hooks(codex_home: Path, executable: str) -> Path:
+    """Into the Codex home's hooks.json, which Codex reads in Claude Code's format; hooks that are not bridge's stay.
+    No matcher: the shell gate looks at every tool's payload itself, and a matcher naming no Codex tool would leave the
+    guard off unseen."""
+    path = codex_home / "hooks.json"
+    settings = _load(path)
+    hooks = _strip_ours(settings)
+    for event in CODEX_HOOK_EVENTS:
+        command = convert_event_to_command(executable, event)
+        timeout = CODEX_SESSION_END_TIMEOUT_S if event == "SessionEnd" else HOOK_TIMEOUT_S
+        entry: JsonObject = {"type": "command", "command": command, "timeout": timeout}
+        hooks[event] = [*_groups(hooks, event), {"hooks": [entry]}]
+    settings["hooks"] = hooks
+    _save(path, settings)
+    return path
+
+
 def map_waiter_to_hook_groups(waiter_script: Path, executable: str) -> dict[str, JsonObject]:
     """A waiter starts with the session and at each turn's end; a prompt marks the tab busy, in the shell alone."""
     groups: dict[str, JsonObject] = {

@@ -2,6 +2,7 @@ import argparse
 import fcntl
 import json
 import os
+import shlex
 import signal
 import sqlite3
 import sys
@@ -26,6 +27,7 @@ from bridge.cli_board import add_board_commands
 from bridge.cli_claims import add_claim_commands
 from bridge.cli_pages import add_page_commands
 from bridge.cli_pins import add_pin_commands
+from bridge.codex import CODEX, CODEX_LAUNCHER_ENV
 from bridge.compaction import (
     COMPACT_WAIT_S,
     CONTINUE_PROMPTS,
@@ -69,7 +71,13 @@ from bridge.feed import (
 from bridge.host_workers import HOST_KIND_PREFIX, run_tab_loop, sync_rules_to_remotes
 from bridge.identity import ensure_current_instance
 from bridge.inject import measure_chars
-from bridge.install import find_hook_executable, install_hooks, uninstall_hooks
+from bridge.install import (
+    CODEX_HOOK_EVENTS,
+    find_hook_executable,
+    install_codex_hooks,
+    install_hooks,
+    uninstall_hooks,
+)
 from bridge.issue_sync import map_report_to_lines, run_issue_sync
 from bridge.pages import DEFAULT_PORT
 from bridge.procinfo import process_args, process_start_ms
@@ -170,6 +178,10 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = sub.add_parser("install-hooks", help="add bridge hooks to Claude Code settings")
     p.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
     p.set_defaults(func=cmd_install_hooks)
+
+    p = sub.add_parser("install-codex-hooks", help="add bridge hooks to a Codex home's hooks.json")
+    p.add_argument("codex_home", type=Path)
+    p.set_defaults(func=cmd_install_codex_hooks)
 
     p = sub.add_parser("uninstall-hooks", help="remove bridge hooks from Claude Code settings")
     p.add_argument("--settings", type=Path, default=DEFAULT_SETTINGS)
@@ -396,6 +408,15 @@ def cmd_install_hooks(args: argparse.Namespace, conn: sqlite3.Connection, config
     waiter = install_waiter_script()
     events = install_hooks(Path(args.settings), executable, waiter_script=waiter)
     print(f"installed {', '.join(events)} hooks → {executable} in {args.settings}; rewake waiter {waiter}")
+    return 0
+
+
+def cmd_install_codex_hooks(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    codex_home = Path(args.codex_home).expanduser()
+    if not codex_home.is_dir():
+        raise UsageError(f"{codex_home} is not a directory")
+    path = install_codex_hooks(codex_home, find_hook_executable())
+    print(f"installed {', '.join(CODEX_HOOK_EVENTS)} hooks in {path}")
     return 0
 
 
@@ -729,22 +750,27 @@ def cmd_pin_restore(args: argparse.Namespace, conn: sqlite3.Connection, config: 
     instance_id, conversation_id = str(args.instance_id), str(args.conversation_id)
     pid_text, _, start_text = instance_id.partition("@")
     pid = int(pid_text)
-    session_file = None
-    for _ in range(PIN_SESSION_FILE_RETRIES):
-        session_file = read_session_file(pid)
-        if session_file is not None:
-            break
-        time.sleep(0.3)
-    if session_file is None or session_file.kind != "interactive":
-        return 0
-    proc = process_args(pid)
-    if proc is None:
-        log_error("pin-restore", f"cannot read argv of pid {pid}")
-        return 1
-    if is_nested_agent(pid, proc.env, proc.argv):
-        return 0
-    # Platform binaries hide their environment; the hook that spawned us inherited the same agterm ids.
-    env = {**{k: v for k, v in os.environ.items() if k.startswith("AGTERM_")}, **proc.env}
+    agterm_env = {k: v for k, v in os.environ.items() if k.startswith("AGTERM_")}
+    if launcher := _find_codex_launcher(conn, instance_id):
+        # Codex resumes by subcommand, and only its launcher sets the identity and home bridge knows the tab by.
+        command, env = shlex.join([launcher, "resume", conversation_id]), agterm_env
+    else:
+        session_file = None
+        for _ in range(PIN_SESSION_FILE_RETRIES):
+            session_file = read_session_file(pid)
+            if session_file is not None:
+                break
+            time.sleep(0.3)
+        if session_file is None or session_file.kind != "interactive":
+            return 0
+        proc = process_args(pid)
+        if proc is None:
+            log_error("pin-restore", f"cannot read argv of pid {pid}")
+            return 1
+        if is_nested_agent(pid, proc.env, proc.argv):
+            return 0
+        # Platform binaries hide their environment; the hook that spawned us inherited the same agterm ids.
+        command, env = build_restore_command(proc.argv, conversation_id), {**agterm_env, **proc.env}
     surface = env.get("AGTERM_PANE_ID", "none")
     lock_dir = state_dir() / "locks"
     lock_dir.mkdir(parents=True, exist_ok=True)
@@ -763,7 +789,6 @@ def cmd_pin_restore(args: argparse.Namespace, conn: sqlite3.Connection, config: 
             or str(start) != start_text
         ):
             return 0
-        command = build_restore_command(proc.argv, conversation_id)
         result = pin_restore_command(command, env, config.agtermctl)
         if not result.ok:
             log_error("pin-restore", f"{command}\n{result.detail}")
@@ -774,6 +799,14 @@ def cmd_pin_restore(args: argparse.Namespace, conn: sqlite3.Connection, config: 
                 (command, now_ms(), instance_id),
             )
     return 0
+
+
+def _find_codex_launcher(conn: sqlite3.Connection, instance_id: str) -> str | None:
+    launcher = os.environ.get(CODEX_LAUNCHER_ENV)
+    if not launcher:
+        return None
+    row = conn.execute("SELECT agent FROM instances WHERE instance_id = ?", (instance_id,)).fetchone()
+    return launcher if row is not None and row["agent"] == CODEX else None
 
 
 def map_sessions_to_lines(sessions: list[SessionView], me: str | None, now: int) -> list[str]:

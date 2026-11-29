@@ -67,6 +67,8 @@ class Observation:
     transcript_path: str | None = None
     git: GitInfo | None = None
     may_switch_conversation: bool = True
+    agent: str | None = None
+    """None keeps what the instance has, 'claude' for a new one."""
 
 
 @dataclass(frozen=True)
@@ -157,8 +159,8 @@ def observe_instance(
             """
             INSERT INTO instances (
                 instance_id, pid, proc_start_ms, conversation_id, surface, kind, peer_name, version, peer_messaging,
-                cwd, repo_root, repo, branch, first_seen_at, last_observed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                cwd, repo_root, repo, branch, first_seen_at, last_observed_at, agent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, coalesce(?, 'claude'))
             """,
             (
                 instance_id,
@@ -176,6 +178,7 @@ def observe_instance(
                 git.branch if git else None,
                 at_ms,
                 at_ms,
+                obs.agent,
             ),
         )
     else:
@@ -188,7 +191,7 @@ def observe_instance(
             UPDATE instances SET
                 surface = coalesce(?, surface), kind = coalesce(?, kind), peer_name = coalesce(?, peer_name),
                 version = coalesce(?, version), peer_messaging = coalesce(?, peer_messaging),
-                last_observed_at = max(last_observed_at, ?)
+                agent = coalesce(?, agent), last_observed_at = max(last_observed_at, ?)
             WHERE instance_id = ?
             """,
             (
@@ -197,6 +200,7 @@ def observe_instance(
                 obs.peer_name,
                 obs.version,
                 obs.peer_messaging,
+                obs.agent,
                 at_ms,
                 instance_id,
             ),

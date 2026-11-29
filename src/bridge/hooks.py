@@ -33,6 +33,7 @@ from bridge.board import (
 )
 from bridge.claims import record_nudges, take_expired_claim_reminder
 from bridge.claude import read_session_file
+from bridge.codex import map_transcript_to_agent
 from bridge.codex_reads import find_codex_read_refusal
 from bridge.compaction import (
     COMPACT_AT_WINDOW_SHARE,
@@ -1838,6 +1839,7 @@ def handle_hook(
         transcript_path=transcript_path,
         git=git,
         may_switch_conversation=event in ("SessionStart", "UserPromptSubmit"),
+        agent=map_transcript_to_agent(transcript_path),
     )
     # A start whose own hook failed is made up by the conversation's next hook that can reach it.
     may_make_up = bool(
