@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from typing import cast
 
-from bridge.reviews import BACKPORTS, FIXED, WAITING_FOR_OWNER, WAITING_FOR_YOU
+from bridge.reviews import BACKPORTS, DRAFTS, FIXED, WAITING_FOR_OWNER, WAITING_FOR_YOU
 
 MARKED = 3
 QUESTION_MINUTES = 1
@@ -49,6 +49,7 @@ class QueuedPr:
     resolve_threads: int = 0
     not_ready: bool = False
     """Its reviews are missing, or CI or the review bot has not cleared it, so it does not wait for the owner yet."""
+    draft: bool = False
     depends_on: str | None = None
     """The PR its body says it merges only after."""
 
@@ -124,10 +125,15 @@ def map_prs_to_parents(prs: list[QueuedPr]) -> dict[str, str]:
     for pr in prs:
         for named in (pr.stack_parent, pr.depends_on):
             parent = by_ref.get((named or "").lower())
-            if parent is not None and parent.ref != pr.ref and parent.group == pr.group:
+            if parent is not None and parent.ref != pr.ref and (parent.group == pr.group or _is_held_by_gates(parent)):
                 parents[pr.ref] = parent.ref
                 break
     return parents
+
+
+def _is_held_by_gates(pr: QueuedPr) -> bool:
+    """Listed with the drafts in progress for gates it has not passed: its stack child still follows it."""
+    return pr.group == DRAFTS and pr.not_ready and not pr.draft
 
 
 def describe_parent(pr: QueuedPr, parent: QueuedPr) -> str:
@@ -139,7 +145,7 @@ def describe_parent(pr: QueuedPr, parent: QueuedPr) -> str:
 def _find_rankable_prs(prs: list[QueuedPr], parents: dict[str, str]) -> set[str]:
     """An open PR cannot jump ahead of an open parent that is not ranked yet: its reviews missing, or the owner's
     comments open. Past review, the parent needs nothing from the owner, so a child's threads stay ranked."""
-    waiting = {pr.ref for pr in prs if pr.group == WAITING_FOR_YOU}
+    waiting = {pr.ref for pr in prs if pr.group == WAITING_FOR_YOU or (pr.group == DRAFTS and not pr.draft)}
     rankable = {
         pr.ref
         for pr in prs
@@ -271,12 +277,13 @@ def map_page_to_ranked_page(
     """Everything the page lists keeps to the ranking's order; unmarked items stay in order, without a number."""
     needs = cast(list[dict[str, object]], guild["needs"])
     prs = cast(list[dict[str, object]], reviews["prs"])
+    prs = _move_children_of_held_prs_to_drafts(prs)
     queued = [map_review_to_queued_pr(pr) for pr in prs]
     ranking = map_streams_to_ranking(
         [_map_need_to_question(need) for need in needs if _is_open_question(need)], queued, projects
     )
     place = {item.key: index for index, item in enumerate(ranking)}
-    unranked = _list_unranked_priority_prs(prs, queued, projects, set(place))
+    unranked = _list_unranked_priority_prs(queued, projects, set(place))
     leads = [
         _map_lead_to_ranked_holds(lead, place, _map_projects_to_positions(projects), queued)
         for lead in cast(list[dict[str, object]], guild.get("leads", []))
@@ -300,24 +307,49 @@ def map_page_to_ranked_page(
     }
 
 
+def _move_children_of_held_prs_to_drafts(prs: list[dict[str, object]]) -> list[dict[str, object]]:
+    """A waiting PR whose parent sits with the drafts in progress for its gates sits there too, however far down the
+    stack: it cannot be reviewed before its parent."""
+    queued = [map_review_to_queued_pr(pr) for pr in prs]
+    parents = map_prs_to_parents(queued)
+    by_ref = {pr.ref: pr for pr in queued}
+    moved: dict[str, str] = {}
+    changed = True
+    while changed:
+        changed = False
+        for pr in queued:
+            parent = by_ref.get(parents.get(pr.ref, ""))
+            if (
+                pr.group == WAITING_FOR_YOU
+                and pr.ref not in moved
+                and parent is not None
+                and (_is_held_by_gates(parent) or parent.ref in moved)
+            ):
+                moved[pr.ref] = f"in progress: follows {parent.label}, which has not passed its gates"
+                changed = True
+    return [
+        {**pr, "group": DRAFTS, "group_why": moved[str(pr["ref"])]} if str(pr["ref"]) in moved else pr for pr in prs
+    ]
+
+
 def _list_unranked_priority_prs(
-    prs: list[dict[str, object]], queued: list[QueuedPr], projects: list[Project], ranked: set[str]
+    queued: list[QueuedPr], projects: list[Project], ranked: set[str]
 ) -> list[dict[str, str]]:
-    """Every PR of a priority project waiting for the owner that has no place in the ranking, with its reason."""
+    """Every PR of a priority project waiting for the owner that has no place in the ranking, with its reason; one that
+    has not passed its gates sits with the drafts in progress instead."""
     position = _map_projects_to_positions(projects)
     parents = map_prs_to_parents(queued)
     by_ref = {pr.ref: pr for pr in queued}
     listed: list[dict[str, str]] = []
-    for raw, pr in zip(prs, queued, strict=True):
+    for pr in queued:
         index = _find_project_position(pr, position)
         if index == _NO_PROJECT or pr.group != WAITING_FOR_YOU or pr.ref in ranked:
             continue
         parent = by_ref.get(parents.get(pr.ref, ""))
         why = (
-            raw.get("review_wait")
-            or raw.get("reviews_gap")
-            or (f"follows {parent.label}, which is not ranked" if parent and parent.ref not in ranked else None)
-            or f"waits on the lead that owns it ({pr.state})"
+            f"follows {parent.label}, which is not ranked"
+            if parent and parent.ref not in ranked
+            else f"waits on the lead that owns it ({pr.state})"
         )
         listed.append({"ref": pr.ref, "label": pr.label, "project": projects[index].name, "why": str(why)})
     return listed
@@ -383,5 +415,6 @@ def map_review_to_queued_pr(pr: dict[str, object]) -> QueuedPr:
         issue_keys=tuple(cast(list[str], pr["issue_keys"])),
         resolve_threads=len(cast(list[object], pr.get("resolve_threads") or [])) if pr.get("resolve_is_last") else 0,
         not_ready=bool(pr.get("reviews_gap") or pr.get("review_wait")),
+        draft=bool(pr.get("draft")),
         depends_on=str(pr["depends_on"]) if pr.get("depends_on") else None,
     )

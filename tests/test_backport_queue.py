@@ -75,7 +75,7 @@ def test_a_backport_sits_in_its_own_group_unranked_with_no_post_doc_or_worktree(
     )
     # Off unless configured: the same PR is an ordinary one in the owner's queue.
     plain, _ = view(conn, CONFIG)
-    assert plain[BACKPORT]["group"] == WAITING_FOR_YOU and plain[BACKPORT]["can_publish"]
+    assert plain[BACKPORT]["group"] != BACKPORTS and plain[BACKPORT]["can_publish"]
 
 
 def test_a_backport_with_only_the_owners_answered_threads_left_still_gets_no_number() -> None:

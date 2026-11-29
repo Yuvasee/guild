@@ -296,7 +296,7 @@ def map_pr_to_verdict(
         if group == READY:
             return BUSY, "ready for its lead to merge"
         if group == DRAFTS:
-            return BUSY, "a draft"
+            return BUSY, f"open: {pr['review_wait']}" if pr.get("review_wait") else "a draft"
         return BUSY, f"open: {state}"
     data = enrichment.get(ref) or {}
     state = data.get("state")

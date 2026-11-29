@@ -179,6 +179,16 @@ def test_past_review_a_child_s_threads_stay_ranked_after_its_unranked_parent() -
     assert [item["key"] for item in cast(Any, page["attention"])["ranking"]] == ["child"]
 
 
+def test_a_child_moved_to_the_drafts_in_progress_stays_unranked_with_its_threads_while_its_parent_is_held() -> None:
+    parent = {**asdict(queued("parent")), "group": "drafts", "review_wait": "CI pending"}
+    threads = {"resolve_threads": [{"url": "u", "quote": "q"}], "resolve_is_last": True}
+    child = {**asdict(queued("child", stack_parent="parent")), **threads}
+
+    page = map_page_to_ranked_page({"needs": []}, {"prs": [child, parent]}, [])
+
+    assert [item["key"] for item in cast(Any, page["attention"])["ranking"]] == []
+
+
 def test_what_a_lead_and_its_workers_hold_runs_by_the_pages_order_then_the_projects() -> None:
     ranked = queued("pr:Acme/Web#2", loc=5)
     unready = {**asdict(queued("pr:Acme/Web#3", issue_keys=("PROJ-39",))), "reviews_gap": True}
@@ -273,7 +283,7 @@ def test_a_priority_project_pr_left_out_of_the_ranking_is_listed_with_its_reason
         return {**asdict(queued(ref, issue_keys=("PROJ-39",))), "issue_keys": ["PROJ-39"], **extra}
 
     prs: list[dict[str, Any]] = [
-        review("parent", review_wait="ReviewBot has not reviewed the newest commit"),
+        review("parent", state="comments open"),
         review("child", stack_parent="parent"),
         review("ranked", loc=1),
         {**review("elsewhere"), "issue_keys": []},
@@ -285,7 +295,7 @@ def test_a_priority_project_pr_left_out_of_the_ranking_is_listed_with_its_reason
     assert [item["key"] for item in attention["ranking"]] == ["ranked", "elsewhere"]
     assert attention["unranked"] == [
         {"ref": "parent", "label": "parent", "project": "onboarding",
-         "why": "ReviewBot has not reviewed the newest commit"},
+         "why": "waits on the lead that owns it (comments open)"},
         {"ref": "child", "label": "child", "project": "onboarding", "why": "follows parent, which is not ranked"},
     ]  # fmt: skip
 
@@ -854,3 +864,24 @@ def test_the_asked_mark_names_each_task_that_waits_on_the_pr(tmp_path: Path) -> 
     script = re.search(r"<script>(.*)</script>", page, re.S)
     assert script is not None
     run_node(tmp_path, STUBS + script.group(1) + checks)
+
+
+def test_a_stack_child_of_a_pr_held_by_its_gates_sits_with_the_drafts_in_progress_too() -> None:
+    def review(ref: str, **extra: Any) -> dict[str, Any]:
+        return {**asdict(queued(ref, issue_keys=("PROJ-39",))), "issue_keys": ["PROJ-39"], **extra}
+
+    prs: list[dict[str, Any]] = [
+        review("parent", group="drafts", review_wait="CI pending"),
+        review("child", stack_parent="parent"),
+        review("grandchild", stack_parent="child"),
+        review("other", loc=1),
+    ]
+
+    page = map_page_to_ranked_page({"needs": []}, {"prs": prs}, [ONBOARDING])
+
+    shown = {pr["ref"]: pr for pr in cast(Any, page["reviews"])["prs"]}
+    assert [shown[ref]["group"] for ref in ("parent", "child", "grandchild", "other")] == [
+        "drafts", "drafts", "drafts", "waiting"
+    ]  # fmt: skip
+    assert shown["child"]["group_why"] == "in progress: follows parent, which has not passed its gates"
+    assert cast(Any, page["attention"])["unranked"] == []

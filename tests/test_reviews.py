@@ -3436,6 +3436,18 @@ def test_must_fix_threads_open_keep_a_pr_out_of_the_owners_review_order(tmp_path
     assert view["prs"][0]["review_wait"] == "ReviewBot has must-fix threads open"
 
 
+def test_a_ready_pr_that_has_not_passed_its_gates_sits_with_the_drafts_in_progress(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, bot_cleared=True)
+    with transaction(conn):
+        store_review_threads(conn, REF, "k", ReviewThreads(1, (), (), (BotThread("u", None),)))
+    pr = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
+    assert (pr["group"], pr["draft"], pr["can_publish"]) == ("drafts", False, True)
+    assert pr["group_why"] == "in progress: ReviewBot has must-fix threads open"
+    with transaction(conn):
+        store_review_threads(conn, REF, "k", ReviewThreads(0, (), (), ()))
+    assert map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]["group"] == "waiting"  # type: ignore[index]
+
+
 def test_a_cleared_head_or_a_draft_stops_the_bot_wait_and_a_draft_forgets_what_was_told(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, bot_cleared=True)
     with transaction(conn):

@@ -292,6 +292,7 @@ table.pipeline { width: 100%; min-width: 1120px; table-layout: fixed; border-col
 .pipeline button.act { font: inherit; color: var(--soft); background: var(--raise); border: 1px solid var(--line); border-radius: 7px; padding: 0 8px; white-space: nowrap; }
 .pipeline button.act:hover { color: var(--ink); border-color: var(--soft); }
 .pipeline tr.drafts td, .pipeline tr.drafts td.pr .ref, .pipeline tr.drafts td.pr .title { color: var(--faint); }
+.pipeline tr.gated td, .pipeline tr.gated td.pr .ref, .pipeline tr.gated td.pr .title { color: var(--soft); }
 .pipeline td.place, .pipeline th.place { padding: 6px 0 0 5px; overflow: visible; vertical-align: top; }
 .pipeline th.place { padding-top: 0; }
 .pipeline th button.sort { font-weight: 500; white-space: nowrap; }
@@ -1805,7 +1806,7 @@ const QUEUE_COLUMNS = [
 ];
 const QUEUE_GROUPS = [
   ["waiting", "Open"], ["ready", "Ready to merge (lead)"], ["backports", "Backports (lead merges)"], ["published", "Published"],
-  ["drafts", "Drafts in progress"],
+  ["drafts", "In progress"],
 ];
 const queueOpenFolds = new Set();
 let queueArmed = null;
@@ -2393,7 +2394,7 @@ function queueAskedMark(pr) {
 }
 
 function renderQueueTableRow(pr) {
-  const row = el("tr", "prrow" + (pr.group === "drafts" ? " drafts" : ""));
+  const row = el("tr", "prrow" + (pr.group === "drafts" ? (pr.draft ? " drafts" : " gated") : ""));
   const rank = rankOf(pr.ref);
   const rankCell = el("td", "place");
   if (rank && rank.mark) rankCell.append(rankMark(rank));
@@ -2421,11 +2422,6 @@ function renderQueueTableRow(pr) {
   for (const restricted of pr.restricted || []) {
     const mark = el("span", "mark", restricted);
     mark.title = "It changes another team's code; its body carries a why and the assistant's OK";
-    name.append(mark);
-  }
-  if (pr.review_wait) {
-    const mark = el("span", "mark", pr.review_wait);
-    mark.title = "No place in your review order until this clears";
     name.append(mark);
   }
   name.append(" ", el("span", "title", pr.title));

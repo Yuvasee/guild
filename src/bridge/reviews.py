@@ -2406,8 +2406,9 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             f"(lead): approved on GitHub (a colleague or {config.review_bot_name}), CI green or none, not a draft, no "
             "conflicts, and "
             "no comment of yours open; its lead merges it without your review or a post, and is told once. Published: "
-            "you pressed Publish, or a post is on record. Drafts in progress: drafts on GitHub, whose owners are "
-            "asked once to mark them ready there when they are.",
+            "you pressed Publish, or a post is on record. In progress: drafts on GitHub, whose owners are "
+            "asked once to mark them ready there when they are, and PRs not yet past their gates (CI, review bot, "
+            "missing reviews).",
             *(
                 [
                     f"Backports (lead merges): PRs onto {', '.join(config.backport_bases)}. They never enter your "
@@ -2633,6 +2634,22 @@ def map_row_to_review(
     resolve_threads = map_row_to_threads_to_resolve(conn, config, row)
     siblings = load_open_siblings(conn, row)
     waits_on = find_dependency_wait(conn, row, siblings=siblings)
+    wait = find_review_wait(conn, config, row)
+    reviews_gap = (
+        None
+        if group == BACKPORTS
+        else "; ".join(
+            g
+            for g in (
+                map_row_to_reviews_gap(row, config),
+                map_row_to_usage_gap(row),
+                map_row_to_related_gap(row, overlaps or {}),
+            )
+            if g
+        )
+        or None
+    )
+    can_publish = group in (WAITING_FOR_YOU, READY) and not row["reviewed_at"] and row["post_state"] != "external"
     published = group == PUBLISHED
     if published:
         state = "published"
@@ -2644,6 +2661,11 @@ def map_row_to_review(
         state = READY
     else:
         state = FIXED if rounds else WAITING_FOR_OWNER
+    # Ready on GitHub only because the review bot and the sandbox lane skip drafts: until it passes its gates it is
+    # still in progress for the owner, unless it has their own answered threads left to resolve.
+    gate = (wait.reason if wait else None) or reviews_gap
+    if group == WAITING_FOR_YOU and gate and not (resolve_threads and is_resolving_all_that_is_left(row)):
+        group, group_why = DRAFTS, f"in progress: {gate}"
     return {
         "ref": ref,
         "label": map_ref_to_label(ref),
@@ -2683,7 +2705,7 @@ def map_row_to_review(
         "resolve_threads": resolve_threads,
         "answered_threads": map_row_to_answered_threads(conn, row, now),
         "resolve_is_last": is_resolving_all_that_is_left(row),
-        "can_publish": group in (WAITING_FOR_YOU, READY) and not row["reviewed_at"] and row["post_state"] != "external",
+        "can_publish": can_publish,
         "merge_path": row["merge_path"],
         "head_oid": row["head_oid"],
         "can_ok_merge": can_ok_merge(config, row, siblings),
@@ -2704,19 +2726,8 @@ def map_row_to_review(
         "backport_check": map_row_to_backport_check(row) if group == BACKPORTS else None,
         "bot_approved": bool(row["bot_approved"]),
         "reviews_ran": list(map_row_to_reviews_ran(row) or ()),
-        "review_wait": wait.reason if (wait := find_review_wait(conn, config, row)) else None,
-        "reviews_gap": None
-        if group == BACKPORTS
-        else "; ".join(
-            g
-            for g in (
-                map_row_to_reviews_gap(row, config),
-                map_row_to_usage_gap(row),
-                map_row_to_related_gap(row, overlaps or {}),
-            )
-            if g
-        )
-        or None,
+        "review_wait": wait.reason if wait else None,
+        "reviews_gap": reviews_gap,
         "reviewed_at": row["reviewed_at"],
         "reviewed_by": row["reviewed_by"],
         "reviewed_oid": row["reviewed_oid"],
