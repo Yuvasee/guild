@@ -66,7 +66,8 @@ def deploy(bridge_env: BridgeEnv, tmp_path: Path) -> Deploy:
             [uv, "python", "dir"], capture_output=True, text=True, check=True
         ).stdout.strip(),
     }
-    checkout = tmp_path / "checkout"
+    # The space proves every path deploy.sh builds from the checkout is quoted.
+    checkout = tmp_path / "check out"
     subprocess.run(["git", "clone", "-q", str(REPO), str(checkout)], check=True)
     (checkout / "scripts").mkdir(exist_ok=True)
     for script in ("deploy.sh", "host-suite.sh"):
@@ -248,7 +249,8 @@ def test_a_failing_test_stops_the_deploy_before_anything_is_installed(deploy: De
 
 
 def test_an_unreachable_worker_host_stops_the_deploy_at_tests_and_says_so(deploy: Deploy) -> None:
-    result = deploy.run(tests=f"env GUILD_SUITE_HOST=nohost.invalid {deploy.checkout}/scripts/host-suite.sh")
+    deploy.env["GUILD_SUITE_HOST"] = "nohost.invalid"
+    result = deploy.run(tests="")
 
     assert result.returncode == 1
     assert "host-suite: cannot reach the worker host nohost.invalid (ssh failed)" in result.stderr

@@ -108,10 +108,13 @@ url=$(git -C "$repo" remote get-url --push origin 2>/dev/null) || url=
 step="pyright"
 (cd "$repo" && $typecheck) >"$logs/$sha-pyright.txt" 2>&1 || fail $? "type errors: see $logs/$sha-pyright.txt"
 step="tests"
-# The full suite, on the worker host against this commit; tests set one that runs nothing. With the host down,
-# BRIDGE_DEPLOY_TESTS='env GUILD_TESTS_ON_MAC=1 uv run --frozen pytest -q -n auto' runs it on this Mac instead.
-tests=${BRIDGE_DEPLOY_TESTS:-$repo/scripts/host-suite.sh $sha}
-(cd "$repo" && $tests) >"$logs/$sha-tests.txt" 2>&1 \
+# The full suite against this commit, on the worker host if one is set; tests set one that runs nothing. With the host
+# down, BRIDGE_DEPLOY_TESTS='env GUILD_TESTS_ON_MAC=1 uv run --frozen pytest -q -n auto' runs it on this Mac instead.
+if [ -n "${BRIDGE_DEPLOY_TESTS:-}" ]; then
+  (cd "$repo" && $BRIDGE_DEPLOY_TESTS)
+else
+  "$repo/scripts/host-suite.sh" "$sha"
+fi >"$logs/$sha-tests.txt" 2>&1 \
   || { rc=$?; tail -n 1 "$logs/$sha-tests.txt" >&2; fail $rc "tests failed: see $logs/$sha-tests.txt"; }
 if grep -q '^host-suite: FLAKY' "$logs/$sha-tests.txt"; then
   echo "deploy: flaky tests (failed in parallel, passed alone), fix them:" >&2

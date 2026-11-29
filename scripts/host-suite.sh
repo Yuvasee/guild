@@ -3,10 +3,10 @@
 #
 #   scripts/host-suite.sh [<commit>]   default HEAD; uncommitted changes are not sent
 #
-# The host is the bridge config's worker_host (its [[remotes]] ssh name), or GUILD_SUITE_HOST. The commit goes by git
-# push into one bare clone on the host, ~/.cache/guild-host-suite/repo.git; each run gets a throwaway worktree, venv and
-# test temp dir under /var/tmp, outside /tmp (where pages refuse a source) and below no .mcp.json or .claude.
-# Failures rerun serially once: what passes alone is named FLAKY, so it gets fixed, not forgotten.
+# The host is the bridge config's worker_host (its [[remotes]] ssh name), or GUILD_SUITE_HOST; with neither, the suite
+# runs on this machine. The commit goes by git push into one bare clone on the host, ~/.cache/guild-host-suite/repo.git;
+# each run gets a throwaway worktree, venv and test temp dir under /var/tmp, outside /tmp (where pages refuse a source)
+# and below no .mcp.json or .claude. Failures rerun serially once: what passes alone is named FLAKY, so it gets fixed.
 set -Eeuo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -15,24 +15,17 @@ host=${GUILD_SUITE_HOST:-$(cd "$repo" && uv run --frozen --quiet python -c '
 from bridge.config import load_config
 c = load_config()
 print(next((r.ssh for r in c.remotes if r.name == c.worker_host), c.worker_host))')}
-[ -n "$host" ] || { echo "host-suite: no worker host: set worker_host in the bridge config, or GUILD_SUITE_HOST" >&2; exit 2; }
 
-unreachable() { echo "host-suite: cannot reach the worker host $host ($1); the suite did not run" >&2; exit 3; }
-ssh -o BatchMode=yes -o ConnectTimeout=30 "$host" 'git init -q --bare ~/.cache/guild-host-suite/repo.git' </dev/null || unreachable "ssh failed"
-git -C "$repo" push -q --no-verify "$host:.cache/guild-host-suite/repo.git" "+$sha:refs/heads/suite-$sha" || unreachable "git push failed"
-
-echo "host-suite: $sha on $host"
 # The parentheses make bash read the whole script before running it, so nothing a test starts can read the rest from
-# stdin; and they keep set -e from the login shell, where a failing test in ~/.bash_logout turned exit 0 into 1.
-ssh "$host" bash -l -s -- "$sha" <<'EOF'
+# stdin; and they keep set -e from a login shell, where a failing test in ~/.bash_logout turned exit 0 into 1.
+suite=$(cat <<'EOF'
 (
 set -euo pipefail
-sha=$1
-bare=~/.cache/guild-host-suite/repo.git
+sha=$1 git=$2
 run=$(mktemp -d /var/tmp/guild-host-suite-XXXXXX)
-trap 'rm -rf "$run"; git -C "$bare" worktree prune' EXIT
-git -C "$bare" worktree add -q --detach "$run/src" "$sha"
-git -C "$bare" update-ref -d "refs/heads/suite-$sha"
+trap 'rm -rf "$run"; git -C "$git" worktree prune' EXIT
+git -C "$git" worktree add -q --detach "$run/src" "$sha"
+git -C "$git" update-ref -d "refs/heads/suite-$sha"
 cd "$run/src"
 uv sync --frozen --quiet
 export BRIDGE_STATE_DIR=$run/state BRIDGE_CONFIG=$run/config.toml
@@ -48,3 +41,18 @@ fi
 exit $rc
 ) </dev/null
 EOF
+)
+
+if [ -z "$host" ]; then
+  echo "host-suite: $sha here: no worker host is set (worker_host in the bridge config, or GUILD_SUITE_HOST)"
+  # A deploy's lock mark would tell the deploys that tests start that they hold the lock already.
+  git=$(git -C "$repo" rev-parse --path-format=absolute --git-common-dir)
+  exec env -u BRIDGE_DEPLOY_LOCKED GUILD_TESTS_ON_MAC=1 bash -s -- "$sha" "$git" <<<"$suite"
+fi
+
+unreachable() { echo "host-suite: cannot reach the worker host $host ($1); the suite did not run" >&2; exit 3; }
+ssh -o BatchMode=yes -o ConnectTimeout=30 "$host" 'git init -q --bare ~/.cache/guild-host-suite/repo.git' </dev/null || unreachable "ssh failed"
+git -C "$repo" push -q --no-verify "$host:.cache/guild-host-suite/repo.git" "+$sha:refs/heads/suite-$sha" || unreachable "git push failed"
+
+echo "host-suite: $sha on $host"
+ssh "$host" bash -l -s -- "$sha" '~/.cache/guild-host-suite/repo.git' <<<"$suite"
