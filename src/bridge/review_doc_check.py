@@ -83,7 +83,11 @@ _INLINE_TAGS = frozenset(
         "u",
     }
 )
-_FIRST_READER_PASSED_RE = re.compile(r"\bfirst[- ]reader\b(?![^.;]*\b(?:not|never|failed|pending)\b)[^.;]*\bpass", re.I)
+_FIRST_READER_PASSED_RE = re.compile(
+    r"\bfirst[- ]reader\b(?![^.;]*\b(?:not|never|failed|pending)\b)[^.;]*\b(?:pass|explain(?:s|ed)? right)", re.I
+)
+# After this round, a reader's further findings are listed in the doc instead of rewritten away.
+READER_ROUND_CAP = 3
 _TOP_SECTIONS = ("short", "story", "changes")
 _HIDDEN_TAGS = frozenset({"script", "style", "template", "textarea"})
 _ROW_TAGS = ("li", "tr")
@@ -886,6 +890,8 @@ def find_decision_problems(page: str, blocks: "list[_Block]", owner: str) -> lis
 _TEST_PATH_RE = re.compile(
     r"(?:^|/)(?:tests?|__tests__|e2e|__snapshots__)/|(?:^|/)test_[^/]*$|[._]tests?\.\w+$|\.spec\.\w+$"
 )
+# Test fixtures and type declarations change no screen, so they need no screenshot.
+_NO_SCREEN_PATH_RE = re.compile(r"(?:^|/)(?:__fixtures__|fixtures|types)/|\.d\.ts$")
 
 
 RASTER_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
@@ -938,7 +944,9 @@ def find_screenshot_problems(
     ui = [
         path
         for path in changed
-        if not _TEST_PATH_RE.search(path) and any(fnmatch.fnmatchcase(path, glob) for glob in ui_paths)
+        if not _TEST_PATH_RE.search(path)
+        and not _NO_SCREEN_PATH_RE.search(path)
+        and any(fnmatch.fnmatchcase(path, glob) for glob in ui_paths)
     ]
     if not ui:
         return []
@@ -1089,7 +1097,7 @@ def find_first_reader_problems(verified: str, rounds: list[tuple[int, list[str],
                 f"{CHECKS} says the first reader passed, but round {number} is not recorded as explained right "
                 "(--explained right): rewrite, ask a new reader and record its round"
             ]
-        if bare := find_bare_terms(text, terms):
+        if number <= READER_ROUND_CAP and (bare := find_bare_terms(text, terms)):
             return [
                 f"{CHECKS} says the first reader passed, but round {number} flagged terms the doc still uses bare "
                 f"({', '.join(bare[:3])}): wrap each as <ins title=...>term</ins> or drop it"

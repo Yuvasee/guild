@@ -785,7 +785,12 @@ def test_a_screenshot_inside_a_closed_fold_does_not_count_but_one_outside_or_in_
 
 def test_changes_outside_the_ui_paths_and_tests_need_no_screenshot() -> None:
     page = make_doc().decode()
-    for changed in (["src/app/run.py"], ["web/Button.test.tsx", "web/__tests__/a.tsx", "web/tests/b.ts"]):
+    fixtures_and_types = ["web/components/exports/__fixtures__/jobs.ts", "web/src/types/export.ts", "web/a.d.ts"]
+    for changed in (
+        ["src/app/run.py"],
+        ["web/Button.test.tsx", "web/__tests__/a.tsx", "web/tests/b.ts"],
+        fixtures_and_types,
+    ):
         assert review_doc_check.find_screenshot_problems(page, changed, UI, []) == [], changed
     assert review_doc_check.find_screenshot_problems(page, ["web/Button.tsx"], (), []) == []
     assert review_doc_check.find_screenshot_problems(page, None, (), []) == []
@@ -855,3 +860,12 @@ def test_svg_text_under_14px_is_flagged_by_the_rule_or_element_that_sets_it_and_
         review_doc_check.find_small_svg_text_problems("<p style='font-size:12px'>x</p><text font-size='9'>t</text>")
         == []
     )
+
+
+def test_a_reader_that_explains_right_passes_and_from_round_three_its_findings_are_listed_not_rewritten() -> None:
+    verified = "first reader: 5 rounds, explains right; later findings listed"
+    text = "<p>The scheduler retries a job.</p>"
+    assert review_doc_check.find_first_reader_problems(verified, [(5, ["scheduler"], "right")], text) == []
+    (refused,) = review_doc_check.find_first_reader_problems(verified, [(2, ["scheduler"], "right")], text)
+    assert "flagged terms the doc still uses bare (scheduler)" in refused
+    assert review_doc_check.find_first_reader_problems("first reader: not explained right", [], text)
