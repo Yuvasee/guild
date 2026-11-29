@@ -48,7 +48,11 @@ LINEAR_CREATE_RULE = (
     "No new issue without {owner}'s OK (Q#N or verbatim words): a fix PR uses an open issue's id, none fits: ask; "
     "never a sub-issue. Out of scope: only once {owner} confirms."
 )
-WORKER_ISSUE_RULE = "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue."
+WORKER_ISSUE_RULE = (
+    "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue. A fix PR or "
+    "issue needs an observed harm (a failure, user impact, real cost or lost time) with its artifact; a could-happen "
+    "or one self-caused occurrence: one line in your report, no issue, no PR."
+)
 REVIEW_DOC_SPEC = "~/.claude/skills/bridge/review-doc.md"
 ROLE_TEMPLATE = "\n".join(
     (
@@ -66,8 +70,7 @@ ROLE_TEMPLATE = "\n".join(
         "ack your own post or an ack.",
         "- Questions for {owner} go through {assistant}, only when nothing else settles it: `bridge post "
         "blocked|decision` with --body lines `What:`, `Why now:`, `<answer> cost:` reaches {assistant} as a draft, "
-        "who posts the card. A result reaches {owner} only with `--ask N` or `--pin`. Done: a `--type report` post. "
-        "Codex: your 2nd opinion.",
+        "who posts the card. A result reaches {owner} only with `--ask N` or `--pin`. Done: a `--type report` post.",
         "- `--urgent` only when prod or users are hurting, money is leaking, or a deadline is today.",
         "- No browser (Chrome, Playwright) unless the task says so, then a hidden tab group: "
         "{owner}'s screen is shared.",
@@ -80,15 +83,14 @@ ROLE_TEMPLATE = "\n".join(
         "what {owner} sees. After a batch of verifies, one `guild ask summary` tells {assistant}.",
         "- No PR review request as a decision: the page lists open PRs. For {owner}: essence "
         f"visible, details folded. A PR doc follows {REVIEW_DOC_SPEC}; reasons OBSERVED, REPRODUCED or FROM CODE.",
-        "- Bridge says two open PRs change the same files: stack one on the other, or give each body a line "
-        "'Related: #N — stacked | independent because …'.",
+        "- A fix PR or issue needs an observed harm (a failure, user impact, real cost or lost time) with its "
+        "artifact; a could-happen or one self-caused occurrence: one line in your report, no issue, no PR.",
         "{reviews}",
         "- Merge your own PR yourself: approved on GitHub ({bot} counts), CI green, no "
         "conflicts, none of {owner}'s comments open (settle them), each colleague's comment answered or its thread "
         "resolved (nits too), you judge it safe. Deploys need {owner}.",
         CLAUDE_RULE,
-        "- Pages: source in {pages_dir}/<slug>/, `bridge page add`; cite /p/<slug> (`bridge` skill). Pages get the "
-        "magazine style; its classes are in the skill's page-style.md.",
+        "- Pages: source in {pages_dir}/<slug>/, `bridge page add`; cite /p/<slug> (`bridge` skill).",
         "- Propose rules and memory changes to {assistant}; only {assistant} writes shared memory and shared rules.",
         "- Notes outlive this chat: `guild notes` (`--write`). Close idle workers with no next job: "
         "`guild worker close <tab>`; back only via `guild worker reopen <id>`.",
