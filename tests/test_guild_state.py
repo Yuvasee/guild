@@ -476,6 +476,19 @@ def test_page_has_a_favicon_no_external_loads_and_never_says_idle() -> None:
     assert not re.search(r"\bidle\b", page, re.I)
 
 
+def test_pr_table_columns_keep_every_column_with_rank_first_and_the_new_two() -> None:
+    page = (Path(__file__).parent.parent / "src/bridge/web/guild.html").read_text()
+    block = re.search(r"const QUEUE_COLUMNS = \[(.*?)\n\];", page, re.S)
+    assert block
+    assert re.findall(r'\["(\w+)", "([^"]*)"\]', block.group(1)) == [
+        ("place", ""), ("project", "Project"), ("pr", "PR"), ("who", "Who"), ("folder", "Review"), ("lines", "Lines"),
+        ("ci", "CI"), ("approved", "Approved"), ("merge", "Merge"), ("review", "Your review"),
+        ("peer", "Peer review"), ("action", "Slack"),
+    ]  # fmt: skip
+    cols = re.findall(r"\.pipeline col\.(\w+) \{ width", page)
+    assert {"project", "peer"} <= set(cols)
+
+
 def sections(body: str, options: tuple[str, ...] = ()) -> list[tuple[object, object]]:
     return [(part["label"], part["text"]) for part in map_body_to_sections(body, list(options))]
 

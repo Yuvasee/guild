@@ -43,7 +43,7 @@ def find_domain_owner(conn: sqlite3.Connection, key: str) -> DomainOwner | None:
     ]  # fmt: skip
     if listed:
         return listed[0] if len({o.lead.name for o in listed}) == 1 else None
-    cached = _read_cached(conn, [key, *(k for keys in priority.values() for k in keys)])
+    cached = read_cached_projects(conn, [key, *(k for keys in priority.values() for k in keys)])
     project = cached.get(key)
     if project is None:
         return None
@@ -110,7 +110,7 @@ def _read_priority(conn: sqlite3.Connection) -> dict[str, tuple[str, ...]]:
     }
 
 
-def _read_cached(conn: sqlite3.Connection, keys: list[str]) -> dict[str, str | None]:
+def read_cached_projects(conn: sqlite3.Connection, keys: list[str]) -> dict[str, str | None]:
     wanted = list(dict.fromkeys(keys))
     rows = conn.execute(
         f"SELECT issue, project FROM issue_projects WHERE issue IN ({','.join('?' * len(wanted))})", wanted

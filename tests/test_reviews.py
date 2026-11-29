@@ -15,6 +15,7 @@ from bridge.attention import Project, store_projects
 from bridge.board import BODY_MAX_CHARS, SYSTEM_CONVERSATION
 from bridge.config import Config
 from bridge.db import connect, transaction
+from bridge.domains import store_issue_projects
 from bridge.drivers import scan_transcripts
 from bridge.guard import NOT_APPROVED, NOT_OWNER_REVIEWED, list_merge_waits, map_row_to_merge_facts
 from bridge.guildview import post_signals_to_leads
@@ -3729,3 +3730,29 @@ def test_a_bot_approval_of_an_older_commit_shows_the_approval_still_needed_inste
         conn.execute("UPDATE review_prs SET bot_approved = 1, bot_cleared = 0, reviewed_at = 600, reviewed_by = 'theo'")
     view, _ = ready_view(conn)
     assert view["approval_left"] == "an approval"
+
+
+def test_a_pr_shows_the_cached_project_of_its_issue_cut_to_twelve_characters(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, title="ACME-12: scan")
+    assert (ready_view(conn)[0]["project"], ready_view(conn)[0]["project_short"]) == (None, None)
+    store_issue_projects(conn, {"ACME-12": "Sidebar Assistant Export"}, 1)
+    view = ready_view(conn)[0]
+    assert (view["project"], view["project_short"]) == ("Sidebar Assistant Export", "Sidebar Ass…")
+    store_issue_projects(conn, {"ACME-12": "Clalit"}, 2)
+    assert (ready_view(conn)[0]["project"], ready_view(conn)[0]["project_short"]) == ("Clalit", "Clalit")
+
+
+def test_peer_review_says_changes_over_approval_over_a_bare_request_and_lists_all_on_hover(tmp_path: Path) -> None:
+    def peer(**changes: Any) -> tuple[Any, Any]:
+        home = tmp_path / ("-".join(changes) or "none")
+        home.mkdir()
+        view = ready_view(setup_pr(home, **changes))[0]
+        return view["peer_review"], view["peer_review_why"]
+
+    assert peer() == (None, None)
+    assert peer(requested=2) == ("requested: 2", "2 review requests open")
+    assert peer(approved_by=("ann", "bo")) == ("approved by ann +1", "approved by ann, bo")
+    assert peer(approved_by=("ann",), changes_requested_by=("cy",), requested=1) == (
+        "changes by cy",
+        "changes requested by cy; approved by ann; 1 review request open",
+    )

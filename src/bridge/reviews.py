@@ -24,7 +24,7 @@ from bridge.board import (
 )
 from bridge.config import Config, read_overlay
 from bridge.db import transaction
-from bridge.domains import find_domain_owner, find_issue_keys
+from bridge.domains import find_domain_owner, find_issue_keys, read_cached_projects
 from bridge.enrich import PrStatus, fetch_prs
 from bridge.errlog import log_slow
 from bridge.feed import REVIEW_QUEUE, resolve_tab
@@ -2689,6 +2689,9 @@ def map_row_to_review(
     gate = (wait.reason if wait else None) or reviews_gap
     if group == WAITING_FOR_YOU and gate and not (resolve_threads and is_resolving_all_that_is_left(row)):
         group, group_why = DRAFTS, f"in progress: {gate}"
+    issue_keys = _load_issue_keys_of_pr(conn, config, row, owner)
+    project = find_project_of_issues(conn, issue_keys)
+    peer_review, peer_why = map_row_to_peer_review(row)
     return {
         "ref": ref,
         "label": map_ref_to_label(ref),
@@ -2704,7 +2707,11 @@ def map_row_to_review(
         "rounds": rounds,
         "fixed_at": max(heads) if state == FIXED else None,
         "first_seen_at": row["first_seen_at"],
-        "issue_keys": _load_issue_keys_of_pr(conn, config, row, owner),
+        "issue_keys": issue_keys,
+        "project": project,
+        "project_short": map_project_to_short(project),
+        "peer_review": peer_review,
+        "peer_review_why": peer_why,
         "issue_missing": bool(row["issue_missing"]),
         "restricted": map_row_to_restricted_marks(config, row),
         "open_threads": int(row["open_threads"] or 0),
@@ -2780,6 +2787,45 @@ def map_row_to_review(
         "worktree_detail": row["wt_detail"],
         "worktree_stale": bool(row["wt_path"]) and row["wt_oid"] != row["head_oid"],
     }
+
+
+PROJECT_SHORT_CHARS = 12
+
+
+def find_project_of_issues(conn: sqlite3.Connection, keys: Sequence[str]) -> str | None:
+    """The Linear project of the first of its issues the cache knows one for; the poll already fetched them."""
+    if not keys:
+        return None
+    cached = read_cached_projects(conn, list(keys))
+    return next((cached[k] for k in keys if cached.get(k)), None)
+
+
+def map_project_to_short(project: str | None) -> str | None:
+    if project is None or len(project) <= PROJECT_SHORT_CHARS:
+        return project
+    return project[: PROJECT_SHORT_CHARS - 1] + "…"
+
+
+def map_row_to_peer_review(row: sqlite3.Row) -> tuple[str | None, str | None]:
+    """What colleagues (not the owner, not the review bot) said on GitHub: the word for the cell, and all of it for the
+    hover. Changes outrank approvals, which outrank a bare request; request names are not stored, only their count."""
+    changes: list[str] = json.loads(str(row["changes_requested_by"] or "[]"))
+    approved: list[str] = json.loads(str(row["approved_by"] or "[]"))
+    requested = int(row["requested"] or 0)
+    parts = [
+        *([f"changes requested by {', '.join(changes)}"] if changes else []),
+        *([f"approved by {', '.join(approved)}"] if approved else []),
+        *([f"{requested} review request{'s' if requested != 1 else ''} open"] if requested else []),
+    ]
+    if changes:
+        word = f"changes by {changes[0]}" + (f" +{len(changes) - 1}" if len(changes) > 1 else "")
+    elif approved:
+        word = f"approved by {approved[0]}" + (f" +{len(approved) - 1}" if len(approved) > 1 else "")
+    elif requested:
+        word = f"requested: {requested}"
+    else:
+        return None, None
+    return word, "; ".join(parts)
 
 
 def map_row_to_restricted_marks(config: Config, row: sqlite3.Row) -> list[str]:
