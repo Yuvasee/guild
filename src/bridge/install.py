@@ -9,6 +9,7 @@ from typing import cast
 
 from bridge.agent_prefix import LINEAR_ISSUE_TOOLS, ROBOT
 from bridge.artifacts import ARTIFACT_TOOL, DRIVE_CREATE_TOOL
+from bridge.codex import CODEX_INTERRUPT
 from bridge.config import state_dir
 from bridge.guard import DEFAULT_TRIGGERS, PUSH_TRIGGER, convert_trigger_to_glob
 from bridge.hooks import ARTIFACT_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
@@ -112,7 +113,9 @@ def install_hooks(
     return list(HOOK_EVENTS)
 
 
-CODEX_HOOK_EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse", "PreToolUse")
+CODEX_HOOK_EVENTS = (
+    "SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse", "PreToolUse", CODEX_INTERRUPT,
+)  # fmt: skip
 """Codex has no Notification, StopFailure or PostToolUseFailure, and no rewake waiter: `codex queue` reaches its idle
 tab."""
 CODEX_SESSION_END_TIMEOUT_S = 3

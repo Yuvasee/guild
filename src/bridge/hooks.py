@@ -33,7 +33,7 @@ from bridge.board import (
 )
 from bridge.claims import record_nudges, take_expired_claim_reminder
 from bridge.claude import read_session_file
-from bridge.codex import map_transcript_to_agent
+from bridge.codex import CODEX_INTERRUPT, is_nested_codex_hook, map_transcript_to_agent
 from bridge.codex_reads import find_codex_read_refusal
 from bridge.compaction import (
     COMPACT_AT_WINDOW_SHARE,
@@ -224,7 +224,7 @@ def main() -> int:
         return run_rewake()
     if event == ARTIFACT_HOOK:
         return run_artifact_hook()
-    if event not in HOOK_EVENTS:
+    if event not in HOOK_EVENTS and event != CODEX_INTERRUPT:
         log_error("hook", f"unknown hook event {event!r}")
         return 0
     return run_hook(event)
@@ -1794,6 +1794,9 @@ def handle_hook(
     cwd = _str(payload, "cwd")
     at_ms = event_ns // 1_000_000
     if caller is None:
+        if is_nested_codex_hook(_str(payload, "transcript_path"), env):
+            # Its start, mail and end belong to no tab; the guard still runs, from PreToolUse.
+            return HookResult(None, "", "nested-codex")
         pid_text = env.get("CLAUDE_PID", "")
         if not pid_text.isdigit():
             return HookResult(None, "", "no-pid")
@@ -1988,6 +1991,8 @@ def handle_hook(
                             "UPDATE messages SET body = replace(body, 'bridge inbox', 'gbridge inbox') WHERE id = ?",
                             (message_id,),
                         )
+        elif event == CODEX_INTERRUPT and observed.current:
+            record_activity(conn, instance_id, "idle", event_ns)
         elif event == "Notification":
             if observed.current:
                 set_attention(conn, instance_id, "permission", event_ns)

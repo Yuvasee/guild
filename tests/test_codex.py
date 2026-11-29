@@ -115,6 +115,60 @@ def test_a_failed_queue_puts_the_message_back_and_a_busy_codex_lead_gets_none(
     assert "codex queue: no such thread" in (bridge_env.state_dir / "errors.log").read_text()
 
 
+def _status(conn: sqlite3.Connection, pid: int) -> str:
+    return str(conn.execute("SELECT status FROM instances WHERE pid = ?", (pid,)).fetchone()[0])
+
+
+def test_a_codex_lead_stopped_by_esc_is_idle_and_gets_its_mail_queued(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+    turn = {"session_id": "conv-a", "cwd": str(bridge_env.root), "transcript_path": _rollout(home, "conv-a")}
+
+    bridge_env.hook("UserPromptSubmit", {**turn, "prompt": "run sleep 60"}, team.a)
+    with bridge_env.connect() as conn:
+        during = _status(conn, team.a)
+    bridge_env.hook("Interrupt", {**turn, "turn_id": "turn-1"}, team.a)
+    with bridge_env.connect() as conn:
+        after = _status(conn, team.a)
+    message_id = _overdue_message_to(bridge_env, "alex", team.b)
+
+    assert (during, after) == ("active", "idle")
+    assert [line.split(" --message ")[0] for line in _codex_log(tmp_path)] == [
+        f"CODEX_HOME={home} queue --thread conv-a"
+    ]
+    assert f"Peer message #{message_id}" in _codex_log(tmp_path)[0]
+
+
+def test_a_codex_exec_run_inside_a_codex_tab_leaves_the_tabs_instance_alone(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    tab = spawn_process()
+    home = tmp_path / "ch"
+    bridge_env.hook(
+        "SessionStart",
+        {"session_id": "tab-thread", "source": "startup", "transcript_path": _rollout(home, "tab-thread")},
+        tab,
+    )
+    bridge_env.hook("Stop", {"session_id": "tab-thread", "transcript_path": _rollout(home, "tab-thread")}, tab)
+    child = {"session_id": "child-thread", "transcript_path": _rollout(home, "child-thread")}
+    shell = {"CODEX_THREAD_ID": "tab-thread"}
+
+    for event, extra in (
+        ("SessionStart", {"source": "startup"}),
+        ("UserPromptSubmit", {"prompt": "x"}),
+        ("Stop", {}),
+        ("SessionEnd", {"reason": "other"}),
+    ):
+        assert bridge_env.hook(event, {**child, **extra}, tab, shell).returncode == 0
+
+    with bridge_env.connect() as conn:
+        row = conn.execute("SELECT conversation_id, status, ended_at FROM instances WHERE pid = ?", (tab,)).fetchone()
+        children = conn.execute("SELECT count(*) FROM conversations WHERE conversation_id = 'child-thread'").fetchone()
+    assert tuple(row) == ("tab-thread", "idle", None)
+    assert children[0] == 0
+
+
 def test_a_codex_tab_pins_its_launcher_to_resume_its_thread(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
 ) -> None:
