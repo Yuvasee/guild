@@ -317,7 +317,7 @@ def test_create_finds_team_and_project_and_keeps_the_description_unprefixed(monk
 
 
 def test_create_is_refused_without_the_owners_card_and_records_the_basis() -> None:
-    created = {
+    created: dict[str, object] = {
         "teams(": {"teams": {"nodes": [{"id": "team-1"}]}},
         "issueCreate": {"issueCreate": {"success": True, "issue": {"identifier": "ACME-14", "url": "u"}}},
     }

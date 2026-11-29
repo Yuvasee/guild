@@ -250,7 +250,7 @@ def test_the_hook_denies_a_linear_create_without_a_basis_and_lets_the_rest_throu
     bridge_env: BridgeEnv, tmp_path: Path
 ) -> None:
     tool = "mcp__claude_ai_Linear__save_issue"
-    create = {"title": "Bug", "team": "PROJ", "description": "Export fails"}
+    create: dict[str, object] = {"title": "Bug", "team": "PROJ", "description": "Export fails"}
 
     denied = _run_guard(bridge_env, tmp_path, tool, create)
     based = _run_guard(bridge_env, tmp_path, tool, {**create, "description": "Export fails. Basis: Q#12"})
