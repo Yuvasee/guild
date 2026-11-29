@@ -49,7 +49,7 @@ _CHILD_HELPER_MARKS = ("mcp", "caffeinate", WAITER_SCRIPT)
 _TMUX_OWN_SOCKET_RE = re.compile(r"\btmux(\s+-\S+)*\s+-[LS]\b")
 # Left behind by ordinary commands and not anyone's work. A tmux server is judged by its sessions instead.
 # zmx hosts a live agterm session: the tab itself, which closing the tab ends.
-_ORPHAN_PROGRAMS_NOT_WORK = frozenset({"gpg-agent", "ssh-agent", "tmux", "zmx"})
+_ORPHAN_PROGRAMS_NOT_WORK = frozenset({"gpg-agent", "ssh-agent", "tmux", "zmx", "session-manager-plugin"})
 
 
 @dataclass(frozen=True)
@@ -245,7 +245,10 @@ def find_unrecognised_children(rows: list[ProcessRow], claude_pids: set[int]) ->
 
 
 def _is_orphan_not_work(command: str) -> bool:
-    return command.endswith("[mux]") or Path(command.split(" ", 1)[0]).name in _ORPHAN_PROGRAMS_NOT_WORK
+    # An ssh master's SSM proxy outlives the worker that opened it and carries every session's ssh to that host.
+    words = command.split()
+    is_ssh_proxy = [Path(w).name for w in words[:1]] + words[1:3] == ["aws", "ssm", "start-session"]
+    return command.endswith("[mux]") or is_ssh_proxy or Path(command.split(" ", 1)[0]).name in _ORPHAN_PROGRAMS_NOT_WORK
 
 
 def check_background_work(

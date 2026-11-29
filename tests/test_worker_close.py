@@ -197,10 +197,14 @@ def test_detached_processes_that_are_not_this_tabs_work_do_not_refuse(
 ) -> None:
     other = spawn_process(env={"AGTERM_SESSION_ID": "TAB-ELSE"})
     mux = spawn_process(env={"AGTERM_SESSION_ID": WORKER_TAB})
+    proxy = spawn_process(env={"AGTERM_SESSION_ID": WORKER_TAB})
+    plugin = spawn_process(env={"AGTERM_SESSION_ID": WORKER_TAB})
     live_session = spawn_process(env={"AGTERM_SESSION_ID": WORKER_TAB})
     worker.stub_output(
         "ps",
         f"{other} 1 nohup-job\n{mux} 1 ssh: /tmp/ctl [mux]\n"
+        f"{proxy} 1 aws ssm start-session --target i-0abc --document-name AWS-StartSSHSession\n"
+        f"{plugin} 1 session-manager-plugin AWS_SSM_START_SESSION_RESPONSE us-east-1 StartSession\n"
         f"{live_session} 1 /Applications/agterm.app/Contents/MacOS/zmx attach agterm-0041 /bin/zsh -lic claude\n",
     )
 
