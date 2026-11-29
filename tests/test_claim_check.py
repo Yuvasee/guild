@@ -219,8 +219,12 @@ def test_ready_is_checked_only_for_one_url_said_plainly() -> None:
     assert problems("Ready at http://[::1]:9/")[0].startswith("http://[::1]:9/ is called ready")
 
 
-def test_only_an_ask_beside_ready_for_manual_test_needs_a_place() -> None:
-    assert problems("Ready for manual test: Q#1 at ./report.html\nQ#2 is still pending") == []
+def test_every_line_naming_an_ask_needs_a_place_once_ready_for_manual_test() -> None:
+    (apart,) = problems("Ready for manual test.\n\nQ#935 export across runs.")
+    assert apart.startswith("'Q#935 export across runs.' names an ask with no place to test it")
+    (pending,) = problems("Ready for manual test: Q#1 at ./report.html\nQ#2 is still pending")
+    assert pending.startswith("'Q#2 is still pending' names an ask")
+    assert problems("Q#2 is still pending") == []
 
 
 def test_a_manual_test_not_yet_ready_needs_no_asks() -> None:
@@ -321,6 +325,13 @@ def test_a_wrapped_line_keeps_its_sentences_hedge_and_record() -> None:
 )
 def test_another_speaker_and_russian_hedges_pass(text: str) -> None:
     assert find_unsourced_owner_words(text, ["Sam"]) == []
+
+
+@pytest.mark.parametrize(
+    "text", ["Sam decided that members will manage their own API keys.", "Sam approved the design after review."]
+)
+def test_a_hedge_after_the_verb_does_not_hide_the_attribution(text: str) -> None:
+    assert find_unsourced_owner_words(text, ["Sam"]) == [text]
 
 
 def test_auxiliaries_between_the_owner_and_the_verb_still_attribute() -> None:

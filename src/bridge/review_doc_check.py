@@ -805,7 +805,8 @@ _ATTRIBUTION_VERBS = (
     r"(?:\b(?:decided|decides|approved|approves|asked|said|says|wants|wanted|requested)\b"
     r"|(?:решил|одобрил|просил|сказал|хочет|хотел)\w*)"
 )
-# A negation or a condition anywhere makes a sentence too unclear to check: it may say something is still pending.
+# A negation or a condition makes a sentence too unclear to check: it may say something is still pending. In a
+# state claim it counts anywhere; in words put in the owner's mouth, only before the verb ("decided that ... will").
 HEDGE_RE = re.compile(
     r"\b(?:not|never|no longer|once|if|when|until|after|before|unless|will|yet to|не|если|когда|пока|после|до)\b|n't",
     re.I,
@@ -823,7 +824,7 @@ def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]
     """Each sentence that says the owner decided, approved, asked, said or wants something, with the owner as who
     did it ("Sam approved", "approved by Sam"), and no source: neither the Q#N of their answer, a message's id nor
     their words in quotes. Any quote mark counts, as for decided blocks. A request to the owner ("I asked Sam"), a
-    negation, a condition and a question pass."""
+    negation or a condition before the verb ("Once Sam approves", "not yet approved by Sam") and a question pass."""
     names = [n for n in dict.fromkeys(n.strip() for n in owner_names) if n]
     if not names:
         return []
@@ -834,9 +835,9 @@ def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]
     return [
         " ".join(sentence.split())
         for sentence in split_sentences(text)
-        if said_re.search(sentence)
+        if (said := said_re.search(sentence))
         and not sentence.rstrip().endswith("?")
-        and not HEDGE_RE.search(sentence)
+        and not HEDGE_RE.search(sentence[: said.end()])
         and not (_OWNER_WORDS_RE.search(sentence) or _OWNER_SOURCE_RE.search(sentence) or _QUOTE_RE.search(sentence))
     ]
 

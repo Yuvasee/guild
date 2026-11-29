@@ -1,7 +1,8 @@
 """A done claim's state words, checked where they can be read before the claim is taken: a PR called merged against
 GitHub, a bridge commit called live against the live release, a chart called applied against the evidence beside it,
-a URL called ready against one GET, and a manual test against the owner's asks it covers. Only a sentence that says
-it plainly is checked: one PR, commit or URL, no negation and no condition. Anything less clear, and a dodge, passes."""
+a URL called ready against one GET, and a manual test against the owner's asks, each beside where it is. Only a
+sentence that says it plainly is checked: one PR, commit or URL, no negation and no condition. Anything less clear,
+and a dodge, passes."""
 
 import json
 import os
@@ -100,11 +101,13 @@ def find_state_claim_problems(
             "'ready for manual test' names none of the owner's asks it covers: list each as Q#N or ask #N with "
             "where it is (a URL or a path)"
         )
-    problems.extend(
-        f"'{_shorten(s)}' names an ask with no place to test it: add the URL or path where it is"
-        for s in tested
-        if _ASK_REF_RE.search(s) and not (_URL_RE.search(s) or _PATH_RE.search(s))
-    )
+    if tested:
+        lines = [claims[0][1]] if title else []
+        problems.extend(
+            f"'{_shorten(line)}' names an ask with no place to test it: add the URL or path where it is, on that line"
+            for line in lines + text.splitlines()
+            if _ASK_REF_RE.search(line) and not (_URL_RE.search(line) or _PATH_RE.search(line))
+        )
     return problems
 
 
