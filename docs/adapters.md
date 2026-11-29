@@ -159,8 +159,9 @@ On a Mac with `worker_host` set, at any load, the guard refuses a parallel pytes
 `PYTEST_ADDOPTS`, other than `-n 0`), one whose selectors are not all test files or node ids (none, `-k` alone, a
 directory or a glob), and `make test`, in any repo, under `uv run`, any `python -m` and the usual wrappers in any order;
 a command handed to ssh is not one. The refusal names `scripts/host-suite.sh <commit>` for a checkout that has it and
-the detached host run for any other. `GUILD_TESTS_ON_MAC=1` assigned on that command, or in the session's environment,
-lets it run here, for an emergency.
+the detached host run for any other; a script given to `bash -c` (or `sh`, `zsh`, `dash`) is read the same way.
+`GUILD_TESTS_ON_MAC=1` in the session's environment, which a session cannot set for itself, lets it run here; on the
+command it does not.
 
 `prod_kube_contexts = ["acme-prod", "*-production"]` names production kube contexts (fnmatch patterns): there the
 guard lets kubectl and helm only read there (kubectl get, describe, logs, top, explain, api-resources, api-versions,

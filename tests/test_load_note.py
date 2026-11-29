@@ -184,6 +184,13 @@ MAC_SUITE = [
     ("PYTEST_ADDOPTS='-n auto' pytest tests/test_a.py", "parallel pytest"),
     ("echo GUILD_TESTS_ON_MAC=1; pytest -n auto", "parallel pytest"),
     ("GUILD_TESTS_ON_MAC=10 pytest -n auto tests/test_a.py", "parallel pytest"),
+    ("GUILD_TESTS_ON_MAC=1 uv run pytest -n auto", "parallel pytest"),
+    ("env GUILD_TESTS_ON_MAC=1 nohup pytest", "whole-suite pytest"),
+    ('bash -lc "pytest -n auto"', "parallel pytest"),
+    ("sh -c 'cd app && uv run pytest'", "whole-suite pytest"),
+    ("bash --login -c 'pytest -n 4 tests/test_a.py'", "parallel pytest"),
+    ("python3 -u -m pytest -n auto", "parallel pytest"),
+    ("python -X dev -W error -m pytest", "whole-suite pytest"),
     ("nohup python3 -m pytest > ~/s.log 2>&1 &", "whole-suite pytest"),
     ("make test", "make test"),
     ("make -C app test", "make test"),
@@ -198,8 +205,9 @@ MAC_SUITE_PASSES = [
     "pytest --collect-only -q",
     "pytest --version",
     "make lint",
-    "GUILD_TESTS_ON_MAC=1 uv run pytest -n auto",
-    "env GUILD_TESTS_ON_MAC=1 nohup pytest",
+    "bash -lc 'pytest tests/test_a.py'",
+    "bash scripts/run.sh -n auto",
+    "python3 -u -m pytest tests/test_a.py",
     "ssh worker-1 'cd ~/x && uv run pytest -n auto'",
     "scripts/host-suite.sh $(git rev-parse HEAD)",
 ]
@@ -211,7 +219,7 @@ def test_a_parallel_or_whole_suite_run_is_a_mac_suite_job(command: str, job: str
 
 
 @pytest.mark.parametrize("command", MAC_SUITE_PASSES)
-def test_named_files_node_ids_the_override_or_a_run_on_the_host_are_not(command: str) -> None:
+def test_named_files_node_ids_or_a_run_on_the_host_are_not(command: str) -> None:
     assert find_mac_suite_job(command, {}) is None
 
 
@@ -231,7 +239,7 @@ def test_on_the_mac_with_a_worker_host_the_guard_refuses_and_names_both_ways(
     reason = out["permissionDecisionReason"]
     assert "no whole-suite pytest on this Mac" in reason and "worker-1.example" in reason
     assert "scripts/host-suite.sh $(git rev-parse HEAD)" in reason and "ssh worker-1.example" in reason
-    assert "GUILD_TESTS_ON_MAC=1" in reason
+    assert "GUILD_TESTS_ON_MAC" not in reason
 
 
 @pytest.mark.parametrize(
@@ -239,7 +247,6 @@ def test_on_the_mac_with_a_worker_host_the_guard_refuses_and_names_both_ways(
     [
         (False, HOST, "pytest -n auto", {}),
         (True, Config(), "pytest -n auto", {}),
-        (True, HOST, "GUILD_TESTS_ON_MAC=1 uv run pytest -n auto", {}),
         (True, HOST, "pytest -n auto", {"GUILD_TESTS_ON_MAC": "1"}),
     ],
 )

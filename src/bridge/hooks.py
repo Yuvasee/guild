@@ -1388,23 +1388,29 @@ def find_mac_suite_refusal(
         f"bridge: no {job} on this Mac: the owner's rule is that whole and parallel test runs go to the worker host, "
         f"{host}. Here, name test files or node ids (-k on a named file is fine) and run them without -n. In a "
         "checkout with scripts/host-suite.sh (guild-oss): scripts/host-suite.sh $(git rev-parse HEAD). In another "
-        f"repo, run it on {host} detached, then poll: {_map_host_to_detached_run(host, who)} "
-        f"{SUITE_ON_MAC_ENV}=1 on the command runs it here anyway, for an emergency."
+        f"repo, run it on {host} detached, then poll: {_map_host_to_detached_run(host, who)}"
     )
 
 
 def find_mac_suite_job(command: str, env: Mapping[str, str]) -> str | None:
     """A parallel pytest, one whose selectors are not all test files or node ids (none, a directory, a glob), or make
-    test; GUILD_TESTS_ON_MAC=1 assigned on that command or in the session's environment lets it run."""
+    test; GUILD_TESTS_ON_MAC=1 in the session's environment lets it run."""
+    if env.get(SUITE_ON_MAC_ENV) == "1":
+        return None
     prefixes: list[list[str]] = []
     segments = segment_command(command, prefixes=prefixes, redirections=[])
     for (tokens, _), prefix in zip(segments, prefixes, strict=True):
         words, assigned = _unwrap_launchers(tokens, prefix)
         seen = {**env, **assigned}
-        if not words or seen.get(SUITE_ON_MAC_ENV) == "1" or _INFO_FLAGS.intersection(words):
+        if not words or _INFO_FLAGS.intersection(words):
             continue
         program, args = os.path.basename(words[0]), words[1:]
-        if program == "pytest" and not {"--collect-only", "--co"} & set(args):
+        if program in _SHELLS:
+            if job := next(
+                filter(None, (find_mac_suite_job(c, env) for c in _list_inner_commands(program, words))), None
+            ):
+                return job
+        elif program == "pytest" and not {"--collect-only", "--co"} & set(args):
             try:
                 addopts = shlex.split(seen.get("PYTEST_ADDOPTS", ""))
             except ValueError:
@@ -1422,6 +1428,16 @@ def find_mac_suite_job(command: str, env: Mapping[str, str]) -> str | None:
 
 
 _PYTHON_RE = re.compile(r"python[\d.]*")
+_PYTHON_VALUE_OPTIONS = frozenset({"-X", "-W", "--check-hash-based-pycs"})
+
+
+def _strip_python_module(words: list[str]) -> list[str]:
+    at = 1
+    while at < len(words) and words[at].startswith("-") and words[at] != "-m":
+        at += 2 if words[at] in _PYTHON_VALUE_OPTIONS else 1
+    return words[at + 1 :] if words[at : at + 1] == ["-m"] else words
+
+
 _ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
 
 
@@ -1433,8 +1449,8 @@ def _unwrap_launchers(words: list[str], prefix: list[str]) -> tuple[list[str], d
         stripped = strip_prefixes(_drop_command_prefix(words))
         dropped += words[: len(words) - len(stripped)]
         words = _strip_runner(stripped)
-        if len(words) > 1 and _PYTHON_RE.fullmatch(os.path.basename(words[0])) and words[1] == "-m":
-            words = words[2:]
+        if words and _PYTHON_RE.fullmatch(os.path.basename(words[0])):
+            words = _strip_python_module(words)
         if len(words) == before:
             return words, {m[1]: m[2] for w in dropped if (m := _ASSIGNMENT_RE.fullmatch(w))}
 
