@@ -1,3 +1,4 @@
+import fcntl
 import json
 import os
 import shutil
@@ -75,6 +76,7 @@ sys.addaudithook(_record_live_access)
 
 def pytest_configure(config: pytest.Config) -> None:
     """Collection and session fixtures run outside any test: they get a state dir and config of their own too."""
+    take_suite_lock(config)
     session = Path(tempfile.mkdtemp(prefix="bridge-tests-"))
     os.environ["BRIDGE_STATE_DIR"] = str(session / "state")
     os.environ["BRIDGE_CONFIG"] = str(session / "no-config.toml")
@@ -97,6 +99,32 @@ def _hermetic_bridge_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyt
     before = len(LIVE_ACCESSES)
     yield
     assert LIVE_ACCESSES[before:] == [], "the test reached the live bridge state or config"
+
+
+SUITE_MAX_WORKERS = 4
+SUITE_LOCK = Path(tempfile.gettempdir()) / f"guild-test-suite-{os.getuid()}.lock"
+"""Outside HOME, which callers point at temp dirs: every parallel run on this machine finds the same lock."""
+
+
+_SUITE_LOCK_KEY = pytest.StashKey[object]()
+
+
+def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
+    """-n auto takes half the cores, at most four: the owner's and the agents' sessions share this machine."""
+    return max(1, min(SUITE_MAX_WORKERS, (os.cpu_count() or 2) // 2))
+
+
+def take_suite_lock(config: pytest.Config) -> None:
+    """One parallel run at a time per machine: a second one waits here rather than doubling the load."""
+    if hasattr(config, "workerinput") or not getattr(config.option, "numprocesses", None):
+        return
+    handle = SUITE_LOCK.open("a")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print(f"guild tests: another parallel run holds {SUITE_LOCK}; waiting for it", file=sys.stderr, flush=True)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    config.stash[_SUITE_LOCK_KEY] = handle
 
 
 @pytest.fixture(autouse=True)
