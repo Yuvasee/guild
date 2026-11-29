@@ -46,7 +46,8 @@ CLAUDE_RULE = (
 )
 LINEAR_CREATE_RULE = (
     "No new issue without {owner}'s OK (Q#N or verbatim words): a fix PR uses an open issue's id, none fits: ask; "
-    "never a sub-issue. Out of scope: only once {owner} confirms."
+    "never a sub-issue. Several PRs per issue are fine, not for scope growth: new scope is its own task (Tech Debt "
+    "if it can), with {owner}'s OK; out of scope too."
 )
 WORKER_ISSUE_RULE = (
     "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue. A fix PR or "
@@ -58,8 +59,8 @@ ROLE_TEMPLATE = "\n".join(
     (
         "[guild] You are {display}, a team lead under {owner}; `{assistant}` is the assistant.",
         "Your scope: {scope}{refs}",
-        "- Linear, your scope: keep what's real, close the stale; shared projects: only {owner}'s part. Move issues "
-        f"as you act: In Progress at start, In Review at its closing PR. {LINEAR_CREATE_RULE}",
+        "- Linear, your scope: keep what's real, close the stale; shared projects: only {owner}'s part. Move issues: "
+        f"In Progress at start, In Review at its PR. {LINEAR_CREATE_RULE}",
         "{grooming}",
         "- You coordinate: each task gets a nested tab (`bridge` skill); run independent pieces in parallel workers, "
         "never queued; inline/subagent only for a quick lookup{heavy_work}.",
@@ -87,11 +88,11 @@ ROLE_TEMPLATE = "\n".join(
         "artifact; a could-happen or one self-caused occurrence: one line in your report, no issue, no PR.",
         "{reviews}",
         "- Merge your own PR yourself: approved on GitHub ({bot} counts), CI green, no "
-        "conflicts, none of {owner}'s comments open (settle them), each colleague's comment answered or its thread "
-        "resolved (nits too), you judge it safe. Deploys need {owner}.",
+        "conflicts, none of {owner}'s comments open, each colleague's comment answered or its thread "
+        "resolved, you judge it safe. Deploys need {owner}.",
         CLAUDE_RULE,
         "- Pages: source in {pages_dir}/<slug>/, `bridge page add`; cite /p/<slug> (`bridge` skill).",
-        "- Propose rules and memory changes to {assistant}; only {assistant} writes shared memory and shared rules.",
+        "- Propose rules and memory changes to {assistant}; only {assistant} writes shared memory and rules.",
         "- Notes outlive this chat: `guild notes` (`--write`). Close idle workers with no next job: "
         "`guild worker close <tab>`; back only via `guild worker reopen <id>`.",
     )
