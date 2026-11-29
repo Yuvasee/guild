@@ -197,7 +197,21 @@ def test_a_merge_precondition_written_since_the_poll_stops_the_merge_and_editing
 
 def test_persist_sandbox_added_since_the_poll_stops_the_merge(tmp_path: Path) -> None:
     conn = setup(tmp_path)
-    assert run(conn, live=replace(LIVE, body="<!-- PERSIST_SANDBOX -->")).merges == []
+    assert run(conn, live=replace(LIVE, body="Keep it.\n  PERSIST_SANDBOX = true\n")).merges == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Fixes PERSIST_SANDBOX matching in CI.",
+        "<!-- PERSIST_SANDBOX -->",
+        "PERSIST_SANDBOX=false",
+        "`PERSIST_SANDBOX=true`",
+    ],
+)
+def test_a_body_that_names_persist_sandbox_without_its_own_true_line_still_merges(tmp_path: Path, body: str) -> None:
+    conn = setup(tmp_path)
+    assert len(run(conn, live=replace(LIVE, body=body)).merges) == 1
 
 
 def test_a_stale_queue_merges_nothing(tmp_path: Path) -> None:
@@ -226,7 +240,7 @@ def test_persist_sandbox_tells_the_lead_once_per_head_and_never_merges(tmp_path:
     conn = setup(tmp_path, make_pr(**CLEAN, persist_sandbox=True))
     assert run(conn).merges == [] and run(conn).merges == []
     bodies = [r[0] for r in conn.execute("SELECT body FROM messages")]
-    assert len(bodies) == 1 and "ready to auto-merge except PERSIST_SANDBOX in its body" in bodies[0]
+    assert len(bodies) == 1 and "ready to auto-merge except a PERSIST_SANDBOX=true line in its body" in bodies[0]
     with transaction(conn):
         store_open_prs(conn, [make_pr(**CLEAN, persist_sandbox=True, head_oid="b2")], 900)
     run(conn)

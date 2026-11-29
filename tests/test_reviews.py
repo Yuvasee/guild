@@ -2951,7 +2951,7 @@ def test_a_backport_must_merge_after_the_main_prs_it_names_and_persist_sandbox_i
         "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
         "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
         "reviewThreads": {"nodes": []},
-        "body": "Same diff as the main PR. Goes with Org/lib#3.\n<!-- PERSIST_SANDBOX -->",
+        "body": "Same diff as the main PR. Goes with Org/lib#3.\nPERSIST_SANDBOX=true",
     }  # fmt: skip
     pr = map_node_to_open_pr(node, config)
     assert (pr.must_merge, pr.persist_sandbox) == (("Org/app#5",), True)
