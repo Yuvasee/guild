@@ -9,7 +9,7 @@ import pytest
 from bridge import gh_quota
 from bridge.config import Config
 from bridge.db import connect
-from bridge.gh_quota import CoreQuota, is_quota_spending
+from bridge.gh_quota import CoreQuota, is_quota_spending, post_quota_alert
 from bridge.guard import make_host_repo_reader
 from bridge.hooks import handle_pre_tool_use
 from bridge.install import list_guard_globs
@@ -252,3 +252,22 @@ def test_a_low_result_is_refreshed_once_its_reset_has_passed(tmp_path: Path, mon
 
     assert gh_quota.find_quota_refusal(1500, lambda: low, now=1000) is not None
     assert gh_quota.find_quota_refusal(1500, lambda: CoreQuota(5000, 5000, 9999), now=1002) is None
+
+
+def test_a_board_post_once_per_reset_window_when_core_falls_under_1000(conn: sqlite3.Connection) -> None:
+    def posts() -> list[str]:
+        return [r[0] for r in conn.execute("SELECT body FROM messages WHERE board = 1 ORDER BY id")]
+
+    post_quota_alert(conn, CONFIG, None, 1)
+    post_quota_alert(conn, CONFIG, CoreQuota(1000, 5000, RESET), 2)
+    assert posts() == []
+
+    post_quota_alert(conn, CONFIG, CoreQuota(840, 5000, RESET), 3)
+    post_quota_alert(conn, CONFIG, CoreQuota(120, 5000, RESET), 4)
+    assert posts() == [
+        "GitHub REST quota low: 840 of 5000 left until 08:00Z. Stop bulk gh/API jobs; "
+        "the guard refuses new gh commands under 1500."
+    ]
+
+    post_quota_alert(conn, CONFIG, CoreQuota(900, 5000, RESET + 3600), 5)
+    assert len(posts()) == 2

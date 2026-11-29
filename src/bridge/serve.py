@@ -109,6 +109,7 @@ from bridge.feed import (
     tell_assistant_of_stuck,
     tell_of_undelivered_tab,
 )
+from bridge.gh_quota import post_quota_alert, read_core_quota
 from bridge.guard import sync_claims_flag
 from bridge.guildview import TABS_STALE_MS, map_db_to_guild, post_signals_to_leads
 from bridge.health import check_hooks
@@ -234,6 +235,7 @@ MAINTAIN_EVERY_S = 30
 ASKS_EVERY_S = 60
 QUEUE_EVERY_S = 20
 CAPACITY_EVERY_S = 300
+QUOTA_EVERY_S = 120
 ENRICH_EVERY_S = 60
 REMOTE_EVERY_S = 60
 SCAN_EVERY_S = 30
@@ -279,6 +281,7 @@ def serve(config: Config, port: int) -> None:
     state.start_loop("start_queued_workers_forever", state.start_queued_workers_once, QUEUE_EVERY_S)
     state.start_loop("signal_capacity_forever", lambda: state.signal_capacity_once(now_ms()), CAPACITY_EVERY_S)
     state.start_loop("check_disk_forever", lambda: state.check_disk_once(now_ms()), DISK_EVERY_S)
+    state.start_loop("check_quota_forever", lambda: state.check_quota_once(now_ms()), QUOTA_EVERY_S)
     if config.review_org and config.review_author:
         state.start_loop("poll_reviews_forever", state.poll_reviews_once, GITHUB_EVERY_S)
         if config.review_channel_id:
@@ -346,6 +349,7 @@ LOOP_STALL_AFTER_MIN = {
     "collect_remotes_forever": 30,
     "sync_issues_forever": 45,
     "check_disk_forever": 180,
+    "check_quota_forever": 10,
 }
 """Minutes a loop may go without finishing a round before its stall is told, by its cadence (*_EVERY_S)."""
 LOOP_STALLED = (
@@ -835,6 +839,15 @@ class DashboardState:
         self._disk = reading = measure_disk(reading, self.config.disk_folders)
         with self._connection() as conn, transaction(conn):
             sent = send_disk_notice(conn, self.config, reading)
+        for message_id, recipient in sent:
+            if recipient.pid:
+                write_hint(recipient.pid, HINT_SENT)
+            spawn_typed_delivery(message_id, [recipient])
+
+    def check_quota_once(self, now: int) -> None:
+        quota = read_core_quota()
+        with self._connection() as conn, transaction(conn):
+            sent = post_quota_alert(conn, self.config, quota, now)
         for message_id, recipient in sent:
             if recipient.pid:
                 write_hint(recipient.pid, HINT_SENT)

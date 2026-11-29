@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import subprocess
 import time
 from collections.abc import Callable
@@ -7,10 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
-from bridge.config import state_dir
+from bridge.board import SYSTEM_CONVERSATION, Party, Recipient
+from bridge.config import Config, state_dir
 from bridge.errlog import log_error
+from bridge.feed import post_to_board
 
 CACHE_TTL_S = 30
+ALERT_BELOW = 1000
+ALERT_KEY = "gh-quota-low:"
 FETCH_TIMEOUT_S = 3
 SPENDING_SUBCOMMANDS = frozenset({"api", "run", "pr", "issue", "repo", "release", "search"})
 _CACHE_FILE = "gh-quota.json"
@@ -121,3 +126,24 @@ def _map_cache_to_refusal(entry: dict[str, object], reserve: int) -> str | None:
         return None
     when = time.strftime("%H:%M", time.gmtime(reset))
     return f"gh guard: core quota {remaining}/{limit} < {reserve} reserve, resets {when} UTC; retry after reset"
+
+
+def post_quota_alert(
+    conn: sqlite3.Connection, config: Config, quota: CoreQuota | None, now: int
+) -> list[tuple[int, Recipient]]:
+    """One board post per reset window, the first time the REST quota is seen under ALERT_BELOW; a failed read says
+    nothing. The signal_posts row of an earlier window is dropped as a new one is posted."""
+    if quota is None or quota.remaining >= ALERT_BELOW:
+        return []
+    key = f"{ALERT_KEY}{quota.reset_at}"
+    if conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone():
+        return []
+    when = time.strftime("%H:%M", time.gmtime(quota.reset_at))
+    text = f"GitHub REST quota low: {quota.remaining} of {quota.limit} left until {when}Z. Stop bulk gh/API jobs"
+    text += f"; the guard refuses new gh commands under {config.gh_quota_reserve}." if config.gh_quota_reserve else "."
+    result = post_to_board(conn, Party(SYSTEM_CONVERSATION, "bridge"), text, None, now, config)
+    conn.execute("DELETE FROM signal_posts WHERE key LIKE ?", (f"{ALERT_KEY}%",))
+    conn.execute(
+        "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, ?, ?)", (key, result.message_id, now)
+    )
+    return [(result.message_id, r) for r in result.recipients]

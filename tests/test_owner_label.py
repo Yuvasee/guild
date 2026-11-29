@@ -105,14 +105,20 @@ esac
 """
 
 
+def _read_gh_calls(path: Path) -> list[str]:
+    """serve's quota loop reads rate_limit at start, which is not a call this test is about."""
+    found = path.read_text().splitlines() if path.exists() else []
+    return [c for c in found if c != "api rate_limit"]
+
+
 def _wait_for(path: Path, lines: int) -> list[str]:
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        found = path.read_text().splitlines() if path.exists() else []
+        found = _read_gh_calls(path)
         if len(found) >= lines:
             return found
         time.sleep(0.05)
-    return path.read_text().splitlines() if path.exists() else []
+    return _read_gh_calls(path)
 
 
 @pytest.mark.parametrize("fails", [False, True])
