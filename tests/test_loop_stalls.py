@@ -1,5 +1,6 @@
 import inspect
 import io
+import re
 import sqlite3
 import threading
 import time
@@ -10,6 +11,7 @@ import pytest
 from test_reviews import add_session, setup_pr
 from test_stall_guard import FAILURES, GUARDED
 
+from bridge import serve
 from bridge.db import connect, transaction
 from bridge.errlog import StampedLines
 from bridge.outage import LoopStalls
@@ -70,11 +72,9 @@ def test_a_loop_that_never_finished_counts_from_the_start_and_a_sleeping_mac_fro
     assert loops.take(START + 10 * MIN + 1, awake_since=START + 5 * MIN) == ([], [])
 
 
-def test_every_serve_loop_has_a_stall_limit_and_rests_under_its_own_name() -> None:
-    loops = [name for name, _ in inspect.getmembers(DashboardState, inspect.isfunction) if name.endswith("_forever")]
-    assert sorted(loops) == sorted(LOOP_STALL_AFTER_MIN)
-    for name in loops:
-        assert f'self._rest("{name}"' in inspect.getsource(getattr(DashboardState, name)), name
+def test_every_serve_loop_has_a_stall_limit_and_every_limit_a_loop() -> None:
+    started = re.findall(r'start_loop\("(\w+)"', inspect.getsource(serve))
+    assert sorted(started) == sorted(LOOP_STALL_AFTER_MIN)
 
 
 def told_to(tmp_path: Path, handle: str) -> list[str]:
@@ -103,7 +103,7 @@ def test_replay_a_hung_transcript_scan_is_told_by_another_loop_with_its_stack(
     def hang() -> None:
         release.wait(10)
 
-    scan = threading.Thread(target=hang, name="Thread-9 (scan_transcripts_forever)", daemon=True)
+    scan = threading.Thread(target=hang, name="scan_transcripts_forever", daemon=True)
     scan.start()
     with (
         mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
@@ -132,7 +132,7 @@ def test_replay_a_hung_transcript_scan_is_told_by_another_loop_with_its_stack(
         ], "once, to whoever hears bridge's failures only"
         assert told_to(tmp_path, GUARDED.assistant_handle) == []
         assert log.count("has not finished a round") == 1
-        assert "Thread-9 (scan_transcripts_forever) is at:" in log and "in hang" in log
+        assert "scan_transcripts_forever is at:" in log and "in hang" in log
         now["ms"] = START + 13 * MIN
         rest("scan_transcripts_forever", 30)
     assert told_to(tmp_path, FAILURES)[-1] == (
@@ -205,9 +205,9 @@ def test_a_scan_that_raises_anything_goes_on_and_counts_as_no_finished_round(tmp
             original(loop, seconds, finished)
 
         state._rest = rest  # pyright: ignore[reportPrivateUsage]
-        state.scan_transcripts_forever()
+        state.run_loop("scan_transcripts_forever", state.scan_transcripts_once, 30)
     assert rests == [False, True]
-    assert logged.call_args[0][0] == "transcript scan"
+    assert logged.call_args[0][0] == "scan_transcripts_forever"
 
 
 def test_a_failing_look_at_the_loops_never_ends_the_loop_resting(tmp_path: Path) -> None:
@@ -219,3 +219,32 @@ def test_a_failing_look_at_the_loops_never_ends_the_loop_resting(tmp_path: Path)
     ):
         DashboardState(GUARDED)._rest("read_tree_forever", 10)  # pyright: ignore[reportPrivateUsage]
     assert slept.called and logged.call_args[0][0] == "loop stall watch"
+
+
+def test_a_round_whose_weekly_task_delivery_raises_ends_no_loop_and_counts_as_no_finished_round(
+    tmp_path: Path,
+) -> None:
+    """Before, the signal loop called the weekly task's delivery outside any except, so an OSError ended it."""
+    finished: list[bool] = []
+    with (
+        mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
+        mock.patch("bridge.serve.find_night_start", return_value=None),
+        mock.patch("bridge.serve.send_weekly_task", return_value=("weekly task sent", [(1, mock.Mock(pid=None))])),
+        mock.patch("bridge.serve.spawn_typed_delivery", side_effect=[OSError("fork failed"), None]) as spawned,
+        mock.patch("bridge.serve.log_error") as logged,
+        pytest.raises(Stop),
+    ):
+        state = DashboardState(GUARDED)
+        loops = state._loops  # pyright: ignore[reportPrivateUsage]
+
+        def sleep(_: float) -> None:
+            finished.append("post_signals_forever" in loops.finished)
+            loops.finished.clear()
+            if len(finished) == 2:
+                raise Stop
+
+        with mock.patch("bridge.serve.time.sleep", side_effect=sleep):
+            state.run_loop("post_signals_forever", state.post_signals_once, 60)
+    assert spawned.call_count == 2, "the next round ran"
+    assert finished == [False, True]
+    assert logged.call_args_list[0][0][0] == "post_signals_forever"

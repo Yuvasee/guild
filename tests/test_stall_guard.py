@@ -291,7 +291,7 @@ def test_a_failed_review_round_still_runs_the_guard(tmp_path: Path, monkeypatch:
         mock.patch("bridge.serve.time.sleep", side_effect=Stop),
         pytest.raises(Stop),
     ):
-        state.poll_reviews_forever()
+        state.run_loop("poll_reviews_forever", state.poll_reviews_once, 90)
     assert delivered.call_count == 2
 
 

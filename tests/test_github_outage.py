@@ -68,7 +68,7 @@ def run_rounds(tmp_path: Path, rounds: list[str], sleeps: dict[int, int] | None 
     ):
         state = DashboardState(GUARDED)
         state._wake = WakeWatch(wall=lambda: now["ms"] / 1000, monotonic=lambda: awake_ms["ms"] / 1000)  # pyright: ignore[reportPrivateUsage]
-        state.poll_reviews_forever()
+        state.run_loop("poll_reviews_forever", state.poll_reviews_once, 90)
     conn = connect(tmp_path / "t.db")
     return [
         str(r[0])

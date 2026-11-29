@@ -262,31 +262,33 @@ def serve(config: Config, port: int) -> None:
     sys.stderr = cast(TextIO, StampedLines(sys.stderr))
     state = DashboardState(config)
     handler = type("BridgeHandler", (DashboardHandler,), {"state": state})
-    state.start_loop(state.maintain_forever)
-    state.start_loop(state.enrich_forever)
-    state.start_loop(state.post_signals_forever)
-    state.start_loop(state.watch_blocked_tabs_forever)
-    state.start_loop(state.watch_context_forever)
-    state.start_loop(state.sweep_turn_cuts_forever)
-    state.start_loop(state.read_tree_forever)
-    state.start_loop(state.read_activity_forever)
-    state.start_loop(state.scan_transcripts_forever)
-    state.start_loop(state.notify_urgent_forever)
-    state.start_loop(state.nag_asks_forever)
-    state.start_loop(state.start_queued_workers_forever)
-    state.start_loop(state.signal_capacity_forever)
-    state.start_loop(state.check_disk_forever)
+    state.start_loop("maintain_forever", state.maintain_once, MAINTAIN_EVERY_S)
+    state.start_loop("enrich_forever", state.enrich_once, ENRICH_EVERY_S)
+    state.start_loop("post_signals_forever", state.post_signals_once, SIGNALS_EVERY_S)
+    state.start_loop("watch_blocked_tabs_forever", state.watch_blocked_tabs_once, WATCH_EVERY_S)
+    state.start_loop("watch_context_forever", state.watch_context_once, CONTEXT_EVERY_S)
+    state.start_loop("sweep_turn_cuts_forever", state.sweep_turn_cuts_once, TURN_CUT_SWEEP_EVERY_S)
+    state.start_loop("read_tree_forever", state.read_tree_once, TREE_EVERY_S)
+    state.start_loop("read_activity_forever", state.read_activity_once, ACTIVITY_EVERY_S)
+    state.start_loop("scan_transcripts_forever", state.scan_transcripts_once, SCAN_EVERY_S)
+    state.start_loop("notify_urgent_forever", state.notify_urgent_once, NOTIFY_EVERY_S)
+    state.start_loop("nag_asks_forever", lambda: state.nag_asks_once(now_ms()), ASKS_EVERY_S)
+    for left in worker_queue_dir().glob("*.starting"):
+        log_error("start queued workers", f"{left} was starting when serve stopped: its tab may exist, not retried")
+    state.start_loop("start_queued_workers_forever", state.start_queued_workers_once, QUEUE_EVERY_S)
+    state.start_loop("signal_capacity_forever", lambda: state.signal_capacity_once(now_ms()), CAPACITY_EVERY_S)
+    state.start_loop("check_disk_forever", lambda: state.check_disk_once(now_ms()), DISK_EVERY_S)
     if config.review_org and config.review_author:
-        state.start_loop(state.poll_reviews_forever)
+        state.start_loop("poll_reviews_forever", state.poll_reviews_once, GITHUB_EVERY_S)
         if config.review_channel_id:
-            state.start_loop(state.read_slack_forever)
+            state.start_loop("read_slack_forever", state.read_review_channel_once, TOKEN_EVERY_S)
         if config.review_worktrees_dir:
-            state.start_loop(state.prepare_worktrees_forever)
-    state.start_loop(state.sync_issues_forever)
+            state.start_loop("prepare_worktrees_forever", state.prepare_worktrees_once, WORKTREE_EVERY_S)
+    state.start_loop("sync_issues_forever", state.sync_issues_once, ISSUE_SYNC_EVERY_S)
     if config.remotes:
-        state.start_loop(state.collect_remotes_forever)
+        state.start_loop("collect_remotes_forever", state.collect_remotes_once, REMOTE_EVERY_S)
     if config.shadow_filter:
-        state.start_loop(state.shadow_filter_forever)
+        state.start_loop("shadow_filter_forever", state.shadow_filter_once, SHADOW_EVERY_S)
     if config.worker_host:
         start_worker_api(config)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
@@ -380,6 +382,8 @@ class DashboardState:
         """When maintenance last woke each tab for its batch; lost on restart, which costs one extra spawn."""
         self._inspected_transcripts: Inspected = {}
         self._weekly_failure: str | None = None
+        self._shadow_after: int | None = None
+        self._slack_team_url: str | None = None
         self._night_started: int | None = None
         self._night_failure: str | None = None
         self._github: Callable[[list[str]], str] = run_gh
@@ -500,12 +504,24 @@ class DashboardState:
             guild["asks"] = asks
             return map_page_to_ranked_page(guild, reviews, load_projects(conn))
 
-    def start_loop(self, loop: Callable[[], None]) -> None:
-        self._loops.limits[loop.__name__] = LOOP_STALL_AFTER_MIN[loop.__name__] * 60_000
-        threading.Thread(target=loop, daemon=True).start()
+    def start_loop(self, name: str, once: Callable[[], None], every_s: float) -> None:
+        self._loops.limits[name] = LOOP_STALL_AFTER_MIN[name] * 60_000
+        threading.Thread(target=self.run_loop, args=(name, once, every_s), name=name, daemon=True).start()
+
+    def run_loop(self, name: str, once: Callable[[], None], every_s: float) -> None:
+        """Whatever a round raises, the next one runs; only a round that returned counts as finished."""
+        while True:
+            try:
+                once()
+            except Exception as exc:
+                print(f"{name} failed: {exc}", flush=True)
+                log_error(name, traceback.format_exc())
+                self._rest(name, every_s, finished=False)
+            else:
+                self._rest(name, every_s)
 
     def _rest(self, loop: str, seconds: float, finished: bool = True) -> None:
-        """The end of a round: it counts as finished, every watched loop is looked at, then the loop sleeps."""
+        """The end of a round: a finished one is recorded, every watched loop is looked at, then the loop sleeps."""
         now = now_ms()
         if finished:
             self._loops.finished[loop] = now
@@ -550,29 +566,19 @@ class DashboardState:
         finally:
             self._loops_lock.release()
 
-    def read_tree_forever(self) -> None:
+    def read_tree_once(self) -> None:
         """A page poll must not wait on agterm; when it stops answering the last tree stays, with its age."""
-        while True:
-            try:
-                tree = read_tree(self.config)
-                self._wake.note_agterm(tree is not None)
-                if tree is not None:
-                    self._tree = (tree, now_ms())
-            except OSError as exc:
-                print(f"agterm tree failed: {exc}", flush=True)
-            self._rest("read_tree_forever", TREE_EVERY_S)
+        tree = read_tree(self.config)
+        self._wake.note_agterm(tree is not None)
+        if tree is not None:
+            self._tree = (tree, now_ms())
 
-    def read_activity_forever(self) -> None:
+    def read_activity_once(self) -> None:
         """The page keeps the last reading with its age, and past that says unknown instead of trusting it."""
-        while True:
-            try:
-                with self._connection() as conn:
-                    activity = read_session_activity(conn, now_ms())
-                if activity is not None:
-                    self._activity = (activity, now_ms())
-            except (sqlite3.Error, OSError) as exc:
-                print(f"session activity failed: {exc}", flush=True)
-            self._rest("read_activity_forever", ACTIVITY_EVERY_S)
+        with self._connection() as conn:
+            activity = read_session_activity(conn, now_ms())
+        if activity is not None:
+            self._activity = (activity, now_ms())
 
     def post_to_room(self, text: str, reply_to: int | None) -> tuple[bool, str]:
         try:
@@ -585,25 +591,19 @@ class DashboardState:
         self._deliver(result, typed)
         return True, ", ".join(r.handle for r in result.recipients) or "the room"
 
-    def post_signals_forever(self) -> None:
+    def post_signals_once(self) -> None:
         """With every page closed too: a routine PR state change reaches the lead that owns it, once."""
-        while True:
-            try:
-                with self._connection() as conn:
-                    now = now_ms()
-                    signals = cast(list[dict[str, object]], map_db_to_snapshot(conn, self.config, now)["signals"])
-                    with transaction(conn):
-                        posted = post_signals_to_leads(conn, self.config, signals, now)
-                    nudge = [r for r in posted if r.pid]
-                for recipient in nudge:
-                    write_hint(recipient.pid, HINT_SENT)
-            except Exception as exc:
-                # Any failure, not just the expected ones: an escaped exception would end signal posts until restart.
-                print(f"signal posts failed: {exc}", flush=True)
-                log_error("signal posts", traceback.format_exc())
-            self.send_weekly_task_once(now_ms())
-            self.start_night_once(now_ms())
-            self._rest("post_signals_forever", SIGNALS_EVERY_S)
+        # First, as each catches its own failure: a failing signal post must not hold up the week's task or the night.
+        self.send_weekly_task_once(now_ms())
+        self.start_night_once(now_ms())
+        with self._connection() as conn:
+            now = now_ms()
+            signals = cast(list[dict[str, object]], map_db_to_snapshot(conn, self.config, now)["signals"])
+            with transaction(conn):
+                posted = post_signals_to_leads(conn, self.config, signals, now)
+            nudge = [r for r in posted if r.pid]
+        for recipient in nudge:
+            write_hint(recipient.pid, HINT_SENT)
 
     def start_night_once(self, now: int) -> None:
         """Every night, with no night word too. Once started, not again this night in this process: a night still
@@ -648,51 +648,32 @@ class DashboardState:
                 write_hint(recipient.pid, HINT_SENT)
             spawn_typed_delivery(message_id, [recipient])
 
-    def watch_blocked_tabs_forever(self) -> None:
+    def watch_blocked_tabs_once(self) -> None:
         """A worker stuck on a dialog tells its owner, and a closed one resumed outside its lead's tree its lead."""
-        while True:
-            try:
-                tree = read_tree(self.config)
-                if tree is not None:
-                    blocked = map_tree_to_blocked_tabs(tree, self.config)
-                    screens = {tab.session_id: read_screen(self.config, tab.session_id) for tab in blocked}
-                    with self._connection() as conn, transaction(conn):
-                        sent = notify_blocked_tabs(conn, self.config, blocked, screens, now_ms())
-                        sent += notify_stray_workers(conn, self.config, tree, now_ms())
-                    for message_id, recipient in sent:
-                        if recipient.pid:
-                            write_hint(recipient.pid, HINT_SENT)
-                        spawn_typed_delivery(message_id, [recipient])
-            except (sqlite3.Error, OSError, TypeError, ValueError, KeyError) as exc:
-                print(f"blocked tab watch failed: {exc}", flush=True)
-            self._rest("watch_blocked_tabs_forever", WATCH_EVERY_S)
+        tree = read_tree(self.config)
+        if tree is None:
+            return
+        blocked = map_tree_to_blocked_tabs(tree, self.config)
+        screens = {tab.session_id: read_screen(self.config, tab.session_id) for tab in blocked}
+        with self._connection() as conn, transaction(conn):
+            sent = notify_blocked_tabs(conn, self.config, blocked, screens, now_ms())
+            sent += notify_stray_workers(conn, self.config, tree, now_ms())
+        for message_id, recipient in sent:
+            if recipient.pid:
+                write_hint(recipient.pid, HINT_SENT)
+            spawn_typed_delivery(message_id, [recipient])
 
-    def sweep_turn_cuts_forever(self) -> None:
+    def sweep_turn_cuts_once(self) -> None:
         """A cut whose StopFailure hook never ran, or failed, is told to the assistant."""
-        while True:
-            try:
-                with self._connection() as conn:
-                    sent = sweep_turn_cuts(conn, self.config, now_ms(), self._inspected_transcripts)
-                for message_id, recipient in sent:
-                    if recipient.pid:
-                        write_hint(recipient.pid, HINT_SENT)
-                    spawn_typed_delivery(message_id, [recipient])
-            except Exception:
-                # Any failure: an escaped exception would end the sweep until restart.
-                log_error("turn cut sweep", traceback.format_exc())
-            self._rest("sweep_turn_cuts_forever", TURN_CUT_SWEEP_EVERY_S)
-
-    def watch_context_forever(self) -> None:
-        """Slower than the blocked watch: a screen read per tab, and agterm is slow under load."""
-        while True:
-            try:
-                self.watch_context_once()
-            except Exception:
-                # Any failure: an escaped exception would end the watch until restart.
-                log_error("context watch", traceback.format_exc())
-            self._rest("watch_context_forever", CONTEXT_EVERY_S)
+        with self._connection() as conn:
+            sent = sweep_turn_cuts(conn, self.config, now_ms(), self._inspected_transcripts)
+        for message_id, recipient in sent:
+            if recipient.pid:
+                write_hint(recipient.pid, HINT_SENT)
+            spawn_typed_delivery(message_id, [recipient])
 
     def watch_context_once(self) -> None:
+        """Slower than the blocked watch: a screen read per tab, and agterm is slow under load."""
         tree, tree_at = self._tree
         if tree is None or tree_at is None or now_ms() - tree_at > TABS_STALE_MS:
             return
@@ -715,56 +696,34 @@ class DashboardState:
                 write_hint(recipient.pid, HINT_SENT)
             spawn_typed_delivery(message_id, [recipient])
 
-    def notify_urgent_forever(self) -> None:
+    def notify_urgent_once(self) -> None:
         """Wherever the owner is looking: no typing, and no tab is selected or marked."""
-        while True:
-            try:
-                with self._connection() as conn:
-                    failed: frozenset[int] = frozenset()
-                    while True:
-                        with transaction(conn):
-                            notice = take_next_urgent_notice(conn, self.config, now_ms(), failed)
-                        if notice is None:
-                            break
-                        if not show_notification(notice.text):
-                            failed |= {notice.item_id}
-                            with transaction(conn):
-                                release_urgent_notice(conn, notice.item_id)
-            except sqlite3.Error as exc:
-                print(f"urgent notification failed: {exc}", flush=True)
-            self._rest("notify_urgent_forever", NOTIFY_EVERY_S)
+        with self._connection() as conn:
+            failed: frozenset[int] = frozenset()
+            while True:
+                with transaction(conn):
+                    notice = take_next_urgent_notice(conn, self.config, now_ms(), failed)
+                if notice is None:
+                    return
+                if not show_notification(notice.text):
+                    failed |= {notice.item_id}
+                    with transaction(conn):
+                        release_urgent_notice(conn, notice.item_id)
 
-    def shadow_filter_forever(self) -> None:
+    def shadow_filter_once(self) -> None:
         """Its own thread: a slow or failing model call holds up nothing else. It only logs."""
         url, key_file = self.config.shadow_filter_url, self.config.shadow_filter_key_file
-        after: int | None = None
-        while True:
-            try:
-                with self._connection() as conn:
-                    if after is None:
-                        after = find_shadow_start_id(conn)
-                    after = run_shadow_tick(
-                        conn, self.config, after, now_ms(), lambda state: ask_shadow_model(url, key_file, state)
-                    )
-            except Exception as exc:
-                # Any failure: an escaped exception would end the filter until restart. The log says how far it got.
-                after = None
-                print(f"shadow filter failed: {exc}", flush=True)
-                log_error("shadow filter", traceback.format_exc())
-            self._rest("shadow_filter_forever", SHADOW_EVERY_S)
-
-    def start_queued_workers_forever(self) -> None:
-        """Workers queued by the laptop cap start, oldest first, as slots free; the lead that asked is told."""
-        for left in worker_queue_dir().glob("*.starting"):
-            log_error("start queued workers", f"{left} was starting when serve stopped: its tab may exist, not retried")
-        while True:
-            try:
-                self.start_queued_workers_once()
-            except Exception:
-                log_error("start queued workers", traceback.format_exc())
-            self._rest("start_queued_workers_forever", QUEUE_EVERY_S)
+        # None until the tick returns: a failed round starts over from the log, which says how far it got.
+        after, self._shadow_after = self._shadow_after, None
+        with self._connection() as conn:
+            if after is None:
+                after = find_shadow_start_id(conn)
+            self._shadow_after = run_shadow_tick(
+                conn, self.config, after, now_ms(), lambda state: ask_shadow_model(url, key_file, state)
+            )
 
     def start_queued_workers_once(self) -> None:
+        """Workers queued by the laptop cap start, oldest first, as slots free; the lead that asked is told."""
         for path in list_queued_launches():
             try:
                 launch = json.loads(path.read_text())
@@ -839,16 +798,8 @@ class DashboardState:
         starting.unlink(missing_ok=True)
         return sent
 
-    def nag_asks_forever(self) -> None:
-        """With every page closed too: an ask nobody moved, or claimed and never checked, reaches its owner."""
-        while True:
-            try:
-                self.nag_asks_once(now_ms())
-            except sqlite3.Error as exc:
-                print(f"asks nag failed: {exc}", flush=True)
-            self._rest("nag_asks_forever", ASKS_EVERY_S)
-
     def nag_asks_once(self, now: int) -> None:
+        """With every page closed too: an ask nobody moved, or claimed and never checked, reaches its owner."""
         with self._connection() as conn, transaction(conn):
             close_settled_asks(conn, now, ASK_AUTOCLOSE_HOURS * 3_600_000, self.config.ask_autoclose_decision)
             sent = send_ask_nags(conn, self.config, now, read_owner_presence(conn, self.config, now).off)
@@ -857,18 +808,8 @@ class DashboardState:
                 write_hint(recipient.pid, HINT_SENT)
             spawn_typed_delivery(message_id, [recipient])
 
-    def signal_capacity_forever(self) -> None:
-        """With every page closed too: a lead with room for planned work is named to the assistant, with next items."""
-        while True:
-            try:
-                self.signal_capacity_once(now_ms())
-            except Exception as exc:
-                # An escaped exception would end capacity signals until restart.
-                print(f"capacity signals failed: {exc}", flush=True)
-                log_error("capacity signals", traceback.format_exc())
-            self._rest("signal_capacity_forever", CAPACITY_EVERY_S)
-
     def signal_capacity_once(self, now: int) -> None:
+        """With every page closed too: a lead with room for planned work is named to the assistant, with next items."""
         tree = read_tree(self.config)
         with self._connection() as conn:
             # Read before the write lock: the review queue and enrichment reads take a while.
@@ -882,18 +823,8 @@ class DashboardState:
                 write_hint(recipient.pid, HINT_SENT)
             spawn_typed_delivery(message_id, [recipient])
 
-    def check_disk_forever(self) -> None:
-        """Hourly, with every page closed too: free space for the page, and the assistant hears when it runs low."""
-        while True:
-            try:
-                self.check_disk_once(now_ms())
-            except Exception as exc:
-                # An escaped exception would end disk checks until restart.
-                print(f"disk check failed: {exc}", flush=True)
-                log_error("disk check", traceback.format_exc())
-            self._rest("check_disk_forever", DISK_EVERY_S)
-
     def check_disk_once(self, now: int) -> None:
+        """Hourly, with every page closed too: free space for the page, and the assistant hears when it runs low."""
         reading = read_disk(now)
         if self._disk is None:
             self._disk = reading
@@ -906,17 +837,12 @@ class DashboardState:
                 write_hint(recipient.pid, HINT_SENT)
             spawn_typed_delivery(message_id, [recipient])
 
-    def sync_issues_forever(self) -> None:
-        while True:
-            try:
-                with self._connection() as conn:
-                    report = run_issue_sync(conn, self.config, now_ms(), dry_run=False)
-                for _, recipient in report.sent:
-                    if recipient.pid:
-                        write_hint(recipient.pid, HINT_SENT)
-            except Exception:
-                log_error("issue sync", traceback.format_exc())
-            self._rest("sync_issues_forever", ISSUE_SYNC_EVERY_S)
+    def sync_issues_once(self) -> None:
+        with self._connection() as conn:
+            report = run_issue_sync(conn, self.config, now_ms(), dry_run=False)
+        for _, recipient in report.sent:
+            if recipient.pid:
+                write_hint(recipient.pid, HINT_SENT)
 
     def close_ask_by_owner(self, ask_id: int) -> tuple[bool, str]:
         try:
@@ -946,55 +872,48 @@ class DashboardState:
             return True, f"open again, but {ask.owner} was not told: its tab is locked or has no live session"
         return True, "open again"
 
-    def maintain_forever(self) -> None:
+    def maintain_once(self) -> None:
         """Escalates overdue requests even when no session is active and nobody has the page open."""
-        while True:
-            self._reload_batch_settings()
-            try:
-                with self._connection() as conn:
-                    # Locks and tab names must stay current with every page closed: hooks trust them.
-                    self._maybe_reconcile(conn)
-                    dead = find_dead_instances(conn)
-                    with transaction(conn):
-                        end_instances(conn, dead, now_ms())
-                        flag_overdue(conn, now_ms(), batch_grace_ms(self.config))
-                        release_dead_typing_claims(conn, now_ms())
-                        retries = take_delivery_retries(conn, now_ms())
-                        ripe = take_ripe_batches(conn, self.config, now_ms(), self._batch_spawned_at)
-                        undelivered = take_new_undelivered_tabs(conn, self.config, now_ms(), self._wake.counted_from())
-                        stuck = find_stuck_deliveries(conn, now_ms())
-                    sync_claims_flag(conn)
-                    for found in stuck:
-                        box = self._read_stuck_box(found)
-                        with transaction(conn):
-                            told = tell_assistant_of_stuck(conn, self.config, found, box, now_ms())
-                        if told is not None:
-                            retries.append(told)
-                    for tab in undelivered:
-                        screen, unread_reason = self._read_undelivered_tab(tab)
-                        # A sleep or agterm going silent or coming back during the read moves the count on.
-                        recounted = replace(tab, counted_from=self._wake.counted_from())
-                        with transaction(conn):
-                            told = tell_of_undelivered_tab(
-                                conn, self.config, recounted, screen, now_ms(), unread_reason
-                            )
-                        if told is not None:
-                            retries.append(told)
-                    overdue = [str(r[0]) for r in conn.execute("SELECT handle FROM undelivered_tabs")]
-                    for cause, text in self._outages.take(
-                        overdue, self.config.assistant_handle, self._wake.silent_since(), now_ms()
-                    ):
-                        if not show_notification(text):
-                            self._outages.release(cause)
-                    self._alert_watchers(conn)
-                spawn_typers(retries)
-                spawn_typers(ripe, hint=True)
-                spawn_queued_retries()
-                prune_typer_locks()
-                prune_rewake_marks()
-            except sqlite3.Error as exc:
-                print(f"maintenance failed: {exc}", flush=True)
-            self._rest("maintain_forever", MAINTAIN_EVERY_S)
+        self._reload_batch_settings()
+        with self._connection() as conn:
+            # Locks and tab names must stay current with every page closed: hooks trust them.
+            self._maybe_reconcile(conn)
+            dead = find_dead_instances(conn)
+            with transaction(conn):
+                end_instances(conn, dead, now_ms())
+                flag_overdue(conn, now_ms(), batch_grace_ms(self.config))
+                release_dead_typing_claims(conn, now_ms())
+                retries = take_delivery_retries(conn, now_ms())
+                ripe = take_ripe_batches(conn, self.config, now_ms(), self._batch_spawned_at)
+                undelivered = take_new_undelivered_tabs(conn, self.config, now_ms(), self._wake.counted_from())
+                stuck = find_stuck_deliveries(conn, now_ms())
+            sync_claims_flag(conn)
+            for found in stuck:
+                box = self._read_stuck_box(found)
+                with transaction(conn):
+                    told = tell_assistant_of_stuck(conn, self.config, found, box, now_ms())
+                if told is not None:
+                    retries.append(told)
+            for tab in undelivered:
+                screen, unread_reason = self._read_undelivered_tab(tab)
+                # A sleep or agterm going silent or coming back during the read moves the count on.
+                recounted = replace(tab, counted_from=self._wake.counted_from())
+                with transaction(conn):
+                    told = tell_of_undelivered_tab(conn, self.config, recounted, screen, now_ms(), unread_reason)
+                if told is not None:
+                    retries.append(told)
+            overdue = [str(r[0]) for r in conn.execute("SELECT handle FROM undelivered_tabs")]
+            for cause, text in self._outages.take(
+                overdue, self.config.assistant_handle, self._wake.silent_since(), now_ms()
+            ):
+                if not show_notification(text):
+                    self._outages.release(cause)
+            self._alert_watchers(conn)
+        spawn_typers(retries)
+        spawn_typers(ripe, hint=True)
+        spawn_queued_retries()
+        prune_typer_locks()
+        prune_rewake_marks()
 
     def _reload_batch_settings(self) -> None:
         """`guild batch` edits config.toml; serve holds its Config from start, so each round takes these two again."""
@@ -1019,7 +938,7 @@ class DashboardState:
                     write_hint(recipient.pid, HINT_SENT)
                 spawn_typed_delivery(message_id, [recipient])
         except Exception:
-            # Kept apart from the loop's own handling: an escaped error would end maintenance until restart.
+            # Apart from the round: a failing alert must not hold up the deliveries spawned after it.
             log_error("watcher alerts", traceback.format_exc())
 
     def _read_stuck_box(self, stuck: StuckDelivery) -> str | None:
@@ -1048,56 +967,49 @@ class DashboardState:
             return None, TAB_NOT_FOUND
         return (read(found) if found != tab.agterm_session else None), SCREEN_UNREAD
 
-    def enrich_forever(self) -> None:
+    def enrich_once(self) -> None:
         """GitHub and Linear are polled here, never from hooks."""
-        while True:
+        with self._connection() as conn:
+            enrich_due(conn, self.config, now_ms())
+
+    def collect_remotes_once(self) -> None:
+        """One collection per host at a time; ssh runs outside any database transaction."""
+        for remote in self.config.remotes:
+            result = collect(remote)
             try:
                 with self._connection() as conn:
-                    enrich_due(conn, self.config, now_ms())
-            except (sqlite3.Error, OSError, ValueError) as exc:
-                print(f"enrichment failed: {exc}", flush=True)
-            self._rest("enrich_forever", ENRICH_EVERY_S)
+                    store_remote(conn, remote, result, self.config, now_ms())
+            except sqlite3.Error as exc:
+                print(f"remote {remote.name} store failed: {exc}", flush=True)
 
-    def collect_remotes_forever(self) -> None:
-        """One collection per host at a time; ssh runs outside any database transaction."""
-        while True:
-            for remote in self.config.remotes:
-                result = collect(remote)
-                try:
-                    with self._connection() as conn:
-                        store_remote(conn, remote, result, self.config, now_ms())
-                except sqlite3.Error as exc:
-                    print(f"remote {remote.name} store failed: {exc}", flush=True)
-            self._rest("collect_remotes_forever", REMOTE_EVERY_S)
-
-    def poll_reviews_forever(self) -> None:
+    def poll_reviews_once(self) -> None:
         """With every page closed too: the queue stays current and the owner's comments reach their owners. A GitHub
         read that fails ends the round as usual, kept as the poll's error, so GitHub failing is told apart from bridge
         failing."""
-        while True:
-            try:
-                with self._connection() as conn:
-                    sent = poll_review_queue(
-                        conn, self.config, now_ms(), self._tree[0], self._scanned_from, self._refresh_pr_projects
-                    )
-                    try:
-                        sent = [*sent, *run_auto_merge(conn, self.config, now_ms())]
-                    except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, MessageStateError) as exc:
-                        print(f"auto-merge failed: {exc}", flush=True)
-                    with transaction(conn):
-                        latch_held_breaches(conn, now_ms())
-                    user = self.config.user_alias or "user"
-                    for result in settle_unfinished_choices(conn, self.config, self._github, user, now_ms()):
-                        self._deliver(result, result.recipients)
-                    self._advance_reviews(conn, sent)
-            except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, MessageStateError) as exc:
-                print(f"review queue poll failed: {exc}", flush=True)
-                self._tell_of_stalls_alone()
-                self._follow_spell(self._poll_spell, str(exc).replace("/p/", "p/"), POLL_FAILING)
-            else:
-                self._follow_spell(self._poll_spell, None, POLL_FAILING)
-            self._follow_github_spell()
-            self._rest("poll_reviews_forever", GITHUB_EVERY_S)
+        try:
+            with self._connection() as conn:
+                sent = poll_review_queue(
+                    conn, self.config, now_ms(), self._tree[0], self._scanned_from, self._refresh_pr_projects
+                )
+                try:
+                    sent = [*sent, *run_auto_merge(conn, self.config, now_ms())]
+                except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, MessageStateError) as exc:
+                    print(f"auto-merge failed: {exc}", flush=True)
+                with transaction(conn):
+                    latch_held_breaches(conn, now_ms())
+                user = self.config.user_alias or "user"
+                for result in settle_unfinished_choices(conn, self.config, self._github, user, now_ms()):
+                    self._deliver(result, result.recipients)
+                self._advance_reviews(conn, sent)
+        except Exception as exc:
+            # Not raised: its own spell tells a failing poll, and the stall watch would tell it a second time.
+            print(f"review queue poll failed: {exc}", flush=True)
+            log_error("poll_reviews_forever", traceback.format_exc())
+            self._tell_of_stalls_alone()
+            self._follow_spell(self._poll_spell, str(exc).replace("/p/", "p/"), POLL_FAILING)
+        else:
+            self._follow_spell(self._poll_spell, None, POLL_FAILING)
+        self._follow_github_spell()
 
     def _follow_github_spell(self) -> None:
         """After every round, failed or not: its GitHub read is committed before the steps that may raise."""
@@ -1172,15 +1084,13 @@ class DashboardState:
                 print(f"delivering the bridge-failure notice to {handle} failed: {exc}", flush=True)
         return told
 
-    def read_slack_forever(self) -> None:
-        team_url: str | None = None
-        while True:
-            try:
-                with self._connection() as conn:
-                    team_url = read_slack_once(conn, self.config, team_url, now_ms())
-            except (sqlite3.Error, OSError, ValueError) as exc:
-                print(f"review channel read failed: {type(exc).__name__}", flush=True)
-            self._rest("read_slack_forever", TOKEN_EVERY_S)
+    def read_review_channel_once(self) -> None:
+        try:
+            with self._connection() as conn:
+                self._slack_team_url = read_slack_once(conn, self.config, self._slack_team_url, now_ms())
+        except Exception as exc:
+            # Only its type reaches serve.log and errors.log: its message may quote the channel.
+            raise RuntimeError(f"review channel read failed: {type(exc).__name__}") from None
 
     def _advance_reviews(self, conn: sqlite3.Connection, sent: list[tuple[int, Recipient]]) -> None:
         claim = now_ms()
@@ -1204,20 +1114,15 @@ class DashboardState:
                 write_hint(recipient.pid, HINT_SENT)
             spawn_typed_delivery(message_id, [recipient])
 
-    def prepare_worktrees_forever(self) -> None:
+    def prepare_worktrees_once(self) -> None:
         """One job at a time, in a runner of its own that outlives a restart, so a batch of large PRs cannot load the
         laptop and a deploy does not cut an install short."""
-        while True:
-            try:
-                with self._connection() as conn:
-                    link_worktrees_to_prs(conn, self.config.review_python_paths)
-                    # The runner picks again under its lock; this look only spares a start when nothing is due.
-                    due = not is_worktree_job_running() and pick_worktree_job(conn, self.config, now_ms()) is not None
-                if due:
-                    spawn_worktree_job()
-            except (sqlite3.Error, OSError, ValueError) as exc:
-                print(f"review worktree failed: {exc}", flush=True)
-            self._rest("prepare_worktrees_forever", WORKTREE_EVERY_S)
+        with self._connection() as conn:
+            link_worktrees_to_prs(conn, self.config.review_python_paths)
+            # The runner picks again under its lock; this look only spares a start when nothing is due.
+            due = not is_worktree_job_running() and pick_worktree_job(conn, self.config, now_ms()) is not None
+        if due:
+            spawn_worktree_job()
 
     def read_review_doc(self, repo: str, number: int) -> bytes | None:
         with self._connection() as conn:
@@ -1284,22 +1189,12 @@ class DashboardState:
             print(f"merge OK delivery to {recipient.handle} failed to start: {exc}", flush=True)
         return True, recipient.handle
 
-    def scan_transcripts_forever(self) -> None:
-        """Only a scan that ends counts as a finished round: PR comments wait on one."""
-        while True:
-            finished = False
-            try:
-                with self._connection() as conn:
-                    started = now_ms()
-                    scan_transcripts(conn, self.config.remotes, started)
-                    self._scanned_from = started
-                finished = True
-            except Exception as exc:
-                # Any failure: an escaped exception would end the scan, and every comment's verdict, until restart.
-                print(f"transcript scan failed: {exc}", flush=True)
-                if not isinstance(exc, (sqlite3.Error, OSError)):
-                    log_error("transcript scan", traceback.format_exc())
-            self._rest("scan_transcripts_forever", SCAN_EVERY_S, finished)
+    def scan_transcripts_once(self) -> None:
+        """PR comments wait on a finished scan."""
+        with self._connection() as conn:
+            started = now_ms()
+            scan_transcripts(conn, self.config.remotes, started)
+            self._scanned_from = started
 
     def set_item_resolved(self, item_id: int, resolved: bool) -> bool:
         with self._connection() as conn, transaction(conn):
@@ -1438,10 +1333,10 @@ class _Closing:
 
 
 def _format_loop_stack(loop: str) -> str:
-    """Where the loop's thread is now: what a restart would erase. A thread is named 'Thread-N (<its target>)'."""
+    """Where the loop's thread is now: what a restart would erase. start_loop names each thread for its loop."""
     frames = sys._current_frames()  # pyright: ignore[reportPrivateUsage]
     for thread in threading.enumerate():
-        if thread.name.endswith(f"({loop})") and thread.ident in frames:
+        if thread.name == loop and thread.ident in frames:
             return f"{thread.name} is at:\n" + "".join(traceback.format_stack(frames[thread.ident])).rstrip()
     return f"no thread runs {loop}: it ended"
 
