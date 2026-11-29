@@ -148,6 +148,12 @@ the project; npm, pnpm or yarn test or build; uv sync; docker build; make with n
 test) gets a note before it runs: the load, and the one line to run it on `worker_host` instead, detached. It is never
 refused. Each note is a line in slow.log, `load note: <handle> <job> at load <n>`. 0 turns the note off.
 
+On a Mac with `worker_host` set, at any load, the guard refuses a parallel pytest (`-n`, `--numprocesses`, other than
+`-n 0`), one that names no test file or node id (`-k` alone, a directory or a glob of files count as none), and
+`make test`, in any repo, through `uv run`, `python -m` and the usual wrappers; a command handed to ssh is not one.
+The refusal names `scripts/host-suite.sh <commit>` for a checkout that has it and the detached host run for any other.
+`GUILD_TESTS_ON_MAC=1` in the command or the session's environment lets it run here, for an emergency.
+
 `prod_kube_contexts = ["acme-prod", "*-production"]` names production kube contexts (fnmatch patterns): there the
 guard lets kubectl and helm only read there (kubectl get, describe, logs, top, explain, api-resources, api-versions,
 version, cluster-info, auth can-i, diff, events, wait; helm list, status, history, get, show, template, search, version,

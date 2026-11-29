@@ -1355,14 +1355,78 @@ def find_load_note(conn: sqlite3.Connection, config: Config, job: str, conversat
     head = f"bridge: this Mac's load is {load:.0f} on {cores} cores, and {job} would add to it."
     if not host:
         return f"{head} Run a targeted subset (one test file, -k) or wait for the load to fall; no worker_host is set."
+    return f"{head} Run it on {host} if you can, detached, then poll: {_map_host_to_detached_run(host, who)}"
+
+
+def _map_host_to_detached_run(host: str, who: str) -> str:
     run = f"job-{re.sub(r'[^A-Za-z0-9_-]', '', who) or 'x'}"
     return (
-        f"{head} Run it on {host} if you can, detached, then poll: d={run}-$(date +%s); t=$(git stash create); "
+        f"d={run}-$(date +%s); t=$(git stash create); "
         f'git -C "$(git rev-parse --show-toplevel)" archive ${{t:-HEAD}} | ssh {host} "mkdir ~/$d && tar -x -C '
         f'~/$d" && ssh {host} "cd ~/$d && nohup bash -lc \'<command>\' > ~/$d.log 2>&1 &", then poll '
         f'ssh {host} "tail -n 20 ~/$d.log". The whole checkout is sent with its uncommitted changes (git stash '
         "create leaves the stash list alone), not untracked files; run <command> from the same subfolder."
     )
+
+
+ON_MAC = sys.platform == "darwin"
+SUITE_ON_MAC_ENV = "GUILD_TESTS_ON_MAC"
+"""The same override as guild-oss's tests/conftest.py, for an emergency."""
+_GLOB_RE = re.compile(r"[*?[]")
+
+
+def find_mac_suite_refusal(
+    conn: sqlite3.Connection, config: Config, command: str, conversation_id: str | None, env: Mapping[str, str]
+) -> str | None:
+    """The owner's rule: whole and parallel test runs go to worker_host, in any repo, never to the Mac they work on."""
+    if not ON_MAC or not config.worker_host or f"{SUITE_ON_MAC_ENV}=1" in command or env.get(SUITE_ON_MAC_ENV) == "1":
+        return None
+    job = find_mac_suite_job(command)
+    if job is None:
+        return None
+    remote = next((r for r in config.remotes if r.name == config.worker_host), None)
+    host = remote.ssh if remote else config.worker_host
+    who = _find_handle(conn, conversation_id) or (conversation_id or "?")[:8]
+    return (
+        f"bridge: no {job} on this Mac: the owner's rule is that whole and parallel test runs go to the worker host, "
+        f"{host}. Here, name test files or node ids (-k on a named file is fine) and run them without -n. In a "
+        "checkout with scripts/host-suite.sh (guild-oss): scripts/host-suite.sh $(git rev-parse HEAD). In another "
+        f"repo, run it on {host} detached, then poll: {_map_host_to_detached_run(host, who)} "
+        f"{SUITE_ON_MAC_ENV}=1 before the command runs it here anyway, for an emergency."
+    )
+
+
+def find_mac_suite_job(command: str) -> str | None:
+    """A parallel pytest, one that names no test file or node id (a glob of files counts as none), or make test."""
+    for tokens, _ in segment_command(command):
+        words = _strip_runner(_drop_redirections(strip_prefixes(_drop_command_prefix(tokens))))
+        if not words or _INFO_FLAGS.intersection(words):
+            continue
+        program, args = os.path.basename(words[0]), words[1:]
+        if program == "pytest" and not {"--collect-only", "--co"} & set(args):
+            if _is_parallel_pytest(args):
+                return "parallel pytest"
+            positional = _list_positional(args, _PYTEST_VALUE_OPTIONS)
+            if not any(_TEST_PATH_RE.search(a) and not _GLOB_RE.search(a.split("::")[0]) for a in positional):
+                return "whole-suite pytest"
+        elif program == "make" and "test" in _list_make_targets(args):
+            return "make test"
+    return None
+
+
+def _is_parallel_pytest(args: list[str]) -> bool:
+    for at, arg in enumerate(args):
+        if arg in ("-n", "--numprocesses"):
+            value = args[at + 1] if at + 1 < len(args) else ""
+        elif arg.startswith("--numprocesses="):
+            value = arg.split("=", 1)[1]
+        elif arg.startswith("-n") and not arg.startswith("--"):
+            value = arg[2:].removeprefix("=")
+        else:
+            continue
+        if value != "0":
+            return True
+    return False
 
 
 def _find_handle(conn: sqlite3.Connection, conversation_id: str | None) -> str | None:
@@ -1563,6 +1627,10 @@ def _check_pre_tool_use(
         return _deny(unnamed_cluster)
     if host_checkout is None and (codex := find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd())):
         return _deny(codex)
+    if host_checkout is None and (
+        suite := find_mac_suite_refusal(conn, config, command, _str(payload, "session_id"), env or {})
+    ):
+        return _deny(suite)
     if (
         config.gh_quota_reserve
         and _spends_gh_quota(command)

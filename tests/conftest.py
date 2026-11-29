@@ -102,6 +102,12 @@ def _hermetic_bridge_dirs(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyt
     assert LIVE_ACCESSES[before:] == [], "the test reached the live bridge state or config"
 
 
+@pytest.fixture(autouse=True)
+def _guard_off_the_mac(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The guard's Mac-only refusal of a whole or parallel test run: a test that wants it turns it on."""
+    monkeypatch.setattr("bridge.hooks.ON_MAC", False)
+
+
 SUITE_MAX_WORKERS = 4
 SUITE_LOCK = Path(tempfile.gettempdir()) / f"guild-test-suite-{os.getuid()}.lock"
 """Outside HOME, which callers point at temp dirs: every parallel run on this machine finds the same lock."""
@@ -117,19 +123,33 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int:
     return max(1, min(SUITE_MAX_WORKERS, (os.cpu_count() or 2) // 2))
 
 
+MAC_MAX_TESTS = 500
+"""Two of the largest files run here; a glob of every file or a -k over the suite, thousands of tests, does not."""
+_MAC_REFUSAL = (
+    "guild tests: no parallel or whole-suite run on this Mac: run scripts/host-suite.sh [<commit>], which runs the "
+    "suite on the worker host; here, name a few test files or node ids, without -n. "
+    f"{SUITE_ON_MAC_ENV}=1 runs it here anyway."
+)
+
+
+def _runs_here_anyway(config: pytest.Config) -> bool:
+    return not ON_MAC or hasattr(config, "workerinput") or os.environ.get(SUITE_ON_MAC_ENV) == "1"
+
+
 def refuse_suite_on_mac(config: pytest.Config) -> None:
     """The owner works on the Mac, which a whole or parallel suite overheats: those run on the worker host."""
-    if not ON_MAC or hasattr(config, "workerinput") or os.environ.get(SUITE_ON_MAC_ENV) == "1":
+    if not _runs_here_anyway(config) and getattr(config.option, "numprocesses", None):
+        raise pytest.UsageError(_MAC_REFUSAL)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Counted after -k and -m deselect: what runs is what heats the Mac, whatever the arguments named."""
+    if _runs_here_anyway(session.config) or session.config.option.collectonly:
         return
-    parallel = bool(getattr(config.option, "numprocesses", None))
-    whole = config.args_source != pytest.Config.ArgsSource.ARGS or any(
-        Path(arg.split("::")[0]).is_dir() for arg in config.args
-    )
-    if parallel or whole:
-        raise pytest.UsageError(
-            "guild tests: no parallel or whole-suite run on this Mac: run scripts/host-suite.sh [<commit>], which runs "
-            f"the suite on the worker host; here, name test files or node ids, without -n. {SUITE_ON_MAC_ENV}=1 runs "
-            "it here anyway."
+    if len(session.items) > MAC_MAX_TESTS:
+        pytest.exit(
+            f"{len(session.items)} tests selected, over {MAC_MAX_TESTS}. " + _MAC_REFUSAL,
+            pytest.ExitCode.USAGE_ERROR,
         )
 
 

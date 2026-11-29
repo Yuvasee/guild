@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from bridge import hooks
 from bridge.config import Config, Remote
 from bridge.db import connect
-from bridge.hooks import find_heavy_job, handle_pre_tool_use
+from bridge.hooks import find_heavy_job, find_mac_suite_job, handle_pre_tool_use
 from bridge.install import convert_event_to_command, list_guard_globs
 
 HEAVY = [
@@ -69,14 +70,16 @@ def test_a_targeted_job_or_one_run_through_ssh_is_not(command: str) -> None:
     assert find_heavy_job(command) is None
 
 
-def _run(tmp_path: Path, command: str, config: Config = HOST) -> dict[str, str] | None:
+def _run(
+    tmp_path: Path, command: str, config: Config = HOST, env: dict[str, str] | None = None
+) -> dict[str, str] | None:
     payload: dict[str, object] = {
         "session_id": "conv-1",
         "cwd": "/w",
         "tool_name": "Bash",
         "tool_input": {"command": command},
     }
-    out = handle_pre_tool_use(connect(tmp_path / "b.db"), payload, config)
+    out = handle_pre_tool_use(connect(tmp_path / "b.db"), payload, config, env=env)
     return json.loads(out)["hookSpecificOutput"] if out else None
 
 
@@ -159,3 +162,76 @@ def test_the_macs_shell_gate_starts_the_hook_for_it(tmp_path: Path, command: str
 
 def test_a_hosts_gate_does_not_send_its_heavy_jobs_to_the_mac() -> None:
     assert not {"*uv*sync*", "*docker*build*"} & set(list_guard_globs())
+
+
+MAC_SUITE = [
+    ("uv run pytest -q", "whole-suite pytest"),
+    ("pytest tests/", "whole-suite pytest"),
+    ("pytest tests/test_*.py", "whole-suite pytest"),
+    ("pytest -k load", "whole-suite pytest"),
+    ("FOO=1 timeout 600 uv run --frozen pytest -x > out.txt 2>&1", "whole-suite pytest"),
+    ("cd app && python -m pytest -n auto tests/test_a.py", "parallel pytest"),
+    ("uv run pytest -n4 tests/test_a.py", "parallel pytest"),
+    ("pytest --numprocesses=2 tests/test_a.py", "parallel pytest"),
+    ("nohup python3 -m pytest > ~/s.log 2>&1 &", "whole-suite pytest"),
+    ("make test", "make test"),
+    ("make -C app test", "make test"),
+]
+MAC_SUITE_PASSES = [
+    "uv run pytest tests/test_hooks.py -q",
+    "pytest tests/test_hooks.py::test_one[a*b]",
+    "pytest -k load tests/test_load_note.py",
+    "pytest -n 0 tests/test_a.py tests/test_b.py",
+    "pytest --collect-only -q",
+    "pytest --version",
+    "make lint",
+    "ssh worker-1 'cd ~/x && uv run pytest -n auto'",
+    "scripts/host-suite.sh $(git rev-parse HEAD)",
+]
+
+
+@pytest.mark.parametrize(("command", "job"), MAC_SUITE)
+def test_a_parallel_or_whole_suite_run_is_a_mac_suite_job(command: str, job: str) -> None:
+    assert find_mac_suite_job(command) == job
+
+
+@pytest.mark.parametrize("command", MAC_SUITE_PASSES)
+def test_named_files_node_ids_or_a_run_on_the_host_are_not(command: str) -> None:
+    assert find_mac_suite_job(command) is None
+
+
+def test_on_the_mac_with_a_worker_host_the_guard_refuses_and_names_both_ways(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(hooks, "ON_MAC", True)
+
+    out = _run(tmp_path, "uv run pytest tests/test_*.py", env={})
+
+    assert out is not None and out["permissionDecision"] == "deny"
+    reason = out["permissionDecisionReason"]
+    assert "no whole-suite pytest on this Mac" in reason and "worker-1.example" in reason
+    assert "scripts/host-suite.sh $(git rev-parse HEAD)" in reason and "ssh worker-1.example" in reason
+    assert "GUILD_TESTS_ON_MAC=1" in reason
+
+
+@pytest.mark.parametrize(
+    ("on_mac", "config", "command", "env"),
+    [
+        (False, HOST, "pytest -n auto", {}),
+        (True, Config(), "pytest -n auto", {}),
+        (True, HOST, "GUILD_TESTS_ON_MAC=1 uv run pytest -n auto", {}),
+        (True, HOST, "pytest -n auto", {"GUILD_TESTS_ON_MAC": "1"}),
+    ],
+)
+def test_off_the_mac_without_a_worker_host_or_with_the_override_it_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    on_mac: bool,
+    config: Config,
+    command: str,
+    env: dict[str, str],
+) -> None:
+    monkeypatch.setattr(hooks, "ON_MAC", on_mac)
+    monkeypatch.setattr(os, "getloadavg", lambda: (0.0, 0.0, 0.0))
+
+    assert _run(tmp_path, command, config, env) is None

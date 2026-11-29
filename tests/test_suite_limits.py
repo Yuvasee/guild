@@ -37,31 +37,29 @@ def test_a_second_parallel_run_waits_for_the_first(tmp_path: Path, monkeypatch: 
     assert serial.stash == {}, "a serial run takes no lock"
 
 
-def test_on_a_mac_a_parallel_or_whole_suite_run_refuses_and_a_named_file_runs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_on_a_mac_a_parallel_run_or_one_over_the_test_limit_refuses_and_a_few_files_run(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(conftest.SUITE_ON_MAC_ENV, raising=False)
     monkeypatch.setattr(conftest, "ON_MAC", True)
-    named, rootdir = pytest.Config.ArgsSource.ARGS, pytest.Config.ArgsSource.INVOCATION_DIR
-    test_file = tmp_path / "test_x.py"
-    test_file.touch()
 
-    def run(numprocesses: int | None, source: pytest.Config.ArgsSource, *args: str) -> str:
-        config: Any = SimpleNamespace(option=SimpleNamespace(numprocesses=numprocesses), args_source=source, args=args)
+    def run(numprocesses: int | None, tests: int = 1, collectonly: bool = False) -> str:
+        config: Any = SimpleNamespace(option=SimpleNamespace(numprocesses=numprocesses, collectonly=collectonly))
+        session: Any = SimpleNamespace(config=config, items=[None] * tests)
         try:
             conftest.refuse_suite_on_mac(config)
-        except pytest.UsageError as exc:
+            conftest.pytest_collection_finish(session)
+        except (pytest.UsageError, pytest.exit.Exception) as exc:
             assert "scripts/host-suite.sh" in str(exc)
             return "refused"
         return "runs"
 
-    assert run(None, named, str(test_file)) == "runs"
-    assert run(None, named, f"{test_file}::test_y") == "runs"
-    assert run(4, named, str(test_file)) == "refused"
-    assert run(None, rootdir) == "refused"
-    assert run(None, named, str(tmp_path)) == "refused"
+    assert run(None, conftest.MAC_MAX_TESTS) == "runs"
+    assert run(4) == "refused"
+    assert run(None, conftest.MAC_MAX_TESTS + 1) == "refused"
+    assert run(None, 4000, collectonly=True) == "runs"
     monkeypatch.setenv(conftest.SUITE_ON_MAC_ENV, "1")
-    assert run(4, rootdir) == "runs"
+    assert (run(4), run(None, 4000)) == ("runs", "runs")
     monkeypatch.delenv(conftest.SUITE_ON_MAC_ENV)
     monkeypatch.setattr(conftest, "ON_MAC", False)
-    assert run(4, rootdir) == "runs"
+    assert (run(4), run(None, 4000)) == ("runs", "runs")
