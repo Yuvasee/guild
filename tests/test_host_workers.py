@@ -43,7 +43,7 @@ from bridge.host_workers import (
 )
 from bridge.procinfo import process_start_ms
 from bridge.registry import Surface
-from bridge.worker_api import convert_bridge_commands_to_gbridge, run_host_cli, start_worker_api
+from bridge.worker_api import WORKER_COMMANDS, convert_bridge_commands_to_gbridge, run_host_cli, start_worker_api
 from bridge.workers import HostResume, TabSession, map_host_tab_to_closed_records, map_resume_command_to_host_resume
 
 
@@ -652,7 +652,7 @@ def test_gbridge_says_plainly_when_the_mac_is_unreachable(
 
     assert code == gbridge.UNREACHABLE_EXIT
     assert "not reachable" in capsys.readouterr().err
-    assert gbridge.main(["claim", "x"]) == 2
+    assert gbridge.main(["post", "x"]) == 2
 
 
 def test_gbridge_reads_stdin_only_for_keep_without_text() -> None:
@@ -672,6 +672,7 @@ def test_bridge_wording_becomes_gbridge() -> None:
 
 
 def test_cli_allows_only_the_worker_commands() -> None:
+    assert set(gbridge.COMMANDS) == WORKER_COMMANDS
     assert run_host_cli(_record(), ["post", "done", "x"], "")["code"] == 2
     assert run_host_cli(_record(), ["send", "eli", "x"], "")["stderr"] == (
         "gbridge: the worker's tab on the Mac is not running\n"

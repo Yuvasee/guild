@@ -220,6 +220,58 @@ def test_a_host_workers_push_over_a_claim_is_denied_through_the_worker_api(
     assert json.loads((home / gbridge.GLOBS_FILE).read_text()) == list_guard_globs()
 
 
+def test_a_host_worker_claims_through_gbridge_as_itself_and_its_push_then_passes(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    pair = Pair(bridge_env, spawn_process)
+    sessions = [
+        {"name": n, "surfaces": [{"paneID": p}]} for n, p in (("A", "PANE-A"), ("B", "PANE-B"), ("Task", "PANE-H"))
+    ]
+    bridge_env.stub_tree.write_text(
+        json.dumps({"ok": True, "result": {"tree": {"workspaces": [{"name": "W", "sessions": sessions}]}}})
+    )
+    held_by_a = bridge_env.cli("claim", "branch:acme/web:feat/y", "--offline", pid=pair.a)
+    assert held_by_a.returncode == 0, held_by_a.stderr
+    checkout = _repo(tmp_path / "host" / "web")
+    record = _host_worker(bridge_env, spawn_process, monkeypatch, remote_worktree=str(checkout))
+    _git(checkout, "checkout", "-q", "-b", "feat/x")
+    payload: dict[str, object] = {"session_id": CONV, "cwd": str(checkout), "source": "startup"}
+    handle_host_hook(record, load_config(), "SessionStart", payload, None)
+    server = start_worker_api(map_toml_to_config({}), port=0)
+    home = _gbridge_home(tmp_path, server.server_address[1])
+    monkeypatch.setenv("GBRIDGE_DIR", str(home))
+    try:
+        claimed = gbridge.main(["claim", "branch:acme/web:feat/x", "--offline", "--reason", "pushing"])
+        claimed_out = capsys.readouterr().out
+        held = gbridge.main(["claim", "branch:acme/web:feat/y", "--offline"])
+        held_out = capsys.readouterr().out
+        mine = gbridge.main(["claims", "--mine"])
+        mine_out = capsys.readouterr().out
+        push = _run_gbridge_guard(home, monkeypatch, capsys, "git push origin feat/x", str(checkout))
+    finally:
+        server.shutdown()
+    by_a = bridge_env.cli("claim", "branch:acme/web:feat/x", "--offline", pid=pair.a)
+
+    assert claimed == 0, claimed_out
+    assert "gbridge release branch:acme/web:feat/x --token" in claimed_out
+    assert (held, mine) == (3, 0)
+    assert "HELD: branch:acme/web:feat/y held by a" in held_out
+    assert 'Ask: gbridge send a "need branch:acme/web:feat/y' in held_out
+    assert "branch:acme/web:feat/x held by task" in mine_out
+    row = (
+        connect(bridge_env.db)
+        .execute("SELECT holder_conversation, holder_handle FROM claims WHERE resource = 'branch:acme/web:feat/x'")
+        .fetchone()
+    )
+    assert (row["holder_conversation"], row["holder_handle"]) == (CONV, "task")
+    assert push == ""
+    assert by_a.returncode == 3, by_a.stdout
+
+
 def test_a_host_workers_push_from_a_sibling_checkout_under_its_mapped_root_is_read_and_one_elsewhere_refused(
     bridge_env: BridgeEnv,
     spawn_process: SpawnProcess,

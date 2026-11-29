@@ -22,7 +22,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-COMMANDS = ("send", "reply", "ack", "done", "decline", "focus", "keep", "inbox", "show")
+COMMANDS = (
+    "send", "reply", "ack", "done", "decline", "focus", "keep", "inbox", "show", "claim", "renew", "release", "who",
+    "claims",
+)  # fmt: skip
 HOOK_TIMEOUT_S = 10
 CLI_TIMEOUT_S = 60
 TEXT_MAX_CHARS = 65_536

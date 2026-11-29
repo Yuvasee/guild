@@ -34,7 +34,10 @@ WORKER_API_PORT = 8766
 """Local port of the worker API that host workers reach through their ssh tunnel; never the dashboard's."""
 MAX_BODY_BYTES = 512 * 1024
 CLI_TIMEOUT_S = 50
-WORKER_COMMANDS = frozenset({"send", "reply", "ack", "done", "decline", "focus", "keep", "inbox", "show"})
+WORKER_COMMANDS = frozenset({
+    "send", "reply", "ack", "done", "decline", "focus", "keep", "inbox", "show", "claim", "renew", "release", "who",
+    "claims",
+})  # fmt: skip
 _BRIDGE_COMMAND_RE = re.compile(r"(?<![\w/.-])bridge (?=(?:" + "|".join(sorted(WORKER_COMMANDS)) + r")\b)")
 
 
