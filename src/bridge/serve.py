@@ -1256,7 +1256,7 @@ class DashboardState:
         self._deliver(result, result.recipients)
         return True, "asked" if asked else "sent"
 
-    def reply_on_answer(self, item_id: int, text: str) -> tuple[bool, str]:
+    def reply_on_answer(self, item_id: int, text: str) -> tuple[bool, str, dict[str, object]]:
         try:
             with self._connection() as conn, transaction(conn):
                 result = reply_on_answer(
@@ -1264,9 +1264,9 @@ class DashboardState:
                     lambda conversation: is_conversation_locked(conn, self.config, conversation),
                 )  # fmt: skip
         except (MessageStateError, AddressError) as exc:
-            return False, str(exc)
+            return False, str(exc), {}
         self._deliver(result, result.recipients)
-        return True, "sent"
+        return True, "sent", {"message_id": result.message_id, "to": result.recipients[0].handle}
 
     def open_answer(self, item_id: int) -> bool:
         with self._connection() as conn, transaction(conn):
@@ -1756,8 +1756,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if data is None or not isinstance(data.get("text"), str):
                 self._json(400, {"ok": False, "detail": "expected {text: string}"})
                 return
-            ok, detail = self.state.reply_on_answer(int(match.group(1)), str(data["text"]))
-            self._json(200 if ok else 409, {"ok": ok, "detail": detail})
+            ok, detail, delivered = self.state.reply_on_answer(int(match.group(1)), str(data["text"]))
+            self._json(200 if ok else 409, {"ok": ok, "detail": detail, **delivered})
         elif match := re.fullmatch(r"/api/items/(\d{1,12})/open", self.path):
             ok = self.state.open_answer(int(match.group(1)))
             self._json(200, {"ok": ok})

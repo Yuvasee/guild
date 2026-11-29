@@ -142,7 +142,8 @@ def test_a_result_post_shows_in_answers_until_ok_and_a_reply_reaches_the_assista
         assert db.execute("SELECT told_at IS NOT NULL FROM asks").fetchone()[0] == 1
 
     assert page_post(dashboard, "/api/items/2/open") == {"ok": True}
-    assert page_post(dashboard, "/api/items/2/reply", {"text": "Thanks, also check the weekly one"})["ok"]
+    reply = page_post(dashboard, "/api/items/2/reply", {"text": "Thanks, also check the weekly one"})
+    assert reply["ok"] and reply["to"] == "aide" and isinstance(reply["message_id"], int)
     context = prompt(bridge_env, pids["b"], "conv-b", "next")
     assert 'Reply on a\'s done post A#2 "Export fixed": Thanks, also check the weekly one' in context
     assert [a["text"] for a in answers(dashboard)] == ["Export fixed", "Older news"], "a reply leaves it there"

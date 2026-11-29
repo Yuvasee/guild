@@ -166,6 +166,7 @@ header .end { margin-left: auto; }
 .card.answer .title { font-size: 15px; }
 .card.answer .unread-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--you); vertical-align: 2px; }
 .card.answer .source { font-size: 12.5px; color: var(--soft); margin-top: 4px; overflow-wrap: anywhere; }
+.card.answer .delivered:empty { display: none; }
 .card.answer .md.folded { max-height: calc(1.5em * 6); overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
 .card.answer .more { margin-top: 4px; font-size: 12px; color: var(--you); }
 .card textarea { display: block; width: 100%; min-height: 9em; margin-top: 4px; font: inherit; color: inherit; background: var(--raise); border: 0; border-radius: 10px; padding: 8px 12px; resize: vertical; }
@@ -479,6 +480,7 @@ const openRuns = new Set();
 let earlierOpen = false;
 const wholeDays = new Set();
 const drafts = new Map();
+const delivered = new Map();
 const lastRendered = new Map();
 let replyTo = null;
 let chatLead = null;
@@ -1041,6 +1043,8 @@ function renderAnswerCard(answer) {
       setInputError(key, done.ok ? "" : refusal(done, "not sent"));
       if (done.ok) {
         if (input.value.trim() === text) { input.value = ""; drafts.delete(key); }
+        delivered.set(answer.id, "Sent to " + done.to + " as #" + done.message_id);
+        for (const line of document.querySelectorAll('.delivered[data-answer="' + answer.id + '"]')) line.textContent = delivered.get(answer.id);
         setStatus("Reply sent; " + answer.ref + " stays until you press OK");
       }
       refresh();
@@ -1055,7 +1059,10 @@ function renderAnswerCard(answer) {
   when.title = "posted " + fullTime(answer.at);
   foot.append(el("span", "chip", answer.ref), el("span", "", "from " + answer.from), el("span", "", answer.kind), when);
   if (answer.links.length) card.append(renderPostLinks(answer.links));
-  card.append(actions, errorLine(key), foot);
+  const sent = el("div", "source", delivered.get(answer.id) || "");
+  sent.classList.add("delivered");
+  sent.dataset.answer = answer.id;
+  card.append(actions, errorLine(key), sent, foot);
   card.addEventListener("click", () => openAnswer(answer, card));
   card.addEventListener("focusin", () => openAnswer(answer, card));
   return card;
