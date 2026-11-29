@@ -80,7 +80,8 @@ def find_overwrite_refusal(command: str, cwd: str, host: HostRepoReader | None =
             ):
                 continue
             if directory not in checked:
-                checked[directory] = (host.read_dirty(directory) or []) if host else _list_dirty(directory, deadline)
+                dirty = host.read_dirty(directory) if host else _list_dirty(directory, deadline)
+                checked[directory] = list(dirty or ())
             if checked[directory]:
                 return _OVERWRITTEN.format(verb=verb, files=", ".join(checked[directory]))
     except Exception:  # a guard that fails must not stop the later ones
