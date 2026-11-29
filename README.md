@@ -276,8 +276,10 @@ last dream back; workers get the constitution.
 
 **Why:** notes keep facts. They don't keep what the day felt like: what nagged, what went wrong, what you cared about.
 
-**How:** when you say good night, Right Hand starts the dreams: each team lead's day (conversation, messages, notes,
-work) goes to `claude -p`, which writes a short dream that comes back beside the role at the next start. A dream is
+**How:** every night at `dream_hour` (default 03:00 in your work timezone, or later that morning if the Mac was
+asleep, until noon), or earlier when you say good night, bridge dreams `dream_leads`: each team lead's day
+(conversation, messages, notes, work) goes to `claude -p`, which writes a short dream that comes back beside the role
+at the next start. A dream is
 only a dream: after the night, the verification lead (`verifier_lead`) gets the list of new dreams with each one's
 transcripts and window, extracts candidate rules, checks each against its source, and sends Right Hand one short list;
 nothing is adopted by itself. Each run is capped at $5.
@@ -551,7 +553,7 @@ Settings live in `~/.config/bridge/config.toml`; every key is optional:
 owner_name = "Mira"           # how agents refer to you
 assistant_handle = "xavi"     # the tab with this name becomes Right Hand (default "aide")
 lead_skills = ["bridge", "agterm", "pod"]  # the only skills team leads and Right Hand may load (this is the default)
-night_words = ["Good night"]  # what you say to start the night's dreams
+night_words = ["Good night"]  # what you say to end your day and start the night's dreams early
 compact_at_tokens = 150000    # save keep notes and compact at this context size; 0 (default) is off
 work_timezone = "Europe/Lisbon"  # your working hours' zone, for daytime-only nudges (default: this Mac's)
 ```

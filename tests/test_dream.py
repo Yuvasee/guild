@@ -7,9 +7,11 @@ import subprocess
 import sys
 import time
 import tomllib
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
+from unittest import mock
 
 import pytest
 from conftest import BridgeEnv, SpawnProcess, http_request, wait_for
@@ -17,7 +19,7 @@ from test_leads import Team
 
 from bridge import dream
 from bridge.board import BODY_MAX_CHARS
-from bridge.config import map_toml_to_config
+from bridge.config import Config, map_toml_to_config
 from bridge.dream import (
     DREAM_MAX_CHARS,
     TRANSCRIPT_CUT_MARK,
@@ -27,6 +29,7 @@ from bridge.dream import (
     fit_transcript,
     map_dreamers_to_page,
 )
+from bridge.serve import DashboardState
 
 FAKE_CLAUDE = """#!{python}
 import json, os, sys, time
@@ -617,3 +620,77 @@ def test_links_keep_config_order_and_an_old_last_key_still_loads() -> None:
     )
 
     assert [link.name for link in config.links] == ["Status board", "Versions"]
+
+
+def _at(iso: str) -> int:
+    return int(datetime.fromisoformat(iso).timestamp() * 1000)
+
+
+def test_bridge_serve_may_start_the_night_from_dream_hour_until_noon_in_the_work_timezone() -> None:
+    config = replace(map_toml_to_config({"dream_hour": 3}), work_timezone="Asia/Tokyo")
+    noon_before = _at("2026-11-28T12:00:00+09:00")
+
+    assert dream.find_night_start(config, _at("2026-11-29T02:59:00+09:00")) is None
+    assert dream.find_night_start(config, _at("2026-11-29T03:00:00+09:00")) == noon_before
+    assert dream.find_night_start(config, _at("2026-11-29T11:59:00+09:00")) == noon_before
+    assert dream.find_night_start(config, _at("2026-11-29T12:00:00+09:00")) is None
+    assert dream.find_night_start(config, _at("2026-11-29T23:30:00+09:00")) is None
+
+
+def test_the_dream_hour_is_before_noon() -> None:
+    assert map_toml_to_config({}).dream_hour == 3
+    for bad in (12, -1, True, "3"):
+        with pytest.raises(ValueError, match="dream_hour"):
+            map_toml_to_config({"dream_hour": bad})
+
+
+def _dreamer(tmp_path: Path, handle: str, *runs: tuple[str, str]) -> Dreamer:
+    directory = tmp_path / handle
+    directory.mkdir()
+    lines = [json.dumps({"lead": handle, "outcome": outcome, "until_ms": _at(at)}) for outcome, at in runs]
+    if lines:
+        dream.runs_path(directory).write_text("\n".join(lines) + "\n")
+    return Dreamer(handle, handle.capitalize(), directory, "surface", None)
+
+
+def test_a_night_dreams_only_who_has_had_no_run_since_its_noon_and_the_night_word_dream_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dreamers = [
+        _dreamer(tmp_path, "alex", ("ok", "2026-11-27T23:00:00+00:00"), ("ok", "2026-11-28T23:30:00+00:00")),
+        _dreamer(tmp_path, "boris", ("ok", "2026-11-28T03:00:00+00:00")),
+        _dreamer(tmp_path, "carol", ("failed", "2026-11-28T13:00:00+00:00")),
+        _dreamer(tmp_path, "dana"),
+    ]
+
+    def resolve(conn: object, config: object, names: list[str]) -> list[Dreamer]:
+        return dreamers
+
+    monkeypatch.setattr(dream, "resolve_dreamers", resolve)
+
+    due = dream.find_undreamed(cast(sqlite3.Connection, None), Config(), _at("2026-11-28T12:00:00+00:00"))
+
+    assert [d.handle for d in due] == ["boris", "dana"]
+
+
+def test_bridge_serve_starts_each_night_once_with_no_night_word(tmp_path: Path) -> None:
+    config = replace(map_toml_to_config({"dream_leads": ["all"]}), work_timezone="UTC")
+    state = DashboardState(config)
+    dreamers = [_dreamer(tmp_path, "alex")]
+    started: list[list[str]] = []
+
+    def spawn(night: str, handles: list[str]) -> None:
+        started.append(handles)
+
+    with (
+        mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
+        mock.patch("bridge.serve.find_undreamed", return_value=dreamers),
+        mock.patch("bridge.serve.spawn_night", spawn),
+    ):
+        state.start_night_once(_at("2026-11-29T02:59:00+00:00"))
+        assert started == []
+        state.start_night_once(_at("2026-11-29T03:00:00+00:00"))
+        state.start_night_once(_at("2026-11-29T03:01:00+00:00"))
+        assert started == [["alex"]], "once a night, though its run has logged nothing yet"
+        state.start_night_once(_at("2026-11-30T03:00:00+00:00"))
+    assert started == [["alex"], ["alex"]]

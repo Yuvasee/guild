@@ -1324,10 +1324,17 @@ def send_from_bridge(
 
 
 def send_bodies_from_bridge(
-    conn: sqlite3.Connection, config: Config, to: str, text: str, now: int, refused_raises: bool = False
+    conn: sqlite3.Connection,
+    config: Config,
+    to: str,
+    text: str,
+    now: int,
+    refused_raises: bool = False,
+    pages_to_make: frozenset[str] = frozenset(),
 ) -> list[tuple[str, int, Recipient]]:
     """Split to fit a message; a message to the assistant is marked so that it is typed into its tab. An unknown
-    recipient or a refused body is skipped, or with refused_raises raised."""
+    recipient or a refused body is skipped, or with refused_raises raised. pages_to_make: /p/ slugs the text may cite
+    before they open, as it asks for them to be made."""
     try:
         recipient = resolve_handle(conn, to)
     except AddressError:
@@ -1337,7 +1344,9 @@ def send_bodies_from_bridge(
     sent: list[tuple[str, int, Recipient]] = []
     for body in split_text_to_bodies(text, BODY_MAX_CHARS):
         try:
-            result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", body, now)
+            result = send_message(
+                conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", body, now, pages_to_make=pages_to_make
+            )
         except MessageStateError:
             if refused_raises:
                 raise

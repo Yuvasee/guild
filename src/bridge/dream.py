@@ -13,10 +13,11 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 from bridge.asks import split_text_to_bodies
 from bridge.board import (
@@ -29,7 +30,7 @@ from bridge.board import (
     send_message,
 )
 from bridge.compaction import load_keep
-from bridge.config import Config, state_dir
+from bridge.config import NIGHT_ENDS_HOUR, Config, state_dir
 from bridge.db import now_ms, transaction
 from bridge.leads import (
     Lead,
@@ -518,6 +519,35 @@ def convert_dreamer_to_prompt(dreamer: Dreamer, config: Config) -> str:
     else:
         who = f"a team lead who works for {owner}"
     return SYSTEM_PROMPT.format(display=dreamer.display, who=who, owner=owner, asked=DREAM_ASKED_CHARS)
+
+
+def find_night_start(config: Config, now: int) -> int | None:
+    """The noon that began this night, while bridge serve may dream it: from dream_hour until the night ends."""
+    zone = ZoneInfo(config.work_timezone) if config.work_timezone else None
+    local = datetime.fromtimestamp(now / 1000, zone)
+    if not config.dream_hour <= local.hour < NIGHT_ENDS_HOUR:
+        return None
+    noon = local.replace(hour=NIGHT_ENDS_HOUR, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    return int(noon.timestamp() * 1000)
+
+
+def find_undreamed(conn: sqlite3.Connection, config: Config, night_start: int) -> list[Dreamer]:
+    """dream_leads with no dream run since the night began; a failed or skipped run counts, so a night is tried once."""
+    return [d for d in resolve_dreamers(conn, config, []) if (read_last_run_start(d.directory) or 0) < night_start]
+
+
+def read_last_run_start(directory: Path) -> int | None:
+    try:
+        lines = runs_path(directory).read_text().splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        with suppress(ValueError, AttributeError):
+            # A run reads the day until it starts.
+            started = cast(dict[str, Any], json.loads(line)).get("until_ms")
+            if isinstance(started, int):
+                return started
+    return None
 
 
 def read_last_dream_until(directory: Path) -> int | None:

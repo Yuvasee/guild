@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 from bridge.asks import AskError, add_ask, send_bodies_from_bridge
 from bridge.board import AddressError, MessageStateError, Recipient, resolve_handle
 from bridge.config import Config
+from bridge.pages import find_local_citations
 from bridge.review_post import WORK_HOURS
 
 CATCH_UP_DAYS = 1
@@ -37,12 +38,15 @@ def send_weekly_task(
     if conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone():
         return None
     year, week, _ = due.isocalendar()
-    text = Path(config.weekly_task_file).expanduser().read_text().replace("{week}", f"{year}-w{week:02d}").strip()
-    refused = f"weekly task for {year}-w{week:02d} from {config.weekly_task_file} not sent to {config.weekly_task_to}"
+    week_id = f"{year}-w{week:02d}"
+    text = Path(config.weekly_task_file).expanduser().read_text().replace("{week}", week_id).strip()
+    # The week's own page is what the task asks for, so it cannot open yet; any other page it cites must.
+    pages_to_make = frozenset(slug for slug in find_local_citations(text) if week_id in slug)
+    refused = f"weekly task for {week_id} from {config.weekly_task_file} not sent to {config.weekly_task_to}"
     # An ask, not a bare message: it closes only on another session's verification, or a drop the assistant is told of.
     try:
         owner = resolve_handle(conn, config.weekly_task_to).handle
-        ask = add_ask(conn, owner, "bridge", text, f"weekly task {year}-w{week:02d}", [], now)
+        ask = add_ask(conn, owner, "bridge", text, f"weekly task {week_id}", [], now)
     except (AddressError, AskError) as exc:
         raise WeeklyTaskRefused(f"{refused}: {exc}") from exc
     text += (
@@ -50,11 +54,13 @@ def send_weekly_task(
         f"verifies it; a week with nothing to do is `guild ask drop {ask.id} '…'` with why."
     )
     try:
-        bodies = send_bodies_from_bridge(conn, config, config.weekly_task_to, text, now, refused_raises=True)
+        bodies = send_bodies_from_bridge(
+            conn, config, config.weekly_task_to, text, now, refused_raises=True, pages_to_make=pages_to_make
+        )
     except (AddressError, MessageStateError) as exc:
         raise WeeklyTaskRefused(f"{refused}: {exc}") from exc
     sent = [(message_id, recipient) for _, message_id, recipient in bodies]
     if not sent:
         return None
     conn.execute("INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, ?, ?)", (key, sent[0][0], now))
-    return f"weekly task for {year}-w{week:02d} sent to {config.weekly_task_to} as ask #{ask.id}", sent
+    return f"weekly task for {week_id} sent to {config.weekly_task_to} as ask #{ask.id}", sent

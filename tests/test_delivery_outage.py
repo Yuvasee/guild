@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from conftest import VirtualClock
 
 from bridge import tabinput
 from bridge.config import Config
@@ -66,11 +67,17 @@ def test_hours_asleep_are_not_agterm_silence() -> None:
     assert watch.silent_since() == int(clock["wall"] * 1000)
 
 
-def test_a_hung_agterm_is_logged_once_per_interval_with_a_count(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+def _fresh_agterm_logs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(tabinput, "_agterm_trouble", tabinput._AgtermTrouble())  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(tabinput, "_agterm_slow", tabinput._AgtermTrouble(log_slow))  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(tabinput, "_agterm_silence", tabinput._AgtermSilence())  # pyright: ignore[reportPrivateUsage]
+
+
+def test_an_agterm_stall_under_load_goes_to_the_slow_log_once_per_interval_with_a_count(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fresh_agterm_logs(monkeypatch, tmp_path)
 
     def hang(*args: object, **kwargs: object) -> object:
         raise subprocess.TimeoutExpired("agtermctl", 10)
@@ -79,8 +86,35 @@ def test_a_hung_agterm_is_logged_once_per_interval_with_a_count(
         for _ in range(3):
             assert tabinput.run_agterm(Config(), ["session", "text", "--target", "S"]) is None
 
-    log = (tmp_path / "errors.log").read_text()
-    assert log.count("agtermctl session text: timed out") == 1
+    assert (tmp_path / "slow.log").read_text().count("agtermctl session text: timed out") == 1
+    assert not (tmp_path / "errors.log").exists()
+
+
+def test_an_agterm_that_answers_nothing_for_five_minutes_is_an_error_and_an_answer_ends_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, virtual_clock: VirtualClock
+) -> None:
+    _fresh_agterm_logs(monkeypatch, tmp_path)
+    answers: list[object] = []
+
+    def run(*args: object, **kwargs: object) -> object:
+        virtual_clock.sleep(tabinput.AGTERM_TIMEOUT_S)
+        if answers:
+            return answers.pop()
+        raise subprocess.TimeoutExpired("agtermctl", 10)
+
+    with mock.patch("bridge.tabinput.subprocess.run", run):
+        tabinput.run_agterm(Config(), ["tree", "--json"])
+        virtual_clock.sleep(AGTERM_SILENT_NOTICE_AFTER_MS / 1000 - 3 * tabinput.AGTERM_TIMEOUT_S)
+        tabinput.run_agterm(Config(), ["tree", "--json"])
+        assert not (tmp_path / "errors.log").exists(), "under five minutes"
+        tabinput.run_agterm(Config(), ["tree", "--json"])
+        assert "agtermctl tree --json: timed out, nothing answered for 5 min" in (tmp_path / "errors.log").read_text()
+
+        answers.append(subprocess.CompletedProcess(["agtermctl"], 0, stdout="tree", stderr=""))
+        assert tabinput.run_agterm(Config(), ["tree", "--json"]) == "tree"
+        virtual_clock.sleep(tabinput.AGTERM_LOG_EVERY_S)
+        tabinput.run_agterm(Config(), ["tree", "--json"])
+    assert (tmp_path / "errors.log").read_text().count("agtermctl") == 1, "a stall after an answer is not an error"
 
 
 def test_an_answering_agterm_leaves_no_log_line_even_on_a_non_zero_exit(

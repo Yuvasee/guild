@@ -124,6 +124,7 @@ def send_message(
     thread_id: int | None = None,
     goes_now: bool = False,
     prod_alarm: str | None = None,
+    pages_to_make: frozenset[str] = frozenset(),
 ) -> SendResult:
     if not body.strip():
         raise MessageStateError("empty message")
@@ -135,7 +136,7 @@ def send_message(
         raise MessageStateError(f"message is {len(body)} chars; keep it under {limit}")
     from bridge.pages import find_unready_citations, map_unready_citations_to_error  # hooks never cite a page
 
-    if unready := find_unready_citations(conn, body):
+    if unready := [slug for slug in find_unready_citations(conn, body) if slug not in pages_to_make]:
         raise MessageStateError(map_unready_citations_to_error(unready))
     if reply_to is not None:
         parent = conn.execute("SELECT thread_id FROM messages WHERE id = ?", (reply_to,)).fetchone()

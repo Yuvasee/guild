@@ -25,6 +25,7 @@ from bridge.compaction import (
 )
 from bridge.config import Config, state_dir
 from bridge.errlog import log_error, log_slow
+from bridge.outage import AGTERM_SILENT_NOTICE_AFTER_MS
 
 TYPE_WAIT_S = 600
 SUBMIT_RETRIES = 3
@@ -71,6 +72,8 @@ SLEEP_GAP_S = 30.0
 AGTERM_TIMEOUT_S = 10
 AGTERM_SLOW_S = 3.0
 AGTERM_LOG_EVERY_S = 30.0
+AGTERM_HUNG_S = AGTERM_SILENT_NOTICE_AFTER_MS / 1000
+"""Unanswered this long, agterm is hung, an error; shorter is a stall, as when its own zmx calls time out under load."""
 
 TypeResult = Literal["typed", "stuck", "unwanted", "failed", "timeout", "draft", "unproven"]
 SubmitResult = Literal["sent", "pressed", "untouched"]
@@ -873,8 +876,36 @@ class _AgtermTrouble:
         self._log("agterm", f"agtermctl {' '.join(args[:2])}: {outcome} after {seconds:.1f} s{more}")
 
 
+class _AgtermSilence:
+    """Since when every agtermctl call of this process has gone unanswered."""
+
+    def __init__(self) -> None:
+        self.since: float | None = None
+        self._lock = threading.Lock()
+
+    def answered(self) -> None:
+        with self._lock:
+            self.since = None
+
+    def unanswered_for(self, started: float) -> float:
+        with self._lock:
+            if self.since is None:
+                self.since = started
+            return time.monotonic() - self.since
+
+
 _agterm_trouble = _AgtermTrouble()
 _agterm_slow = _AgtermTrouble(log_slow)
+_agterm_silence = _AgtermSilence()
+
+
+def _note_unanswered(args: list[str], outcome: str, started: float) -> None:
+    silent_s = _agterm_silence.unanswered_for(started)
+    seconds = time.monotonic() - started
+    if silent_s < AGTERM_HUNG_S:
+        _agterm_slow.note(args, outcome, seconds)
+    else:
+        _agterm_trouble.note(args, f"{outcome}, nothing answered for {silent_s / 60:.0f} min", seconds)
 
 
 def run_agterm(config: Config, args: list[str]) -> str | None:
@@ -890,11 +921,12 @@ def run_agterm(config: Config, args: list[str]) -> str | None:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        _agterm_trouble.note(args, "timed out", time.monotonic() - started)
+        _note_unanswered(args, "timed out", started)
         return None
     except OSError as exc:
-        _agterm_trouble.note(args, f"failed to start ({exc})", time.monotonic() - started)
+        _note_unanswered(args, f"failed to start ({exc})", started)
         return None
+    _agterm_silence.answered()
     seconds = time.monotonic() - started
     # A non-zero exit is agterm answering (a closed tab, say); only silence and slowness mean it is in trouble.
     if seconds >= AGTERM_SLOW_S:

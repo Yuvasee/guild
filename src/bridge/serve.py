@@ -71,7 +71,15 @@ from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_s
 from bridge.db import connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
 from bridge.doc_nav import THEMES, convert_page_to_themed, convert_served_page_to_styled
-from bridge.dream import ALL, map_dreamers_to_page, resolve_dreamers
+from bridge.dream import (
+    ALL,
+    find_night_start,
+    find_undreamed,
+    map_dreamers_to_page,
+    new_night_id,
+    resolve_dreamers,
+    spawn_night,
+)
 from bridge.drivers import Link, load_drivers, scan_transcripts
 from bridge.enrich import collect_watched_refs, enrich_due, load_enrichment, provider_freshness
 from bridge.errlog import StampedLines, log_error
@@ -371,6 +379,7 @@ class DashboardState:
         """When maintenance last woke each tab for its batch; lost on restart, which costs one extra spawn."""
         self._inspected_transcripts: Inspected = {}
         self._weekly_failure: str | None = None
+        self._night_started: int | None = None
         self._github: Callable[[list[str]], str] = run_gh
         self._prompts = PromptReader()
         self._prs = PrStore(state_dir() / PR_CACHE_FILE)
@@ -591,7 +600,25 @@ class DashboardState:
                 print(f"signal posts failed: {exc}", flush=True)
                 log_error("signal posts", traceback.format_exc())
             self.send_weekly_task_once(now_ms())
+            self.start_night_once(now_ms())
             self._rest("post_signals_forever", SIGNALS_EVERY_S)
+
+    def start_night_once(self, now: int) -> None:
+        """Every night, with no night word too. Once per night per process: a night that breaks must not be started
+        again every minute, and one still running has logged nothing yet."""
+        night_start = find_night_start(self.config, now)
+        if night_start is None or night_start == self._night_started:
+            return
+        self._night_started = night_start
+        try:
+            with self._connection() as conn:
+                dreamers = find_undreamed(conn, self.config, night_start)
+            if dreamers:
+                spawn_night(new_night_id(), [d.handle for d in dreamers])
+                print(f"dream night started for {', '.join(d.handle for d in dreamers)}", flush=True)
+        except Exception as exc:
+            print(f"dream night not started: {exc}", flush=True)
+            log_error("dream night", traceback.format_exc())
 
     def send_weekly_task_once(self, now: int) -> None:
         """On its day with nobody running `guild day`; signal_posts keeps it to one send per week. A failure is told

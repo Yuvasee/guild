@@ -13,6 +13,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 HIDDEN_NAME_MARKS = ("🔒", "🔐", "🔏")
 """Tabs or workspaces whose name contains one of these are left out of the dashboard."""
 AUTO_MERGE_MODES = ("off", "dry-run", "on")
+NIGHT_ENDS_HOUR = 12
+"""A night runs noon to noon: a night-word dream before midnight and the next small hours are the same night."""
 
 
 @dataclass(frozen=True)
@@ -157,7 +159,11 @@ class Config:
     """(owner/repo, script path in the repo) for repos that build their own dev env; run in each review worktree in
     place of bridge's generic one."""
     dream_leads: tuple[str, ...] = ()
-    """Leads whose night `guild dream` runs when it names none; "all" is every lead and the assistant."""
+    """Leads whose night `guild dream` runs when it names none, and bridge serve runs every night; "all" is every lead
+    and the assistant."""
+    dream_hour: int = 3
+    """From this hour until noon in the work timezone, bridge serve dreams dream_leads that have not dreamed since the
+    noon before: the night word's dream counts, and a Mac asleep the whole time skips the night."""
     dream_model: str = "opus"
     dream_timeout_s: int = 150
     """One dream's wall limit: the Mac may go to sleep soon after the night word."""
@@ -423,6 +429,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_worktrees_dir=_str(raw, "review_worktrees_dir", defaults.review_worktrees_dir),
         review_setup_scripts=map_table_to_setup_scripts(_str_table(raw, "review_setup_scripts")),
         dream_leads=_str_list(raw, "dream_leads", defaults.dream_leads),
+        dream_hour=_dream_hour(raw),
         dream_model=_str(raw, "dream_model", defaults.dream_model),
         dream_timeout_s=_int(raw, "dream_timeout_s", defaults.dream_timeout_s),
         watchers=tuple(map_table_to_watcher(t) for t in _tables(raw, "watchers")),
@@ -496,6 +503,13 @@ def _weekday_or_none(raw: dict[str, object], key: str) -> int | None:
         return None
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 6:
         raise ValueError(f"{key} must be a weekday from 0 (Monday) to 6 (Sunday)")
+    return value
+
+
+def _dream_hour(raw: dict[str, object]) -> int:
+    value = _int(raw, "dream_hour", Config.dream_hour)
+    if not 0 <= value < NIGHT_ENDS_HOUR:
+        raise ValueError(f"dream_hour must be an hour from 0 to {NIGHT_ENDS_HOUR - 1}: the night ends at noon")
     return value
 
 
