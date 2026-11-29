@@ -18,6 +18,7 @@ from bridge.asks import (
     close_ask,
     convert_wait_to_text,
     drop_ask,
+    find_open_duplicate,
     get_ask,
     link_card_to_ask,
     list_ask_events,
@@ -54,6 +55,9 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
     p.add_argument("--from", dest="from_id", type=int, metavar="N", help="quote message N's body as the words")
     p.add_argument("--ref", action="append", default=[], help="a PR, issue or page URL; repeat")
     p.add_argument("--question", action="store_true", help="the owner asked it as a question; kept in the ledger")
+    p.add_argument(
+        "--again", action="store_true", help="a real second ask, though an open one has the same words or ref"
+    )
     p.set_defaults(func=cmd_ask_add)
     p = ask_sub.add_parser("list", help="asks not closed, oldest first")
     p.add_argument("--owner")
@@ -166,8 +170,14 @@ def cmd_ask_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Conf
     for ref in args.ref:
         if not str(ref).startswith(("https://", "http://")):
             raise AskError(f"a ref is a URL: {ref!r}")
+    refs = [str(r) for r in args.ref]
     with transaction(conn):
-        ask = add_ask(conn, owner, me.handle, words, source, [str(r) for r in args.ref], now_ms(), bool(args.question))
+        if not args.again and (same := find_open_duplicate(conn, words, refs)) is not None:
+            raise AskError(
+                f"ask #{same.id} (owner {same.owner}, {same.state}) is open with the same words or ref: add news "
+                f"with `guild ask note {same.id}`; `--again` only for a real second ask"
+            )
+        ask = add_ask(conn, owner, me.handle, words, source, refs, now_ms(), bool(args.question))
     print(f"#{ask.id} open, owner {ask.owner}")
     return 0
 

@@ -239,6 +239,38 @@ def test_cli_records_quotes_and_verifies_across_sessions(bridge_env: BridgeEnv, 
     assert [a["id"] for a in json.loads(team.guild("ask", "list", "--json").stdout)] == [2]
 
 
+def test_cli_refuses_an_ask_an_open_one_already_holds_unless_again(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    write_assistant(bridge_env, "old-b")
+    first = team.guild(
+        "ask", "add", "Alex", "--words", "Need a sandbox to play", "--ref", "https://x.example/1", pid=team.b
+    )
+    assert first.returncode == 0, first.stderr
+
+    same_words = team.guild("ask", "add", "old-b", "--words", "  “need a   SANDBOX to play” ", pid=team.a)
+    assert same_words.returncode == 2
+    assert "ask #1 (owner alex, open)" in same_words.stderr and "guild ask note 1" in same_words.stderr
+    same_ref = team.guild("ask", "add", "old-b", "--words", "Other words", "--ref", "https://x.example/1", pid=team.a)
+    assert same_ref.returncode == 2 and "ask #1" in same_ref.stderr
+    paraphrase = team.guild("ask", "add", "old-b", "--words", "Give me a sandbox", pid=team.a)
+    assert paraphrase.returncode == 0, paraphrase.stderr
+    again = team.guild("ask", "add", "old-b", "--words", "Need a sandbox to play", "--again", pid=team.a)
+    assert again.returncode == 0, again.stderr
+
+    assert team.guild("ask", "drop", "1", "obsolete", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "old-b", "--words", "Need a sandbox to play", pid=team.a).returncode == 2
+    )  # #3 holds it
+    assert team.guild("ask", "drop", "3", "obsolete", pid=team.b).returncode == 0
+    closed_only = team.guild(
+        "ask", "add", "Alex", "--words", "Need a sandbox to play", "--ref", "https://x.example/1", pid=team.b
+    )
+    assert closed_only.returncode == 0, closed_only.stderr
+
+
 HOUR = 3_600_000
 NAG_CONFIG = Config(assistant_handle="aide", owner_name="Theo")
 

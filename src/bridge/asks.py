@@ -201,6 +201,19 @@ def add_ask(
     return get_ask(conn, ask_id)
 
 
+def _normalize_words(words: str) -> str:
+    return " ".join(words.split()).strip("\"'\u00ab\u00bb\u201c\u201d\u2018\u2019 ").casefold()
+
+
+def find_open_duplicate(conn: sqlite3.Connection, words: str, refs: list[str]) -> Ask | None:
+    """An open ask with the same words (case, spacing and surrounding quotes aside) or sharing a ref."""
+    wanted = _normalize_words(words)
+    for ask in list_asks(conn):
+        if _normalize_words(ask.words) == wanted or set(ask.refs) & set(refs):
+            return ask
+    return None
+
+
 def _check_not_recorded(conn: sqlite3.Connection, source: str, words: str) -> None:
     """The same owner's words twice make two asks that drift apart: one message, or one card's answer, is one ask."""
     if source.startswith("#"):
