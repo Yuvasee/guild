@@ -1313,7 +1313,7 @@ def test_guild_worker_stores_the_parent_link_before_any_reconcile(
     brief = next((bridge_env.state_dir / "worker-briefs").iterdir()).read_text()
     assert "you write to colleagues starts with '🤖 Claude:'; on Linear only a reply does" in brief
     assert "not Boris, Aide, worker, lead, Guild, bridge." in brief
-    assert "through Aide" in brief and "never a sub-issue" in brief
+    assert "ask your lead. Never create an issue." in brief and "observed harm" in brief
     assert "No browser use" in brief
     assert "Pages are local, never claude.ai" in brief and "bridge page add <slug>" in brief
     assert "OBSERVED (it happened to a real user" in brief and "say who would hit it and when" in brief

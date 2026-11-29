@@ -68,7 +68,7 @@ def test_worker_brief_rules_take_the_overlays_grooming_and_reviews_texts(tmp_pat
     (tmp_path / "brief-reviews.md").write_text("Two reviews before {owner}'s queue.\n")
     config = Config(owner_name="Sam", assistant_handle="aide", overlay_dir=str(tmp_path))
     house = map_names_to_brief_rules(["Alex", "Aide"], config)
-    assert "only after Sam confirms through Aide.\nIn Grooming, ask Sam through Aide.\n" in house
+    assert "no issue, no PR.\nIn Grooming, ask Sam through Aide.\n" in house
     assert "\nTwo reviews before Sam's queue. A PR's review doc follows" in house
 
 
