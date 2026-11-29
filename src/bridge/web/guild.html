@@ -2866,7 +2866,18 @@ function renderColleagueComments() {
 
 const RENDERERS = [renderNeeds, renderAnswers, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderLinks, renderLaptop, renderVerdict, renderSectionNav];
 
+let refreshing = false;
 async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    await load();
+  } finally {
+    refreshing = false;
+  }
+}
+
+async function load() {
   try {
     const response = await fetch("/api/guild");
     if (!response.ok) throw new Error("status " + response.status);

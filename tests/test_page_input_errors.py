@@ -149,6 +149,7 @@ REOPEN_CHECKS = """
 const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 (async () => {
+  refreshing = false;
   state.now = 1_000_000;
   const ask = { id: 4, words: "Fix the export", at: 0, by: "lead", evidence: "e", how: "h" };
   const card = renderAskCard(ask, true);
@@ -175,6 +176,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
   eq(state.asks.verified.length, 0);
   eq(lines.warn.hidden, true);
   eq(lines.fresh.textContent, "Ask #4 " + why);
+  console.log("reopen checks done");
 })().catch((error) => { console.error(error.stack); process.exit(1); });
 """
 
@@ -185,5 +187,34 @@ def test_a_reopen_nobody_was_told_of_stays_on_the_page_after_its_card_leaves(tmp
     assert script is not None
     path = tmp_path / "guild.js"
     path.write_text(DOM + script.group(1) + REOPEN_CHECKS)
+    done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
+    assert done.returncode == 0, done.stderr
+    assert "reopen checks done" in done.stdout
+
+
+POLL_CHECKS = """
+const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
+(async () => {
+  refreshing = false;
+  let calls = 0;
+  let finish;
+  globalThis.fetch = () => { calls += 1; return new Promise((resolve) => { finish = resolve; }); };
+  const first = refresh();
+  refresh();
+  eq(calls, 1);
+  finish({ ok: false, status: 500 });
+  await first;
+  refresh();
+  eq(calls, 2);
+})().catch((error) => { console.error(error.stack); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_a_refresh_is_skipped_while_the_last_one_is_still_waiting_for_bridge(tmp_path: Path) -> None:
+    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
+    assert script is not None
+    path = tmp_path / "guild.js"
+    path.write_text(DOM + script.group(1) + POLL_CHECKS)
     done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
     assert done.returncode == 0, done.stderr

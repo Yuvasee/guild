@@ -1020,11 +1020,15 @@ def _load_room(
         if not posts:
             continue
         acks = [post for post in everything if post["post_type"] == ACK_POST]
+        acks_to: dict[object, list[dict[str, object]]] = {}
+        for ack in acks:
+            acks_to.setdefault(ack["reply_to"], []).append(ack)
         for post in posts:
+            mine = acks_to.get(post["id"], [])
             names = [*seen_by.get(int(str(post["id"])), [])]
-            names += [str(a["who"]) for a in acks if a.get("reply_to") == post["id"] and a["who"] not in names]
+            names += [str(a["who"]) for a in mine if a["who"] not in names]
             post["seen_by"] = names
-            post["acks"] = [{"who": a["who"], "body": a["body"]} for a in acks if a.get("reply_to") == post["id"]]
+            post["acks"] = [{"who": a["who"], "body": a["body"]} for a in mine]
         levels = {post["level"] for post in posts}
         # A status line that drew a real answer is a conversation, and the owner asked to see leads talking.
         if any(" ".join(str(a["body"]).lower().split()).strip(" .") != NOTHING_FOR_ME for a in acks):
