@@ -189,6 +189,8 @@ MAC_SUITE = [
     ('bash -lc "pytest -n auto"', "parallel pytest"),
     ("sh -c 'cd app && uv run pytest'", "whole-suite pytest"),
     ("bash --login -c 'pytest -n 4 tests/test_a.py'", "parallel pytest"),
+    ("PYTEST_ADDOPTS='-n auto' bash -lc 'pytest tests/test_a.py'", "parallel pytest"),
+    ("GUILD_TESTS_ON_MAC=1 bash -lc 'pytest -n auto'", "parallel pytest"),
     ("python3 -u -m pytest -n auto", "parallel pytest"),
     ("python -X dev -W error -m pytest", "whole-suite pytest"),
     ("nohup python3 -m pytest > ~/s.log 2>&1 &", "whole-suite pytest"),

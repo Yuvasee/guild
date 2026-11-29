@@ -1414,8 +1414,10 @@ def find_mac_suite_job(command: str, env: Mapping[str, str]) -> str | None:
             continue
         program, args = os.path.basename(words[0]), words[1:]
         if program in _SHELLS:
+            # The shell's script inherits what its command assigned, except the owner's override.
+            inner_env = {**seen, SUITE_ON_MAC_ENV: env.get(SUITE_ON_MAC_ENV, "")}
             if job := next(
-                filter(None, (find_mac_suite_job(c, env) for c in _list_inner_commands(program, words))), None
+                filter(None, (find_mac_suite_job(c, inner_env) for c in _list_inner_commands(program, words))), None
             ):
                 return job
         elif program == "pytest" and not {"--collect-only", "--co"} & set(args):
