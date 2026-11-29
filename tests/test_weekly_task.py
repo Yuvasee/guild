@@ -141,18 +141,20 @@ def test_bridge_serve_says_once_why_a_refused_weekly_task_was_not_sent(
     assert bodies(connect(tmp_path / "t.db")) == []
 
 
-def test_the_task_may_link_the_week_page_it_asks_for_but_no_other_page_that_opens_nothing(tmp_path: Path) -> None:
+def test_the_task_may_link_the_page_it_registers_but_no_source_page_that_opens_nothing(tmp_path: Path) -> None:
     conn, config = setup(tmp_path)
     (tmp_path / "task.md").write_text(
-        "Make /p/dreams-{week}, then: bridge post done --link http://127.0.0.1:8765/p/dreams-{week}\n"
+        "Make /p/dreams-{week}: bridge page add dreams-{week}; then: bridge post done --link "
+        "http://127.0.0.1:8765/p/dreams-{week}\n"
     )
     assert sent(conn, config, SUNDAY_9) == "weekly task for 2026-w47 sent to lead-x as ask #1"
     assert bodies(conn)[0].startswith(
-        "Make /p/dreams-2026-w47, then: bridge post done --link http://127.0.0.1:8765/p/dreams-2026-w47\n"
+        "Make /p/dreams-2026-w47: bridge page add dreams-2026-w47; then: bridge post done --link "
+        "http://127.0.0.1:8765/p/dreams-2026-w47\n"
     )
 
-    (tmp_path / "task.md").write_text("Make /p/dreams-{week} like /p/dreams-2026-w46.\n")
-    with pytest.raises(WeeklyTaskRefused, match="/p/dreams-2026-w46 opens nothing"):
+    (tmp_path / "task.md").write_text("Make /p/dreams-{week} from /p/metrics-{week}: bridge page add dreams-{week}\n")
+    with pytest.raises(WeeklyTaskRefused, match="/p/metrics-2026-w48 opens nothing"):
         sent(conn, config, SUNDAY_9 + 7 * DAY)
 
 

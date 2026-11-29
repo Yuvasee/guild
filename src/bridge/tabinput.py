@@ -899,13 +899,13 @@ _agterm_slow = _AgtermTrouble(log_slow)
 _agterm_silence = _AgtermSilence()
 
 
-def _note_unanswered(args: list[str], outcome: str, started: float) -> None:
+def _note_timeout(args: list[str], started: float) -> None:
     silent_s = _agterm_silence.unanswered_for(started)
     seconds = time.monotonic() - started
     if silent_s < AGTERM_HUNG_S:
-        _agterm_slow.note(args, outcome, seconds)
+        _agterm_slow.note(args, "timed out", seconds)
     else:
-        _agterm_trouble.note(args, f"{outcome}, nothing answered for {silent_s / 60:.0f} min", seconds)
+        _agterm_trouble.note(args, f"timed out, nothing answered for {silent_s / 60:.0f} min", seconds)
 
 
 def run_agterm(config: Config, args: list[str]) -> str | None:
@@ -921,10 +921,10 @@ def run_agterm(config: Config, args: list[str]) -> str | None:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        _note_unanswered(args, "timed out", started)
+        _note_timeout(args, started)
         return None
     except OSError as exc:
-        _note_unanswered(args, f"failed to start ({exc})", started)
+        _agterm_trouble.note(args, f"failed to start ({exc})", time.monotonic() - started)
         return None
     _agterm_silence.answered()
     seconds = time.monotonic() - started

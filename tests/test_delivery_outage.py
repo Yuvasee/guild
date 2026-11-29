@@ -90,6 +90,15 @@ def test_an_agterm_stall_under_load_goes_to_the_slow_log_once_per_interval_with_
     assert not (tmp_path / "errors.log").exists()
 
 
+def test_an_agtermctl_that_cannot_start_is_an_error_at_once(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _fresh_agterm_logs(monkeypatch, tmp_path)
+
+    with mock.patch("bridge.tabinput.subprocess.run", side_effect=FileNotFoundError(2, "No such file", "agtermctl")):
+        assert tabinput.run_agterm(Config(), ["tree", "--json"]) is None
+
+    assert "agtermctl tree --json: failed to start" in (tmp_path / "errors.log").read_text()
+
+
 def test_an_agterm_that_answers_nothing_for_five_minutes_is_an_error_and_an_answer_ends_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, virtual_clock: VirtualClock
 ) -> None:

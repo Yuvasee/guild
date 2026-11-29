@@ -694,3 +694,30 @@ def test_bridge_serve_starts_each_night_once_with_no_night_word(tmp_path: Path) 
         assert started == [["alex"]], "once a night, though its run has logged nothing yet"
         state.start_night_once(_at("2026-11-30T03:00:00+00:00"))
     assert started == [["alex"], ["alex"]]
+
+
+def test_a_night_that_could_not_start_is_tried_again_at_the_next_tick(tmp_path: Path) -> None:
+    config = replace(map_toml_to_config({"dream_leads": ["all"]}), work_timezone="UTC")
+    state = DashboardState(config)
+    started: list[list[str]] = []
+    finds = [sqlite3.OperationalError("database is locked"), [_dreamer(tmp_path, "alex")]]
+
+    def find(conn: object, config: object, night_start: int) -> list[Dreamer]:
+        found = finds.pop(0)
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    def spawn(night: str, handles: list[str]) -> None:
+        started.append(handles)
+
+    with (
+        mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
+        mock.patch("bridge.serve.find_undreamed", find),
+        mock.patch("bridge.serve.spawn_night", spawn),
+        mock.patch("bridge.serve.log_error"),
+    ):
+        state.start_night_once(_at("2026-11-29T03:00:00+00:00"))
+        assert started == []
+        state.start_night_once(_at("2026-11-29T03:01:00+00:00"))
+    assert started == [["alex"]]

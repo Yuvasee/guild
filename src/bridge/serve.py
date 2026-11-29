@@ -380,6 +380,7 @@ class DashboardState:
         self._inspected_transcripts: Inspected = {}
         self._weekly_failure: str | None = None
         self._night_started: int | None = None
+        self._night_failure: str | None = None
         self._github: Callable[[list[str]], str] = run_gh
         self._prompts = PromptReader()
         self._prs = PrStore(state_dir() / PR_CACHE_FILE)
@@ -604,12 +605,11 @@ class DashboardState:
             self._rest("post_signals_forever", SIGNALS_EVERY_S)
 
     def start_night_once(self, now: int) -> None:
-        """Every night, with no night word too. Once per night per process: a night that breaks must not be started
-        again every minute, and one still running has logged nothing yet."""
+        """Every night, with no night word too. Once started, not again this night in this process: a night still
+        running has logged nothing yet. One that could not start is tried at the next tick, its failure told once."""
         night_start = find_night_start(self.config, now)
         if night_start is None or night_start == self._night_started:
             return
-        self._night_started = night_start
         try:
             with self._connection() as conn:
                 dreamers = find_undreamed(conn, self.config, night_start)
@@ -617,8 +617,12 @@ class DashboardState:
                 spawn_night(new_night_id(), [d.handle for d in dreamers])
                 print(f"dream night started for {', '.join(d.handle for d in dreamers)}", flush=True)
         except Exception as exc:
-            print(f"dream night not started: {exc}", flush=True)
-            log_error("dream night", traceback.format_exc())
+            if str(exc) != self._night_failure:
+                print(f"dream night not started: {exc}", flush=True)
+                log_error("dream night", traceback.format_exc())
+            self._night_failure = str(exc)
+            return
+        self._night_started, self._night_failure = night_start, None
 
     def send_weekly_task_once(self, now: int) -> None:
         """On its day with nobody running `guild day`; signal_posts keeps it to one send per week. A failure is told
