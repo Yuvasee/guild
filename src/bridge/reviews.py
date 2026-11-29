@@ -2709,7 +2709,7 @@ def map_row_to_review(
         "first_seen_at": row["first_seen_at"],
         "issue_keys": issue_keys,
         "project": project,
-        "project_short": map_project_to_short(project),
+        "project_short": map_project_to_short(project, config.project_short_names),
         "peer_review": peer_review,
         "peer_review_why": peer_why,
         "issue_missing": bool(row["issue_missing"]),
@@ -2800,9 +2800,11 @@ def find_project_of_issues(conn: sqlite3.Connection, keys: Sequence[str]) -> str
     return next((cached[k] for k in keys if cached.get(k)), None)
 
 
-def map_project_to_short(project: str | None) -> str | None:
+def map_project_to_short(project: str | None, names: Mapping[str, str]) -> str | None:
     if project is None or len(project) <= PROJECT_SHORT_CHARS:
         return project
+    if project in names:
+        return names[project]
     return project[: PROJECT_SHORT_CHARS - 1] + "…"
 
 

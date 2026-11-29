@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 from unittest import mock
 
@@ -3732,14 +3733,16 @@ def test_a_bot_approval_of_an_older_commit_shows_the_approval_still_needed_inste
     assert view["approval_left"] == "an approval"
 
 
-def test_a_pr_shows_the_cached_project_of_its_issue_cut_to_twelve_characters(tmp_path: Path) -> None:
+def test_a_pr_shows_its_issues_project_by_its_configured_short_name_or_cut_to_twelve_characters(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, title="ACME-12: scan")
     assert (ready_view(conn)[0]["project"], ready_view(conn)[0]["project_short"]) == (None, None)
     store_issue_projects(conn, {"ACME-12": "Sidebar Assistant Export"}, 1)
     view = ready_view(conn)[0]
     assert (view["project"], view["project_short"]) == ("Sidebar Assistant Export", "Sidebar Ass…")
-    store_issue_projects(conn, {"ACME-12": "Clalit"}, 2)
-    assert (ready_view(conn)[0]["project"], ready_view(conn)[0]["project_short"]) == ("Clalit", "Clalit")
+    named = replace(CONFIG, project_short_names=MappingProxyType({"Sidebar Assistant Export": "Sidebar"}))
+    assert cast(list[dict[str, Any]], map_db_to_reviews(conn, named, 200_000)["prs"])[0]["project_short"] == "Sidebar"
+    store_issue_projects(conn, {"ACME-12": "Atlas"}, 2)
+    assert (ready_view(conn)[0]["project"], ready_view(conn)[0]["project_short"]) == ("Atlas", "Atlas")
 
 
 def test_peer_review_says_changes_over_approval_over_a_bare_request_and_lists_all_on_hover(tmp_path: Path) -> None:

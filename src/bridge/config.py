@@ -70,6 +70,8 @@ class Config:
     pr_repo_aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     pr_short_names: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """Short names sessions write for a repo, as in web#12: the page links them to that owner/repo's PR."""
+    project_short_names: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """The PR table's name for a Linear project, by its full name; others are cut to fit the column."""
     assistant_handle: str = "aide"
     """The one session that may relay the user's answers to posts (`guild answer`)."""
     lead_skills: tuple[str, ...] = ("bridge", "agterm", "pod")
@@ -391,6 +393,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         remotes=tuple(map_table_to_remote(t) for t in _tables(raw, "remotes")),
         pr_repo_aliases=MappingProxyType(_str_table(raw, "pr_repo_aliases")),
         pr_short_names=MappingProxyType(_str_table(raw, "pr_short_names")),
+        project_short_names=MappingProxyType(_str_table(raw, "project_short_names")),
         assistant_handle=_str(raw, "assistant_handle", defaults.assistant_handle),
         lead_skills=_str_list(raw, "lead_skills", defaults.lead_skills),
         owner_name=_str(raw, "owner_name", defaults.owner_name),
