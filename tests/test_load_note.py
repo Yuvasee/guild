@@ -169,10 +169,21 @@ MAC_SUITE = [
     ("pytest tests/", "whole-suite pytest"),
     ("pytest tests/test_*.py", "whole-suite pytest"),
     ("pytest -k load", "whole-suite pytest"),
+    ("pytest -k 'not never.py'", "whole-suite pytest"),
+    ("pytest --log-file test.py", "whole-suite pytest"),
+    ("pytest tests/ tests/test_a.py", "whole-suite pytest"),
+    ("pytest tests/test_*.py tests/test_a.py", "whole-suite pytest"),
     ("FOO=1 timeout 600 uv run --frozen pytest -x > out.txt 2>&1", "whole-suite pytest"),
+    ("uv run timeout 600 pytest", "whole-suite pytest"),
+    ("python3.12 -m pytest", "whole-suite pytest"),
     ("cd app && python -m pytest -n auto tests/test_a.py", "parallel pytest"),
+    (".venv/bin/python -m pytest -n auto tests/test_a.py", "parallel pytest"),
+    ("/usr/local/bin/python3.12 -m pytest -n 4 tests/test_a.py", "parallel pytest"),
     ("uv run pytest -n4 tests/test_a.py", "parallel pytest"),
     ("pytest --numprocesses=2 tests/test_a.py", "parallel pytest"),
+    ("PYTEST_ADDOPTS='-n auto' pytest tests/test_a.py", "parallel pytest"),
+    ("echo GUILD_TESTS_ON_MAC=1; pytest -n auto", "parallel pytest"),
+    ("GUILD_TESTS_ON_MAC=10 pytest -n auto tests/test_a.py", "parallel pytest"),
     ("nohup python3 -m pytest > ~/s.log 2>&1 &", "whole-suite pytest"),
     ("make test", "make test"),
     ("make -C app test", "make test"),
@@ -182,9 +193,13 @@ MAC_SUITE_PASSES = [
     "pytest tests/test_hooks.py::test_one[a*b]",
     "pytest -k load tests/test_load_note.py",
     "pytest -n 0 tests/test_a.py tests/test_b.py",
+    "pytest -- tests/test_load_note.py",
+    "pytest --log-file out.log tests/test_a.py",
     "pytest --collect-only -q",
     "pytest --version",
     "make lint",
+    "GUILD_TESTS_ON_MAC=1 uv run pytest -n auto",
+    "env GUILD_TESTS_ON_MAC=1 nohup pytest",
     "ssh worker-1 'cd ~/x && uv run pytest -n auto'",
     "scripts/host-suite.sh $(git rev-parse HEAD)",
 ]
@@ -192,12 +207,17 @@ MAC_SUITE_PASSES = [
 
 @pytest.mark.parametrize(("command", "job"), MAC_SUITE)
 def test_a_parallel_or_whole_suite_run_is_a_mac_suite_job(command: str, job: str) -> None:
-    assert find_mac_suite_job(command) == job
+    assert find_mac_suite_job(command, {}) == job
 
 
 @pytest.mark.parametrize("command", MAC_SUITE_PASSES)
-def test_named_files_node_ids_or_a_run_on_the_host_are_not(command: str) -> None:
-    assert find_mac_suite_job(command) is None
+def test_named_files_node_ids_the_override_or_a_run_on_the_host_are_not(command: str) -> None:
+    assert find_mac_suite_job(command, {}) is None
+
+
+def test_the_sessions_environment_counts_for_addopts_and_the_override() -> None:
+    assert find_mac_suite_job("pytest tests/test_a.py", {"PYTEST_ADDOPTS": "-n 4"}) == "parallel pytest"
+    assert find_mac_suite_job("pytest -n auto", {"GUILD_TESTS_ON_MAC": "1"}) is None
 
 
 def test_on_the_mac_with_a_worker_host_the_guard_refuses_and_names_both_ways(

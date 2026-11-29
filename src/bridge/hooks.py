@@ -1379,10 +1379,7 @@ def find_mac_suite_refusal(
     conn: sqlite3.Connection, config: Config, command: str, conversation_id: str | None, env: Mapping[str, str]
 ) -> str | None:
     """The owner's rule: whole and parallel test runs go to worker_host, in any repo, never to the Mac they work on."""
-    if not ON_MAC or not config.worker_host or f"{SUITE_ON_MAC_ENV}=1" in command or env.get(SUITE_ON_MAC_ENV) == "1":
-        return None
-    job = find_mac_suite_job(command)
-    if job is None:
+    if not ON_MAC or not config.worker_host or (job := find_mac_suite_job(command, env)) is None:
         return None
     remote = next((r for r in config.remotes if r.name == config.worker_host), None)
     host = remote.ssh if remote else config.worker_host
@@ -1392,41 +1389,88 @@ def find_mac_suite_refusal(
         f"{host}. Here, name test files or node ids (-k on a named file is fine) and run them without -n. In a "
         "checkout with scripts/host-suite.sh (guild-oss): scripts/host-suite.sh $(git rev-parse HEAD). In another "
         f"repo, run it on {host} detached, then poll: {_map_host_to_detached_run(host, who)} "
-        f"{SUITE_ON_MAC_ENV}=1 before the command runs it here anyway, for an emergency."
+        f"{SUITE_ON_MAC_ENV}=1 on the command runs it here anyway, for an emergency."
     )
 
 
-def find_mac_suite_job(command: str) -> str | None:
-    """A parallel pytest, one that names no test file or node id (a glob of files counts as none), or make test."""
-    for tokens, _ in segment_command(command):
-        words = _strip_runner(_drop_redirections(strip_prefixes(_drop_command_prefix(tokens))))
-        if not words or _INFO_FLAGS.intersection(words):
+def find_mac_suite_job(command: str, env: Mapping[str, str]) -> str | None:
+    """A parallel pytest, one whose selectors are not all test files or node ids (none, a directory, a glob), or make
+    test; GUILD_TESTS_ON_MAC=1 assigned on that command or in the session's environment lets it run."""
+    prefixes: list[list[str]] = []
+    segments = segment_command(command, prefixes=prefixes, redirections=[])
+    for (tokens, _), prefix in zip(segments, prefixes, strict=True):
+        words, assigned = _unwrap_launchers(tokens, prefix)
+        seen = {**env, **assigned}
+        if not words or seen.get(SUITE_ON_MAC_ENV) == "1" or _INFO_FLAGS.intersection(words):
             continue
         program, args = os.path.basename(words[0]), words[1:]
         if program == "pytest" and not {"--collect-only", "--co"} & set(args):
-            if _is_parallel_pytest(args):
+            try:
+                addopts = shlex.split(seen.get("PYTEST_ADDOPTS", ""))
+            except ValueError:
+                addopts = []
+            parallel, selectors = _read_pytest_args([*addopts, *args])
+            if parallel:
                 return "parallel pytest"
-            positional = _list_positional(args, _PYTEST_VALUE_OPTIONS)
-            if not any(_TEST_PATH_RE.search(a) and not _GLOB_RE.search(a.split("::")[0]) for a in positional):
+            if not selectors or not all(
+                _TEST_PATH_RE.search(s) and not _GLOB_RE.search(s.split("::")[0]) for s in selectors
+            ):
                 return "whole-suite pytest"
         elif program == "make" and "test" in _list_make_targets(args):
             return "make test"
     return None
 
 
-def _is_parallel_pytest(args: list[str]) -> bool:
-    for at, arg in enumerate(args):
+_PYTHON_RE = re.compile(r"python[\d.]*")
+_ASSIGNMENT_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)", re.DOTALL)
+
+
+def _unwrap_launchers(words: list[str], prefix: list[str]) -> tuple[list[str], dict[str, str]]:
+    """The program under any order of wrappers, uv run and python -m, with the variables assigned on the way."""
+    dropped = list(prefix)
+    while True:
+        before = len(words)
+        stripped = strip_prefixes(_drop_command_prefix(words))
+        dropped += words[: len(words) - len(stripped)]
+        words = _strip_runner(stripped)
+        if len(words) > 1 and _PYTHON_RE.fullmatch(os.path.basename(words[0])) and words[1] == "-m":
+            words = words[2:]
+        if len(words) == before:
+            return words, {m[1]: m[2] for w in dropped if (m := _ASSIGNMENT_RE.fullmatch(w))}
+
+
+_SUITE_PYTEST_VALUE_OPTIONS = _PYTEST_VALUE_OPTIONS | {
+    "-k", "-r", "-W", "--pythonwarnings", "--override-ini", "--durations-min", "--cov-report", "--cov-config",
+    "--junit-xml", "--log-file", "--log-level", "--log-format", "--log-date-format", "--log-file-level",
+    "--log-file-format", "--log-file-date-format", "--log-cli-level", "--log-cli-format", "--log-cli-date-format",
+    "--import-mode", "--capture", "--color", "--config-file", "--dist", "--maxprocesses", "--tx", "--timeout",
+    "--reruns", "--report-log", "--html", "--lfnf", "--last-failed-no-failures", "--doctest-glob",
+}  # fmt: skip
+
+
+def _read_pytest_args(args: list[str]) -> tuple[bool, list[str]]:
+    """Whether -n asks for workers, and the selectors: words that are no option or option value, all after --."""
+    parallel = False
+    selectors: list[str] = []
+    at = 0
+    while at < len(args):
+        arg = args[at]
+        if arg == "--":
+            selectors += args[at + 1 :]
+            break
         if arg in ("-n", "--numprocesses"):
-            value = args[at + 1] if at + 1 < len(args) else ""
+            parallel |= at + 1 < len(args) and args[at + 1] != "0"
+            at += 1
         elif arg.startswith("--numprocesses="):
-            value = arg.split("=", 1)[1]
+            parallel |= arg.split("=", 1)[1] != "0"
         elif arg.startswith("-n") and not arg.startswith("--"):
-            value = arg[2:].removeprefix("=")
-        else:
-            continue
-        if value != "0":
-            return True
-    return False
+            parallel |= arg[2:].removeprefix("=") != "0"
+        elif arg in _SUITE_PYTEST_VALUE_OPTIONS:
+            at += 1
+        elif not arg.startswith("-"):
+            selectors.append(arg)
+        at += 1
+    return parallel, selectors
 
 
 def _find_handle(conn: sqlite3.Connection, conversation_id: str | None) -> str | None:
