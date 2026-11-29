@@ -41,6 +41,7 @@ query($q: String!, $after: String) {
         __typename ... on User { login } ... on Team { slug } ... on Bot { login } } } }
       reviews(last: 100) { nodes { state commit { oid } author { __typename login } } }
       latestReviews(first: 100) { nodes { author { __typename login } } }
+      latestOpinionatedReviews(first: 50) { nodes { state author { __typename login } } }
       reviewThreads(first: 100) { nodes { isResolved } }
       labels(first: 100) { nodes { name } }
     } }
@@ -389,7 +390,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
         checks=rollup.get("state"),
         requested=count_real_review_requests(node["reviewRequests"]["nodes"], config),
         approved_by=map_reviews_to_approvers(node["reviews"]["nodes"], config),
-        changes_requested_by=map_reviews_to_change_requesters(node["reviews"]["nodes"], config),
+        changes_requested_by=map_reviews_to_change_requesters(node["latestOpinionatedReviews"]["nodes"], config),
         bot_approved=is_approved_by_review_bot(node["reviews"]["nodes"], config),
         bot_cleared=is_cleared_by_review_bot(
             node["reviews"]["nodes"], head_oid, config, map_commits_to_status_contexts(node.get("headStatuses"))
@@ -995,7 +996,8 @@ def map_reviews_to_approvers(nodes: list[Any], config: Config) -> tuple[str, ...
 
 
 def map_reviews_to_change_requesters(nodes: list[Any], config: Config) -> tuple[str, ...]:
-    """People whose latest verdict is CHANGES_REQUESTED."""
+    """People whose latest verdict is CHANGES_REQUESTED, read from latestOpinionatedReviews, one per reviewer: `reviews`
+    is cut at 100, and a bot's comments can push a standing request out of it."""
     return _map_reviews_to_people_with_verdict(nodes, config, "CHANGES_REQUESTED")
 
 

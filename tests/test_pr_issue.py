@@ -193,7 +193,8 @@ def node(**changes: Any) -> Any:
         "headRefName": "dev/x", "headRefOid": "b2", "baseRefName": "main", "additions": 5, "deletions": 1,
         "repository": {"nameWithOwner": "Org/app"}, "baseRef": None, "commits": {"nodes": []},
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []},
-        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []}, "latestReviews": {"nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
         "body": "Adds export.",
     }  # fmt: skip
     return {**base, **changes}

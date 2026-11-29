@@ -37,7 +37,8 @@ def test_the_poll_reads_each_prs_labels() -> None:
         "repository": {"nameWithOwner": "Org/app"}, "number": 7, "title": "T", "url": "u", "isDraft": False,
         "headRefName": "dev/x", "headRefOid": "a1", "baseRefName": "main", "additions": 1, "deletions": 0,
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []}, "commits": {"nodes": []},
-        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []}, "latestReviews": {"nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
         "updatedAt": "2026-11-02T10:00:00Z", "labels": {"nodes": [{"name": "bug"}, {"name": LABEL}]},
     }  # fmt: skip
     assert map_node_to_open_pr(node, CONFIG).labels == ("bug", LABEL)

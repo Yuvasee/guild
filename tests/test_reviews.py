@@ -239,8 +239,11 @@ def test_node_maps_to_pr_with_stack_parent_and_head_commit() -> None:
         ]},
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []},
         "reviewRequests": {"nodes": [{"requestedReviewer": {"__typename": "Team", "slug": "core"}}]},
-        "reviews": {"nodes": []},
+        "reviews": {"nodes": [{"state": "COMMENTED", "author": {"__typename": "User", "login": "nina"}}] * 101},
         "latestReviews": {"nodes": [{"author": {"__typename": "User", "login": "kai"}}]},
+        "latestOpinionatedReviews": {
+            "nodes": [{"state": "CHANGES_REQUESTED", "author": {"__typename": "User", "login": "kai"}}]
+        },
         "reviewThreads": {"nodes": [{"isResolved": False}, {"isResolved": True}, {"isResolved": False}]},
         "body": "Merge only after #5 is released.",
     }  # fmt: skip
@@ -248,6 +251,7 @@ def test_node_maps_to_pr_with_stack_parent_and_head_commit() -> None:
     assert pr.title == "T", "the queue shows a title without the agents' prefix"
     assert pr.depends_on == "Org/app#5"
     assert pr.others_reviewed and pr.approved_by == () and pr.open_threads == 2
+    assert pr.changes_requested_by == ("kai",), "a request stands under 101 later comments"
     assert (pr.ref, pr.stack_parent, pr.checks, pr.loc, pr.requested) == (REF, "pr:Org/app#6", "FAILURE", 6, 1)
     assert pr.commit_oids == ("a1", "b2")
     assert pr.commits[1][1] > pr.commits[0][1] > 0
@@ -1964,7 +1968,8 @@ def test_a_many_file_pr_lists_its_files_only_for_a_new_head() -> None:
         "headRefOid": "b2", "baseRefName": "main", "additions": 5, "deletions": 1,
         "repository": {"nameWithOwner": "Org/app"}, "baseRef": None, "commits": {"nodes": []},
         "files": {"pageInfo": {"hasNextPage": True}, "nodes": []},
-        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []}, "latestReviews": {"nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
     }  # fmt: skip
     rows = [{"path": "app/new.py", "additions": 5, "deletions": 1}]
     with mock.patch("bridge.review_github.fetch_all_files", return_value=rows) as listed:
@@ -2256,7 +2261,8 @@ def test_an_open_pr_is_cleared_by_the_status_in_the_search_answer_with_no_extra_
         "repository": {"nameWithOwner": "Org/app"}, "number": 1, "headRefOid": "h1", "baseRefName": "main",
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []}, "additions": 0, "deletions": 0,
         "commits": {"nodes": []}, "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
-        "latestReviews": {"nodes": []}, "title": "t", "url": "u", "isDraft": False, "updatedAt": "U",
+        "latestReviews": {"nodes": []},
+        "latestOpinionatedReviews": {"nodes": []}, "title": "t", "url": "u", "isDraft": False, "updatedAt": "U",
         "headRefName": "x",
         "headStatuses": {"nodes": [{"commit": {"statusCheckRollup": {"contexts": {"nodes": [
             {}, {"context": CONFIG.review_bot_name, "state": "SUCCESS"}]}}}}]},
@@ -2692,7 +2698,8 @@ def test_the_poll_reads_whether_an_enabling_pr_lacks_how_this_will_be_used() -> 
         "headRefName": "h", "headRefOid": "b2", "baseRefName": "main", "additions": 5, "deletions": 1,
         "repository": {"nameWithOwner": "Org/app"}, "baseRef": None, "commits": {"nodes": []},
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []},
-        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []}, "latestReviews": {"nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
         "body": "Adds the export.",
     }  # fmt: skip
     assert map_node_to_open_pr(node, CONFIG).usage_missing == "Opt-in setting"
@@ -2902,7 +2909,8 @@ def test_a_backport_must_merge_after_the_main_prs_it_names_and_persist_sandbox_i
         "commits": {"nodes": [{"commit": {"oid": "b2", "committedDate": "2026-11-02T11:00:00Z",
                                           "statusCheckRollup": None}}]},
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []},
-        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []}, "latestReviews": {"nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
         "reviewThreads": {"nodes": []},
         "body": "Same diff as the main PR. Goes with Org/lib#3.\n<!-- PERSIST_SANDBOX -->",
     }  # fmt: skip
@@ -2920,7 +2928,8 @@ def test_a_merge_precondition_in_the_body_blocks_the_merge_button_until_edited_o
         "commits": {"nodes": [{"commit": {"oid": "a1", "committedDate": "2026-11-02T11:00:00Z",
                                           "statusCheckRollup": None}}]},
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []},
-        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []}, "latestReviews": {"nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
         "reviewThreads": {"nodes": []}, "body": "Docs for the warp drive. Merge after the warp drive is deployed.",
     }  # fmt: skip
     held = map_node_to_open_pr(node, CONFIG)
@@ -3045,7 +3054,8 @@ def github_node() -> Any:
         "commits": {"nodes": [{"commit": {"oid": "a1", "committedDate": "2026-11-02T11:00:00Z",
                                           "statusCheckRollup": None}}]},
         "files": {"pageInfo": {"hasNextPage": False}, "nodes": []},
-        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []}, "latestReviews": {"nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
         "reviewThreads": {"nodes": []}, "body": "",
     }  # fmt: skip
 
