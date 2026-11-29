@@ -28,8 +28,9 @@ class Deploy:
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(self.checkout / "scripts/deploy.sh"), *args],
+            # A deploy that runs this suite marks itself as holding the lock; the deploy under test must not inherit it.
             env={
-                **self.env,
+                **{k: v for k, v in self.env.items() if k != "BRIDGE_DEPLOY_LOCKED"},
                 "BRIDGE_DEPLOY_CHECK": check,
                 "BRIDGE_DEPLOY_TYPECHECK": typecheck,
                 "BRIDGE_DEPLOY_TESTS": tests,

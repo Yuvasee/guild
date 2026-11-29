@@ -28,6 +28,8 @@ run_suite() {
   local tmp rc=0
   tmp=$(mktemp -d)
   export BRIDGE_STATE_DIR=$tmp/state BRIDGE_CONFIG=$tmp/config.toml
+  # This deploy's own lock mark would tell the deploys that tests start that they hold the lock already.
+  unset BRIDGE_DEPLOY_LOCKED
   if ! uv run --frozen pytest -q -n auto -o cache_dir="$tmp/cache"; then
     # A heavily loaded Mac makes real-time tests miss their waits; one serial rerun of the failures tells a flake from
     # a failure, and a flake is named in the deploy's own output so it gets fixed, not forgotten.
