@@ -223,6 +223,7 @@ from bridge.workers import (
     map_tree_to_tab,
     mark_reopened,
     start_worker_tab,
+    worker_queue_dir,
 )
 
 GUILD_PAGE_VERSION = hashlib.sha256(files("bridge").joinpath("web/guild.html").read_bytes()).hexdigest()[:12]
@@ -755,6 +756,8 @@ class DashboardState:
 
     def start_queued_workers_forever(self) -> None:
         """Workers queued by the laptop cap start, oldest first, as slots free; the lead that asked is told."""
+        for left in worker_queue_dir().glob("*.starting"):
+            log_error("start queued workers", f"{left} was starting when serve stopped: its tab may exist, not retried")
         while True:
             try:
                 self.start_queued_workers_once()
@@ -800,21 +803,33 @@ class DashboardState:
             dead = find_dead_instances(conn)
             with transaction(conn):
                 end_instances(conn, dead, now_ms())
-        path.unlink(missing_ok=True)
-        with transaction(conn):
-            if reopens and (
-                find_conversation_runs(conn, str(reopens))
-                or any(map_tree_to_tab(tree, tab) for tab in find_reopened_tabs(conn, str(reopens)))
-            ):
-                text = f"Your queued reopen of {launch['name']!r} is dropped: it already runs."
-            else:
+        # Out of the queue's *.json until recorded, so no round starts it twice; agterm runs with no transaction
+        # open, as every writer would wait on it.
+        starting = path.with_suffix(".starting")
+        path.replace(starting)
+        session_id = None
+        if reopens and (
+            find_conversation_runs(conn, str(reopens))
+            or any(map_tree_to_tab(tree, tab) for tab in find_reopened_tabs(conn, str(reopens)))
+        ):
+            text = f"Your queued reopen of {launch['name']!r} is dropped: it already runs."
+        else:
+            try:
                 session_id = start_worker_tab(
                     conn, self.config, parent, str(launch["name"]), Path(str(launch["cwd"])), str(launch["command"])
                 )
-                if reopens:
-                    mark_reopened(conn, str(reopens), session_id, now_ms())
+            except UsageError as exc:
+                starting.write_text(json.dumps({**launch, "failed": str(exc)}))
+                starting.replace(path)
+                if "failed" in launch:
+                    return False
+                text = f"Your queued worker {launch['name']!r} could not start ({exc}): it stays queued."
+            else:
                 text = f"Your queued worker {launch['name']!r} has started (tab {session_id}): a laptop slot freed."
-            return send_message(
+        with transaction(conn):
+            if reopens and session_id:
+                mark_reopened(conn, str(reopens), session_id, now_ms())
+            sent = send_message(
                 conn,
                 Party(SYSTEM_CONVERSATION, "bridge"),
                 [resolve_handle(conn, str(launch["requested_by"]))],
@@ -822,6 +837,8 @@ class DashboardState:
                 text,
                 now_ms(),
             )
+        starting.unlink(missing_ok=True)
+        return sent
 
     def nag_asks_forever(self) -> None:
         """With every page closed too: an ask nobody moved, or claimed and never checked, reaches its owner."""

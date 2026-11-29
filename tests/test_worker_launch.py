@@ -383,9 +383,7 @@ def test_the_refusal_says_each_workers_age_and_last_state_and_the_cap_comes_from
     assert lines[1:] == ["- Older: started 9h ago, done, idle for 2h", "- Newer: started 2h ago, working for 1h"]
 
 
-def test_laptop_cap_queues_a_worker_and_serve_starts_it_when_a_slot_frees(
-    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _queue_a_worker(bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch) -> None:
     team = Team(bridge_env, spawn_process)
     for key, value in bridge_env.env.items():
         monkeypatch.setenv(key, value)
@@ -406,6 +404,12 @@ def test_laptop_cap_queues_a_worker_and_serve_starts_it_when_a_slot_frees(
     assert not log.exists() or "session new" not in log.read_text()
     assert len(list((bridge_env.state_dir / "worker-queue").glob("*.json"))) == 1
 
+
+def test_laptop_cap_queues_a_worker_and_serve_starts_it_when_a_slot_frees(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _queue_a_worker(bridge_env, spawn_process, monkeypatch)
+    log = bridge_env.stub_log
     state = DashboardState(load_config())
     state.start_queued_workers_once()
     assert not log.exists() or "session new" not in log.read_text(), "still at the cap"
@@ -420,6 +424,50 @@ def test_laptop_cap_queues_a_worker_and_serve_starts_it_when_a_slot_frees(
     with bridge_env.connect() as conn:
         text = conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
     assert "Your queued worker 'O Task' has started" in text
+
+
+def test_a_queued_worker_whose_tab_fails_stays_queued_and_its_lead_is_told_once(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _queue_a_worker(bridge_env, spawn_process, monkeypatch)
+    with bridge_env.connect() as conn:
+        conn.execute("UPDATE instances SET status = 'idle' WHERE ended_at IS NULL")
+    state = DashboardState(load_config())
+    queue = bridge_env.state_dir / "worker-queue"
+
+    with mock.patch("bridge.workers.run_agterm", return_value=None):
+        state.start_queued_workers_once()
+        state.start_queued_workers_once()
+
+    assert len(list(queue.glob("*.json"))) == 1 and list(queue.glob("*.starting")) == []
+    with bridge_env.connect() as conn:
+        bodies = [r[0] for r in conn.execute("SELECT body FROM messages WHERE body LIKE 'Your queued worker%'")]
+    assert bodies == ["Your queued worker 'O Task' could not start (agterm could not create the tab): it stays queued."]
+    state.start_queued_workers_once()
+    assert list(queue.iterdir()) == []
+
+
+def test_a_queued_worker_tab_is_created_with_the_database_free_for_other_writers(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _queue_a_worker(bridge_env, spawn_process, monkeypatch)
+    with bridge_env.connect() as conn:
+        conn.execute("UPDATE instances SET status = 'idle' WHERE ended_at IS NULL")
+
+    def create_tab(_config: object, _args: list[str]) -> str:
+        with bridge_env.connect() as other:
+            other.execute("PRAGMA busy_timeout = 0")
+            other.execute("BEGIN IMMEDIATE")
+            other.execute("ROLLBACK")
+        return json.dumps({"result": {"id": "TAB-W"}})
+
+    with mock.patch("bridge.workers.run_agterm", side_effect=create_tab):
+        DashboardState(load_config()).start_queued_workers_once()
+
+    with bridge_env.connect() as conn:
+        assert conn.execute("SELECT parent_session FROM tab_parents WHERE agterm_session = 'TAB-W'").fetchone()[0] == (
+            "TAB-A"
+        )
 
 
 def test_a_local_worker_starts_on_the_pinned_model(tmp_path: Path) -> None:
