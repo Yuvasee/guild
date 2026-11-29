@@ -196,11 +196,15 @@ def test_a_codex_tab_pins_its_launcher_to_resume_its_thread(
 
     bridge_env.hook("SessionStart", payload, pid, env)
 
-    assert wait_for(lambda: bridge_env.stub_log.exists())
-    assert f"session restore '{launcher}' resume thread-1 --target TAB-1" in bridge_env.stub_log.read_text()
-    with bridge_env.connect() as conn:
-        pinned = conn.execute("SELECT restore_command FROM instances WHERE pid = ?", (pid,)).fetchone()[0]
-    assert pinned == f"'{launcher}' resume thread-1"
+    restore = f"session restore '{launcher}' resume thread-1 --target TAB-1"
+    assert wait_for(lambda: bridge_env.stub_log.exists() and restore in bridge_env.stub_log.read_text())
+
+    # The pin is stored after agterm is told, so a slow machine reads it a moment later.
+    def pinned() -> object:
+        with bridge_env.connect() as conn:
+            return conn.execute("SELECT restore_command FROM instances WHERE pid = ?", (pid,)).fetchone()[0]
+
+    assert wait_for(lambda: pinned() == f"'{launcher}' resume thread-1"), pinned()
 
 
 def test_a_launcher_in_a_claude_tabs_environment_does_not_replace_its_resume(
