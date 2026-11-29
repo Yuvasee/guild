@@ -239,10 +239,11 @@ def run_hook(event: str) -> int:
     try:
         payload = map_stdin_to_payload(sys.stdin.read())
         config = load_config()
+        if event == "PreToolUse":
+            import_modules(GUARD_LATE_MODULES)
         conn = connect(db_path(), HOOK_BUSY_TIMEOUT_MS)
         try:
             if event == "PreToolUse":
-                import_modules(GUARD_LATE_MODULES)
                 result = HookResult(None, handle_pre_tool_use(conn, payload, config, env=os.environ), "ok")
             elif event == "SessionStart":
                 try:
