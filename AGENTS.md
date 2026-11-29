@@ -5,7 +5,8 @@
   A test that sleeps or waits uses the `virtual_clock` fixture of tests/conftest.py (on for every test; `@pytest.mark.real_clock` opts out).
   Never run `bridge install-hooks`, `install-service` or `uv tool install` from a development checkout on a machine
   where Guild is already in use: they replace the user's live setup. Run tests and `bridge serve --port <spare>` with
-  `HOME`, `BRIDGE_STATE_DIR` and `BRIDGE_CONFIG` pointing at a temp dir.
+  `HOME`, `BRIDGE_STATE_DIR` and `BRIDGE_CONFIG` pointing at a temp dir. A Claude or Codex started by hand for such a
+  run (tmux, a script) also needs `AGTERM_*` unset: its hooks pin their resume line as your own tab's restore command.
   Tests that render a page in headless Chrome are skipped on macOS, where a render can open a system dialog on the
   user's screen; run them on Linux, or set `BRIDGE_RENDER_TESTS=1`.
 - Writing an adapter (task tracker, chat, code host): [docs/adapters.md](docs/adapters.md).

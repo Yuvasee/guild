@@ -142,6 +142,13 @@ A worker on this Mac starts only in a folder Claude Code already trusts, since C
 not trusted yet is marked trusted at launch, as answering the dialog would; anywhere else `guild worker` refuses it
 and says how to trust it. Empty, the default, marks nothing.
 
+A lead whose own tab runs Codex CLI can have Codex workers too: `worker_codex_homes = { reviewer = "~/.codex-workers" }`
+names a Codex home with its own `codex login` and bridge's hooks (`bridge install-codex-hooks <home>`). While that lead
+runs Codex, `guild worker` starts Codex there, on this Mac, at `--model`'s effort (opus high, sonnet medium, haiku low);
+until the home has a login it refuses and prints the login command. A lead back on Claude gets Claude workers again.
+`codex_usage_homes = ["~/.codex"]` adds a line to `guild day`: the account's Codex limits as its newest rollout in those
+homes recorded them.
+
 When this Mac's load average is over `heavy_job_load_per_core` (default 3) times its core count, an agent's shell
 command that runs a whole-project check or build here (pytest with no test file, node id or -k; pyright, mypy or tsc on
 the project; npm, pnpm or yarn test or build; uv sync; docker build; make with no target or test/build; cargo or go

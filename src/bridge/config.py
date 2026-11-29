@@ -129,6 +129,11 @@ class Config:
     """Local checkout (~ allowed) to the same checkout's absolute path on worker_host."""
     worker_host_watcher: str = ""
     """The [[watchers]] name that watches worker_host's Claude; while it reads failed, workers start on this Mac."""
+    worker_codex_homes: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """Lead handle to a Codex home (~ allowed) with its own login and bridge's hooks: while that lead itself runs
+    Codex, its `guild worker` starts Codex there, on this Mac, instead of Claude."""
+    codex_usage_homes: tuple[str, ...] = ()
+    """Codex homes (~ allowed) on one account: `guild day` reports that account's usage from their newest rollout."""
     worker_trust_roots: tuple[str, ...] = ()
     """The owner's folders (~ allowed): a Mac worker's folder under one that Claude Code has not trusted yet is marked
     trusted at launch; elsewhere guild worker refuses it, since Claude would wait at its trust dialog."""
@@ -399,6 +404,8 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         worker_path_map=MappingProxyType(map_table_to_worker_path_map(_str_table(raw, "worker_path_map"))),
         worker_host_watcher=_str(raw, "worker_host_watcher", defaults.worker_host_watcher),
         worker_trust_roots=_str_list(raw, "worker_trust_roots", defaults.worker_trust_roots),
+        worker_codex_homes=MappingProxyType(_str_table(raw, "worker_codex_homes")),
+        codex_usage_homes=_str_list(raw, "codex_usage_homes", defaults.codex_usage_homes),
         heavy_job_load_per_core=_non_negative(raw, "heavy_job_load_per_core", defaults.heavy_job_load_per_core),
         gh_quota_reserve=int(_non_negative(raw, "gh_quota_reserve", defaults.gh_quota_reserve)),
         review_post_dry_run=_bool(raw, "review_post_dry_run", defaults.review_post_dry_run),

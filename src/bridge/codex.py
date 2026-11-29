@@ -1,11 +1,17 @@
 """A team tab that runs Codex CLI instead of Claude Code: told apart by its hooks' transcript, and reached when idle by
 `codex queue`, which starts a turn without a keystroke."""
 
+import hashlib
+import json
 import os
+import shlex
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from typing import Any, cast
 
 from bridge.tabinput import TypeResult
 
@@ -17,6 +23,13 @@ CODEX_INTERRUPT = "Interrupt"
 AGENT_SHELL_MARKS = ("CODEX_THREAD_ID", "CLAUDECODE")
 """Codex and Claude Code set these in their tool shells; a tab's own Codex has neither (its launcher unsets them)."""
 QUEUE_TIMEOUT_S = 30
+CODEX_WORKER_MODELS = {
+    "opus": ("gpt-6-astra", "high"),
+    "sonnet": ("gpt-6-astra", "medium"),
+    "haiku": ("gpt-6-astra", "low"),
+}
+"""`guild worker --model` to a Codex worker's model and reasoning effort."""
+CODEX_RESUME_PROMPT = "[bridge] This tab was reopened. Read bridge inbox and go on with your task."
 IDLE_POLL_S = 2
 
 
@@ -87,3 +100,113 @@ def queue_when_idle(
             return "timeout"
         time.sleep(IDLE_POLL_S)
     return "unwanted"
+
+
+def write_worker_launcher(launchers_dir: Path, codex_home: Path, model: str, effort: str) -> Path:
+    """A Codex worker's tab runs this, and its restore pin reruns it as `<it> resume <thread>`: the model and effort
+    stay in it, since resuming takes neither. Named by content, as worker settings files are."""
+    flags = shlex.join(
+        [
+            "--no-daemon", "--dangerously-bypass-hook-trust", "--dangerously-bypass-approvals-and-sandbox",
+            "--disable", "multi_agent", "-c", "check_for_update_on_startup=false", "-m", model,
+            "-c", f"model_reasoning_effort={effort}",
+        ]
+    )  # fmt: skip
+    # Codex runs SessionStart only at a first prompt, and until then bridge knows no thread to queue mail to.
+    script = f"""#!/bin/bash
+set -euo pipefail
+unset {" ".join(AGENT_SHELL_MARKS)}
+export CLAUDE_PID=$$ {CODEX_LAUNCHER_ENV}="$0" CODEX_HOME={shlex.quote(str(codex_home))}
+if [ "${{1:-}}" = resume ] && [ -n "${{2:-}}" ]; then
+  exec codex {flags} resume "$2" {shlex.quote(CODEX_RESUME_PROMPT)}
+fi
+exec codex {flags} "$@"
+"""
+    path = launchers_dir / f"codex-{hashlib.sha256(script.encode()).hexdigest()[:16]}.sh"
+    if not path.exists():
+        launchers_dir.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(script, encoding="utf-8")
+        tmp.chmod(0o755)
+        tmp.replace(path)
+    return path
+
+
+USAGE_TAIL_BYTES = 256 * 1024
+USAGE_ROLLOUTS_READ = 5
+_RATE_LIMITS_MARK = b'"rate_limits"'
+
+
+@dataclass(frozen=True)
+class CodexUsage:
+    at_ms: int
+    windows: tuple[tuple[int, float, int | None], ...]
+    """(window minutes, used percent, resets at epoch ms) per limit window, shortest first."""
+    reached: str | None
+
+
+def read_codex_usage(homes: Sequence[Path]) -> CodexUsage | None:
+    """The account's limits as Codex last saw them, in the newest rollout of any of these homes: every turn writes them,
+    so they are as fresh as the account's last turn, and reading them asks nobody."""
+    found = [usage for home in homes if (usage := _read_home_usage(home)) is not None]
+    return max(found, key=lambda u: u.at_ms, default=None)
+
+
+def _read_home_usage(home: Path) -> CodexUsage | None:
+    # Day folders sort by name; the newest two cover a rollout begun before midnight.
+    days = sorted((home / "sessions").glob("*/*/*"))[-2:]
+    try:
+        rollouts = sorted((p for day in days for p in day.glob("rollout-*.jsonl")), key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
+    for path in reversed(rollouts[-USAGE_ROLLOUTS_READ:]):
+        if (usage := _read_rollout_usage(path)) is not None:
+            return usage
+    return None
+
+
+def _read_rollout_usage(path: Path) -> CodexUsage | None:
+    try:
+        with path.open("rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - USAGE_TAIL_BYTES))
+            tail = f.read()
+    except OSError:
+        return None
+    for line in reversed(tail.splitlines()):
+        if _RATE_LIMITS_MARK not in line:
+            continue
+        try:
+            event = cast(dict[str, Any], json.loads(line))
+            limits = cast(dict[str, Any], event["payload"]["rate_limits"])
+            at_ms = int(datetime.fromisoformat(str(event["timestamp"]).replace("Z", "+00:00")).timestamp() * 1000)
+            windows = [_map_limit_to_window(w) for w in (limits.get("primary"), limits.get("secondary")) if w]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+        reached = limits.get("rate_limit_reached_type")
+        return CodexUsage(at_ms, tuple(sorted(windows)), str(reached) if reached else None)
+    return None
+
+
+def _map_limit_to_window(limit: dict[str, Any]) -> tuple[int, float, int | None]:
+    resets = limit.get("resets_at")
+    return int(limit["window_minutes"]), float(limit["used_percent"]), int(resets) * 1000 if resets else None
+
+
+def convert_usage_to_day_line(usage: CodexUsage | None, now: int) -> str:
+    if usage is None:
+        return "Codex account: no usage seen (no rollout with limits in codex_usage_homes)"
+    parts = [
+        f"{used:.0f}% of {_convert_minutes_to_window(minutes)} used"
+        + (f", resets {datetime.fromtimestamp(resets / 1000).strftime('%a %H:%M')}" if resets else "")
+        for minutes, used, resets in usage.windows
+    ] or ["no limit window reported"]
+    reached = f"LIMIT REACHED ({usage.reached}); " if usage.reached else ""
+    age = max(0, now - usage.at_ms) // 60_000
+    seen = f"{age}m" if age < 60 else f"{age // 60}h{age % 60:02d}m"
+    return f"Codex account: {reached}{'; '.join(parts)} (seen {seen} ago)"
+
+
+def _convert_minutes_to_window(minutes: int) -> str:
+    if minutes == 10080:
+        return "the week"
+    return f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes}m"

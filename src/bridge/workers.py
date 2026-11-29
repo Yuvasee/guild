@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 
 from bridge.claude import read_session_file
+from bridge.codex import map_transcript_to_codex_home
 from bridge.config import Config, Remote, state_dir
 from bridge.deploycheck import is_check_tab
 from bridge.drivers import (
@@ -381,11 +382,16 @@ def map_tab_to_closed_records(tab: ChildTab, sessions: list[TabSession]) -> list
 
 
 def _build_resume_command(tab: ChildTab, session: TabSession, conversation_id: str) -> str:
-    args = process_args(session.pid) if session.live else None
+    pinned = tab.restore_command if tab.restore_command and conversation_id in tab.restore_command else None
+    codex_home = map_transcript_to_codex_home(session.transcript_path)
+    args = process_args(session.pid) if session.live and codex_home is None else None
     if args is not None and args.argv:
         launch = build_restore_command(args.argv, conversation_id)
-    elif tab.restore_command and conversation_id in tab.restore_command:
-        launch = tab.restore_command
+    elif pinned:
+        launch = pinned
+    elif codex_home is not None:
+        # Only its launcher's pin gives the identity bridge knows it by; this resumes it unknown to bridge.
+        launch = f"CODEX_HOME={shlex.quote(str(codex_home))} codex resume {shlex.quote(conversation_id)}"
     else:
         launch = f"claude --resume {shlex.quote(conversation_id)}"
     # Claude looks a conversation up under the directory it started in, which the session file keeps.

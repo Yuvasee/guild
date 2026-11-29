@@ -43,6 +43,13 @@ from bridge.capacity import (
 )
 from bridge.cli_asks import add_ask_commands, map_local_time_arg_to_ms
 from bridge.cli_board import OWNER_SAID_PREFIX, nudge_recipients, spawn_when_ripe
+from bridge.codex import (
+    CODEX,
+    CODEX_WORKER_MODELS,
+    convert_usage_to_day_line,
+    read_codex_usage,
+    write_worker_launcher,
+)
 from bridge.colleague_comments import (
     list_open_calls,
     map_arg_to_comment_key,
@@ -720,6 +727,9 @@ def cmd_day(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) 
     print(convert_loads_to_team_line(loads))
     for load in loads:
         print(convert_load_to_day_line(load))
+    if config.codex_usage_homes:
+        homes = [Path(home).expanduser() for home in config.codex_usage_homes]
+        print(convert_usage_to_day_line(read_codex_usage(homes), now_ms()))
     return 0
 
 
@@ -864,7 +874,15 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     cwd = Path(os.path.abspath(os.path.expanduser(args.cwd or os.getcwd())))
     model = WORKER_MODELS[args.model]
     tab_name = map_task_name_to_worker_tab_name(name, args.model)
-    if config.worker_host and not args.local:
+    codex_home = find_worker_codex_home(conn, config, me)
+    if codex_home is not None and not (codex_home / "auth.json").exists():
+        raise UsageError(
+            f"{me.handle}'s workers run Codex, and its home has no login yet. The owner logs in once, its own login: "
+            f"CODEX_HOME={shlex.quote(str(codex_home))} codex login"
+        )
+    if codex_home is not None and config.worker_host and not args.local:
+        print(f"starting {name!r} on this Mac: Codex workers run only here")
+    elif config.worker_host and not args.local:
         down = find_down_worker_host(config, now_ms())
         if down is None:
             return _start_host_worker(conn, config, me.handle, parent, name, tab_name, model, prompt, cwd)
@@ -875,11 +893,15 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     brief.parent.mkdir(parents=True, exist_ok=True)
     brief.write_text(build_worker_brief(conn, config, prompt, f"bridge send {me.handle}"))
     first_prompt = f"Your brief is in {brief}. Read it and do it."
-    command = "zsh -lc " + shlex.quote(
-        build_worker_claude_command(
-            cwd, first_prompt, model, config.worker_denied_mcp_servers, config.worker_denied_tools
+    if codex_home is not None:
+        launcher = write_worker_launcher(state_dir() / "worker-launchers", codex_home, *CODEX_WORKER_MODELS[args.model])
+        command = "zsh -lc " + shlex.quote(shlex.join([str(launcher), first_prompt]))
+    else:
+        command = "zsh -lc " + shlex.quote(
+            build_worker_claude_command(
+                cwd, first_prompt, model, config.worker_denied_mcp_servers, config.worker_denied_tools
+            )
         )
-    )
     busy = count_busy_agents(conn)
     if config.laptop_agent_cap and busy >= config.laptop_agent_cap:
         launch = {"parent": parent, "name": tab_name, "cwd": str(cwd), "command": command, "requested_by": me.handle}
@@ -891,7 +913,22 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         return 0
     session_id = start_worker_tab(conn, config, parent, tab_name, cwd, command)
     print(f"tab {session_id}: {tab_name}")
+    if codex_home is not None:
+        return _await_host_worker_start(conn, config, session_id, kind_like="%")
     return _await_worker_start(config, session_id)
+
+
+def find_worker_codex_home(conn: sqlite3.Connection, config: Config, me: Party) -> Path | None:
+    """Only while the lead runs Codex itself, so moving its tab back to Claude moves its workers back too."""
+    home = config.worker_codex_homes.get(me.handle)
+    if not home:
+        return None
+    row = conn.execute(
+        "SELECT agent FROM instances WHERE conversation_id = ? AND ended_at IS NULL"
+        " ORDER BY proc_start_ms DESC LIMIT 1",
+        (me.conversation_id,),
+    ).fetchone()
+    return Path(home).expanduser() if row is not None and row["agent"] == CODEX else None
 
 
 def find_down_worker_host(config: Config, now: int) -> str | None:
@@ -1042,18 +1079,20 @@ def _abandon_host_worker(remote: Remote, record: HostWorker, why: str) -> None:
         )
 
 
-def _await_host_worker_start(conn: sqlite3.Connection, config: Config, session_id: str, resumed: bool = False) -> int:
-    """agterm sees only ssh in the tab, so the worker's own hooks say when it works on the brief; a resumed one waits
-    idle for a prompt, so its first hook is the sign."""
+def _await_host_worker_start(
+    conn: sqlite3.Connection, config: Config, session_id: str, resumed: bool = False, kind_like: str = "host:%"
+) -> int:
+    """agterm sees only ssh in the tab, and gives a Codex tab no status, so the worker's own hooks say when it works on
+    the brief; a resumed one waits idle for a prompt, so its first hook is the sign."""
     deadline = time.monotonic() + HOST_WORKER_START_WAIT_S
     while time.monotonic() < deadline:
         row = conn.execute(
             """
             SELECT i.status FROM instances i JOIN surfaces s ON s.surface = i.surface
-            WHERE s.agterm_session = ? AND i.ended_at IS NULL AND i.kind LIKE 'host:%'
+            WHERE s.agterm_session = ? AND i.ended_at IS NULL AND i.kind LIKE ?
             ORDER BY i.first_seen_at DESC LIMIT 1
             """,
-            (session_id,),
+            (session_id, kind_like),
         ).fetchone()
         if row is not None and (resumed or row["status"] == "active"):
             print("resumed" if resumed else "started")
