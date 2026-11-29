@@ -227,6 +227,8 @@ class Config:
     batch_age_min, or one goes now; a busy tab's hooks deliver as they come."""
     batch_age_min: float = 5.0
     """The longest such a message waits for its batch; 0 wakes for each message at once."""
+    batch_on_age_min: float = 0.0
+    """The last batch_age_min that was on, kept by `guild batch off` for `guild batch on`; 0 means none."""
     shadow_filter: bool = False
     """Judges each message to a team lead after delivery, as a wake-up filter would, and only logs the verdict."""
     shadow_filter_url: str = "https://api.typesafe.ai/v1/systemone"
@@ -440,6 +442,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         people_dir=_str(raw, "people_dir", defaults.people_dir),
         batch_count=_positive(raw, "batch_count", defaults.batch_count),
         batch_age_min=_non_negative(raw, "batch_age_min", defaults.batch_age_min),
+        batch_on_age_min=_non_negative(raw, "batch_on_age_min", defaults.batch_on_age_min),
         shadow_filter=_bool(raw, "shadow_filter", defaults.shadow_filter),
         shadow_filter_url=_str(raw, "shadow_filter_url", defaults.shadow_filter_url),
         shadow_filter_threshold=_fraction(raw, "shadow_filter_threshold", defaults.shadow_filter_threshold),

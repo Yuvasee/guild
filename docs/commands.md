@@ -1063,6 +1063,36 @@ options:
   -h, --help  show this help message and exit
 ```
 
+### guild batch
+
+show or change how mail batches for an idle tab: on, off, or minutes and messages
+
+```text
+usage: guild batch [-h] {on,off,set} ...
+
+positional arguments:
+  {on,off,set}
+    on          batch again, with the last minutes it had when on
+    off         wake an idle tab for each message at once
+    set         change the wait, the count or both; 0 minutes is off
+
+options:
+  -h, --help    show this help message and exit
+```
+
+### guild batch set
+
+change the wait, the count or both; 0 minutes is off
+
+```text
+usage: guild batch set [-h] [--minutes MINUTES] [--messages MESSAGES]
+
+options:
+  -h, --help           show this help message and exit
+  --minutes MINUTES    the longest a message waits for its batch
+  --messages MESSAGES  messages waiting that wake the tab
+```
+
 ### guild stats week
 
 PRs merged, their commits, and how often the owner did not understand

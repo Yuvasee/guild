@@ -21,6 +21,7 @@ from bridge.attention import (
     map_page_to_ranked_page,
     store_projects,
 )
+from bridge.batch_setting import describe_batching, map_command_to_values, write_top_level_keys
 from bridge.board import (
     AddressError,
     MessageStateError,
@@ -49,7 +50,7 @@ from bridge.colleague_comments import (
     record_draft,
     record_small_call,
 )
-from bridge.config import Config, Remote, db_path, load_config, state_dir
+from bridge.config import Config, Remote, config_path, db_path, load_config, state_dir
 from bridge.context_watch import map_screen_to_model_pct
 from bridge.db import now_ms, run_typed_command, transaction
 from bridge.doc_screen import screen_doc_for_warnings
@@ -431,6 +432,17 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = sub.add_parser("day", help=f"{config.owner_name} is on again; how loaded each lead is and its next work")
     p.set_defaults(func=cmd_day)
 
+    p = sub.add_parser(
+        "batch", help="show or change how mail batches for an idle tab: on, off, or minutes and messages"
+    )
+    batch_sub = p.add_subparsers(dest="batch_command")
+    batch_sub.add_parser("on", help="batch again, with the last minutes it had when on")
+    batch_sub.add_parser("off", help="wake an idle tab for each message at once")
+    p = batch_sub.add_parser("set", help="change the wait, the count or both; 0 minutes is off")
+    p.add_argument("--minutes", type=float, help="the longest a message waits for its batch")
+    p.add_argument("--messages", type=int, help="messages waiting that wake the tab")
+    sub.choices["batch"].set_defaults(func=cmd_batch)
+
     p = sub.add_parser("stats", help="numbers for the weekly report")
     stats_sub = p.add_subparsers(dest="stats_command", required=True)
     p = stats_sub.add_parser("week", help="PRs merged, their commits, and how often the owner did not understand")
@@ -657,6 +669,20 @@ def cmd_lead_park(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
         "notices again" if until is None else time.strftime("parked until %Y-%m-%d %H:%M", time.localtime(until / 1000))
     )
     print(f"{lead.display_name}: 'has room' {when}")
+    return 0
+
+
+def cmd_batch(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    action = args.batch_command
+    if action is not None:
+        values = map_command_to_values(
+            config, str(action), getattr(args, "minutes", None), getattr(args, "messages", None)
+        )
+        write_top_level_keys(config_path(), values)
+        config = load_config()
+    print(describe_batching(config))
+    if action is not None:
+        print("bridge serve takes this within 30 s; no restart")
     return 0
 
 

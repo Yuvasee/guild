@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import traceback
 import urllib.parse
 from collections.abc import Callable
@@ -65,7 +66,7 @@ from bridge.colleague_comments import (
     settle_unfinished_choices,
 )
 from bridge.compaction import give_up_driving, map_screen_to_draft
-from bridge.config import Config, db_path, state_dir
+from bridge.config import Config, db_path, load_config, state_dir
 from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_screen, record_context_screens
 from bridge.db import connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
@@ -365,6 +366,7 @@ class DashboardState:
         self._github_spell = FailureSpell()
         self._projects_retry_at = 0
         self._unpublished_told: dict[str, int] = {}
+        self._batch_reload_error: str | None = None
         self._batch_spawned_at: dict[str, int] = {}
         """When maintenance last woke each tab for its batch; lost on restart, which costs one extra spawn."""
         self._inspected_transcripts: Inspected = {}
@@ -900,6 +902,7 @@ class DashboardState:
     def maintain_forever(self) -> None:
         """Escalates overdue requests even when no session is active and nobody has the page open."""
         while True:
+            self._reload_batch_settings()
             try:
                 with self._connection() as conn:
                     # Locks and tab names must stay current with every page closed: hooks trust them.
@@ -945,6 +948,18 @@ class DashboardState:
             except sqlite3.Error as exc:
                 print(f"maintenance failed: {exc}", flush=True)
             self._rest("maintain_forever", MAINTAIN_EVERY_S)
+
+    def _reload_batch_settings(self) -> None:
+        """`guild batch` edits config.toml; serve holds its Config from start, so each round takes these two again."""
+        try:
+            fresh = load_config()
+        except (OSError, ValueError, tomllib.TOMLDecodeError) as exc:
+            if self._batch_reload_error != str(exc):
+                self._batch_reload_error = str(exc)
+                log_error("batch settings", f"config.toml unreadable, batching stays as it was: {exc}")
+            return
+        self._batch_reload_error = None
+        self.config = replace(self.config, batch_count=fresh.batch_count, batch_age_min=fresh.batch_age_min)
 
     def _alert_watchers(self, conn: sqlite3.Connection) -> None:
         try:
