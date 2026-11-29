@@ -38,6 +38,8 @@ WORKER_COMMANDS = frozenset({
     "send", "reply", "ack", "done", "decline", "focus", "keep", "inbox", "show", "claim", "renew", "release", "who",
     "claims",
 })  # fmt: skip
+# A worker may run an undelivered write again with its id (gbridge --request-id): inside this, it runs once.
+CLI_IDS_KEPT_S = 24 * 3600
 _BRIDGE_COMMAND_RE = re.compile(r"(?<![\w/.-])bridge (?=(?:" + "|".join(sorted(WORKER_COMMANDS)) + r")\b)")
 
 
@@ -245,6 +247,42 @@ def run_host_cli(record: HostWorker, argv: list[str], stdin: str) -> dict[str, o
     }
 
 
+_cli_runs: dict[tuple[str, str], tuple[threading.Event, dict[str, object], float]] = {}
+_cli_runs_lock = threading.Lock()
+
+
+def run_host_cli_once(record: HostWorker, argv: list[str], stdin: str, request_id: str) -> dict[str, object]:
+    """gbridge sends a call that timed out again with its id; one that had arrived gets the first run's answer.
+
+    Kept in memory: a repeat across a restart of serve runs twice."""
+    if not request_id:
+        return run_host_cli(record, argv, stdin)
+    key = (record.worker, request_id)
+    now = time.monotonic()
+    with _cli_runs_lock:
+        while _cli_runs and now - next(iter(_cli_runs.values()))[2] > CLI_IDS_KEPT_S:
+            del _cli_runs[next(iter(_cli_runs))]
+        run = _cli_runs.get(key)
+        first = run is None
+        if run is None:
+            run = _cli_runs[key] = (threading.Event(), {}, now)
+    done, answer, _ = run
+    if first:
+        try:
+            answer.update(run_host_cli(record, argv, stdin))
+        finally:
+            if not answer:
+                # It failed before it had an answer; gbridge gets a 500 and its retry runs it again.
+                with _cli_runs_lock:
+                    _cli_runs.pop(key, None)
+            done.set()
+    else:
+        done.wait(CLI_TIMEOUT_S + 10)
+    if not answer:
+        raise RuntimeError(f"gbridge call {request_id}: its first run failed or has not finished")
+    return dict(answer)
+
+
 def convert_bridge_commands_to_gbridge(text: str) -> str:
     """bridge's wording names its own commands; on the host the worker has to type gbridge."""
     return _BRIDGE_COMMAND_RE.sub("gbridge ", text)
@@ -277,11 +315,12 @@ class WorkerApiHandler(BaseHTTPRequestHandler):
                 )  # fmt: skip
                 self._json(200, answer)
             elif self.path == "/cli":
-                argv, stdin = data.get("argv"), data.get("stdin", "")
-                if not isinstance(argv, list) or not isinstance(stdin, str):
-                    self._json(400, {"stderr": "expected {argv: [string], stdin: string}"})
+                argv, stdin, request_id = data.get("argv"), data.get("stdin", ""), data.get("id", "")
+                if not isinstance(argv, list) or not isinstance(stdin, str) or not isinstance(request_id, str):
+                    self._json(400, {"stderr": "expected {argv: [string], stdin: string, id?: string}"})
                     return
-                self._json(200, run_host_cli(record, [str(a) for a in cast(list[Any], argv)], stdin))
+                args = [str(a) for a in cast(list[Any], argv)]
+                self._json(200, run_host_cli_once(record, args, stdin, request_id))
             else:
                 self._json(404, {"stderr": "not found"})
         except Exception:

@@ -2,6 +2,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,7 @@ from typing import Any
 import pytest
 from conftest import BridgeEnv, SpawnProcess
 
-from bridge import gbridge, host_side, host_workers
+from bridge import gbridge, host_side, host_workers, worker_api
 from bridge.config import Config, Remote, load_config, map_toml_to_config
 from bridge.db import connect
 from bridge.hooks import HookCaller, handle_hook
@@ -653,6 +654,120 @@ def test_gbridge_says_plainly_when_the_mac_is_unreachable(
     assert code == gbridge.UNREACHABLE_EXIT
     assert "not reachable" in capsys.readouterr().err
     assert gbridge.main(["post", "x"]) == 2
+
+
+class _GbridgeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+def _gbridge_write_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _GbridgeClock:
+    monkeypatch.setenv("GBRIDGE_DIR", str(tmp_path))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    clock = _GbridgeClock()
+    monkeypatch.setattr(gbridge, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep))
+    return clock
+
+
+def test_a_write_the_mac_cannot_take_retries_with_one_id_until_it_lands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clock = _gbridge_write_home(tmp_path, monkeypatch)
+    tries: list[dict[str, Any]] = []
+    failures: list[Any] = [
+        TimeoutError("timed out"),
+        {"code": 2, "stderr": "gbridge: bridge refused (500)", "http_status": 500},
+        ValueError("cut answer"),
+    ]
+
+    def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        tries.append(body)
+        assert timeout <= gbridge.CLI_TIMEOUT_S
+        failure = failures.pop(0) if failures else {"code": 0, "stdout": "#7 info → eli\n"}
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    monkeypatch.setattr(gbridge, "post", post)
+
+    assert gbridge.main(["send", "eli", "report"]) == 0
+
+    assert capsys.readouterr().out == "#7 info → eli\n"
+    assert len(tries) == 4 and len({t["id"] for t in tries}) == 1
+    assert clock.sleeps == [2, 4, 8]
+
+
+def test_a_write_not_delivered_in_the_window_says_so_and_its_repeat_runs_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clock = _gbridge_write_home(tmp_path, monkeypatch)
+    runs: list[list[str]] = []
+    monkeypatch.setattr(worker_api, "run_host_cli", lambda record, argv, stdin: runs.append(argv) or {"code": 0})
+    mac_up = False
+
+    def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        if not mac_up and runs:
+            raise ConnectionRefusedError("connection refused")
+        # The first try reaches the Mac, but its answer is lost on the way back.
+        answer = worker_api.run_host_cli_once(_record(), body["argv"], body["stdin"], body["id"])
+        if not mac_up:
+            clock.now += timeout
+            raise TimeoutError("timed out")
+        return answer
+
+    monkeypatch.setattr(gbridge, "post", post)
+
+    assert gbridge.main(["send", "eli", "the report"]) == gbridge.UNREACHABLE_EXIT
+
+    err = capsys.readouterr().err
+    assert "not delivered: the Mac's bridge was unreachable for" in err
+    assert clock.now <= gbridge.WRITE_RETRY_FOR_S
+    again = shlex.split(err.strip().splitlines()[-1])
+    assert again[:2] == ["gbridge", "--request-id"] and again[3:] == ["send", "eli", "the report"]
+    mac_up = True
+    assert gbridge.main(again[1:]) == 0
+    assert runs == [["send", "eli", "the report"]]
+    assert gbridge.main(["--request-id", "not hex!", "send", "eli", "x"]) == 2
+
+
+def test_the_mac_runs_a_call_id_once_for_a_day_however_many_calls_come_between(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runs: list[list[str]] = []
+    now = time.monotonic()
+    monkeypatch.setattr(worker_api.time, "monotonic", lambda: now)
+
+    def run_host_cli(record: HostWorker, argv: list[str], stdin: str) -> dict[str, object]:
+        runs.append(argv)
+        if argv == ["send", "eli", "fails"] and runs.count(argv) == 1:
+            raise OSError("bridge did not start")
+        return {"code": 0}
+
+    monkeypatch.setattr(worker_api, "run_host_cli", run_host_cli)
+    once = worker_api.run_host_cli_once
+
+    once(_record(), ["send", "eli", "report"], "", "id-report")
+    for n in range(1001):
+        once(_record(worker="g-other-cd34"), ["ack", str(n)], "", f"id-{n}")
+    assert once(_record(), ["send", "eli", "report"], "", "id-report") == {"code": 0}
+    assert runs.count(["send", "eli", "report"]) == 1
+
+    now += worker_api.CLI_IDS_KEPT_S + 1
+    once(_record(), ["send", "eli", "report"], "", "id-report")
+    assert runs.count(["send", "eli", "report"]) == 2
+
+    # A first run that failed before it had an answer is no answer: the retry runs it.
+    with pytest.raises(OSError):
+        once(_record(), ["send", "eli", "fails"], "", "id-fails")
+    assert once(_record(), ["send", "eli", "fails"], "", "id-fails") == {"code": 0}
 
 
 def test_gbridge_reads_stdin_only_for_keep_without_text() -> None:

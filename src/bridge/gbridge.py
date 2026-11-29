@@ -8,6 +8,7 @@ Standard library only. Not named bridge: on Linux that is the network tool.
 import contextlib
 import fcntl
 import fnmatch
+import http.client
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -41,6 +43,9 @@ PENDING_FILE = "pending-hook.json"
 REPLAY_EVERY_S = 20
 REPLAY_FOR_S = 24 * 3600
 UNREACHABLE_EXIT = 75
+# Under the 120 s Claude's Bash tool gives a command by default, so the worker reads the final answer.
+WRITE_RETRY_FOR_S = 100
+WRITE_RETRY_DELAYS_S = (2, 4, 8, 15, 30)
 # Claude gives the hook 15 s and runs the command if it times out; the guard must answer, or refuse, before then.
 GUARD_TIMEOUT_S = 10
 GUARD_DEADLINE_S = 12
@@ -90,10 +95,15 @@ def main(argv: list[str]) -> int:
     if argv == ["_replay"]:
         replay_pending(home)
         return 0
-    if not argv or argv[0] not in COMMANDS:
+    request_id = ""
+    if argv[:1] == ["--request-id"] and len(argv) > 1:
+        request_id, argv = argv[1], argv[2:]
+    if not argv or argv[0] not in COMMANDS or not re.fullmatch(r"[0-9a-f]{0,32}", request_id):
         print(f"usage: gbridge {{{','.join(COMMANDS)}}} ...  (the same arguments as bridge)", file=sys.stderr)
         return 2
     stdin = sys.stdin.read() if reads_stdin(argv) else ""
+    if is_write(argv):
+        return send_write(home, argv, stdin, request_id or uuid.uuid4().hex)
     try:
         answer = post(home, "/cli", {"argv": argv, "stdin": stdin}, CLI_TIMEOUT_S)
     except OSError as exc:
@@ -103,10 +113,58 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
         return UNREACHABLE_EXIT
+    return print_answer(answer)
+
+
+def print_answer(answer: dict[str, Any]) -> int:
     sys.stdout.write(str(answer.get("stdout") or ""))
     sys.stderr.write(str(answer.get("stderr") or ""))
     code = answer.get("code")
     return code if isinstance(code, int) else 1
+
+
+def is_write(argv: list[str]) -> bool:
+    """Retried while the Mac is away; focus is not, as a newer one replaces it anyway."""
+    if argv[0] == "keep":
+        return "--show" not in argv
+    return argv[0] in ("send", "reply", "ack", "done", "decline")
+
+
+def send_write(home: Path, argv: list[str], stdin: str, request_id: str) -> int:
+    """Every try carries one id, which the Mac runs once: a try that timed out after it arrived is not run again."""
+    started = time.monotonic()
+    deadline = started + WRITE_RETRY_FOR_S
+    delays = iter(WRITE_RETRY_DELAYS_S)
+    while True:
+        try:
+            return print_answer(post_write(home, argv, stdin, request_id, deadline - time.monotonic()))
+        except OSError as exc:
+            error = exc
+            delay = next(delays, WRITE_RETRY_DELAYS_S[-1])
+            if time.monotonic() + delay >= deadline:
+                break
+            time.sleep(delay)
+    again = shlex.join(["gbridge", "--request-id", request_id, *argv])
+    print(
+        f"gbridge: not delivered: the Mac's bridge was unreachable for {round(time.monotonic() - started)} s "
+        f"({error}); the Mac may be asleep or offline. Your work here goes on. Run this exact command again later"
+        f"{' with the same input' if stdin else ''}; it is safe to repeat within a day, as the Mac runs this id "
+        f"once:\n{again}",
+        file=sys.stderr,
+    )
+    return UNREACHABLE_EXIT
+
+
+def post_write(home: Path, argv: list[str], stdin: str, request_id: str, timeout: float) -> dict[str, Any]:
+    """OSError when the command may not have run: no answer, a cut one, or bridge failing on the Mac."""
+    body = {"argv": argv, "stdin": stdin, "id": request_id}
+    try:
+        answer = post(home, "/cli", body, max(1.0, min(CLI_TIMEOUT_S, timeout)))
+    except (http.client.HTTPException, ValueError) as exc:
+        raise OSError(f"a broken answer: {type(exc).__name__}") from exc
+    if int(answer.get("http_status") or 0) >= 500:
+        raise OSError(f"bridge failed on the Mac ({answer['http_status']})")
+    return answer
 
 
 def reads_stdin(argv: list[str]) -> bool:
@@ -600,7 +658,8 @@ def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[st
             raw: Any = json.loads(response.read() or b"{}")
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", "replace")[:300]
-        return {"stdout": "", "stderr": f"gbridge: bridge refused ({exc.code}): {detail}\n", "code": 2}
+        return {"stdout": "", "stderr": f"gbridge: bridge refused ({exc.code}): {detail}\n", "code": 2,
+                "http_status": exc.code}  # fmt: skip
     return cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
 
 
