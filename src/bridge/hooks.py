@@ -234,6 +234,8 @@ def run_hook(event: str) -> int:
     """Entry point for every hook: fail open, never block the session, always exit 0."""
     event_ns = time.time_ns()
     output = ""
+    payload: dict[str, object] = {}
+    config: Config | None = None
     try:
         payload = map_stdin_to_payload(sys.stdin.read())
         config = load_config()
@@ -259,6 +261,11 @@ def run_hook(event: str) -> int:
             spawn_pin_restore(result.instance_id, result.pin_conversation)
     except Exception:
         log_error(f"hook {event}", traceback.format_exc())
+        try:
+            if event == "PreToolUse" and config:
+                output = find_text_denial(None, payload, config, env=os.environ)
+        except Exception:
+            log_error(f"hook {event}", traceback.format_exc())
     if output:
         sys.stdout.write(output)
     return 0
@@ -1376,14 +1383,14 @@ _GLOB_RE = re.compile(r"[*?[]")
 
 
 def find_mac_suite_refusal(
-    conn: sqlite3.Connection, config: Config, command: str, conversation_id: str | None, env: Mapping[str, str]
+    conn: sqlite3.Connection | None, config: Config, command: str, conversation_id: str | None, env: Mapping[str, str]
 ) -> str | None:
     """The owner's rule: whole and parallel test runs go to worker_host, in any repo, never to the Mac they work on."""
     if not ON_MAC or not config.worker_host or (job := find_mac_suite_job(command, env)) is None:
         return None
     remote = next((r for r in config.remotes if r.name == config.worker_host), None)
     host = remote.ssh if remote else config.worker_host
-    who = _find_handle(conn, conversation_id) or (conversation_id or "?")[:8]
+    who = (conn and _find_handle(conn, conversation_id)) or (conversation_id or "?")[:8]
     return (
         f"bridge: no {job} on this Mac: the owner's rule is that whole and parallel test runs go to the worker host, "
         f"{host}. Here, name test files or node ids (-k on a named file is fine) and run them without -n. In a "
@@ -1623,6 +1630,49 @@ def _is_worker(
     )
 
 
+def find_text_denial(
+    conn: sqlite3.Connection | None,
+    payload: dict[str, object],
+    config: Config,
+    host_checkout: HostRepoReader | None = None,
+    env: Mapping[str, str] | None = None,
+) -> str:
+    """The refusals that need no bridge DB (conn only names the caller), so they hold when it cannot be read."""
+    from bridge.title_guard import (
+        find_owner_label_writes,
+        find_prefixed_linear_title,
+        find_prefixed_titles,
+        map_label_write_to_denial,
+        map_titles_to_denial,
+    )
+
+    raw_input = payload.get("tool_input")
+    tool_input = cast(dict[str, object], raw_input) if isinstance(raw_input, dict) else {}
+    tool = str(payload.get("tool_name") or "")
+    if (linear_title := find_prefixed_linear_title(tool, tool_input)) is not None:
+        return _deny(map_titles_to_denial([linear_title]))
+    command = tool_input.get("command")
+    if tool != "Bash" or not isinstance(command, str):
+        return ""
+    local = host_checkout is None
+    refusal = (
+        find_kill_by_name_refusal(command)
+        or find_untargeted_agterm_refusal(command)
+        or (CARD_ANSWER_REFUSAL if is_card_answer(command) else None)
+        or find_rule_refusal(command, config)
+        or find_unnamed_cluster_refusal(command)
+        or (find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd()) if local else None)
+        or (find_mac_suite_refusal(conn, config, command, _str(payload, "session_id"), env or {}) if local else None)
+        or (map_titles_to_denial(titles) if (titles := find_prefixed_titles(command)) else None)
+        or (
+            map_label_write_to_denial(config.review_owner_label, config.owner_name, writes[0])
+            if (writes := find_owner_label_writes(command, config.review_owner_label))
+            else None
+        )
+    )
+    return _deny(refusal) if refusal else ""
+
+
 def _check_pre_tool_use(
     conn: sqlite3.Connection,
     payload: dict[str, object],
@@ -1649,31 +1699,14 @@ def _check_pre_tool_use(
     from bridge.title_guard import (  # it loads the review modules, which other hooks never use
         find_colleague_reply_refusal,
         find_missing_issue_refusal,
-        find_owner_label_writes,
-        find_prefixed_linear_title,
-        find_prefixed_titles,
         find_restricted_path_refusal,
         find_unclaimed_prs,
-        map_label_write_to_denial,
-        map_titles_to_denial,
     )
 
     raw_input = payload.get("tool_input")
     tool_input = cast(dict[str, object], raw_input) if isinstance(raw_input, dict) else {}
-    tool = str(payload.get("tool_name") or "")
-    linear_title = find_prefixed_linear_title(tool, tool_input)
-    if linear_title is not None:
-        return _deny(map_titles_to_denial([linear_title]))
     command = tool_input.get("command")
-    if tool != "Bash" or not isinstance(command, str):
-        return ""
-    if kill := find_kill_by_name_refusal(command):
-        return _deny(kill)
-    if untargeted := find_untargeted_agterm_refusal(command):
-        return _deny(untargeted)
-    if is_card_answer(command):
-        return _deny(CARD_ANSWER_REFUSAL)
-    if rule := find_rule_refusal(command, config):
+    if payload.get("tool_name") == "Bash" and isinstance(command, str) and (rule := find_rule_refusal(command, config)):
         unprotected = replace(config, prod_kube_contexts=())
         session = _str(payload, "session_id") or ""
         if find_rule_refusal(command, unprotected) or not find_command_waiver(conn, command, session, now_ms()):
@@ -1683,14 +1716,10 @@ def _check_pre_tool_use(
         if _is_denial(decision) or not take_command_waiver(conn, command, session, now_ms()):
             return decision if _is_denial(decision) else _deny(rule)
         return decision
-    if unnamed_cluster := find_unnamed_cluster_refusal(command):
-        return _deny(unnamed_cluster)
-    if host_checkout is None and (codex := find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd())):
-        return _deny(codex)
-    if host_checkout is None and (
-        suite := find_mac_suite_refusal(conn, config, command, _str(payload, "session_id"), env or {})
-    ):
-        return _deny(suite)
+    if denial := find_text_denial(conn, payload, config, host_checkout, env):
+        return denial
+    if payload.get("tool_name") != "Bash" or not isinstance(command, str):
+        return ""
     if (
         config.gh_quota_reserve
         and _spends_gh_quota(command)
@@ -1698,11 +1727,6 @@ def _check_pre_tool_use(
         and (low_quota := find_quota_refusal(config.gh_quota_reserve))
     ):
         return _deny(low_quota)
-    titles = find_prefixed_titles(command)
-    if titles:
-        return _deny(map_titles_to_denial(titles))
-    if label_writes := find_owner_label_writes(command, config.review_owner_label):
-        return _deny(map_label_write_to_denial(config.review_owner_label, config.owner_name, label_writes[0]))
     cwd = _str(payload, "cwd")
     if host_checkout is None:
         missing_issue = find_missing_issue_refusal(conn, config, command, cwd or os.getcwd())

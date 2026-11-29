@@ -1,12 +1,16 @@
+import io
 import json
 import sqlite3
 import subprocess
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from conftest import BridgeEnv, SpawnProcess
 from test_leads import Team
 
+from bridge import hooks
 from bridge.board import MessageStateError, Party, Recipient, send_message
 from bridge.config import Config, map_toml_to_config
 from bridge.db import connect, transaction
@@ -238,6 +242,27 @@ def test_a_waiver_is_spent_only_when_no_other_check_refuses_the_command(tmp_path
 
     assert "names no cluster" in json.loads(decision)["hookSpecificOutput"]["permissionDecisionReason"]
     assert conn.execute("SELECT command_run_at FROM user_items WHERE id = ?", (item,)).fetchone()[0] is None
+
+
+@pytest.mark.parametrize(
+    ("command", "denied"),
+    [("kubectl --context acme-prod -n shop delete pod web", True), ("pytest -n 4", True), ("ls", False)],
+)
+def test_a_refusal_read_from_the_command_alone_holds_when_the_database_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str, denied: bool
+) -> None:
+    monkeypatch.setattr(hooks, "ON_MAC", True)
+    monkeypatch.setattr(hooks, "load_config", lambda: replace(PROD, worker_host="pod"))
+    monkeypatch.setattr(hooks, "connect", Mock(side_effect=sqlite3.OperationalError("database is locked")))
+    payload = {"session_id": "conv-aide", "cwd": "/w", "tool_name": "Bash", "tool_input": {"command": command}}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+
+    assert hooks.run_hook("PreToolUse") == 0
+
+    out = capsys.readouterr().out
+    assert (json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else None) == (
+        "deny" if denied else None
+    )
 
 
 CARD_ANSWERS = [
