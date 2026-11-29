@@ -143,7 +143,7 @@ from bridge.registry import (
     reconcile,
     set_handle,
 )
-from bridge.review_digest import backfill_audiences, build_digest
+from bridge.review_digest import build_digest
 from bridge.review_post import (
     ReviewError,
     map_arg_to_ref,
@@ -153,7 +153,6 @@ from bridge.review_post import (
     record_unhold,
     reopen_unsent_post,
 )
-from bridge.review_slack import SlackError
 from bridge.review_worktree import DocError, register_doc
 from bridge.reviews import clear_approval_waiver, find_owner, map_db_to_reviews, record_approval_waiver
 from bridge.start_context import CONSTITUTION_PATH
@@ -428,11 +427,6 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_review_repost)
 
     p = sub.add_parser("digest", help="the review channel's digest of published PRs nobody has settled; posts nothing")
-    p.add_argument(
-        "--backfill-audiences",
-        action="store_true",
-        help="once: read the channel and fill the audience of posts made before Publish recorded it",
-    )
     p.set_defaults(func=cmd_digest)
     p = sub.add_parser("day", help=f"{config.owner_name} is on again; how loaded each lead is and its next work")
     p.set_defaults(func=cmd_day)
@@ -1588,13 +1582,6 @@ def cmd_review_published(args: argparse.Namespace, conn: sqlite3.Connection, con
 
 
 def cmd_digest(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    if args.backfill_audiences:
-        try:
-            with transaction(conn):
-                print(backfill_audiences(conn, config, now_ms()))
-        except SlackError as exc:
-            raise UsageError(str(exc)) from exc
-        return 0
     print(build_digest(conn, config, now_ms()))
     return 0
 

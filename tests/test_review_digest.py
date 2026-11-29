@@ -1,4 +1,3 @@
-import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -6,8 +5,8 @@ from typing import Any
 from test_reviews import CONFIG, make_pr, setup_pr
 
 from bridge.db import transaction
-from bridge.review_digest import backfill_audiences, build_digest, map_post_to_audience
-from bridge.review_post import map_pr_to_slack_text, record_post_choice
+from bridge.review_digest import build_digest
+from bridge.review_post import record_post_choice
 from bridge.reviews import store_open_prs
 
 NOW = 1_793_700_000_000
@@ -76,51 +75,40 @@ def test_a_pr_with_changes_requested_or_no_post_is_left_out_and_an_empty_digest_
     assert build_digest(conn, CONFIG_PEOPLE, NOW) == "Nothing waiting."
 
 
-def test_a_post_reads_back_as_its_audience() -> None:
-    text = map_pr_to_slack_text(URL, "adds a thing", True, ["U01AAAA0001", "U01BBBB0002"], "please look")
-    assert map_post_to_audience(text) == (True, ["U01AAAA0001", "U01BBBB0002"])
-    assert map_post_to_audience(map_pr_to_slack_text(URL, "adds a thing", False, [])) == (False, [])
-
-
-def test_the_backfill_fills_each_prs_audience_from_its_earliest_post_once(tmp_path: Path) -> None:
-    conn = seed(tmp_path)
+def test_a_stack_prints_parent_first_at_any_depth_in_one_group_whatever_its_issue_keys(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, number=20, ref="pr:Org/app#20", title="KEY-2 root", url="https://x/pull/20")
     with transaction(conn):
-        conn.execute("UPDATE review_prs SET post_mentions = NULL, post_direct = NULL")
-        conn.execute("UPDATE review_prs SET post_seen_at = 700")
-    pages = [
-        {
-            "messages": [
-                {"ts": "5.000002", "text": f"<{URL}> - again <@U01BBBB0002>"},
-                {"ts": "5.000001", "text": map_pr_to_slack_text(URL, "adds", True, ["U01AAAA0001"])},
-                {"ts": "4.000001", "text": "<https://github.com/Org/app/pull/8> - Child of seven"},
-            ],
-            "has_more": False,
-        }
+        for number, parent, seen in ((22, 21, 501), (21, 20, 502)):
+            store_open_prs(
+                conn,
+                [
+                    make_pr(
+                        ref=f"pr:Org/app#{number}",
+                        number=number,
+                        title=f"KEY-{number} step",
+                        url=f"https://x/pull/{number}",
+                        stack_parent=f"pr:Org/app#{parent}",
+                    )
+                ],
+                seen,
+            )
+        for number in (20, 21, 22):
+            publish(conn, number)
+    lines = build_digest(conn, CONFIG, NOW).splitlines()
+    assert [line.split(" - ")[0] for line in lines] == [
+        "*KEY-2*",
+        "<https://x/pull/20|app#20>",
+        "<https://x/pull/21|app#21>",
+        "<https://x/pull/22|app#22>",
     ]
-    asked: list[str] = []
-
-    def fetch(method: str, params: dict[str, str]) -> dict[str, Any]:
-        asked.append(method)
-        return {"url": "https://acme.slack.com/"} if method == "auth.test" else pages[0]
-
-    out = backfill_audiences(conn, CONFIG_PEOPLE, NOW, fetch)
-    assert out == "read 3 posts, filled 2 PRs, 2 still without an audience"
-    rows = {r["number"]: (r["post_direct"], r["post_mentions"]) for r in conn.execute("SELECT * FROM review_prs")}
-    assert rows[7] == (1, json.dumps(["U01AAAA0001"])) and rows[8] == (0, "[]") and rows[10] == (None, None)
-    again = backfill_audiences(conn, CONFIG_PEOPLE, NOW, fetch)
-    assert again.startswith("read 3 posts, filled 0 PRs")
+    assert "(on #21)" in lines[3]
 
 
-def test_the_backfill_leaves_a_recorded_audience_and_a_pr_bridge_may_still_ask_reviewers_for(tmp_path: Path) -> None:
-    conn = seed(tmp_path)
+def test_a_draft_is_left_out_and_a_title_cannot_become_slack_markup(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, title="Fix <T> & <!here>")
     with transaction(conn):
-        conn.execute("UPDATE review_prs SET post_state = 'posted', post_seen_at = NULL, reviewers_told_at = NULL")
-        conn.execute("UPDATE review_prs SET post_mentions = NULL, post_direct = NULL WHERE number = 8")
-    page = {"messages": [{"ts": "5.000001", "text": f"<{URL}> - x - direct"}], "has_more": False}
-
-    def fetch(method: str, params: dict[str, str]) -> dict[str, Any]:
-        return {"url": "https://acme.slack.com/"} if method == "auth.test" else page
-
-    backfill_audiences(conn, CONFIG_PEOPLE, NOW, fetch)
-    row = conn.execute("SELECT post_direct, post_mentions FROM review_prs WHERE number = 7").fetchone()
-    assert (row[0], row[1]) == (1, json.dumps(["U01AAAA0001", "U01CCCC0003"]))
+        store_open_prs(conn, [make_pr(ref="pr:Org/app#8", number=8, draft=True, url="https://x/pull/8")], 500)
+        publish(conn, 7)
+        publish(conn, 8)
+    lines = build_digest(conn, CONFIG, NOW).splitlines()
+    assert len(lines) == 2 and "Fix &lt;T&gt; &amp; &lt;!here&gt;" in lines[1] and "pull/8" not in lines[1]
