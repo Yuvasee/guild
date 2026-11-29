@@ -2097,9 +2097,18 @@ def map_rows_to_overlaps(rows: Sequence[sqlite3.Row], config: Config) -> dict[tu
     changes its default-branch PR's files by design."""
     excluded = list_loc_excluded(config)
     children: dict[str, list[str]] = {}
+    by_head = {(str(r["repo"]).casefold(), str(r["head"])): str(r["ref"]).casefold() for r in rows}
+    by_oid = {str(r["head_oid"]): str(r["ref"]).casefold() for r in rows}
     for r in rows:
+        ref = str(r["ref"]).casefold()
+        # A PR retargeted past its parent still holds the parent's head among its commits, and stack_parent can come
+        # back empty while the PR its base names is still open in this poll.
+        parents = {by_oid.get(oid) for oid in json.loads(str(r["commit_oids"]))}
+        parents |= {by_head.get((str(r["repo"]).casefold(), str(r["base"])))}
         if r["stack_parent"]:
-            children.setdefault(str(r["stack_parent"]).casefold(), []).append(str(r["ref"]).casefold())
+            parents.add(str(r["stack_parent"]).casefold())
+        for parent in parents - {None, ref}:
+            children.setdefault(str(parent), []).append(ref)
     repos = {str(r["ref"]): str(r["repo"]).casefold() for r in rows}
     paths = {
         str(r["ref"]): {p for p in json.loads(str(r["files"])) if not is_loc_excluded(p, excluded)}

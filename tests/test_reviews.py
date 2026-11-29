@@ -3506,6 +3506,10 @@ def test_a_cleared_head_or_a_draft_stops_the_bot_wait_and_a_draft_forgets_what_w
 
 
 OTHER = "pr:Org/app#8"
+OTHER_PR = {
+    "ref": OTHER, "number": 8, "title": "U", "url": "https://x/8", "head": "dev/b",
+    "head_oid": "b1", "commits": (("b1", 1000),),
+}  # fmt: skip
 
 
 def setup_overlap(tmp_path: Path, a: dict[str, Any], b: dict[str, Any]) -> Any:
@@ -3515,7 +3519,7 @@ def setup_overlap(tmp_path: Path, a: dict[str, Any], b: dict[str, Any]) -> Any:
             conn,
             [
                 make_pr(**{"head": "dev/a", **a}),
-                make_pr(**{"ref": OTHER, "number": 8, "title": "U", "url": "https://x/8", "head": "dev/b", **b}),
+                make_pr(**{**OTHER_PR, **b}),
             ],
             500,
         )
@@ -3585,6 +3589,37 @@ def test_no_overlap_for_a_stack_excluded_files_another_repo_or_a_backport(
         add_session(conn, "c1", "ana", branch="dev/a")
         assert tell_overlaps(conn, config, 1000) == []
     assert all(p["reviews_gap"] is None for p in map_db_to_reviews(conn, config, 1000)["prs"])  # type: ignore[union-attr]
+
+
+def make_stacked(number: int, base: str, commits: tuple[str, ...], stack_parent: int | None = None) -> OpenPr:
+    return make_pr(
+        ref=f"pr:Org/app#{number}", number=number, url=f"https://x/{number}", head=f"dev/{number}",
+        head_oid=commits[-1], commits=tuple((oid, 1000) for oid in commits), base=base,
+        stack_parent=f"pr:Org/app#{stack_parent}" if stack_parent else None, files=("app/scan.py",),
+    )  # fmt: skip
+
+
+def test_no_overlap_inside_a_stack_whose_pr_was_retargeted_past_its_parent_or_lost_its_stack_parent(
+    tmp_path: Path,
+) -> None:
+    conn = connect(tmp_path / "t.db")
+    # 1 <- 2 <- 3 <- 4 folded: 3 retargeted from dev/2 onto dev/1 carries 2's commits until 2 closes, and 2's
+    # stack_parent came back empty though its base is 1's open head. 9 on main changes the same file.
+    prs = [
+        make_stacked(1, "main", ("r1",)),
+        make_stacked(2, "dev/1", ("m1", "m2")),
+        make_stacked(3, "dev/1", ("m1", "m2", "c1"), stack_parent=1),
+        make_stacked(4, "dev/3", ("g1",), stack_parent=3),
+        make_stacked(9, "main", ("x1",)),
+    ]
+    with transaction(conn):
+        store_open_prs(conn, prs, 500)
+        for number in (1, 2, 3, 4, 9):
+            add_session(conn, f"c{number}", f"s{number}", branch=f"dev/{number}")
+        told = tell_overlaps(conn, CONFIG, 1000)
+    pairs = {tuple(re.findall(r"https://x/(\d+) ", str(r[0]))) for r in conn.execute("SELECT body FROM messages")}
+    assert pairs == {(str(n), "9") for n in (1, 2, 3, 4)}, "only the PR outside the stack overlaps"
+    assert len(told) == 8
 
 
 def test_an_overlapping_pr_is_ready_only_once_its_body_names_the_other_on_a_related_line(tmp_path: Path) -> None:
