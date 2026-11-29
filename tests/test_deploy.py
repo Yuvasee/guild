@@ -2,12 +2,11 @@ import json
 import os
 import shutil
 import subprocess
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from conftest import BridgeEnv
+from conftest import BridgeEnv, wait_for
 
 REPO = Path(__file__).resolve().parent.parent
 GIT_ID = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
@@ -205,7 +204,9 @@ def test_a_second_deploy_waits_for_nobody_and_stops_while_one_runs(deploy: Deplo
     deploy.root.mkdir(parents=True)
     holder = subprocess.Popen(["lockf", str(deploy.root / "deploy.lock"), "sleep", "60"])
     try:
-        time.sleep(0.5)
+        # Until the holder has the lock, lockf -t 0 still gets it; wait for that, not for a fixed time.
+        lock = str(deploy.root / "deploy.lock")
+        wait_for(lambda: subprocess.run(["lockf", "-t", "0", lock, "true"], check=False).returncode != 0)
         result = deploy.run()
     finally:
         holder.kill()
@@ -236,6 +237,22 @@ def test_a_failing_test_stops_the_deploy_before_anything_is_installed(deploy: De
     assert not (deploy.root / "current").exists()
     assert not [*(deploy.root / "releases").iterdir()], "nothing installed"
     assert [*(bridge_env.state_dir / "deploys").glob("*-tests.txt")]
+
+
+def test_a_test_that_passed_only_alone_is_named_and_does_not_stop_the_deploy(deploy: Deploy, tmp_path: Path) -> None:
+    suite = tmp_path / "suite.sh"
+    suite.write_text(
+        "#!/bin/sh\n"
+        "echo 'FAILED tests/test_x.py::test_y - timeout'\n"
+        "echo 'deploy: FLAKY: the failures above passed alone'\n"
+    )
+    suite.chmod(0o755)
+
+    result = deploy.run(tests=str(suite))
+
+    assert result.returncode == 0, result.stderr
+    assert "deploy: flaky tests (failed in parallel, passed alone), fix them:" in result.stderr
+    assert "FAILED tests/test_x.py::test_y - timeout" in result.stderr
 
 
 def test_an_entry_point_that_is_no_venvs_is_not_taken_as_the_release_to_roll_back_to(deploy: Deploy) -> None:

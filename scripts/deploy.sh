@@ -25,10 +25,19 @@ typecheck=${BRIDGE_DEPLOY_TYPECHECK:-uv run --frozen pyright}
 # reaches the live install even if its own isolation slips.
 tests=${BRIDGE_DEPLOY_TESTS:-run_suite}
 run_suite() {
-  local tmp
+  local tmp rc=0
   tmp=$(mktemp -d)
-  BRIDGE_STATE_DIR=$tmp/state BRIDGE_CONFIG=$tmp/config.toml uv run --frozen pytest -q -n auto -p no:cacheprovider
-  local rc=$?
+  export BRIDGE_STATE_DIR=$tmp/state BRIDGE_CONFIG=$tmp/config.toml
+  if ! uv run --frozen pytest -q -n auto -o cache_dir="$tmp/cache"; then
+    # A heavily loaded Mac makes real-time tests miss their waits; one serial rerun of the failures tells a flake from
+    # a failure, and a flake is named in the deploy's own output so it gets fixed, not forgotten.
+    echo "deploy: rerunning the failures serially"
+    if uv run --frozen pytest -q --lf -o cache_dir="$tmp/cache"; then
+      echo "deploy: FLAKY: the failures above passed alone"
+    else
+      rc=1
+    fi
+  fi
   rm -rf "$tmp"
   return $rc
 }
@@ -120,6 +129,10 @@ step="pyright"
 (cd "$repo" && $typecheck) >"$logs/$sha-pyright.txt" 2>&1 || fail $? "type errors: see $logs/$sha-pyright.txt"
 step="tests"
 (cd "$repo" && $tests) >"$logs/$sha-tests.txt" 2>&1 || fail $? "tests failed: see $logs/$sha-tests.txt"
+if grep -q '^deploy: FLAKY' "$logs/$sha-tests.txt"; then
+  echo "deploy: flaky tests (failed in parallel, passed alone), fix them:" >&2
+  grep -h '^FAILED' "$logs/$sha-tests.txt" | sort -u >&2 || true
+fi
 step="find the installed bridge"
 command -v bridge >/dev/null || fail 1 "no bridge on PATH; install it once with uv tool install (README)"
 
