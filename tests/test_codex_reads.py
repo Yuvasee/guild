@@ -109,9 +109,7 @@ def test_the_hook_denies_on_the_mac_but_not_for_a_host_worker(home: Path, codex:
     assert "Codex" not in on_host
 
 
-@pytest.mark.parametrize(
-    "command", ["git rebase origin/main", "git reset --hard", "git checkout main", "git switch x", "git pull"]
-)
+@pytest.mark.parametrize("command", ["git rebase origin/main", "git reset --hard", "git switch x", "git pull"])
 def test_only_the_macs_gate_starts_the_hook_for_it(tmp_path: Path, command: str) -> None:
     hook = tmp_path / "hook"
     hook.write_text("#!/bin/sh\ncat > /dev/null; echo started\n")

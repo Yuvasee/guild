@@ -671,7 +671,7 @@ def test_gbridge_refuses_taking_a_branch_another_worktree_has_checked_out(
     for command in ("git checkout -B feat/y", "git checkout -b feat/x", "git checkout --detach origin/feat/x"):
         assert _run_gbridge_guard(home, monkeypatch, capsys, command, worker) == "", command
     assert _run_gbridge_guard(home, monkeypatch, capsys, "git checkout -B feat/x", str(tmp_path / "lead")) == ""
-    assert sent == []
+    assert len(sent) == 4  # each of the four checkouts is sent to the Mac, which decides
 
 
 def test_gbridge_refuses_a_commit_in_a_worktree_whose_branch_another_checkout_moved(

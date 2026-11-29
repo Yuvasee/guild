@@ -200,6 +200,8 @@ class HostCheckout:
     """facts.repo_root with symlinks resolved on the host."""
     empty_diffs: tuple[str, ...] = ()
     """For a push command: raw diffs of the empty files the checkout's branch adds, per remote commit it builds on."""
+    dirty: tuple[str, ...] | None = None
+    """For a git checkout or restore: up to 5 tracked files with uncommitted changes, () if clean, None if unread."""
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,12 @@ class HostRepoReader:
             if _is_under(checkout.facts.repo_root, roots) and _is_under(checkout.real_root, roots):
                 return checkout.facts
         return None
+
+    def read_dirty(self, directory: str) -> tuple[str, ...] | None:
+        if self(directory) is None:
+            return None
+        path = PurePosixPath(os.path.normpath(directory))
+        return next((c.dirty for c in self.checkouts if PurePosixPath(os.path.normpath(c.directory)) == path), None)
 
 
 def _is_under(path: str, roots: tuple[str, ...]) -> bool:

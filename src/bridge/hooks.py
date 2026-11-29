@@ -34,7 +34,7 @@ from bridge.board import (
 from bridge.claims import record_nudges, take_expired_claim_reminder
 from bridge.claude import read_session_file
 from bridge.codex import CODEX_INTERRUPT, is_nested_codex_hook, map_transcript_to_agent
-from bridge.codex_reads import find_codex_read_refusal
+from bridge.codex_reads import find_codex_read_refusal, find_overwrite_refusal
 from bridge.compaction import (
     COMPACT_AT_WINDOW_SHARE,
     PHASE_COMPACTING,
@@ -1673,6 +1673,7 @@ def find_text_denial(
         or find_rule_refusal(command, config)
         or find_unnamed_cluster_refusal(command)
         or (find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd()) if local else None)
+        or find_overwrite_refusal(command, _str(payload, "cwd") or os.getcwd(), host_checkout)
         or (find_mac_suite_refusal(conn, config, command, _str(payload, "session_id"), env or {}) if local else None)
         or (map_titles_to_denial(titles) if (titles := find_prefixed_titles(command)) else None)
         or (

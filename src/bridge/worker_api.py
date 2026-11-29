@@ -113,7 +113,11 @@ def map_json_to_host_checkouts(raw: object, git: object, cwd: str) -> list[HostC
         if isinstance(directory, str) and isinstance(real_root, str) and directory and real_root:
             diffs = data.get("empty_diffs")
             empty = tuple(d for d in cast(list[object], diffs) if isinstance(d, str)) if isinstance(diffs, list) else ()
-            found.append(HostCheckout(directory, facts, real_root, empty))
+            dirty = data.get("dirty")
+            listed = (
+                tuple(d for d in cast(list[object], dirty) if isinstance(d, str)) if isinstance(dirty, list) else None
+            )
+            found.append(HostCheckout(directory, facts, real_root, empty, listed))
     return found
 
 
