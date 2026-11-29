@@ -9,6 +9,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from bridge.review_doc_check import (
     PlainLimits,
     find_doc_problems,
     find_sandbox_problems,
+    find_sandbox_urls,
     find_screenshot_problems,
     read_doc_head,
     read_reader_rounds,
@@ -1012,7 +1014,14 @@ def store_doc_images(images: list[str], source_dir: Path, doc: Path) -> None:
         shutil.copyfile(source_dir / name, target)
 
 
-def register_doc(conn: sqlite3.Connection, config: Config, ref: str, source: Path, now: int) -> bytes:
+def register_doc(
+    conn: sqlite3.Connection,
+    config: Config,
+    ref: str,
+    source: Path,
+    now: int,
+    sandbox_statuses: dict[str, int | str] | None = None,
+) -> bytes:
     """Copied in, so the page serves what was registered and never follows a path it was handed later. A new doc starts
     the update requests and the assistant's notice over. Returns the page as registered."""
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (ref,)).fetchone()
@@ -1048,7 +1057,7 @@ def register_doc(conn: sqlite3.Connection, config: Config, ref: str, source: Pat
     problems.extend(find_screenshot_problems(text, changed, config.review_ui_paths, shots))
     counts = count_changed_lines(wt, str(row["base"]), commit) if wt and config.review_ui_paths else None
     problems.extend(
-        find_sandbox_problems(text, counts, config.review_ui_paths, list_loc_excluded(config), read_url_status)
+        find_sandbox_problems(text, counts, config.review_ui_paths, list_loc_excluded(config), sandbox_statuses or {})
     )
     if problems:
         listed = "".join(f"\n- {problem}" for problem in problems)
@@ -1122,9 +1131,10 @@ def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int
     for ref in (f"origin/{base}", base):
         try:
             listed = subprocess.run(
-                ["git", "-C", str(worktree), "diff", "--numstat", "--no-renames", f"{ref}...{commit}"],
+                ["git", "-C", str(worktree), "diff", "--numstat", "-z", "--no-renames", f"{ref}...{commit}"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 stdin=subprocess.DEVNULL,
                 timeout=60,
                 check=True,
@@ -1132,22 +1142,42 @@ def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int
         except (OSError, subprocess.SubprocessError):
             continue
         counts: dict[str, int] = {}
-        for line in listed.splitlines():
-            added, deleted, path = line.split("\t", 2)
+        for record in filter(None, listed.split("\0")):
+            added, deleted, path = record.split("\t", 2)
             counts[path] = (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 0
         return counts
     return None
 
 
-def read_url_status(url: str) -> int | str:
-    """The status a GET of the url answers within 10 s; the reason as text when none comes."""
+def read_url_status(url: str, timeout: float) -> int | str:
+    """The status a GET of the url answers within `timeout` seconds; the reason as text when none comes."""
     try:
-        with urllib.request.urlopen(url, timeout=10) as response:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
             return int(response.status)
     except urllib.error.HTTPError as exc:
         return exc.code
     except (OSError, ValueError) as exc:
         return f"no answer ({exc})"
+
+
+SANDBOX_PROBE_SECONDS = 10
+
+
+def probe_sandbox_urls(source: Path) -> dict[str, int | str]:
+    """The status of each sandbox link the doc shows, read before the write transaction opens: one budget for all of
+    them, and none is asked after one answers 200. A link the doc gains after this read is refused as not probed."""
+    try:
+        urls = find_sandbox_urls(source.read_bytes().decode("utf-8", "replace"))
+    except OSError:
+        return {}
+    deadline = time.monotonic() + SANDBOX_PROBE_SECONDS
+    statuses: dict[str, int | str] = {}
+    for url in urls:
+        left = deadline - time.monotonic()
+        statuses[url] = read_url_status(url, left) if left > 0 else "not probed (time ran out)"
+        if statuses[url] == 200:
+            break
+    return statuses
 
 
 def fill_doc_heads(conn: sqlite3.Connection) -> None:
