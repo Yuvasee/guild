@@ -62,13 +62,16 @@ def find_domain_owner(conn: sqlite3.Connection, key: str) -> DomainOwner | None:
     return DomainOwner(holders[0], project) if len(holders) == 1 else None
 
 
-def refresh_issue_projects(conn: sqlite3.Connection, keys: list[str], now: int, fetch: FetchProjects) -> list[str]:
+def refresh_issue_projects(
+    conn: sqlite3.Connection, keys: list[str], now: int, fetch: FetchProjects, fill_listed: bool = False
+) -> list[str]:
     """Asks Linear, outside any transaction, for the projects of the issues no priority list places and of the listed
     issues, whose majority is each priority project's Linear project, unless known in the last few hours. The keys it
-    asked for; a failed fetch raises, and the cache keeps what it had."""
+    asked for; a failed fetch raises, and the cache keeps what it had. `fill_listed`: the given keys are fetched even
+    when a priority list places them, for a page that shows their project."""
     priority = _read_priority(conn)
     listed = {k for keys_ in priority.values() for k in keys_}
-    unlisted = [k.upper() for k in keys if k.upper() not in listed]
+    unlisted = [k.upper() for k in keys if fill_listed or k.upper() not in listed]
     if not unlisted:
         return []
     wanted = list(dict.fromkeys([*unlisted, *(k for keys_ in priority.values() for k in keys_)]))

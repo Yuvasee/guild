@@ -31,6 +31,7 @@ from bridge.review_github import (
     HisThread,
     OpenPr,
     ReviewThreads,
+    count_real_review_requests,
     count_review_bot_rounds,
     fetch_ci_blocked_by,
     fetch_comments,
@@ -77,6 +78,7 @@ from bridge.reviews import (
     map_db_to_reviews,
     map_events_to_rounds,
     map_pr_to_threads_key,
+    map_project_to_short,
     map_prs_to_dependencies,
     map_row_to_backport_state,
     poll_review_queue,
@@ -172,6 +174,28 @@ def test_loc_leaves_out_lockfiles_and_generated_files_by_base_name() -> None:
     ]
     config = replace(CONFIG, review_generated_files=("api-client.ts",))
     assert map_files_to_loc(597, 403, files, list_loc_excluded(config)) == 10
+
+
+def test_a_configured_short_name_applies_to_a_short_project_too() -> None:
+    names = {"Billing": "Bill"}
+    assert map_project_to_short("Billing", names) == "Bill"
+    assert map_project_to_short("Clalit", names) == "Clalit"
+    assert map_project_to_short(None, names) is None
+
+
+def test_a_review_request_to_the_owner_or_a_bot_is_not_a_colleagues_request() -> None:
+    def asked(login: str, kind: str = "User") -> dict[str, object]:
+        return {"requestedReviewer": {"__typename": kind, "login": login}}
+
+    nodes = [
+        asked("me"),
+        asked("Me"),
+        asked("bot"),
+        asked("copilot", "Bot"),
+        asked("ann"),
+        {"requestedReviewer": {"slug": "core"}},
+    ]
+    assert count_real_review_requests(nodes, CONFIG) == 2
 
 
 def test_only_people_approve_and_their_latest_verdict_stands() -> None:

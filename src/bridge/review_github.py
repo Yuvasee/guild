@@ -909,7 +909,12 @@ def count_real_review_requests(nodes: list[Any], config: Config) -> int:
     count = 0
     for node in nodes:
         reviewer: Any = node.get("requestedReviewer") or {}
-        if reviewer.get("__typename") != "Bot" and reviewer.get("login") not in config.review_bot_logins:
+        login = reviewer.get("login")
+        if (
+            reviewer.get("__typename") != "Bot"
+            and login not in config.review_bot_logins
+            and str(login).casefold() != config.review_author.casefold()
+        ):
             count += 1
     return count
 

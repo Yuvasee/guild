@@ -2801,10 +2801,12 @@ def find_project_of_issues(conn: sqlite3.Connection, keys: Sequence[str]) -> str
 
 
 def map_project_to_short(project: str | None, names: Mapping[str, str]) -> str | None:
-    if project is None or len(project) <= PROJECT_SHORT_CHARS:
-        return project
+    if project is None:
+        return None
     if project in names:
         return names[project]
+    if len(project) <= PROJECT_SHORT_CHARS:
+        return project
     return project[: PROJECT_SHORT_CHARS - 1] + "…"
 
 

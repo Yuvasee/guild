@@ -195,6 +195,15 @@ def test_known_projects_are_not_asked_again_for_hours(conn: sqlite3.Connection) 
     assert found is not None and (found.lead.name, found.project) == ("anna", "Billing")
 
 
+def test_an_issue_only_a_priority_list_names_still_gets_its_project_fetched(conn: sqlite3.Connection) -> None:
+    linear = FakeLinear(LINEAR)
+    store_projects(conn, [Project("billing", ("ACME-1",))], "a", 0)
+    assert refresh_issue_projects(conn, ["ACME-1"], 1_000, linear.fetch_issue_projects) == []
+    asked = refresh_issue_projects(conn, ["ACME-1"], 1_000, linear.fetch_issue_projects, fill_listed=True)
+    assert asked == ["ACME-1"]
+    assert conn.execute("SELECT project FROM issue_projects WHERE issue = 'ACME-1'").fetchone()[0] == "Billing"
+
+
 def test_a_workers_claim_counts_as_its_leads(conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch) -> None:
     add_session(conn, "worker-1", "TAB-worker-1", "active", 0, pid=950)
     conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('TAB-worker-1', 'TAB-bert')")
@@ -317,7 +326,7 @@ def test_the_review_poll_reads_the_projects_of_issues_its_open_prs_name(
     with transaction(conn):
         store_open_prs(conn, [make_pr(title="ACME-7: totals", head="dev/acme-2-x")], 500)
     refresh_open_pr_projects(conn, config, 1_000)
-    assert linear.asked == [["ACME-7", "ACME-1", "ACME-2", "ACME-9"]]
+    assert linear.asked == [["ACME-2", "ACME-7", "ACME-1", "ACME-9"]]
     refresh_open_pr_projects(conn, config, 2_000)
     assert len(linear.asked) == 1
     refresh_open_pr_projects(conn, Config(assistant_handle="aide", issue_prefixes=("ACME",)), 1_000 + PROJECT_FRESH_MS)

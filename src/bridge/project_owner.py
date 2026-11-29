@@ -106,7 +106,7 @@ def refresh_open_pr_projects(conn: sqlite3.Connection, config: Config, now: int)
         return
     rows = conn.execute("SELECT title, head FROM review_prs WHERE closed_at IS NULL")
     keys = sorted({k for r in rows for k in find_issue_keys(config, f"{r['title']} {r['head']}")})
-    refresh_issue_projects(conn, keys, now, lambda due: _open_api(config).fetch_issue_projects(due))
+    refresh_issue_projects(conn, keys, now, lambda due: _open_api(config).fetch_issue_projects(due), fill_listed=True)
 
 
 def find_lead_of_caller(conn: sqlite3.Connection) -> Lead | None:
