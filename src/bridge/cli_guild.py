@@ -163,7 +163,7 @@ from bridge.review_post import (
     record_unhold,
     reopen_unsent_post,
 )
-from bridge.review_worktree import DocError, probe_sandbox_urls, register_doc
+from bridge.review_worktree import DocError, register_doc
 from bridge.reviews import clear_approval_waiver, find_owner, map_db_to_reviews, record_approval_waiver
 from bridge.start_context import CONSTITUTION_PATH
 from bridge.stats import convert_week_to_lines
@@ -1635,11 +1635,10 @@ def cmd_review_sentence(args: argparse.Namespace, conn: sqlite3.Connection, conf
 
 
 def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    source = Path(str(args.file)).expanduser()
-    statuses = probe_sandbox_urls(source)
     with transaction(conn):
         ref = map_arg_to_ref(conn, str(args.pr))
-        page = register_doc(conn, config, ref, source, now_ms(), statuses)
+        source = Path(str(args.file)).expanduser()
+        page = register_doc(conn, config, ref, source, now_ms())
     print(f"{ref}: document registered")
     for warning in screen_doc_for_warnings(page, config):
         print(f"warning: {warning}", file=sys.stderr)

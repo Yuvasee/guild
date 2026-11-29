@@ -9,9 +9,6 @@ import signal
 import sqlite3
 import subprocess
 import sys
-import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -27,7 +24,6 @@ from bridge.review_doc_check import (
     PlainLimits,
     find_doc_problems,
     find_sandbox_problems,
-    find_sandbox_urls,
     find_screenshot_problems,
     read_doc_head,
     read_reader_rounds,
@@ -1020,7 +1016,6 @@ def register_doc(
     ref: str,
     source: Path,
     now: int,
-    sandbox_statuses: dict[str, int | str] | None = None,
 ) -> bytes:
     """Copied in, so the page serves what was registered and never follows a path it was handed later. A new doc starts
     the update requests and the assistant's notice over. Returns the page as registered."""
@@ -1056,9 +1051,7 @@ def register_doc(
     shots = [name for name in images if Path(name).suffix.lower() in RASTER_SUFFIXES]
     problems.extend(find_screenshot_problems(text, changed, config.review_ui_paths, shots))
     counts = count_changed_lines(wt, str(row["base"]), commit) if wt and config.review_ui_paths else None
-    problems.extend(
-        find_sandbox_problems(text, counts, config.review_ui_paths, list_loc_excluded(config), sandbox_statuses or {})
-    )
+    problems.extend(find_sandbox_problems(text, counts, config.review_ui_paths, list_loc_excluded(config)))
     if problems:
         listed = "".join(f"\n- {problem}" for problem in problems)
         raise DocError(f"{ref}: the doc was not registered, as {REVIEW_DOC_SPEC} asks:{listed}")
@@ -1131,7 +1124,7 @@ def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int
     for ref in (f"origin/{base}", base):
         try:
             listed = subprocess.run(
-                ["git", "-C", str(worktree), "diff", "--numstat", "-z", "--no-renames", f"{ref}...{commit}"],
+                ["git", "-C", str(worktree), "diff", "--numstat", "-z", f"{ref}...{commit}"],
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -1142,42 +1135,16 @@ def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int
         except (OSError, subprocess.SubprocessError):
             continue
         counts: dict[str, int] = {}
-        for record in filter(None, listed.split("\0")):
-            added, deleted, path = record.split("\t", 2)
-            counts[path] = (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 0
+        records = iter(listed.split("\0"))
+        for record in records:
+            added, deleted, path = record.split("\t", 2) if record else ("", "", "")
+            if not path and record:
+                next(records, "")
+                path = next(records, "")
+            if path:
+                counts[path] = (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 0
         return counts
     return None
-
-
-def read_url_status(url: str, timeout: float) -> int | str:
-    """The status a GET of the url answers within `timeout` seconds; the reason as text when none comes."""
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
-            return int(response.status)
-    except urllib.error.HTTPError as exc:
-        return exc.code
-    except (OSError, ValueError) as exc:
-        return f"no answer ({exc})"
-
-
-SANDBOX_PROBE_SECONDS = 10
-
-
-def probe_sandbox_urls(source: Path) -> dict[str, int | str]:
-    """The status of each sandbox link the doc shows, read before the write transaction opens: one budget for all of
-    them, and none is asked after one answers 200. A link the doc gains after this read is refused as not probed."""
-    try:
-        urls = find_sandbox_urls(source.read_bytes().decode("utf-8", "replace"))
-    except OSError:
-        return {}
-    deadline = time.monotonic() + SANDBOX_PROBE_SECONDS
-    statuses: dict[str, int | str] = {}
-    for url in urls:
-        left = deadline - time.monotonic()
-        statuses[url] = read_url_status(url, left) if left > 0 else "not probed (time ran out)"
-        if statuses[url] == 200:
-            break
-    return statuses
 
 
 def fill_doc_heads(conn: sqlite3.Connection) -> None:

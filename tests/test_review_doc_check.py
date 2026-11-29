@@ -1,4 +1,3 @@
-import argparse
 import dataclasses
 import shutil
 import sqlite3
@@ -11,7 +10,6 @@ from test_review_worktree import NOW, REVIEWS_CONFIG
 from test_reviews import REF, setup_pr
 
 from bridge import review_doc_check
-from bridge.cli_guild import cmd_review_doc
 from bridge.config import Config, map_toml_to_config
 from bridge.db import transaction
 from bridge.review_doc_check import PlainLimits, find_doc_problems, read_reader_rounds, record_reader_round
@@ -19,7 +17,6 @@ from bridge.review_worktree import (
     DocError,
     count_changed_lines,
     list_changed_files,
-    probe_sandbox_urls,
     read_registered_doc,
     register_doc,
 )
@@ -816,8 +813,8 @@ def test_changed_files_that_cannot_be_read_refuse_the_doc_when_ui_paths_are_set(
 SANDBOX = "https://pr-12.sandbox.example.com/"
 
 
-def find_sandbox(page: str, counts: dict[str, int] | None, status: int | str = 200) -> list[str]:
-    return review_doc_check.find_sandbox_problems(page, counts, UI, ("*.lock",), {SANDBOX: status})
+def find_sandbox(page: str, counts: dict[str, int] | None) -> list[str]:
+    return review_doc_check.find_sandbox_problems(page, counts, UI, ("*.lock",))
 
 
 def with_body(extra: str) -> str:
@@ -827,25 +824,18 @@ def with_body(extra: str) -> str:
 BIG = {"web/app/Button.tsx": 120}
 
 
-def test_a_pr_with_100_ui_lines_needs_a_live_sandbox_link_that_answers_200() -> None:
+def test_a_pr_with_100_ui_lines_needs_a_sandbox_link_in_the_doc() -> None:
     counts = {"web/app/Button.tsx": 70, "admin/src/Form.tsx": 50}
     (refused,) = find_sandbox(make_doc().decode(), counts)
-    assert "changes 120 UI lines" in refused and "no live sandbox link" in refused
-    linked = with_body(f'<p>Try it: <a href="{SANDBOX}">sandbox</a></p>')
-    assert find_sandbox(linked, counts) == []
+    assert "changes 120 UI lines" in refused and "no sandbox link" in refused
+    assert find_sandbox(with_body(f'<p>Try it: <a href="{SANDBOX}">sandbox</a></p>'), counts) == []
     assert find_sandbox(with_body(f"<p>{SANDBOX}</p>"), counts) == []
-    (down,) = find_sandbox(linked, counts, 502)
-    assert "answers 200" in down and f"{SANDBOX} answered 502" in down
-    (silent,) = find_sandbox(linked, counts, "no answer (timed out)")
-    assert "no answer (timed out)" in silent
-    (unprobed,) = review_doc_check.find_sandbox_problems(linked, counts, UI, (), {})
-    assert f"{SANDBOX} answered not probed" in unprobed
 
 
 def test_a_sandbox_link_inside_a_closed_fold_does_not_count() -> None:
     folded = with_body(f"<details><summary>Links</summary><p>{SANDBOX}</p></details>")
     (refused,) = find_sandbox(folded, BIG)
-    assert "no live sandbox link" in refused
+    assert "no sandbox link" in refused
 
 
 def test_only_a_rendered_whole_url_on_a_sandbox_host_label_counts() -> None:
@@ -857,6 +847,14 @@ def test_only_a_rendered_whole_url_on_a_sandbox_host_label_counts() -> None:
         '<a href="ftp://pr-1.sandbox.example.com/">c</a>'
     )
     assert urls(page) == []
+    hidden = with_body(
+        f'<p hidden><span><a href="{SANDBOX}">x</a></span> {SANDBOX}</p><div hidden><div></div>{SANDBOX}</div>'
+    )
+    assert urls(hidden) == []
+    assert urls(with_body(f'<p hidden>x</p><a href="{SANDBOX}">y</a>')) == [SANDBOX]
+    assert urls(with_body('<a href="https://pr-1.sandbox.example.com/a.">a</a>')) == [
+        "https://pr-1.sandbox.example.com/a."
+    ]
     kept = with_body(
         '<a href="https://pr-1.sandbox.example.com/app?tab=2#x">a</a> and https://pr-2.sandbox.example.com.'
     )
@@ -874,7 +872,7 @@ def test_tests_stories_snapshots_and_under_100_ui_lines_need_no_sandbox() -> Non
 def test_line_counts_that_cannot_be_read_refuse_the_doc_when_ui_paths_are_set() -> None:
     (refused,) = find_sandbox(make_doc().decode(), None)
     assert "line counts cannot be read" in refused
-    assert review_doc_check.find_sandbox_problems(make_doc().decode(), None, (), (), {}) == []
+    assert review_doc_check.find_sandbox_problems(make_doc().decode(), None, (), ()) == []
 
 
 def test_the_lines_a_pr_changes_come_from_numstat_in_the_review_worktree(tmp_path: Path) -> None:
@@ -886,6 +884,15 @@ def test_the_lines_a_pr_changes_come_from_numstat_in_the_review_worktree(tmp_pat
     assert count_changed_lines(tmp_path / "missing", first, second) is None
 
 
+def test_a_renamed_file_is_counted_once_under_its_new_name(tmp_path: Path) -> None:
+    repo, first = make_worktree(tmp_path)
+    git("mv", "src/app/run.py", "src/app/runner.py", cwd=repo)
+    (repo / "src" / "app" / "runner.py").write_text("x = 1\ny = 2\n")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "rename", cwd=repo)
+    assert count_changed_lines(repo, first, "HEAD") == {"src/app/runner.py": 1}
+
+
 def test_a_non_ascii_path_is_counted_under_its_real_name(tmp_path: Path) -> None:
     repo, first = make_worktree(tmp_path)
     (repo / "web").mkdir()
@@ -893,48 +900,6 @@ def test_a_non_ascii_path_is_counted_under_its_real_name(tmp_path: Path) -> None
     git("add", "-A", cwd=repo)
     git("commit", "-qm", "ui", cwd=repo)
     assert count_changed_lines(repo, first, "HEAD") == {"web/écran.tsx": 2}
-
-
-def test_sandbox_links_are_asked_within_one_budget_and_none_after_a_200(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    asked: list[tuple[str, float]] = []
-
-    def answer(url: str, timeout: float) -> int:
-        asked.append((url, timeout))
-        return 502 if "pr-1." in url else 200
-
-    monkeypatch.setattr("bridge.review_worktree.read_url_status", answer)
-    links = "".join(f'<a href="https://pr-{n}.sandbox.example.com/">s</a>' for n in (1, 2, 3))
-    source = tmp_path / "doc.html"
-    source.write_text(f"<body>{links}</body>")
-    assert probe_sandbox_urls(source) == {
-        "https://pr-1.sandbox.example.com/": 502,
-        "https://pr-2.sandbox.example.com/": 200,
-    }
-    assert [url for url, _ in asked] == ["https://pr-1.sandbox.example.com/", "https://pr-2.sandbox.example.com/"]
-    assert all(0 < timeout <= 10 for _, timeout in asked)
-    assert probe_sandbox_urls(tmp_path / "missing.html") == {}
-
-
-def test_the_sandbox_links_are_asked_before_the_write_transaction_opens(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    conn = sqlite3.connect(":memory:")
-    held: list[bool] = []
-
-    def answer(url: str, timeout: float) -> int:
-        held.append(conn.in_transaction)
-        return 200
-
-    monkeypatch.setattr("bridge.review_worktree.read_url_status", answer)
-    monkeypatch.setattr("bridge.cli_guild.register_doc", lambda *args: b"<body></body>")
-    monkeypatch.setattr("bridge.cli_guild.map_arg_to_ref", lambda *args: REF)
-    monkeypatch.setattr("bridge.cli_guild.screen_doc_for_warnings", lambda *args: [])
-    source = tmp_path / "doc.html"
-    source.write_text(f'<body><a href="{SANDBOX}">s</a></body>')
-    assert cmd_review_doc(argparse.Namespace(pr="x", file=str(source)), conn, REVIEWS_CONFIG) == 0
-    assert held == [False]
 
 
 def test_the_files_a_pr_changes_come_from_the_review_worktree(tmp_path: Path) -> None:

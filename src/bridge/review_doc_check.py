@@ -947,9 +947,15 @@ _NO_SCREEN_PATH_RE = re.compile(r"(?:^|/)(?:__fixtures__|fixtures|types)/|\.d\.t
 RASTER_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 
 
+_VOID_TAGS = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+)
+
+
 class _VisibleImages(HTMLParser):
     """The src of every <img>, the href of every <a> and the text the doc shows when it opens: outside any <details>
-    that is closed, and outside script, style, template and textarea, which render nothing."""
+    that is closed, outside an element with the `hidden` attribute, and outside script, style, template and textarea,
+    which render nothing."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -958,10 +964,17 @@ class _VisibleImages(HTMLParser):
         self.text: list[str] = []
         self._details: list[bool] = []
         self._hidden = 0
+        self._hidden_el: tuple[str, int] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
-        if tag in _HIDDEN_TAGS:
+        if self._hidden_el:
+            if tag == self._hidden_el[0]:
+                self._hidden_el = (tag, self._hidden_el[1] + 1)
+            return
+        if "hidden" in values and tag not in _VOID_TAGS:
+            self._hidden_el = (tag, 1)
+        elif tag in _HIDDEN_TAGS:
             self._hidden += 1
         elif tag == "details":
             self._details.append("open" in values)
@@ -971,10 +984,15 @@ class _VisibleImages(HTMLParser):
             self.hrefs.append(str(values["href"]))
 
     def handle_data(self, data: str) -> None:
-        if all(self._details) and not self._hidden:
+        if all(self._details) and not self._hidden and not self._hidden_el:
             self.text.append(data)
 
     def handle_endtag(self, tag: str) -> None:
+        if self._hidden_el:
+            if tag == self._hidden_el[0]:
+                depth = self._hidden_el[1] - 1
+                self._hidden_el = (tag, depth) if depth else None
+            return
         if tag in _HIDDEN_TAGS:
             self._hidden = max(0, self._hidden - 1)
         elif tag == "details" and self._details:
@@ -1000,20 +1018,21 @@ _URL_IN_TEXT_RE = re.compile(r"https?://[^\s\"'<>)]+")
 
 
 def find_sandbox_urls(page: str) -> list[str]:
-    """The complete http(s) URLs the doc shows when it opens (link targets and written-out ones) whose host has a
-    label that is exactly `sandbox` (pr-<n>.sandbox.<domain>) and no user@ part, which would open another host."""
+    """The http(s) URLs the doc shows when it opens (a link's href as written, or a URL written out in the text) whose
+    host has a label that is exactly `sandbox` (pr-<n>.sandbox.<domain>) and no user@ part, which would open another
+    host."""
     shown = _read_visible(page)
+    written = [url.rstrip(".,;:") for url in _URL_IN_TEXT_RE.findall(" ".join(shown.text))]
     found: list[str] = []
-    for url in [*shown.hrefs, *_URL_IN_TEXT_RE.findall(" ".join(shown.text))]:
-        url = url.strip().rstrip(".,;:")
+    for url in [*shown.hrefs, *written]:
         try:
-            parts = urlsplit(url)
+            parts = urlsplit(url.strip())
             host = parts.hostname or ""
         except ValueError:
             continue
         if parts.scheme in ("http", "https") and "@" not in parts.netloc and "sandbox" in host.lower().split("."):
             found.append(url)
-    return list(dict.fromkeys(found))
+    return found
 
 
 def find_sandbox_problems(
@@ -1021,11 +1040,10 @@ def find_sandbox_problems(
     line_counts: dict[str, int] | None,
     ui_paths: tuple[str, ...],
     skipped: tuple[str, ...],
-    statuses: dict[str, int | str],
 ) -> list[str]:
     """A PR with SANDBOX_MIN_UI_LINES or more changed lines in UI files (tests, stories, snapshots and `skipped` base
-    names left out) shows a live sandbox URL (find_sandbox_urls) outside any closed <details>, and a GET of it answered
-    200 (`statuses`, read by the caller before its write transaction). `line_counts` is added + deleted per changed
+    names left out) shows a sandbox link (find_sandbox_urls) outside any closed <details>; the sandbox lane makes
+    those links and the owner opens them, so they are not fetched here. `line_counts` is added + deleted per changed
     file; None when they cannot be read, which refuses: it comes from a separate git call than the file names."""
     if not ui_paths:
         return []
@@ -1044,18 +1062,13 @@ def find_sandbox_problems(
     )
     if lines < SANDBOX_MIN_UI_LINES:
         return []
-    urls = find_sandbox_urls(page)
-    if not urls:
+    if not find_sandbox_urls(page):
         return [
-            f"the PR changes {lines} UI lines and the doc has no live sandbox link outside a closed <details> (a "
+            f"the PR changes {lines} UI lines and the doc has no sandbox link outside a closed <details> (a "
             "pr-<number>.sandbox.<domain> address): the owner's rule is that a medium or large UI change needs a "
             "sandbox he can open, so put its URL in the doc"
         ]
-    results = {url: statuses.get(url, "not probed") for url in urls}
-    if 200 in results.values():
-        return []
-    shown = ", ".join(f"{url} answered {status}" for url, status in results.items())
-    return [f"the PR changes {lines} UI lines and no sandbox link in the doc answers 200: {shown}"]
+    return []
 
 
 def find_screenshot_problems(
