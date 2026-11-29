@@ -285,3 +285,41 @@ def test_post_links_and_ask_count_as_the_titles_line(bridge_env: BridgeEnv, spaw
         pid=team.a,
     )
     assert "names none of the owner's asks" not in covered.stderr and "no place to test" not in covered.stderr
+
+
+def test_a_titles_links_and_ask_belong_to_the_whole_title() -> None:
+    def titled(title: str, attached: list[str]) -> list[str]:
+        return find_state_claim_problems(
+            "", SHORT, title=title, attached=attached, read_url=lambda url: "200" if "sb-1" in url else "503"
+        )
+
+    (down,) = titled("Sandbox ready.", ["https://sb-2.example/"])
+    assert down.startswith("https://sb-2.example/ is called ready, but answered 503")
+    assert titled("Ready for manual test: Q#1.", ["https://sb-1.example/app"]) == []
+    assert titled("Export ready for manual test.", ["ask #1", "https://sb-1.example/app"]) == []
+
+
+def test_a_wrapped_line_keeps_its_sentences_hedge_and_record() -> None:
+    assert problems("Once checks pass and\nweb#1 is merged, deploy it.") == []
+    assert problems("The sandbox is not\nready: https://sb-2.example/") == []
+    assert problems("Chart installed:\nhelm status app -n staging.") == []
+    assert len(problems("- web#1 merged\n- web#2 merged")) == 2, "list items stay apart"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Tell Sam I approved the patch.",
+        "I told Sam I approved the change.",
+        "Sam не одобрил это.",
+        "Если Sam одобрил это, продолжай.",
+        "Когда Sam решил, мы начали.",
+    ],
+)
+def test_another_speaker_and_russian_hedges_pass(text: str) -> None:
+    assert find_unsourced_owner_words(text, ["Sam"]) == []
+
+
+def test_auxiliaries_between_the_owner_and_the_verb_still_attribute() -> None:
+    assert find_unsourced_owner_words("Sam has already approved it.", ["Sam"]) == ["Sam has already approved it."]
+    assert find_unsourced_owner_words("Sam уже решил.", ["Sam"]) == ["Sam уже решил."]

@@ -11,12 +11,12 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from bridge.refs import find_ref_spans
-from bridge.review_doc_check import HEDGE_RE
+from bridge.review_doc_check import HEDGE_RE, split_sentences
 
 _PR_URL_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 _MERGED_RE = re.compile(r"\bmerged\b", re.I)
@@ -31,7 +31,6 @@ _RECORD_RE = re.compile(r"\b(?:helm\s+(?:status|history|list|ls|get)|gh\s+(?:run
 _READY_RE = re.compile(r"\bready\b", re.I)
 _MANUAL_TEST_RE = re.compile(r"\bready for manual test", re.I)
 _ASK_REF_RE = re.compile(r"\bQ#\d+|\bask\s*#\d+", re.I)
-_SENTENCE_RE = re.compile(r"(?<=[;.!?])\s+")
 # Their pages answer an unsigned GET with a login or a 404, whatever the PR's or issue's state.
 _SIGNED_IN_HOSTS = ("github.com", "linear.app", "slack.com")
 _URL_TIMEOUT_S = 5.0
@@ -47,20 +46,25 @@ UrlStatus = Callable[[str], str]
 def find_state_claim_problems(
     text: str,
     short_names: Mapping[str, str],
+    title: str = "",
+    attached: Sequence[str] = (),
     read_pr_state: PrState | None = None,
     read_live: Callable[[], str | None] | None = None,
     read_url: UrlStatus | None = None,
 ) -> list[str]:
-    """One line per state word the text cannot back; empty when it may be posted."""
+    """One line per state word the text cannot back; empty when it may be posted. A post's title is one claim, read
+    with its links and ask (`attached`, as URLs and "ask #N") however the title is punctuated."""
     pr_state = read_pr_state or read_pr_state_from_gh
     url_status = read_url or read_url_status
     problems: list[str] = []
     looked_up: set[str] = set()
     urls_read = 0
     deadline = time.monotonic() + _GH_BUDGET_S
-    sentences = [s for line in text.splitlines() for s in _SENTENCE_RE.split(line)]
-    for sentence in sentences:
-        if HEDGE_RE.search(sentence):
+    # (what was written, to read hedges from; that and what came attached, to read references from)
+    claims = [(title, " ".join([title, *attached]))] if title else []
+    claims += [(sentence, sentence) for sentence in split_sentences(text)]
+    for said, sentence in claims:
+        if HEDGE_RE.search(said):
             continue
         prs = _list_prs(sentence, short_names)
         if _MERGED_RE.search(sentence) and len(prs) == 1 and (key := f"{prs[0][1]}#{prs[0][2]}") not in looked_up:
@@ -90,8 +94,8 @@ def find_state_claim_problems(
             urls_read += 1
             if (status := url_status(urls[0])) != "200":
                 problems.append(f"{urls[0]} is called ready, but answered {status} to one GET just now")
-    tested = [s for s in sentences if _MANUAL_TEST_RE.search(s) and not HEDGE_RE.search(s)]
-    if tested and not _ASK_REF_RE.search(text):
+    tested = [claim for said, claim in claims if _MANUAL_TEST_RE.search(said) and not HEDGE_RE.search(said)]
+    if tested and not any(_ASK_REF_RE.search(claim) for _, claim in claims):
         problems.append(
             "'ready for manual test' names none of the owner's asks it covers: list each as Q#N or ask #N with "
             "where it is (a URL or a path)"

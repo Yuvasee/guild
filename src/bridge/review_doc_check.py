@@ -805,9 +805,17 @@ _ATTRIBUTION_VERBS = (
     r"|(?:решил|одобрил|просил|сказал|хочет|хотел)\w*)"
 )
 # A negation or a condition anywhere makes a sentence too unclear to check: it may say something is still pending.
-HEDGE_RE = re.compile(r"\b(?:not|never|no longer|once|if|when|until|after|before|unless|will|yet to)\b|n't", re.I)
+HEDGE_RE = re.compile(
+    r"\b(?:not|never|no longer|once|if|when|until|after|before|unless|will|yet to|не|если|когда|пока|после|до)\b|n't",
+    re.I,
+)
+_AUXILIARY = r"(?:has|have|had|did|does|already|also|just|уже)"
 # A wrapped line goes on its sentence; a blank line or a list item starts a new one.
 _WRAP_RE = re.compile(r"\n(?![ \t]*(?:\n|[-*\u2022]\s|\d+[.)]\s))")
+
+
+def split_sentences(text: str) -> list[str]:
+    return [s for line in _WRAP_RE.sub(" ", text).splitlines() for s in _SENTENCE_END_RE.split(line)]
 
 
 def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]:
@@ -820,12 +828,11 @@ def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]
         return []
     owner = "(?<!\\w)(?:" + "|".join(re.escape(n) for n in names) + ")(?!\\w)"
     said_re = re.compile(
-        rf"{owner}(?:\s+[^\s.!?]+){{0,2}}?\s+{_ATTRIBUTION_VERBS}|{_ATTRIBUTION_VERBS}\s+by\s+{owner}", re.I
+        rf"{owner}(?:\s+{_AUXILIARY})*\s+{_ATTRIBUTION_VERBS}|{_ATTRIBUTION_VERBS}\s+by\s+{owner}", re.I
     )
     return [
         " ".join(sentence.split())
-        for line in _WRAP_RE.sub(" ", text).splitlines()
-        for sentence in _SENTENCE_END_RE.split(line)
+        for sentence in split_sentences(text)
         if said_re.search(sentence)
         and not sentence.rstrip().endswith("?")
         and not HEDGE_RE.search(sentence)

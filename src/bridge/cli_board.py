@@ -405,10 +405,9 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         raise UsageError(str(exc)) from exc
     urls = [link.url for link in links]
     if args.kind == "done":
-        # A --link or --ask sits beside the title as if written on its line.
-        said = [str(args.title), *([f"ask #{args.ask}"] if args.ask is not None else []), *urls]
-        claim = "\n".join([" ".join(said), *shown.splitlines()[1:]])
-        if problems := find_state_claim_problems(claim, config.pr_short_names):
+        attached = [*([f"ask #{args.ask}"] if args.ask is not None else []), *urls]
+        rest = "\n".join([body, args.what or "", args.why or ""])
+        if problems := find_state_claim_problems(rest, config.pr_short_names, str(args.title), attached):
             raise UsageError(map_problems_to_refusal(problems))
     if problem := find_unlinked_page_mention(conn, shown, urls, bool(args.no_link), in_buttons):
         raise UsageError(problem)
