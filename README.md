@@ -113,12 +113,6 @@ Is it perfect? No. Agents still screw up. The difference is that the system catc
 
 **That's the shift. Stop babysitting agents. Start running a team.**
 
-#### Take the ideas. Build your own.
-
-Guild is open source: github.com/Yuvasee/guild. It's built for my setup (macOS, Claude Code, a scriptable terminal). Take it whole if it fits. Better: take the concepts and build the harness that fits *you*.
-
-Which of these do you already run? What would you add? Tell me in the comments.
-
 ---
 
 ## Guild in detail
