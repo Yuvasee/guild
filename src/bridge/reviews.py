@@ -1104,13 +1104,16 @@ def record_tab_parents(conn: sqlite3.Connection, tree: dict[str, Any] | None) ->
 def find_owner(
     conn: sqlite3.Connection, config: Config, ref: str, repo: str, head: str, owned_only: bool = False
 ) -> Owner | None:
-    """Who every notice about the PR goes to. When an issue its title or branch names is in one lead's domains, a lead
-    decides: the live one that declared the PR or its issue its own, else that domain's. The session that owns the PR
-    keeps it only when it is that lead or under it, or holds the PR's claim; else the lead takes it, or no one while
-    the domain's lead is not live. Without such a domain, the session that owns it."""
-    owner = _find_session_owner(conn, config, ref, repo, head, owned_only)
-    if owner is not None and owner.via == "claim":
+    """Who every notice about the PR goes to. The session that owns the PR keeps it while it holds the PR's claim or
+    has a live lead, itself included: a lead's work stays its own in any domain. Else, when an issue its title or
+    branch names is in one lead's domains, a lead decides: the live one that declared the PR or its issue its own,
+    else that domain's; the owner keeps it only when it is under that lead, and no one has it while that lead is not
+    live. Without such a domain, the owner, or not owned_only, the best guess at one."""
+    owner = _find_owning_session(conn, config, ref, repo, head)
+    if owner is not None and (owner.via == "claim" or _has_live_lead(conn, config, owner)):
         return owner
+    if owner is None and not owned_only:
+        owner = _guess_session_owner(conn, config, ref, repo, head)
     row = conn.execute("SELECT title FROM review_prs WHERE ref = ?", (ref,)).fetchone()
     keys = find_issue_keys(config, f"{row['title'] if row else ''} {head}")
     domains = [found for key in sorted(keys) if (found := find_domain_owner(conn, key)) is not None]
@@ -1121,6 +1124,11 @@ def find_owner(
     if owner is not None and find_lead_of(conn, owner.surface)[1] == (declared or domain).surface:
         return owner
     return declared or map_lead_to_owner(conn, config, domain.surface, domain.display_name)
+
+
+def _has_live_lead(conn: sqlite3.Connection, config: Config, owner: Owner) -> bool:
+    display, surface = find_lead_of(conn, owner.surface)
+    return surface is not None and map_lead_to_owner(conn, config, surface, display) is not None
 
 
 def _find_declared_lead(conn: sqlite3.Connection, config: Config, ref: str, head: str, keys: set[str]) -> Owner | None:
@@ -1145,24 +1153,15 @@ def _find_declared_lead(conn: sqlite3.Connection, config: Config, ref: str, head
     return map_lead_to_owner(conn, config, found[0].surface, found[0].display_name) if len(found) == 1 else None
 
 
-def _find_session_owner(
-    conn: sqlite3.Connection, config: Config, ref: str, repo: str, head: str, owned_only: bool
-) -> Owner | None:
+def _find_owning_session(conn: sqlite3.Connection, config: Config, ref: str, repo: str, head: str) -> Owner | None:
     """The session that owns the PR: the live one holding its claim, a lead whose declared work names the PR, the live
-    one that committed or pushed to its branch (on it first, else the latest writer), an ended one that did. Only when
-    no session owns it, and not owned_only: a lead whose work or scope names its issue, then an ended session that sat
-    on its branch and named it, the live session that mentioned it last, an ended one. A live worker keeps its PR's
-    notices, since it fixes what they ask; an ended one hands them to the lead that ran it. A locked tab is never an
-    owner, and neither is the assistant, who mentions every PR and owns none."""
-
-    def from_session(row: sqlite3.Row, via: str) -> Owner:
-        display = find_lead_of(conn, row["surface"])[0]
-        return Owner(str(row["handle"]), str(row["conversation_id"]), row["surface"], display, via)
-
+    one that committed or pushed to its branch (on it first, else the latest writer), an ended one that did. A live
+    worker keeps its PR's notices, since it fixes what they ask; an ended one hands them to the lead that ran it. A
+    locked tab is never an owner, and neither is the assistant, who mentions every PR and owns none."""
     claimed = _find_owner_from_claim(conn, config, ref)
     side_task_lead = _find_lead_over_side_task(conn, config, claimed[0], repo, head) if claimed else None
     if claimed is not None and side_task_lead is None:
-        return from_session(*claimed)
+        return _map_session_to_owner(conn, *claimed)
     declared = _find_lead_from_work(conn, config, ref, head, by_issue=False)
     if declared is not None:
         return declared
@@ -1185,12 +1184,15 @@ def _find_session_owner(
     # A writer whose own checkout is on the branch is on it now; a same-named branch of another repo is not.
     on_it = [r for r in writers if r["branch"] == head and _is_writer_in_repo(config, r["own_repo"], repo)]
     if writers:
-        return from_session((on_it or writers)[0], "branch")
+        return _map_session_to_owner(conn, (on_it or writers)[0], "branch")
     if side_task_lead is not None:
         return side_task_lead
-    ended = _find_lead_of_ended_writer(conn, config, ref, repo, head, wrote=True)
-    if ended is not None or owned_only:
-        return ended
+    return _find_lead_of_ended_writer(conn, config, ref, repo, head, wrote=True)
+
+
+def _guess_session_owner(conn: sqlite3.Connection, config: Config, ref: str, repo: str, head: str) -> Owner | None:
+    """For a PR no session owns: a lead whose work or scope names its issue, then an ended session that sat on its
+    branch and named it, the live session that mentioned it last, an ended one."""
     by_issue = _find_lead_from_work(conn, config, ref, head, by_issue=True)
     if by_issue is not None:
         return by_issue
@@ -1208,7 +1210,7 @@ def _find_session_owner(
         (ref,),
     ):
         if _may_own(conn, config, row):
-            return from_session(row, "ref")
+            return _map_session_to_owner(conn, row, "ref")
     for row in conn.execute(
         """
         SELECT i.surface, r.conversation_id FROM refs r
@@ -1228,6 +1230,11 @@ def _find_session_owner(
         if owner is not None:
             return owner
     return None
+
+
+def _map_session_to_owner(conn: sqlite3.Connection, row: sqlite3.Row, via: str) -> Owner:
+    display = find_lead_of(conn, row["surface"])[0]
+    return Owner(str(row["handle"]), str(row["conversation_id"]), row["surface"], display, via)
 
 
 def find_last_pusher(conn: sqlite3.Connection, config: Config, repo: str, head: str) -> Owner | None:

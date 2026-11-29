@@ -751,13 +751,29 @@ def setup_handed_over_pr(tmp_path: Path, title: str = "PROJ-1: fix totals") -> A
     return conn
 
 
-def test_a_pr_of_a_handed_over_project_goes_to_its_new_lead(tmp_path: Path) -> None:
+def test_a_worker_under_a_live_lead_keeps_its_pr_naming_an_issue_in_another_leads_domain(tmp_path: Path) -> None:
     conn = setup_handed_over_pr(tmp_path)
     owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
-    assert owner is not None and (owner.handle, owner.via) == ("alex", "lead")
+    assert owner is not None and (owner.handle, owner.via) == ("worker", "branch")
+    with transaction(conn):
+        conn.execute("UPDATE instances SET ended_at = 9 WHERE conversation_id = 'w-c'")
+    owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
+    assert owner is not None and (owner.handle, owner.via) == ("cleo", "lead"), "the worker ended: its lead"
+
+
+def test_a_pr_whose_owner_has_no_live_lead_goes_to_its_issues_domain_lead(tmp_path: Path) -> None:
+    conn = setup_handed_over_pr(tmp_path)
+    with transaction(conn):
+        conn.execute("UPDATE instances SET ended_at = 9 WHERE conversation_id = 'old-c'")
+    owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
+    assert owner is not None and (owner.handle, owner.via) == ("alex", "lead"), "the worker's lead ended"
+    with transaction(conn):
+        conn.execute("DELETE FROM tab_parents")
+    owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
+    assert owner is not None and (owner.handle, owner.via) == ("alex", "lead"), "an unattached session"
     with transaction(conn):
         conn.execute("UPDATE instances SET ended_at = 9 WHERE conversation_id = 'alex-c'")
-    assert find_owner(conn, CONFIG, REF, "Org/app", "dev/x") is None, "its lead is not live: no one"
+    assert find_owner(conn, CONFIG, REF, "Org/app", "dev/x") is None, "the domain's lead is not live: no one"
 
 
 def test_a_worker_under_the_projects_lead_keeps_its_prs_notices(tmp_path: Path) -> None:
@@ -781,7 +797,11 @@ def test_a_lead_that_declared_the_pr_its_own_gets_its_notices_over_the_projects_
     with transaction(conn):
         conn.execute("UPDATE lead_work SET done_at = 10")
     owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
-    assert owner is not None and owner.handle == "alex", "the work done: the project's lead again"
+    assert owner is not None and owner.handle == "cleo", "the work done: the lead of its ended worker"
+    with transaction(conn):
+        conn.execute("UPDATE instances SET ended_at = 9 WHERE conversation_id = 'old-c'")
+    owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
+    assert owner is not None and owner.handle == "alex", "that lead ended: the project's lead"
 
 
 def test_a_lead_that_declared_the_prs_issue_its_own_keeps_its_workers_pr(tmp_path: Path) -> None:
@@ -793,7 +813,7 @@ def test_a_lead_that_declared_the_prs_issue_its_own_keeps_its_workers_pr(tmp_pat
     with transaction(conn):
         add_work(conn, "alex", "issue:PROJ-1")
     owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
-    assert owner is not None and owner.handle == "alex", "two leads name the issue: the project's lead decides"
+    assert owner is not None and owner.handle == "worker", "the project's lead naming it too takes nothing"
 
 
 def test_a_lead_that_declared_only_the_prs_issue_owns_no_pr_when_only_an_owner_counts(tmp_path: Path) -> None:
@@ -801,6 +821,7 @@ def test_a_lead_that_declared_only_the_prs_issue_owns_no_pr_when_only_an_owner_c
     conn = setup_handed_over_pr(tmp_path)
     with transaction(conn):
         conn.execute("UPDATE instances SET ended_at = 9 WHERE conversation_id IN ('w-c', 'alex-c')")
+        conn.execute("DELETE FROM tab_parents")
         add_work(conn, "cleo", "issue:PROJ-1")
     assert find_owner(conn, CONFIG, REF, "Org/app", "dev/x", owned_only=True) is None
     owner = find_owner(conn, CONFIG, REF, "Org/app", "dev/x")
