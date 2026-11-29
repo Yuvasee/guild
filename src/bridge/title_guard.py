@@ -8,7 +8,14 @@ from itertools import pairwise
 from pathlib import PurePosixPath
 from urllib.parse import unquote
 
-from bridge.agent_prefix import CLAUDE_PREFIX, LINEAR_ISSUE_TOOLS, TITLE_RULE, is_prefixed, strip_agent_prefix
+from bridge.agent_prefix import (
+    CLAUDE_PREFIX,
+    LINEAR_ISSUE_TOOLS,
+    LINEAR_WRITE_TOOLS,
+    TITLE_RULE,
+    is_prefixed,
+    strip_agent_prefix,
+)
 from bridge.colleague_comments import SUBSTANTIVE, list_unhandled_colleague_comments
 from bridge.config import Config
 from bridge.gitinfo import RepoFacts, read_repo_facts
@@ -16,6 +23,7 @@ from bridge.guard import SHELL_KEYWORDS, SHELLS, RepoReader, Target, segment_com
 from bridge.leads import find_lead_name_of_conversation
 from bridge.refs import names_issue, needs_issue
 from bridge.restricted import find_restricted_block, find_session_surface, list_touched, map_row_to_files
+from bridge.review_doc_check import find_unsourced_owner_words, map_owner_words_to_refusal
 
 _HEREDOC_SUBSTITUTION_RE = re.compile(r"^\$\(\s*cat\s+<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*\)$", re.DOTALL)
 _GIT_GLOBAL_VALUE_OPTIONS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"})
@@ -821,3 +829,41 @@ def _find_queue_row(conn: sqlite3.Connection, repo: str, selector: str | None) -
 
 def _is_shell_value(text: str) -> bool:
     return "$" in text or "`" in text
+
+
+_GH_TEXT_COMMANDS = frozenset(
+    (group, action) for group in ("pr", "issue") for action in ("create", "new", "edit", "comment")
+)
+_API_COMMENTS_RE = re.compile(r"/(?:comments|reviews)(?:/\d+(?:/replies)?)?/?(?:\?.*)?$")
+
+
+def find_unsourced_owner_refusal(
+    config: Config, tool: str, tool_input: dict[str, object], cwd: str | None, read_files: bool = True
+) -> str | None:
+    """A PR, issue or comment body, or a Linear issue or comment, that says the owner decided something with no
+    source. read_files is False where the command runs on another machine: a body file there is not read here."""
+    texts: list[str] = []
+    if tool in LINEAR_WRITE_TOOLS:
+        texts = [value for value in tool_input.values() if isinstance(value, str)]
+    elif tool == "Bash" and isinstance(command := tool_input.get("command"), str) and "gh" in command:
+        texts = [text for call in _list_gh_calls(command, cwd) for text in _read_gh_texts(call, command, read_files)]
+    if unsourced := find_unsourced_owner_words("\n".join(texts), config.owner_names):
+        return map_owner_words_to_refusal(unsourced, config.owner_name)
+    return None
+
+
+def _read_gh_texts(call: _GhCall, command: str, read_files: bool) -> list[str]:
+    if call.args[:1] == ["api"]:
+        found, positional = _scan(call.args[1:], _GH_API)
+        if not positional or not _API_COMMENTS_RE.search(positional[0]):
+            return []
+        fields = (value.partition("=") for key, value in found if key in ("field", "raw-field"))
+        return [_unwrap(value) for name, eq, value in fields if name == "body" and eq and not value.startswith("@")]
+    found, positional = _scan(call.args, _GH_ISSUE_PR)
+    if tuple(positional[:2]) not in _GH_TEXT_COMMANDS:
+        return []
+    values: dict[str, list[str]] = {}
+    for key, value in found:
+        values.setdefault(key, []).append(value)
+    body = _read_body(values, call.directory, command if read_files else "")
+    return [_read_value(values.get("title")).text, body.text]

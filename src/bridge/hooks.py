@@ -1645,6 +1645,7 @@ def find_text_denial(
         find_owner_label_writes,
         find_prefixed_linear_title,
         find_prefixed_titles,
+        find_unsourced_owner_refusal,
         map_label_write_to_denial,
         map_titles_to_denial,
     )
@@ -1654,6 +1655,9 @@ def find_text_denial(
     tool = str(payload.get("tool_name") or "")
     if (linear_title := find_prefixed_linear_title(tool, tool_input)) is not None:
         return _deny(map_titles_to_denial([linear_title]))
+    cwd = _str(payload, "cwd") or os.getcwd()
+    if unsourced := find_unsourced_owner_refusal(config, tool, tool_input, cwd, read_files=host_checkout is None):
+        return _deny(unsourced)
     command = tool_input.get("command")
     if tool != "Bash" or not isinstance(command, str):
         return ""

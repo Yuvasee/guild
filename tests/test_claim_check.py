@@ -1,0 +1,179 @@
+import json
+import subprocess
+from collections.abc import Mapping
+from pathlib import Path
+
+import pytest
+from conftest import VENV_BIN, BridgeEnv, SpawnProcess
+from test_leads import Team
+
+from bridge import claim_check
+from bridge.claim_check import find_state_claim_problems, read_live_sha
+from bridge.install import convert_event_to_command, install_hooks
+from bridge.review_doc_check import find_unsourced_owner_words
+
+SHORT = {"web": "acme/web"}
+
+
+def problems(text: str, prs: dict[str, str] | None = None, live: str | None = "f895d42fd63c") -> list[str]:
+    urls = {"https://sb-1.example/app": "200", "https://sb-2.example/": "502"}
+    return find_state_claim_problems(
+        text,
+        SHORT,
+        read_pr_state=lambda repo, n: (prs or {}).get(f"{repo}#{n}", "OPEN"),
+        read_live=lambda: live,
+        read_url=lambda url: urls.get(url, "nothing (URLError)"),
+    )
+
+
+def test_a_pr_called_merged_is_read_on_github_in_each_spelling() -> None:
+    (url,) = problems("Merged https://github.com/acme/web/pull/2232 and deployed")
+    assert url == "acme/web#2232 is called merged, but GitHub says OPEN (gh pr view)"
+    assert len(problems("acme/web#2225 merged, web#7 merged")) == 2
+    assert problems("web#7 merged", {"acme/web#7": "MERGED"}) == []
+    assert problems("web#7 is not merged yet; merges once web#8 is merged") == []
+    assert problems("#2232 merged") == [], "a lone #N is no PR: asks and messages are numbered too"
+
+
+def test_a_bridge_commit_called_live_matches_the_live_release() -> None:
+    (wrong,) = problems("bridge a9d4726 is live")
+    assert "a9d4726 is called live or deployed, but the live release is f895d42fd63c" in wrong
+    assert problems("deployed bridge f895d42 (was a9d4726)") == []
+    assert problems("web 1234abc deployed to the sandbox") == [], "another repo's commit is not bridge's"
+    assert problems("bridge a9d4726 is live", live=None) == [], "no release to read: nothing is checked"
+
+
+def test_read_live_sha_reads_the_release_folder_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert read_live_sha() is None
+    release = tmp_path / ".local/share/bridge/releases/20261129T132037Z-f895d42fd63c/bridge"
+    release.mkdir(parents=True)
+    (tmp_path / ".local/share/bridge/current").symlink_to(release)
+    assert read_live_sha() == "f895d42fd63c"
+
+
+def test_a_chart_called_applied_carries_its_record_on_the_line() -> None:
+    (bare,) = problems("Alarm fix: helm chart applied to prod")
+    assert "calls a chart applied or installed with nothing to check it by" in bare
+    assert problems("chart applied: helm history agent -n mon shows rev 12") == []
+    assert problems("chart installed, log at /var/log/deploy/agent.log") == []
+    assert problems("chart applied https://ci.example/runs/9") == []
+    assert problems("migration applied") == [], "only a chart's apply is checked"
+
+
+def test_a_url_called_ready_answers_200_now() -> None:
+    assert problems("sandbox ready: https://sb-1.example/app.") == []
+    (down,) = problems("sandbox https://sb-2.example/ ready for review")
+    assert down == "https://sb-2.example/ is called ready, but answered 502 to one GET just now"
+    assert problems("PR https://github.com/acme/web/pull/5 ready for review") == []
+    assert problems("https://sb-2.example/ not ready yet") == []
+    assert problems("ready to merge") == []
+
+
+def test_ready_for_manual_test_lists_the_owners_asks_with_where_each_is() -> None:
+    (none,) = problems("sandbox https://sb-1.example/app ready for manual test")
+    assert "names none of the owner's asks it covers" in none
+    (nowhere,) = problems("ready for manual test: https://sb-1.example/app\nQ#935 multi-run export: done")
+    assert "'Q#935 multi-run export: done' names an ask with no place to test it" in nowhere
+    covered = "ready for manual test: https://sb-1.example/app\n- Q#935 export: https://sb-1.example/app/export\n"
+    assert problems(covered + "- ask #496: ~/projects/web/report.md") == []
+
+
+def test_url_status_reads_one_get() -> None:
+    assert claim_check.read_url_status("http://127.0.0.1:9/").startswith("nothing")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Only admins manage API keys: Sam decided this.",
+        "Approved by sam on the call.",
+        "Sam wants the export split.",
+        "Это Sam решил.",
+    ],
+)
+def test_words_put_in_the_owners_mouth_without_a_source_are_found(text: str) -> None:
+    assert find_unsourced_owner_words(f"Context first. {text}", ["Sam", "sam-gh"]) == [text]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Sam decided this (Q#882).",
+        "Sam approved it in message #24238.",
+        "Sam said “admins only”.",
+        "Covers Sam's asks one and two.",
+        "Ask Sam through the assistant.",
+        "Samuel decided this.",
+        "We decided to retry twice.",
+    ],
+)
+def test_sourced_or_other_sentences_pass(text: str) -> None:
+    assert find_unsourced_owner_words(text, ["Sam"]) == []
+
+
+def _owner(bridge_env: BridgeEnv) -> None:
+    config = bridge_env.root / "config.toml"
+    config.write_text(config.read_text() + 'owner_name = "Sam"\n')
+
+
+def _guard(bridge_env: BridgeEnv, cwd: Path, tool: str, tool_input: Mapping[str, object]) -> str:
+    guard = convert_event_to_command(str(VENV_BIN / "bridge-hook"), "PreToolUse")
+    payload = json.dumps({"session_id": "conv-t", "cwd": str(cwd), "tool_name": tool, "tool_input": tool_input})
+    done = subprocess.run(
+        ["/bin/sh", "-c", guard], input=payload, env=bridge_env.env, capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_the_hook_refuses_unsourced_owner_words_on_github_and_linear(bridge_env: BridgeEnv, tmp_path: Path) -> None:
+    _owner(bridge_env)
+    body = tmp_path / "body.md"
+    body.write_text("Context.\n\nSam approved the new limit.\n")
+    refused = [
+        ("Bash", {"command": "gh issue comment 7 -R acme/web --body 'Sam decided: admins only.'"}),
+        ("Bash", {"command": f"gh pr edit 7 -R acme/web --body-file {body}"}),
+        ("Bash", {"command": "gh api repos/acme/web/issues/7/comments -f body='Sam wants it'"}),
+        ("mcp__claude_ai_Linear__save_comment", {"issueId": "ABC-1", "body": "Sam approved this."}),
+        ("mcp__claude_ai_Linear__save_issue", {"title": "Keys", "description": "Sam decided admins only."}),
+    ]
+    for tool, tool_input in refused:
+        output = json.loads(_guard(bridge_env, tmp_path, tool, tool_input))["hookSpecificOutput"]
+        assert output["permissionDecision"] == "deny", tool_input
+        assert "puts words in Sam's mouth with no source" in output["permissionDecisionReason"]
+    passed = [
+        ("Bash", {"command": "gh issue comment 7 -R acme/web --body 'Sam decided: admins only (Q#882).'"}),
+        ("mcp__claude_ai_Linear__save_comment", {"issueId": "ABC-1", "body": "Sam said “ship it”."}),
+    ]
+    for tool, tool_input in passed:
+        assert _guard(bridge_env, tmp_path, tool, tool_input) == "", tool_input
+
+
+def test_install_hooks_matches_both_linear_writes(tmp_path: Path) -> None:
+    settings = tmp_path / "settings.json"
+    install_hooks(settings, "/home/u/.local/bin/bridge-hook")
+    matcher = json.loads(settings.read_text())["hooks"]["PreToolUse"][0]["matcher"]
+    assert matcher.endswith("mcp__claude_ai_Linear__save_issue|mcp__claude_ai_Linear__save_comment")
+
+
+def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
+    _owner(bridge_env)
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    assert team.guild("ask", "add", "alex", "--words", "Fix the alarms", pid=team.b).returncode == 0
+    assert team.guild("ask", "start", "1", pid=team.a).returncode == 0
+
+    claim = team.guild("ask", "done", "1", "--claim", "Alarm fix chart applied to prod", pid=team.a)
+    assert claim.returncode == 2 and "calls a chart applied or installed" in claim.stderr
+    post = bridge_env.cli("post", "done", "Sandbox ready for manual test", pid=team.a)
+    assert post.returncode == 2 and "names none of the owner's asks it covers" in post.stderr
+    env = dict(bridge_env.env, CLAUDE_PID=str(team.a), AGTERM_SESSION_ID="TAB-A")
+    worker = subprocess.run(
+        [str(VENV_BIN / "guild"), "worker", "Export retry", "--prompt", "Sam approved the plan; build it.",
+         "--model", "opus"],
+        env=env, capture_output=True, text=True, timeout=30, check=False,
+    )  # fmt: skip
+    assert worker.returncode == 2 and "puts words in Sam's mouth" in worker.stderr
+    with bridge_env.connect() as db:
+        assert db.execute("SELECT state FROM asks WHERE id = 1").fetchone()[0] == "in_progress"

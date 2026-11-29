@@ -36,9 +36,11 @@ from bridge.asks import (
     wait_ask,
 )
 from bridge.board import Party, resolve_handle
+from bridge.claim_check import find_state_claim_problems, map_problems_to_refusal
 from bridge.cli_board import nudge_recipients
 from bridge.config import Config
 from bridge.db import now_ms, transaction
+from bridge.errors import UsageError
 from bridge.feed import spawn_typed_delivery
 from bridge.identity import current_party, ensure_current_instance
 from bridge.leads import LeadError, find_lead_on_surface, get_lead, is_assistant_surface, is_surface_locked
@@ -256,6 +258,8 @@ def cmd_ask_wait(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
 
 def cmd_ask_done(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     actor = current_actor(conn, config)
+    if problems := find_state_claim_problems(str(args.claim), config.pr_short_names):
+        raise UsageError(map_problems_to_refusal(problems))
     with transaction(conn):
         ask = claim_ask_done(conn, int(args.id), actor, str(args.claim), now_ms())
         picked, sent = assign_verifiers(conn, config, [ask], now_ms())

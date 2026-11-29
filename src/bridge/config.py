@@ -287,6 +287,11 @@ class Config:
         return self.owner_name[:1].upper() + self.owner_name[1:]
 
     @property
+    def owner_names(self) -> list[str]:
+        """The names a text may call the owner by: their name, board alias and GitHub login."""
+        return [n for n in dict.fromkeys((self.owner_name, self.user_alias, self.review_author)) if n]
+
+    @property
     def review_names(self) -> tuple[str, ...]:
         """The reviews a Reviews section is read for: the required ones, then the bot."""
         return tuple(dict.fromkeys(n for n in (*self.required_reviews, self.review_bot_name) if n))

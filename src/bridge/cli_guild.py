@@ -153,6 +153,7 @@ from bridge.registry import (
     set_handle,
 )
 from bridge.review_digest import build_digest
+from bridge.review_doc_check import find_unsourced_owner_words, map_owner_words_to_refusal
 from bridge.review_post import (
     ReviewError,
     map_arg_to_ref,
@@ -867,6 +868,8 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
             f"a worker needs a brief, not {len(prompt.strip())} characters: write it to a file and pass it with "
             "--prompt - < brief.md"
         )
+    if unsourced := find_unsourced_owner_words(prompt, config.owner_names):
+        raise UsageError(map_owner_words_to_refusal(unsourced, config.owner_name))
     # Without a tree agterm is down, and creating the tab fails on its own.
     tree = read_tree(config)
     live = list_live_workers(conn, tree, parent) if tree else []

@@ -26,6 +26,7 @@ from bridge.board import (
     send_message,
     write_hint,
 )
+from bridge.claim_check import find_state_claim_problems, map_problems_to_refusal
 from bridge.config import Config
 from bridge.db import now_ms, transaction
 from bridge.errors import UsageError
@@ -393,6 +394,8 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         args.option = list(COMMAND_OPTIONS)
     body = sys.stdin.read() if args.body == "-" else str(args.body)
     shown = "\n".join([str(args.title), body, args.what or "", args.why or ""])
+    if args.kind == "done" and (problems := find_state_claim_problems(shown, config.pr_short_names)):
+        raise UsageError(map_problems_to_refusal(problems))
     in_buttons = [*args.option, *(c for c in args.cost if c), args.pick_why or ""]
     try:
         if structured:

@@ -798,6 +798,38 @@ _QUOTE_RE = re.compile(r"[\"\u201c\u201d\u00ab\u00bb]")
 _OWNER_WORDS_RE = re.compile(r"Q#\d+")
 _PRODUCT_LINE_RE = re.compile(r"^\W*product decisions?\b\W*(?P<rest>.*)$", re.I)
 _NONE_RE = re.compile(r"^\W*(?:none|no\b|nothing|n/a)", re.I)
+_OWNER_SOURCE_RE = re.compile(r"\b(?:Q|A)#\d+|\bask\s*#\d+|\b(?:message|msg)s?\s*#\d+|\bbridge show \d+", re.I)
+# "asks" is left out: "the owner's asks" names a request, not words put in their mouth.
+_ATTRIBUTION_RE = re.compile(
+    r"\b(?:decided|decides|approved|approves|asked|said|says|wants|wanted|requested)\b"
+    r"|(?:решил|одобрил|просил|сказал|хочет|хотел)",
+    re.I,
+)
+
+
+def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]:
+    """Each sentence that says the owner decided, approved, asked, said or wants something with no source: neither
+    the Q#N of their answer, a message's id nor their words in quotes. Any quote mark counts, as for decided blocks."""
+    names = [n for n in dict.fromkeys(n.strip() for n in owner_names) if n]
+    if not names:
+        return []
+    owner_re = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in names) + r")(?!\w)", re.I)
+    return [
+        " ".join(sentence.split())
+        for line in text.splitlines()
+        for sentence in _SENTENCE_END_RE.split(line)
+        if owner_re.search(sentence)
+        and _ATTRIBUTION_RE.search(sentence)
+        and not (_OWNER_WORDS_RE.search(sentence) or _OWNER_SOURCE_RE.search(sentence) or _QUOTE_RE.search(sentence))
+    ]
+
+
+def map_owner_words_to_refusal(sentences: "list[str]", owner: str) -> str:
+    return (
+        f"bridge: '{_shorten(sentences[0])}' puts words in {owner}'s mouth with no source. A sentence saying {owner} "
+        "decided, approved, asked, said or wants something carries the Q#N of the answer, the message it came in "
+        f"(message #N), or {owner}'s words in quotes; or say it as your own call."
+    )
 
 
 class _DecidedBlocks(HTMLParser):
