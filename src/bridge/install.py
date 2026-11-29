@@ -77,7 +77,6 @@ _PYTHON_GLOBS = (
 # host glob, since gbridge sends every Artifact call to the Mac.
 _ARTIFACT_GLOBS = f"""*'"tool_name":"{ARTIFACT_TOOL}"'*|*'"tool_name": "{ARTIFACT_TOOL}"'*"""
 _SKILL_GLOBS = f"""*'"tool_name":"{SKILL_TOOL}"'*|*'"tool_name": "{SKILL_TOOL}"'*"""
-_LINEAR_GLOBS = "|".join(f"""*'"tool_name":"{t}"'*|*'"tool_name": "{t}"'*""" for t in LINEAR_ISSUE_TOOLS)
 _SEND_MESSAGE_GLOBS = f"""*'"tool_name":"{SEND_MESSAGE_TOOL}"'*|*'"tool_name": "{SEND_MESSAGE_TOOL}"'*"""
 # A Linear issue or comment may put words in the owner's mouth.
 _LINEAR_GLOBS = "|".join(f"""*'"tool_name":"{t}"'*|*'"tool_name": "{t}"'*""" for t in LINEAR_WRITE_TOOLS)
