@@ -41,6 +41,14 @@ if [ $rc -eq 1 ]; then
 elif [ $rc -ne 0 ]; then
   echo "host-suite: the suite did not run its tests (pytest exit $rc); see above"
 fi
+# deploy.sh stops at pyright too, so a suite that passes here with type errors would still not deploy.
+if ! uv run --frozen pyright > "$run/pyright.txt" 2>&1; then
+  grep -E 'error|errors' "$run/pyright.txt" | tail -20
+  echo "host-suite: pyright found type errors"
+  [ $rc -ne 0 ] || rc=2
+else
+  echo "host-suite: pyright clean"
+fi
 exit $rc
 ) </dev/null
 EOF
