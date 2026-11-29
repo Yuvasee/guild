@@ -1,5 +1,6 @@
 import math
 import os
+import pwd
 import re
 import tomllib
 from collections.abc import Mapping
@@ -304,6 +305,13 @@ def config_path() -> Path:
 
 def claude_sessions_dir() -> Path:
     return Path(os.environ.get("BRIDGE_CLAUDE_SESSIONS_DIR") or Path.home() / ".claude/sessions")
+
+
+def is_scratch_state_on_live_sessions() -> bool:
+    """A bridge with its own state reading the account's own Claude sessions knows their tabs but none of its leads."""
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    live_sessions = claude_sessions_dir().resolve() == home / ".claude/sessions"
+    return live_sessions and state_dir().resolve() != home / ".local/state/bridge"
 
 
 def claude_projects_dir() -> Path:

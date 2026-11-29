@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from bridge.claude import ClaudeSessionFile, list_session_files
-from bridge.config import Config
+from bridge.config import Config, is_scratch_state_on_live_sessions
 from bridge.db import transaction
 from bridge.gitinfo import GitInfo, read_git_info
 from bridge.procinfo import pid_alive, process_args, process_start_ms
@@ -807,6 +807,9 @@ def take_english_name_nudge(conn: sqlite3.Connection, surface: str | None) -> st
 
 
 def rename_agterm_tab(agtermctl: str, session_id: str, name: str) -> bool:
+    # A scratch bridge on the live sessions knows no leads, so it renamed every live tab to its title.
+    if is_scratch_state_on_live_sessions():
+        return False
     try:
         completed = subprocess.run(
             [agtermctl, "session", "rename", name, "--target", session_id],

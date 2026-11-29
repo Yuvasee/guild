@@ -1,11 +1,15 @@
 import json
+import os
+import pwd
 import subprocess
 from pathlib import Path
+
+import pytest
 
 from bridge.gitinfo import read_git_info
 from bridge.install import install_hooks, uninstall_hooks
 from bridge.refs import extract_branch_refs, extract_refs, map_ref_to_label
-from bridge.registry import convert_tab_name_to_handle, map_agterm_tree_to_tabs
+from bridge.registry import convert_tab_name_to_handle, map_agterm_tree_to_tabs, rename_agterm_tab
 from bridge.restore import build_restore_command
 
 
@@ -181,3 +185,21 @@ def test_repo_labels_are_four_letters_without_the_org_prefix() -> None:
     assert map_ref_to_label("pr:Acme-Org/acme-helm-charts#12") == "helm#12"
     assert map_ref_to_label("pr:Acme-Org/monorepo#36") == "mono#36"
     assert map_ref_to_label("issue:PROJ-1") == "PROJ-1"
+
+
+def test_a_scratch_state_reading_the_accounts_own_sessions_renames_no_tab(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stub = tmp_path / "agtermctl"
+    stub.write_text(f'#!/bin/sh\necho "$*" >> {tmp_path}/log\n')
+    stub.chmod(0o755)
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.delenv("BRIDGE_CLAUDE_SESSIONS_DIR", raising=False)
+    monkeypatch.setenv("HOME", pwd.getpwuid(os.getuid()).pw_dir)
+
+    refused = rename_agterm_tab(str(stub), "S-1", "Bridge worker brief")
+    monkeypatch.setenv("BRIDGE_CLAUDE_SESSIONS_DIR", str(tmp_path / "sessions"))
+    renamed = rename_agterm_tab(str(stub), "S-1", "Own session")
+
+    assert (refused, renamed) == (False, True)
+    assert (tmp_path / "log").read_text() == "session rename Own session --target S-1\n"
