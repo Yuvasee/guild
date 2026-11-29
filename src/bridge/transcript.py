@@ -1,5 +1,6 @@
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -97,3 +98,12 @@ def map_message_to_text(message: object) -> str | None:
     ]
     joined = "\n".join(t for t in texts if t)
     return joined or None
+
+
+def map_iso_to_ms(value: object) -> int | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return int(datetime.fromisoformat(value).timestamp() * 1000)
+    except ValueError:
+        return None

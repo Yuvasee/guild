@@ -3,7 +3,6 @@ import re
 import shlex
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -12,7 +11,7 @@ from bridge.db import transaction
 from bridge.guard import SSH_VALUE_OPTIONS, segment_command
 from bridge.registry import NEVER_RECENT_TURN
 from bridge.reviews import record_agent_marks, record_branch_writes
-from bridge.transcript import find_transcript
+from bridge.transcript import find_transcript, map_iso_to_ms
 
 FIRST_SCAN_BYTES = 5_000_000
 RECENTLY_SEEN_MS = 6 * 3_600_000
@@ -173,7 +172,7 @@ def read_new_entries(
             except ValueError:
                 continue
             data_entry = cast(dict[str, object], entry) if isinstance(entry, dict) else {}
-            used_at = map_timestamp_to_ms(data_entry.get("timestamp"))
+            used_at = map_iso_to_ms(data_entry.get("timestamp"))
             if used_at is None:
                 continue
             # A clock-skewed future time would keep a link "just used" until that time arrives.
@@ -198,15 +197,6 @@ def read_new_entries(
                 if data.get("type") == "tool_use" and data.get("name") == "Bash" and isinstance(command, str):
                     result.commands.append((command, used_at))
     return result
-
-
-def map_timestamp_to_ms(value: object) -> int | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return int(datetime.fromisoformat(value).timestamp() * 1000)
-    except ValueError:
-        return None
 
 
 def map_command_to_links(

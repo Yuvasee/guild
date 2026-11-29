@@ -6,7 +6,6 @@ import time
 from collections.abc import Generator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Any, cast
 
@@ -20,6 +19,7 @@ from bridge.review_deps import (
     map_markdown_to_related_prs,
 )
 from bridge.review_marks import find_missing_usage_section, map_markdown_to_reviews
+from bridge.transcript import map_iso_to_ms
 
 _PAGES_MAX = 20
 """A page of 25: with each PR's commits, checks and reviews, 50 took ~11 s, past which GitHub answers 502."""
@@ -231,15 +231,6 @@ class FetchedComment:
     """GitHub calls the author a Bot: an app such as CI, never a person."""
     review_id: str | None = None
     """The review an inline comment was submitted in."""
-
-
-def map_iso_to_ms(value: object) -> int | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return int(datetime.fromisoformat(value).timestamp() * 1000)
-    except ValueError:
-        return None
 
 
 class RoundOver(Exception):

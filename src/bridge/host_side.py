@@ -112,10 +112,6 @@ def session_state(worker: str) -> str:
     return "unknown"
 
 
-def has_session(worker: str) -> bool:
-    return session_state(worker) == "present"
-
-
 def launch(worker: str, payload: dict[str, Any]) -> dict[str, Any]:
     if payload.get("resume"):
         return relaunch(worker, payload)

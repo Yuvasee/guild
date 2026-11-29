@@ -3,12 +3,12 @@ import re
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import cast
 
 from bridge.inject import drop_later_parts_of
 from bridge.registry import format_age
+from bridge.transcript import map_iso_to_ms
 
 KEEP_MAX_CHARS = 8_000
 """With its header the list must fit one hook message (bridge.inject.INJECT_MAX_CHARS) on its own."""
@@ -106,11 +106,6 @@ class TranscriptTail:
 SYNTHETIC_MODEL = "<synthetic>"
 
 
-def read_context_tokens(path: Path) -> ContextReading | None:
-    tail = read_transcript_tail(path)
-    return tail.reading if tail else None
-
-
 def read_transcript_tail(path: Path) -> TranscriptTail | None:
     """Context size as the API last counted it (the newest main-thread assistant usage after the last compaction),
     and the failed requests since that answer.
@@ -172,7 +167,7 @@ def read_trailing_failure(path: Path) -> TrailingFailure | None:
         data = cast(dict[str, object], entry) if isinstance(entry, dict) else {}
         if data.get("type") not in ("user", "assistant") or data.get("isSidechain"):
             continue
-        at_ms = _map_timestamp_to_ms(data.get("timestamp"))
+        at_ms = map_iso_to_ms(data.get("timestamp"))
         if data.get("type") == "user" or data.get("isApiErrorMessage") is not True or at_ms is None:
             return None
         message = data.get("message")
@@ -211,7 +206,7 @@ def _map_line_to_failure(raw: bytes) -> tuple[bool, int | None, bool] | None:
     blocks = cast(list[object], content) if isinstance(content, list) else []
     texts = [str(cast(dict[str, object], b).get("text") or "") for b in blocks if isinstance(b, dict)]
     too_long = any(TOO_LONG_TEXT in t for t in texts)
-    return too_long, _map_timestamp_to_ms(data.get("timestamp")), data.get("error") == "invalid_request"
+    return too_long, map_iso_to_ms(data.get("timestamp")), data.get("error") == "invalid_request"
 
 
 def estimate_pending_tokens(event: str, payload: dict[str, object]) -> int:
@@ -271,16 +266,7 @@ def _map_line_to_reading(raw: bytes) -> ContextReading | None:
     counts = cast(dict[str, object], usage)
     keys = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
     tokens = sum(int(v) for k in keys if isinstance(v := counts.get(k), int))
-    return ContextReading(tokens, _map_timestamp_to_ms(data.get("timestamp")))
-
-
-def _map_timestamp_to_ms(value: object) -> int | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return int(datetime.fromisoformat(value).timestamp() * 1000)
-    except ValueError:
-        return None
+    return ContextReading(tokens, map_iso_to_ms(data.get("timestamp")))
 
 
 def map_window_to_compact_at(compact_at_tokens: int, share: float, window: int | None) -> int:

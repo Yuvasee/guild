@@ -5,7 +5,6 @@ import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -14,6 +13,7 @@ from bridge.config import Config
 from bridge.db import transaction
 from bridge.registry import RECENT_REF_TURNS, current_ref_sql
 from bridge.review_github import run_gh_process
+from bridge.transcript import map_iso_to_ms
 
 PR_FRESH_MS = 120_000
 ISSUE_FRESH_MS = 300_000
@@ -363,19 +363,10 @@ def map_attachments_to_linked_prs(nodes: object) -> tuple[list[LinkedPr], bool]:
                 ref=f"pr:{owner}/{repo}#{number}",
                 status=str(_get(meta, "status") or ""),
                 closes=_get(meta, "linkKind") == "closes",
-                merged_at=_iso_to_ms(merged_at),
+                merged_at=map_iso_to_ms(merged_at),
             )
         )
     return linked, complete
-
-
-def _iso_to_ms(value: object) -> int | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return int(datetime.fromisoformat(value).timestamp() * 1000)
-    except ValueError:
-        return None
 
 
 def read_linear_key(config: Config) -> tuple[str | None, str | None]:

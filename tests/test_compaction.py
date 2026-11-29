@@ -14,7 +14,7 @@ from bridge.compaction import (
     map_screen_to_idle,
     map_screen_to_transcript,
     map_screen_to_waiting,
-    read_context_tokens,
+    read_transcript_tail,
 )
 
 
@@ -43,15 +43,17 @@ def test_context_size_comes_from_the_newest_main_thread_usage(tmp_path: Path) ->
     filler = json.dumps({"type": "user", "message": {"content": "x" * 400_000}}) + "\n"
     at = "2026-11-02T14:16:10.000Z"
     transcript.write_text(_assistant(1_000) + filler + _assistant(5_000, at=at) + _assistant(9_000, sidechain=True))
-    assert read_context_tokens(transcript) == ContextReading(5_000, 1793628970000)
-    assert read_context_tokens(tmp_path / "missing.jsonl") is None
+    tail = read_transcript_tail(transcript)
+    assert tail and tail.reading == ContextReading(5_000, 1793628970000)
+    assert read_transcript_tail(tmp_path / "missing.jsonl") is None
 
 
 def test_a_failed_requests_stand_in_message_does_not_reset_the_context_size(tmp_path: Path) -> None:
     transcript = tmp_path / "t.jsonl"
     at = "2026-11-02T14:16:10.000Z"
     transcript.write_text(_assistant(900_000, at=at) + _synthetic() + _synthetic())
-    assert read_context_tokens(transcript) == ContextReading(900_000, 1793628970000)
+    tail = read_transcript_tail(transcript)
+    assert tail and tail.reading == ContextReading(900_000, 1793628970000)
 
 
 def test_warning_then_notes_come_back_after_compaction(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
