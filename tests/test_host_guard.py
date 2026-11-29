@@ -498,6 +498,13 @@ def test_gbridge_refuses_a_guarded_command_it_cannot_get_checked(
     assert "this command, which may push or merge, was not run" in reason(
         _run_gbridge_guard(home, monkeypatch, capsys, "git push", "/h")
     )
+    for note_only in ("uv run ruff check src | tail -3", "uv run pytest -q tests/x.py | tail -2"):
+        answers.append(OSError("connection refused"))
+        assert _run_gbridge_guard(home, monkeypatch, capsys, note_only, "/h") == "", note_only
+    answers.append(OSError("connection refused"))
+    assert "this command, which may push or merge, was not run" in reason(
+        _run_gbridge_guard(home, monkeypatch, capsys, "uv run pytest | tail -2 && git push", "/h")
+    )
     answers.append({"checked": False, "reason": "the worker's tab on the Mac is not running"})
     assert "did not check this command (the worker's tab" in reason(
         _run_gbridge_guard(home, monkeypatch, capsys, "git push", "/h")

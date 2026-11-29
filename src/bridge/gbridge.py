@@ -160,6 +160,12 @@ def run_guard(home: Path) -> None:
         try:
             answer = post(home, "/hook", body, GUARD_TIMEOUT_S)
         except OSError as exc:
+            # A checker piped into a filter matches only to get a note, never a refusal: with the Mac away it runs, as
+            # does any command no refusing glob matches; one that also matches a push or merge glob stays refused.
+            refusing = [g for g in globs if not g.endswith(NOTE_ONLY_GLOB_SUFFIX)] if globs is not None else None
+            if field == "command" and isinstance(text, str) and not may_need_guard(refusing, text):
+                log(home, f"hook PreToolUse: the Mac is away ({exc}); ran a command that matched only note globs")
+                return
             what = (
                 "this command, which may push or merge,"
                 if field == "command"
@@ -286,6 +292,10 @@ def read_globs(home: Path) -> list[str] | None:
     except (OSError, ValueError):
         return None
     return [str(g) for g in cast(list[Any], raw)] if isinstance(raw, list) and raw else None
+
+
+NOTE_ONLY_GLOB_SUFFIX = "|*"
+"""The Mac's glob for a piped checker, which only ever gets a note added (install.list_guard_globs)."""
 
 
 def may_need_guard(globs: list[str] | None, command: str) -> bool:
