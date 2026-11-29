@@ -12,6 +12,7 @@ from test_leads import Team
 
 from bridge import cli_guild
 from bridge.codex import convert_usage_to_day_line, read_codex_usage, write_worker_launcher
+from bridge.config import load_config
 from bridge.workers import ChildTab, TabSession, map_tab_to_closed_records
 
 HANDLE = "old-a"
@@ -206,3 +207,25 @@ def test_a_reached_limit_leads_the_line_and_no_rollout_says_so(tmp_path: Path) -
     assert usage is not None
     assert convert_usage_to_day_line(usage, usage.at_ms).startswith("Codex account: LIMIT REACHED (primary); ")
     assert convert_usage_to_day_line(read_codex_usage([tmp_path / "none"]), 0).startswith("Codex account: no usage")
+
+
+@pytest.mark.parametrize(("agent", "started"), [("codex", 0), ("claude", 1)])
+def test_a_codex_workers_start_is_read_from_its_instance_which_has_no_kind(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    agent: str,
+    started: int,
+) -> None:
+    Team(bridge_env, spawn_process)
+    monkeypatch.setattr(cli_guild, "HOST_WORKER_START_WAIT_S", 1)
+    monkeypatch.setattr(cli_guild, "read_screen_tail", lambda *_args: "")  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
+    with bridge_env.connect() as conn:
+        conn.execute(
+            "UPDATE instances SET agent = ?, kind = NULL, status = 'active' WHERE conversation_id = 'conv-a'", (agent,)
+        )
+        conn.commit()
+        assert cli_guild._await_host_worker_start(conn, load_config(), "TAB-A", codex=True) == started  # pyright: ignore[reportPrivateUsage]
+
+    assert ("started" if started == 0 else "NOT started") in capsys.readouterr().out

@@ -110,9 +110,10 @@ class Config:
     host_worker_disabled_plugins: tuple[str, ...] = ()
     """Claude plugins turned off for host workers besides the defaults, e.g. one that must have a single poller."""
     worker_denied_mcp_servers: tuple[str, ...] = ()
-    """MCP server names (e.g. "claude.ai Gmail") no worker, local or on a host, may use."""
+    """MCP server names (e.g. "claude.ai Gmail") no Claude worker, local or on a host, may use; a Codex worker has
+    only the servers its own Codex home names."""
     worker_denied_tools: tuple[str, ...] = ()
-    """Tool names (e.g. "Artifact") no worker may use, local or on a host, wherever it starts."""
+    """Claude Code tool names (e.g. "Artifact") no Claude worker may use, local or on a host, wherever it starts."""
     review_excluded_repos: tuple[str, ...] = ()
     """owner/repo whose PRs never enter the review queue: no owner queue, no approval gate, no Slack post."""
     pr_issue_exempt_repos: tuple[str, ...] = ()

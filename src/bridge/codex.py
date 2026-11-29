@@ -29,6 +29,8 @@ CODEX_WORKER_MODELS = {
     "haiku": ("gpt-6-astra", "low"),
 }
 """`guild worker --model` to a Codex worker's model and reasoning effort."""
+CODEX_UNPINNED_RESUME = " codex resume "
+"""In a closed worker's resume line only when its launcher's pin was missing."""
 CODEX_RESUME_PROMPT = "[bridge] This tab was reopened. Read bridge inbox and go on with your task."
 IDLE_POLL_S = 2
 
@@ -153,10 +155,9 @@ def read_codex_usage(homes: Sequence[Path]) -> CodexUsage | None:
 
 
 def _read_home_usage(home: Path) -> CodexUsage | None:
-    # Day folders sort by name; the newest two cover a rollout begun before midnight.
-    days = sorted((home / "sessions").glob("*/*/*"))[-2:]
+    # A resumed thread keeps writing to the rollout filed under the day it began, so recency is by mtime, not folder.
     try:
-        rollouts = sorted((p for day in days for p in day.glob("rollout-*.jsonl")), key=lambda p: p.stat().st_mtime)
+        rollouts = sorted((home / "sessions").glob("*/*/*/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime)
     except OSError:
         return None
     for path in reversed(rollouts[-USAGE_ROLLOUTS_READ:]):

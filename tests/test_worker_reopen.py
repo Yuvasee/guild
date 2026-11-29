@@ -655,3 +655,16 @@ def test_close_to_a_lead_whose_tab_is_locked_is_refused_before_closing(
 
     assert done.returncode == 2 and "Quinn's tab is locked" in done.stderr, done.stderr
     assert worker.closed_tabs() == [] and worker.records() == 0
+
+
+def test_a_codex_worker_closed_without_its_launchers_pin_is_given_by_hand_not_reopened(worker: Worker) -> None:
+    closed_id = _close(worker)
+    _end_worker_run(worker)
+    conn = worker.env.connect()
+    conn.execute("UPDATE closed_workers SET resume_command = 'cd /w && CODEX_HOME=/h codex resume thread-1'")
+
+    done = _reopen(worker, str(closed_id))
+
+    assert done.returncode == 2
+    assert "no launcher pin" in done.stderr and "CODEX_HOME=/h codex resume thread-1" in done.stderr
+    assert _launches(worker) == []

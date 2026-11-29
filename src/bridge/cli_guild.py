@@ -45,6 +45,7 @@ from bridge.cli_asks import add_ask_commands, map_local_time_arg_to_ms
 from bridge.cli_board import OWNER_SAID_PREFIX, nudge_recipients, spawn_when_ripe
 from bridge.codex import (
     CODEX,
+    CODEX_UNPINNED_RESUME,
     CODEX_WORKER_MODELS,
     convert_usage_to_day_line,
     read_codex_usage,
@@ -887,7 +888,8 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         if down is None:
             return _start_host_worker(conn, config, me.handle, parent, name, tab_name, model, prompt, cwd)
         print(f"starting {name!r} on this Mac: {down}")
-    if marked := ensure_worker_folder_trusted(cwd, config.worker_trust_roots):
+    # Claude's trust dialog: the Codex launcher bypasses Codex's own.
+    if codex_home is None and (marked := ensure_worker_folder_trusted(cwd, config.worker_trust_roots)):
         print(marked)
     brief = state_dir() / "worker-briefs" / f"{uuid.uuid4().hex}.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
@@ -914,7 +916,7 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     session_id = start_worker_tab(conn, config, parent, tab_name, cwd, command)
     print(f"tab {session_id}: {tab_name}")
     if codex_home is not None:
-        return _await_host_worker_start(conn, config, session_id, kind_like="%")
+        return _await_host_worker_start(conn, config, session_id, codex=True)
     return _await_worker_start(config, session_id)
 
 
@@ -1080,19 +1082,21 @@ def _abandon_host_worker(remote: Remote, record: HostWorker, why: str) -> None:
 
 
 def _await_host_worker_start(
-    conn: sqlite3.Connection, config: Config, session_id: str, resumed: bool = False, kind_like: str = "host:%"
+    conn: sqlite3.Connection, config: Config, session_id: str, resumed: bool = False, codex: bool = False
 ) -> int:
     """agterm sees only ssh in the tab, and gives a Codex tab no status, so the worker's own hooks say when it works on
     the brief; a resumed one waits idle for a prompt, so its first hook is the sign."""
+    # A Codex instance has no kind: that comes from Claude's session file.
+    which = "i.agent = 'codex'" if codex else "i.kind LIKE 'host:%'"
     deadline = time.monotonic() + HOST_WORKER_START_WAIT_S
     while time.monotonic() < deadline:
         row = conn.execute(
-            """
+            f"""
             SELECT i.status FROM instances i JOIN surfaces s ON s.surface = i.surface
-            WHERE s.agterm_session = ? AND i.ended_at IS NULL AND i.kind LIKE ?
+            WHERE s.agterm_session = ? AND i.ended_at IS NULL AND {which}
             ORDER BY i.first_seen_at DESC LIMIT 1
             """,
-            (session_id, kind_like),
+            (session_id,),
         ).fetchone()
         if row is not None and (resumed or row["status"] == "active"):
             print("resumed" if resumed else "started")
@@ -1408,6 +1412,11 @@ def cmd_worker_reopen(args: argparse.Namespace, conn: sqlite3.Connection, config
     closed = find_closed_worker(conn, str(args.worker))
     if me.handle != config.assistant_handle and not is_lead_of_closed(conn, closed, parent, me.conversation_id):
         raise UsageError(f"only its lead {closed.parent_handle} or {config.assistant_handle} reopens {closed.tab_name}")
+    if CODEX_UNPINNED_RESUME in closed.resume_command:
+        raise UsageError(
+            f"{closed.tab_name} ran Codex with no launcher pin, so bridge would not know it reopened. Resume it by "
+            f"hand, with no lead and no bridge messages: {closed.resume_command}"
+        )
     cwd = map_resume_command_to_cwd(closed.resume_command) or Path.home()
     command = "zsh -lc " + shlex.quote(closed.resume_command)
     with hold_reopen_lock():
