@@ -17,7 +17,7 @@ _POSTED_STATES = (POSTED, POSTED_NO_LINK, EXTERNAL)
 
 
 def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
-    """Open PRs with a post in the channel that no colleague has approved or asked changes on, by issue, a stack's
+    """Open PRs with a post in the channel that no colleague has approved, by issue, a stack's
     parent first and each child 'on #N'. A stack is read from the whole open queue: a settled PR in its middle
     still links the PRs around it."""
     people = {slack_id: name for name, slack_id in config.review_mention_people}
@@ -55,20 +55,21 @@ def _find_root(ref: str, parents: dict[str, str], by_ref: dict[str, dict[str, An
 def _is_unsettled(conn: sqlite3.Connection, pr: dict[str, Any]) -> bool:
     if pr["draft"] or pr["group"] != PUBLISHED or pr["post_state"] not in _POSTED_STATES:
         return False
-    if pr["approved_by"] or pr["bot_approved"]:
-        return False
-    row = conn.execute("SELECT changes_requested_by FROM review_prs WHERE ref = ?", (pr["ref"],)).fetchone()
-    return not json.loads(str(row["changes_requested_by"]))
+    return not (pr["approved_by"] or pr["bot_approved"])
 
 
 def _map_pr_to_line(conn: sqlite3.Connection, pr: dict[str, Any], people: dict[str, str]) -> str:
-    row = conn.execute("SELECT post_direct, post_mentions FROM review_prs WHERE ref = ?", (pr["ref"],)).fetchone()
+    row = conn.execute(
+        "SELECT post_direct, post_mentions, changes_requested_by FROM review_prs WHERE ref = ?", (pr["ref"],)
+    ).fetchone()
     title = _KEY_PREFIX_RE.sub("", " ".join(str(pr["title"]).split()))
     if len(title) > TITLE_MAX:
         title = title[: TITLE_MAX - 1].rstrip() + "…"
     stack = f" (on #{str(pr['stack_parent']).rpartition('#')[2]})" if pr["stack_parent"] else ""
     title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return f"<{pr['url']}|{pr['label']}> - {title}{stack} - {_map_audience_to_text(row, people)}"
+    asked = json.loads(str(row["changes_requested_by"]))
+    changes = f" - changes requested by {', '.join(asked)}" if asked else ""
+    return f"<{pr['url']}|{pr['label']}> - {title}{stack} - {_map_audience_to_text(row, people)}{changes}"
 
 
 def _map_audience_to_text(row: sqlite3.Row, people: dict[str, str]) -> str:

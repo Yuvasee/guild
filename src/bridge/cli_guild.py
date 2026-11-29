@@ -426,7 +426,7 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("pr")
     p.set_defaults(func=cmd_review_repost)
 
-    p = sub.add_parser("digest", help="the review channel's digest of published PRs nobody has settled; posts nothing")
+    p = sub.add_parser("digest", help="the review channel's digest of published PRs nobody approved; posts nothing")
     p.set_defaults(func=cmd_digest)
     p = sub.add_parser("day", help=f"{config.owner_name} is on again; how loaded each lead is and its next work")
     p.set_defaults(func=cmd_day)

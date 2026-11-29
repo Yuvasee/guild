@@ -64,11 +64,19 @@ def test_the_digest_lists_published_unsettled_prs_by_issue_with_stacks_and_audie
     ]
 
 
-def test_a_pr_with_changes_requested_or_no_post_is_left_out_and_an_empty_digest_says_so(tmp_path: Path) -> None:
+def test_a_pr_with_changes_requested_is_listed_and_says_so(tmp_path: Path) -> None:
     conn = seed(tmp_path)
     with transaction(conn):
         conn.execute("UPDATE review_prs SET changes_requested_by = '[\"kai\"]' WHERE number = 10")
-        conn.execute("UPDATE review_prs SET post_state = NULL WHERE number IN (7, 8)")
+    assert build_digest(conn, CONFIG_PEOPLE, NOW).splitlines()[-1] == (
+        "<https://github.com/Org/app/pull/10|app#10> - Lonely - audience unknown - changes requested by kai"
+    )
+
+
+def test_a_pr_with_no_post_is_left_out_and_an_empty_digest_says_so(tmp_path: Path) -> None:
+    conn = seed(tmp_path)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET post_state = NULL WHERE number IN (7, 8, 10)")
     assert build_digest(conn, CONFIG_PEOPLE, NOW) == "Nothing waiting."
 
 
@@ -156,10 +164,11 @@ def test_a_cycle_of_stack_parents_still_prints(tmp_path: Path) -> None:
     ]
 
 
-def test_a_dismissed_request_for_changes_no_longer_hides_a_pr(tmp_path: Path) -> None:
+def test_a_dismissed_request_for_changes_drops_its_mark(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, title="KEY-1 thing")
     publish(conn, 7)
     store_open_prs(conn, [make_pr(changes_requested_by=("kai",))], 500)
-    assert build_digest(conn, CONFIG, NOW) == "Nothing waiting."
+    assert "changes requested by kai" in build_digest(conn, CONFIG, NOW)
     store_open_prs(conn, [make_pr(changes_requested_by=())], 501)
-    assert "app#7" in build_digest(conn, CONFIG, NOW)
+    digest = build_digest(conn, CONFIG, NOW)
+    assert "app#7" in digest and "changes requested" not in digest
