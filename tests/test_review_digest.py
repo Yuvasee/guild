@@ -67,10 +67,7 @@ def test_the_digest_lists_published_unsettled_prs_by_issue_with_stacks_and_audie
 def test_a_pr_with_changes_requested_or_no_post_is_left_out_and_an_empty_digest_says_so(tmp_path: Path) -> None:
     conn = seed(tmp_path)
     with transaction(conn):
-        conn.execute(
-            "INSERT INTO review_comments (ref, comment_id, created_at, body, url, author, state) "
-            "VALUES ('pr:Org/app#10', 'c1', 900, '', 'u', 'kai', 'CHANGES_REQUESTED')"
-        )
+        conn.execute("UPDATE review_prs SET changes_requested_by = '[\"kai\"]' WHERE number = 10")
         conn.execute("UPDATE review_prs SET post_state = NULL WHERE number IN (7, 8)")
     assert build_digest(conn, CONFIG_PEOPLE, NOW) == "Nothing waiting."
 
@@ -112,3 +109,57 @@ def test_a_draft_is_left_out_and_a_title_cannot_become_slack_markup(tmp_path: Pa
         publish(conn, 8)
     lines = build_digest(conn, CONFIG, NOW).splitlines()
     assert len(lines) == 2 and "Fix &lt;T&gt; &amp; &lt;!here&gt;" in lines[1] and "pull/8" not in lines[1]
+
+
+def _store_chain(conn: Any, links: tuple[tuple[int, int | None], ...], **approved: tuple[str, ...]) -> None:
+    with transaction(conn):
+        for seen, (number, parent) in enumerate(links, 501):
+            store_open_prs(
+                conn,
+                [
+                    make_pr(
+                        ref=f"pr:Org/app#{number}",
+                        number=number,
+                        title=f"KEY-{number} step",
+                        url=f"https://x/pull/{number}",
+                        stack_parent=f"pr:Org/app#{parent}" if parent else None,
+                        approved_by=approved.get(str(number), ()),
+                    )
+                ],
+                seen,
+            )
+            publish(conn, number)
+
+
+def test_an_approved_middle_pr_does_not_cut_its_stack(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, number=20, ref="pr:Org/app#20", title="KEY-2 root", url="https://x/pull/20")
+    _store_chain(conn, ((22, 21), (21, 20)), **{"21": ("kai",)})
+    publish(conn, 20)
+    lines = build_digest(conn, CONFIG, NOW).splitlines()
+    assert [line.split(" - ")[0] for line in lines] == [
+        "*KEY-2*",
+        "<https://x/pull/20|app#20>",
+        "<https://x/pull/22|app#22>",
+    ]
+
+
+def test_a_cycle_of_stack_parents_still_prints(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, number=7, ref="pr:Org/app#7", title="KEY-7 a", url="https://x/pull/7")
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET stack_parent = 'pr:Org/app#8' WHERE number = 7")
+    _store_chain(conn, ((8, 7),))
+    publish(conn, 7)
+    lines = build_digest(conn, CONFIG, NOW).splitlines()
+    assert sorted(line.split(" - ")[0] for line in lines[1:]) == [
+        "<https://x/pull/7|app#7>",
+        "<https://x/pull/8|app#8>",
+    ]
+
+
+def test_a_dismissed_request_for_changes_no_longer_hides_a_pr(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, title="KEY-1 thing")
+    publish(conn, 7)
+    store_open_prs(conn, [make_pr(changes_requested_by=("kai",))], 500)
+    assert build_digest(conn, CONFIG, NOW) == "Nothing waiting."
+    store_open_prs(conn, [make_pr(changes_requested_by=())], 501)
+    assert "app#7" in build_digest(conn, CONFIG, NOW)

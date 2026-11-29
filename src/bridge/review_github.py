@@ -165,6 +165,7 @@ class OpenPr:
     checks: str | None
     requested: int
     approved_by: tuple[str, ...] = ()
+    changes_requested_by: tuple[str, ...] = ()
     bot_approved: bool = False
     bot_cleared: bool = False
     """The review bot's latest review is of the head commit and does not request changes: reviewed, not blocked."""
@@ -388,6 +389,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
         checks=rollup.get("state"),
         requested=count_real_review_requests(node["reviewRequests"]["nodes"], config),
         approved_by=map_reviews_to_approvers(node["reviews"]["nodes"], config),
+        changes_requested_by=map_reviews_to_change_requesters(node["reviews"]["nodes"], config),
         bot_approved=is_approved_by_review_bot(node["reviews"]["nodes"], config),
         bot_cleared=is_cleared_by_review_bot(
             node["reviews"]["nodes"], head_oid, config, map_commits_to_status_contexts(node.get("headStatuses"))
@@ -988,8 +990,17 @@ def count_review_bot_rounds(nodes: list[Any], config: Config) -> int:
 
 
 def map_reviews_to_approvers(nodes: list[Any], config: Config) -> tuple[str, ...]:
-    """People whose latest verdict is APPROVED. Not GitHub's reviewDecision, which a bot can set by itself.
-    A comment changes nobody's verdict; a dismissal or a request for changes replaces it."""
+    """People whose latest verdict is APPROVED. Not GitHub's reviewDecision, which a bot can set by itself."""
+    return _map_reviews_to_people_with_verdict(nodes, config, "APPROVED")
+
+
+def map_reviews_to_change_requesters(nodes: list[Any], config: Config) -> tuple[str, ...]:
+    """People whose latest verdict is CHANGES_REQUESTED."""
+    return _map_reviews_to_people_with_verdict(nodes, config, "CHANGES_REQUESTED")
+
+
+def _map_reviews_to_people_with_verdict(nodes: list[Any], config: Config, wanted: str) -> tuple[str, ...]:
+    """A comment changes nobody's verdict; a dismissal or another verdict replaces it."""
     ignored = {config.review_author, *config.review_bot_logins}
     verdicts: dict[str, str] = {}
     for node in nodes:
@@ -997,7 +1008,7 @@ def map_reviews_to_approvers(nodes: list[Any], config: Config) -> tuple[str, ...
         login = author.get("login")
         if login and author.get("__typename") != "Bot" and login not in ignored and node.get("state") != "COMMENTED":
             verdicts[str(login)] = str(node.get("state"))
-    return tuple(sorted(login for login, verdict in verdicts.items() if verdict == "APPROVED"))
+    return tuple(sorted(login for login, verdict in verdicts.items() if verdict == wanted))
 
 
 def fetch_comments(repo: str, number: int) -> list[FetchedComment]:

@@ -215,12 +215,13 @@ def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> Non
         conn.execute(
             """
             INSERT INTO review_prs (ref, repo, number, title, url, draft, head, head_oid, base, stack_parent, loc,
-                                    checks, requested, approved_by, bot_approved, others_reviewed, merge_state,
-                                    in_merge_queue, commit_oids, updated_at, first_seen_at,
-                                    fetched_at, threads_key, loc_rule, body_reviews, depends_on, usage_missing,
+                                    checks, requested, approved_by, changes_requested_by, bot_approved, others_reviewed,
+                                    merge_state, in_merge_queue, commit_oids, updated_at, first_seen_at, fetched_at,
+                                    threads_key, loc_rule, body_reviews, depends_on, usage_missing,
                                     bot_cleared, must_merge, persist_sandbox, issue_missing, files,
                                     related_prs)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?)
             ON CONFLICT (ref) DO UPDATE SET
                 title = excluded.title, url = excluded.url, draft = excluded.draft, head = excluded.head,
                 head_oid = excluded.head_oid, base = excluded.base, stack_parent = excluded.stack_parent,
@@ -229,7 +230,8 @@ def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> Non
                 usage_missing = excluded.usage_missing,
                 must_merge = excluded.must_merge, persist_sandbox = excluded.persist_sandbox,
                 issue_missing = excluded.issue_missing, files = excluded.files, related_prs = excluded.related_prs,
-                approved_by = excluded.approved_by, bot_approved = excluded.bot_approved,
+                approved_by = excluded.approved_by, changes_requested_by = excluded.changes_requested_by,
+                bot_approved = excluded.bot_approved,
                 bot_cleared = excluded.bot_cleared,
                 ci_blocked_by = CASE WHEN excluded.checks = 'FAILURE' THEN ci_blocked_by END,
                 ci_blocked_for = CASE WHEN excluded.checks = 'FAILURE' THEN ci_blocked_for END,
@@ -244,8 +246,8 @@ def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> Non
             """,
             (
                 pr.ref, pr.repo, pr.number, pr.title, pr.url, int(pr.draft), pr.head, pr.head_oid, pr.base,
-                pr.stack_parent, pr.loc, pr.checks, pr.requested, json.dumps(pr.approved_by), int(pr.bot_approved),
-                int(pr.others_reviewed),
+                pr.stack_parent, pr.loc, pr.checks, pr.requested, json.dumps(pr.approved_by),
+                json.dumps(pr.changes_requested_by), int(pr.bot_approved), int(pr.others_reviewed),
                 pr.merge_state, int(pr.in_merge_queue), json.dumps(pr.commit_oids), pr.updated_at, now, now,
                 map_pr_to_threads_key(pr), LOC_RULE, convert_reviews_to_text(pr.body_reviews), pr.depends_on,
                 pr.usage_missing, int(pr.bot_cleared), json.dumps(pr.must_merge),

@@ -43,6 +43,7 @@ from bridge.review_github import (
     map_iso_to_ms,
     map_node_to_open_pr,
     map_reviews_to_approvers,
+    map_reviews_to_change_requesters,
     map_threads_to_review_threads,
 )
 from bridge.review_worktree import has_owner_reviewed
@@ -188,6 +189,22 @@ def test_only_people_approve_and_their_latest_verdict_stands() -> None:
         review("cat", "DISMISSED"),
     ]
     assert map_reviews_to_approvers(nodes, CONFIG) == ("ann",)
+
+
+def test_a_dismissed_or_replaced_request_for_changes_is_no_longer_one() -> None:
+    def review(login: str, state: str) -> dict[str, object]:
+        return {"state": state, "author": {"__typename": "User", "login": login}}
+
+    nodes = [
+        review("ann", "CHANGES_REQUESTED"),
+        review("bob", "CHANGES_REQUESTED"),
+        review("bob", "DISMISSED"),
+        review("cat", "CHANGES_REQUESTED"),
+        review("cat", "APPROVED"),
+        review("dan", "CHANGES_REQUESTED"),
+        review("dan", "COMMENTED"),
+    ]
+    assert map_reviews_to_change_requesters(nodes, CONFIG) == ("ann", "dan")
 
 
 def test_a_comment_by_a_person_counts_as_a_review_and_the_author_and_bots_do_not() -> None:

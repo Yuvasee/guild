@@ -1018,6 +1018,10 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX message_recipients_typing ON message_recipients (conversation_id)
         WHERE typing_started_at IS NOT NULL;
     """,
+    # Who of the colleagues has an open request for changes, as the review poll last read it: a dismissal clears it.
+    """
+    ALTER TABLE review_prs ADD COLUMN changes_requested_by TEXT NOT NULL DEFAULT '[]';
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

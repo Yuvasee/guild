@@ -5,6 +5,7 @@ import re
 import sqlite3
 from typing import Any, cast
 
+from bridge.attention import convert_items_to_parent_order
 from bridge.config import Config
 from bridge.review_post import EXTERNAL, POSTED, POSTED_NO_LINK
 from bridge.reviews import PUBLISHED, map_db_to_reviews
@@ -17,17 +18,19 @@ _POSTED_STATES = (POSTED, POSTED_NO_LINK, EXTERNAL)
 
 def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
     """Open PRs with a post in the channel that no colleague has approved or asked changes on, by issue, a stack's
-    parent first and each child 'on #N'."""
+    parent first and each child 'on #N'. A stack is read from the whole open queue: a settled PR in its middle
+    still links the PRs around it."""
     people = {slack_id: name for name, slack_id in config.review_mention_people}
-    queue = cast(list[dict[str, Any]], map_db_to_reviews(conn, config, now)["prs"])
-    waiting = [pr for pr in queue if _is_unsettled(conn, config, pr)]
-    by_ref = {str(pr["ref"]).casefold(): pr for pr in waiting}
+    queue = sorted(
+        cast(list[dict[str, Any]], map_db_to_reviews(conn, config, now)["prs"]), key=lambda pr: pr["first_seen_at"]
+    )
+    by_ref = {_key(pr["ref"]): pr for pr in queue}
+    parents = {_key(pr["ref"]): _key(pr["stack_parent"]) for pr in queue if pr["stack_parent"]}
     groups: dict[str, list[dict[str, Any]]] = {}
-    for pr in _order_by_stack(waiting):
-        root = pr
-        while (parent := by_ref.get(str(root["stack_parent"]).casefold())) is not None:
-            root = parent
-        groups.setdefault(", ".join(root["issue_keys"]) or NO_ISSUE, []).append(pr)
+    for pr in convert_items_to_parent_order(queue, lambda pr: _key(pr["ref"]), parents):
+        if _is_unsettled(conn, pr):
+            root = by_ref[_find_root(_key(pr["ref"]), parents, by_ref)]
+            groups.setdefault(", ".join(root["issue_keys"]) or NO_ISSUE, []).append(pr)
     lines: list[str] = []
     for key in sorted(groups, key=lambda k: (k == NO_ISSUE, k)):
         lines.append(f"*{key}*")
@@ -35,43 +38,27 @@ def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
     return "\n".join(lines) if lines else "Nothing waiting."
 
 
-def _order_by_stack(prs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """A parent before its children at any depth; unrelated PRs, and siblings, by when the queue first saw them."""
-    refs = {str(pr["ref"]).casefold() for pr in prs}
-    children: dict[str, list[dict[str, Any]]] = {}
-    roots: list[dict[str, Any]] = []
-    for pr in sorted(prs, key=lambda p: p["first_seen_at"]):
-        parent = str(pr["stack_parent"]).casefold() if pr["stack_parent"] else None
-        if parent in refs:
-            children.setdefault(parent, []).append(pr)
-        else:
-            roots.append(pr)
-    ordered: list[dict[str, Any]] = []
-
-    def walk(pr: dict[str, Any]) -> None:
-        ordered.append(pr)
-        for child in children.get(str(pr["ref"]).casefold(), ()):
-            walk(child)
-
-    for root in roots:
-        walk(root)
-    return ordered
+def _key(ref: object) -> str:
+    return str(ref).casefold()
 
 
-def _is_unsettled(conn: sqlite3.Connection, config: Config, pr: dict[str, Any]) -> bool:
+def _find_root(ref: str, parents: dict[str, str], by_ref: dict[str, dict[str, Any]]) -> str:
+    """The stack's top; a cycle has none, so its smallest ref stands for every member."""
+    path = [ref]
+    while (parent := parents.get(path[-1])) in by_ref:
+        if parent in path:
+            return min(path[path.index(parent) :])
+        path.append(parent)
+    return path[-1]
+
+
+def _is_unsettled(conn: sqlite3.Connection, pr: dict[str, Any]) -> bool:
     if pr["draft"] or pr["group"] != PUBLISHED or pr["post_state"] not in _POSTED_STATES:
         return False
     if pr["approved_by"] or pr["bot_approved"]:
         return False
-    latest: dict[str, str] = {}
-    for row in conn.execute(
-        "SELECT author, state FROM review_comments WHERE ref = ? AND state IN ('APPROVED', 'CHANGES_REQUESTED') "
-        "ORDER BY created_at",
-        (pr["ref"],),
-    ):
-        latest[str(row["author"]).casefold()] = str(row["state"])
-    me = config.review_author.casefold()
-    return not any(state == "CHANGES_REQUESTED" and author != me for author, state in latest.items())
+    row = conn.execute("SELECT changes_requested_by FROM review_prs WHERE ref = ?", (pr["ref"],)).fetchone()
+    return not json.loads(str(row["changes_requested_by"]))
 
 
 def _map_pr_to_line(conn: sqlite3.Connection, pr: dict[str, Any], people: dict[str, str]) -> str:
