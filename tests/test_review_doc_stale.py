@@ -289,8 +289,15 @@ def test_a_doc_whose_pr_head_is_behind_the_code_is_refused_and_one_behind_only_d
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
-    monkeypatch.setattr("bridge.cli_guild.screen_doc_for_warnings", lambda page, config: [])
-    monkeypatch.setattr("bridge.cli_guild.check_review_doc", lambda page: ([], ""))
+
+    def no_warnings(*_: object) -> list[str]:
+        return []
+
+    def no_render_warnings(*_: object) -> tuple[list[str], str]:
+        return [], ""
+
+    monkeypatch.setattr("bridge.cli_guild.screen_doc_for_warnings", no_warnings)
+    monkeypatch.setattr("bridge.cli_guild.check_review_doc", no_render_warnings)
     conn = setup_pr(tmp_path, head_oid="b" * 40, **large())
     asked: list[tuple[str, str, str, int | None]] = []
 
