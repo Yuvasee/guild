@@ -710,7 +710,12 @@ def test_a_write_not_delivered_in_the_window_says_so_and_its_repeat_runs_once(
 ) -> None:
     clock = _gbridge_write_home(tmp_path, monkeypatch)
     runs: list[list[str]] = []
-    monkeypatch.setattr(worker_api, "run_host_cli", lambda record, argv, stdin: runs.append(argv) or {"code": 0})
+
+    def run_host_cli(record: object, argv: list[str], stdin: str | None) -> dict[str, Any]:
+        runs.append(argv)
+        return {"code": 0}
+
+    monkeypatch.setattr(worker_api, "run_host_cli", run_host_cli)
     mac_up = False
 
     def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
