@@ -20,7 +20,7 @@ read top to bottom, is a prompt you can paste into your coding agent.
 | 🫱 **Right Hand** | a right-hand agent that is the only one I talk to: it routes my words to the right lead, streams back decisions, finished work and problems, and never makes me wait on a pending question; |
 | 🌳 **A tree of agents** | a tree under it where managers never code: team leads brief, route and verify, and up to five workers each do one task in a clean context; |
 | 🎯 **Specialised leads** | team leads that each own one domain for days, remember it, plan it, and bring me only what they can't decide; |
-| 🎚 **Autonomy dial** | a dial per project and per decision, from full vibe coding (plan, build, test, merge) to hard checkpoints where they stop and wait for me; |
+| 🎚 **Autonomy dial** | [five settings](#autonomy-dial), each for one decision (merge, auto-merge, production writes, new issues, who verifies), from agents merging alone to agents waiting for me; |
 | 🔍 **Evidence on every claim** | a rule that every claim says whether it was observed, reproduced or read in the code, and that nothing I asked for closes until a different agent has checked what I will actually see; |
 | 🤝 **Agents talk** | a shared board and direct messages, so agents answer each other's questions without going through me; |
 | 🔒 **Claims** | a claim before any agent touches a branch, an environment or an issue: a second claimant is refused and told who holds it; |
@@ -81,7 +81,7 @@ Your attention is the Eye of Sauron. It sees everything, but only where it looks
 2. **One feed for you.** Everything that needs you lands in one place: a question from an agent, a PR ready for review, red CI, an alert, an idle agent, a colleague's comment, a deploy waiting for your OK. Ranked. You look at the top three. That's it. That's the whole interface.
 3. **One conversation.** You talk to one agent, your Right Hand. It routes your words to the right lead and streams back what matters: decisions made, work done, problems found. Questions wait in your feed, so a pending decision never blocks the conversation.
 4. **Shaped for your attention.** Maximum signal per glance. No walls of text in a chat. Agents bring you a page, essence first. A question arrives with what's happening, why it matters now, what each answer costs and what they recommend. Then it's your call how deep you go. Click an answer. Type your own in the box right next to it. Jump into the agent's tab and dig into the topic together.
-5. **You choose the autonomy.** Per project, per decision. Full vibe coding where leads plan, build, test and merge on their own. Or hard checkpoints where they stop and wait for you. Go deep where it matters. Let the rest run.
+5. **You choose the autonomy.** Per decision, and for merging per repo: five settings in your config, each enforced by code, [listed below](#autonomy-dial). Let leads merge on their own where it's cheap to be wrong. Make them wait for you where it isn't. Go deep where it matters. Let the rest run.
 6. **Evidence on every claim.** "Done" from an agent usually means "I changed something". Not good enough. Every claim carries its source: observed, reproduced or read in the code. And nothing you asked for is closed until *another* agent has checked what you will actually see.
 
 #### Technical decisions
@@ -319,6 +319,57 @@ each interface and a guide for having your own coding agent write an adapter.
 
 No adapter, no column, chip or button: it's simply absent. The board and direct messages are not adapters: they are
 core and always on.
+
+## Autonomy dial
+
+Five settings say, for one decision each, whether agents do it alone, ask you, or never do it. Each switches a check
+that already exists in code; none is a request in a prompt. **The defaults are exactly how Guild behaved before the
+dial existed, so nothing changes until you set a key.** They go in `~/.config/bridge/config.toml`:
+
+| Key | Values, default first | In practice |
+| --- | --- | --- |
+| `merge` | `"after-review"`, `"alone"`, `"hold"` | `after-review`: a lead merges its PR once it is approved, CI is green, no comments are open and you have reviewed it (published it, pressed Merge, or waived the approval). A review of yours at an earlier head counts. `alone`: your review is no longer needed; every other wait stays. `hold`: the same as `after-review` for a lead, and the automatic merger (below) also waits for your review. It does not freeze pushes or move PRs back to Open, which `guild review hold` does for one PR. |
+| `auto_merge` | `"off"`, `"dry-run"`, `"on"` | Whether the dashboard service itself merges a PR that passes your standing rule (a colleague's approval, green CI, no conflicts). `dry-run` only logs what it would merge. The old top-level `auto_merge` key still works; if both are set, `[autonomy]` wins. |
+| `prod_writes` | `"ask"`, `"never"` | `ask`: a write on a production kube context is refused, but you can approve one exact command on a card, run once within 15 minutes. `never`: no approval card can run a production command, even one you already approved; you run it yourself. There is no `"alone"`. A session can still post a command card under `never`; no click will run it. |
+| `new_issue` | `"ask"`, `"alone"` | `ask`: a new tracker issue must cite your card's question number (`Q#N`). `alone`: that is the only thing lifted; the title rule and every other check stay, and an `--ok` you do give is still checked and recorded. |
+| `verify` | `"agent"`, `"owner"` | `agent`: an ask closes when a session other than the one that did the work has checked it. `owner`: no lead is asked to check; checks and reminders go to the assistant, and only your OK, relayed by the assistant, closes an ask. |
+
+`merge` and `auto_merge` can also be set for one repo, which wins over `[autonomy]`; repo names match without regard
+to case, as GitHub's do. The other three keys are global: a production context, a tracker and an ask belong to no
+repo. An unknown key or value is a config error that names the key and the allowed values.
+
+```toml
+# A cautious team: colleagues review, production is hands-off, a person checks results.
+[autonomy]
+merge = "after-review"
+auto_merge = "on"          # a colleague's approval and green CI merge it
+prod_writes = "never"
+new_issue = "ask"
+verify = "owner"
+
+[autonomy.repo."acme/docs"]
+merge = "alone"            # docs merge without your review
+```
+
+```toml
+# A solo developer: no colleagues, so the automatic merger would never fire; leads merge on their own.
+[autonomy]
+merge = "alone"
+auto_merge = "off"
+prod_writes = "ask"
+new_issue = "alone"
+verify = "agent"
+
+[autonomy.repo."mira/payments"]
+merge = "hold"             # the one repo I still read myself
+```
+
+The dashboard service reads the config once, when it starts, so run `bridge restart-service` after a change: the
+review queue, the automatic merger and the reminders to check an ask live there. Hooks and commands read it on every
+run, so a lead's merge check, `prod_writes`, `new_issue` and `guild ask verify` follow it at once; the lead's role text
+follows it the next time a session is given its role. Not dials, whatever the config: honesty and evidence rules,
+claims, the production read-only floor, the guards on printing secrets, and `[[restricted_paths]]`. Details of each
+guard: [docs/adapters.md](docs/adapters.md#team-rules-defaults-you-can-change).
 
 ## Reviewing in VS Code
 
