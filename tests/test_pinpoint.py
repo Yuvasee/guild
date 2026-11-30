@@ -472,7 +472,8 @@ def test_a_review_docs_snapshot_reads_only_its_own_images_and_only_with_its_key(
         return None if found is None else ("image/png", found)
 
     def serve_doc_with_images(*_: object) -> bytes:
-        return b'<body><img alt="x" src="shot.png"><img src="/a.png"><img\n src = \'b.png\'>'
+        own = b'<img alt="x" src="shot.png"><img src="/a.png"><img\n src = \'b.png\'>'
+        return b"<body>" + own + b'<img data-src="c.png" src="c.png">'
 
     monkeypatch.setattr(serve, "map_doc_to_served", serve_doc_with_images)
     monkeypatch.setattr(serve, "read_doc_image", read_image)
@@ -480,6 +481,7 @@ def test_a_review_docs_snapshot_reads_only_its_own_images_and_only_with_its_key(
 
     page = server.request("GET", path="/reviews/Org/app/7/doc")[2]
     assert f'<img alt="x" src="shot.png?k={key}"><img src="/a.png"><img\n src = \'b.png?k={key}\'>' in page
+    assert f'<img data-src="c.png" src="c.png?k={key}">' in page, "the src attribute itself, not one ending in src"
 
     status, response, body = server.request(
         "GET", headers={"Origin": "null"}, path=f"/reviews/Org/app/7/shot.png?k={key}"
@@ -526,10 +528,16 @@ def test_a_review_docs_report_goes_to_its_prs_owner_and_a_remote_or_missing_owne
     assert send("Nobody owns it")[1] == ["b"]
 
 
-def test_a_saved_served_doc_registers_its_images_again_and_a_doc_with_a_base_keys_none(installed_bundle: Path) -> None:
-    doc = b'<html><body><img alt="Before (main today)" src="shot.png"></body></html>'
-    served = convert_doc_to_pinpointed(doc, "Org/app", 7, "a" * 64)
-    assert b"shot.png?k=" in served
-    assert remove_injected_parts(served.decode())[0] == doc.decode(), "the loader tag and the image keys both go"
+def test_a_saved_served_doc_registers_its_images_again_and_a_doc_with_a_base_gets_no_pinpoint(
+    installed_bundle: Path,
+) -> None:
+    key = "a" * 64
+    quoted = f'<textarea><img src="shot.png?k={key}"></textarea><script>const s = "x.png?k={key}";</script>'
+    doc = f'<html><body><img alt="Before (main today)" src="shot.png">{quoted}</body></html>'.encode()
+    served = convert_doc_to_pinpointed(doc, "Org/app", 7, key)
+    assert served.count(f"shot.png?k={key}".encode()) == 2
+    saved, found = remove_injected_parts(served.decode())
+    assert saved == doc.decode(), "the loader tag and the real image's key go; text in a textarea or script stays"
+    assert "the pinpoint image keys" in found
     based = b'<html><head><base href="https://cdn.example/r/"></head><body><img src="shot.png"></body></html>'
-    assert b"?k=" not in convert_doc_to_pinpointed(based, "Org/app", 7, "a" * 64), "the key would go to cdn.example"
+    assert convert_doc_to_pinpointed(based, "Org/app", 7, key) == based, "its loader and key would go to cdn.example"

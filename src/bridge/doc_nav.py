@@ -17,7 +17,8 @@ NAV_MAX_BYTES = 2_000_000
 _HEAD_END_RE = re.compile(r"</head\s*>", re.I)
 ADDED = "data-bridge-added"
 """Marks every element bridge adds to a page, served or live, so a saved copy loses exactly those."""
-_IMAGE_KEY_RE = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*["']\w[\w.-]*)\?k=[0-9a-f]{64}(?=["'])""", re.I)
+_IMAGE_KEY_RE = re.compile(r"(\w[\w.-]*)\?k=[0-9a-f]{64}")
+"""The pinpoint key on a served review doc's image, so a saved copy registers its images again."""
 TERMS_ADDED = "data-bridge-terms"
 """Beside the terms flag when bridge, not the doc, set it."""
 ROOT_RECORD = "data-bridge-root"
@@ -414,6 +415,11 @@ class _AddedScanner(HTMLParser):
             self._note("the code line breaks")
             return
         new = attrs
+        keyed = _IMAGE_KEY_RE.fullmatch(named.get("src") or "") if tag == "img" else None
+        if keyed:
+            new = [(k, keyed.group(1) if k == "src" else v) for k, v in new]
+            self._note("the pinpoint image keys")
+        key_only = new
         if "data-ds-widened" in named:
             own = named["data-ds-widened"] or ""
             new = [(k, v) for k, v in new if k not in ("data-ds-widened", "style")] + ([("style", own)] if own else [])
@@ -421,7 +427,10 @@ class _AddedScanner(HTMLParser):
         if any(c in _SCRIPT_CLASSES for c in classes):
             new = _drop_classes(new, lambda c: c in _SCRIPT_CLASSES)
             self._note("the layout classes")
-        if new is not attrs:
+        if keyed and new is key_only:
+            # Only the key goes: the rest of the tag stays as the author wrote it.
+            self.edits.append((at, end, self.text[at:end].replace(keyed.group(0), keyed.group(1), 1)))
+        elif new is not attrs:
             self.edits.append((at, end, _build_tag(tag, new)))
 
     def _edit_root(self, attrs: list[tuple[str, str | None]], at: int, end: int) -> None:
@@ -539,9 +548,7 @@ def remove_injected_parts(text: str) -> tuple[str, list[str]]:
         return text, []
     for start, end, piece in sorted(scanner.edits, key=lambda edit: edit[0], reverse=True):
         text = text[:start] + piece + text[end:]
-    # The pinpoint key on a served review doc's images, so a saved copy registers its images again.
-    text, keyed = _IMAGE_KEY_RE.subn(r"\1", text)
-    return text, scanner.found + (["pinpoint image keys"] if keyed else [])
+    return text, scanner.found
 
 
 def convert_doc_to_viewable(doc: bytes) -> bytes:
