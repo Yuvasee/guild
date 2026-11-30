@@ -154,6 +154,7 @@ from bridge.registry import (
 )
 from bridge.review_digest import build_digest
 from bridge.review_doc_check import find_unsourced_owner_words, map_owner_words_to_refusal
+from bridge.review_owner import find_owner
 from bridge.review_post import (
     ReviewError,
     map_arg_to_ref,
@@ -164,7 +165,7 @@ from bridge.review_post import (
     reopen_unsent_post,
 )
 from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc, warn_lost_fixes
-from bridge.reviews import clear_approval_waiver, find_owner, map_db_to_reviews, record_approval_waiver
+from bridge.reviews import clear_approval_waiver, map_db_to_reviews, record_approval_waiver
 from bridge.start_context import CONSTITUTION_PATH
 from bridge.stats import convert_week_to_lines
 from bridge.status_watchers import read_watcher

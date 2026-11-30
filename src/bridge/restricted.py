@@ -140,7 +140,7 @@ def find_pr_restricted_block(conn: sqlite3.Connection, config: Config, row: sqli
     if not touched:
         return None
     # reviews imports guard, which imports this module.
-    from bridge.reviews import find_owner
+    from bridge.review_owner import find_owner
 
     owner = find_owner(conn, config, str(row["ref"]), str(row["repo"]), str(row["head"]))
     return find_restricted_block(conn, config, touched, body, str(row["head"]), owner.surface if owner else None)

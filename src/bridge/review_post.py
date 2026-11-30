@@ -19,7 +19,8 @@ from bridge.backport import is_backport_base
 from bridge.board import BODY_MAX_CHARS, Recipient
 from bridge.config import Config, read_overlay, state_dir
 from bridge.db import now_ms, transaction
-from bridge.leads import REVIEW_DOC_SPEC, find_internal_names, list_internal_names
+from bridge.leads import REVIEW_DOC_SPEC, find_internal_names, find_lead_of, list_internal_names
+from bridge.review_owner import Owner, find_last_pusher, find_owner, map_lead_to_owner
 from bridge.review_worktree import (
     DOC_SHA_CHARS,
     is_worth_preparing,
@@ -27,16 +28,7 @@ from bridge.review_worktree import (
     map_row_to_doc_behind,
     map_row_to_doc_heads,
 )
-from bridge.reviews import (
-    COMMENT_MAX_CHARS,
-    Owner,
-    find_last_pusher,
-    find_lead_of,
-    find_owner,
-    map_lead_to_owner,
-    store_merge_blocks,
-    tell_owner,
-)
+from bridge.reviews import COMMENT_MAX_CHARS, store_merge_blocks, tell_owner
 
 SEND_TOOL = "mcp__claude_ai_Slack__slack_send_message"
 REVIEW_POST_MODEL = "haiku"

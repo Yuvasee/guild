@@ -24,7 +24,7 @@ from bridge.errlog import log_error
 from bridge.feed import resolve_tab
 from bridge.refs import map_prefixes_to_key_re
 from bridge.review_github import GitHubError, run_gh
-from bridge.reviews import Owner, find_issue_lead
+from bridge.review_owner import Owner, find_issue_lead
 
 LINEAR_URL = "https://api.linear.app/graphql"
 LINEAR_TIMEOUT_S = 20

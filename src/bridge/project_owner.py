@@ -14,8 +14,7 @@ from bridge.errlog import log_error
 from bridge.feed import spawn_typed_delivery
 from bridge.identity import ensure_current_instance
 from bridge.issue_sync import LinearApi, LinearError
-from bridge.leads import Lead, find_lead_on_surface, list_leads
-from bridge.reviews import find_lead_of
+from bridge.leads import Lead, find_lead_of, find_lead_on_surface, list_leads
 
 LINEAR_CHECK_TIMEOUT_S = 5
 PROJECTS_RETRY_MS = 10 * 60_000

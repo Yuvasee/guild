@@ -27,7 +27,7 @@ from bridge.issue_sync import (
     map_pr_to_issue_keys,
     run_issue_sync,
 )
-from bridge.reviews import Owner
+from bridge.review_owner import Owner
 
 CONFIG = Config(
     issue_prefixes=("PROJ", "OPS", "WEB"),

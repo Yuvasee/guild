@@ -22,7 +22,8 @@ from bridge.errors import UsageError
 from bridge.feed import FeedLink, add_post, resolve_tab
 from bridge.refs import map_ref_to_label
 from bridge.review_github import GitHubError
-from bridge.reviews import AGENT, APPROVED, CHANGES_REQUESTED, COLLEAGUE, COMMENT_MAX_CHARS, find_owner
+from bridge.review_owner import find_owner
+from bridge.reviews import AGENT, APPROVED, CHANGES_REQUESTED, COLLEAGUE, COMMENT_MAX_CHARS
 
 SMALL = "small"
 DRAFT = "draft"

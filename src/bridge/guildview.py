@@ -36,13 +36,20 @@ from bridge.feed import (
     resolve_tab,
 )
 from bridge.host_workers import HOST_KIND_PREFIX
-from bridge.leads import TINTS, Lead, find_lead_on_surface, is_conversation_locked, list_lead_work, list_leads
+from bridge.leads import (
+    TINTS,
+    Lead,
+    find_lead_of,
+    find_lead_on_surface,
+    is_conversation_locked,
+    list_lead_work,
+    list_leads,
+)
 from bridge.pages import find_bare_page_refs, list_pages, map_url_to_page_slug
 from bridge.refs import find_ref_spans, map_ref_to_label
 from bridge.registry import find_lead_tab_title, list_sessions
 from bridge.remote import REMOTE_STALE_AFTER_MS
 from bridge.review_github import CI_BLOCKED_BY_BILLING
-from bridge.reviews import find_lead_of
 from bridge.signals import CI_STOPPED, STALL, map_enrichment_to_status
 from bridge.status_watchers import find_owner_needs
 from bridge.watcher import BLOCKED_AFTER_S

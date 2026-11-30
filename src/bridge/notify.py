@@ -5,8 +5,7 @@ from dataclasses import dataclass
 from bridge.board import convert_item_id_to_question_ref
 from bridge.config import Config
 from bridge.guildview import STALE_QUESTION_MS
-from bridge.leads import is_conversation_locked
-from bridge.reviews import find_lead_of
+from bridge.leads import find_lead_of, is_conversation_locked
 
 NOTIFY_TIMEOUT_S = 15
 # agtermctl notify would raise a badge on a tab instead of a macOS notification.

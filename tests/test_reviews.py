@@ -49,6 +49,7 @@ from bridge.review_github import (
     map_reviews_to_change_requesters,
     map_threads_to_review_threads,
 )
+from bridge.review_owner import find_issue_lead, find_last_pusher, find_owner, find_owner_of_ref, record_tab_parents
 from bridge.review_worktree import has_owner_reviewed
 from bridge.reviews import (
     AGENT,
@@ -67,10 +68,6 @@ from bridge.reviews import (
     classify_comment,
     classify_pending_comments,
     count_commits_since,
-    find_issue_lead,
-    find_last_pusher,
-    find_owner,
-    find_owner_of_ref,
     load_known_heads,
     load_marks,
     map_command_to_branch_writes,
@@ -87,7 +84,6 @@ from bridge.reviews import (
     record_branch_writes,
     record_host_pushes,
     record_merge_ok,
-    record_tab_parents,
     store_comments,
     store_dependencies,
     store_merge_blocks,
