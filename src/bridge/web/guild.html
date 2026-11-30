@@ -1679,6 +1679,8 @@ function stuckList() {
 // No verdict line: what needs the owner and what is stuck show where they live. The top says only what the page itself
 // cannot be trusted with, and the tab icon and title keep the counts.
 function renderVerdict() {
+  // Timers draw these two outside refresh; under an open pinpoint they wait for the next refresh after it closes.
+  if (globalThis.bridgePinpointOpen) return;
   const warn = document.getElementById("warn");
   const fresh = document.getElementById("fresh");
   const seconds = lastUpdate ? Math.floor((Date.now() - lastUpdate) / 1000) : null;
@@ -2601,6 +2603,7 @@ function renderPriority(projects) {
 }
 
 function renderQueue() {
+  if (globalThis.bridgePinpointOpen) return;
   const queue = state.reviews;
   const on = Boolean(queue && queue.enabled);
   const box = showSection("queue", on ? 1 : 0);

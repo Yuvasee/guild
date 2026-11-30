@@ -72,7 +72,7 @@ def map_form_to_report(body: bytes, content_type: str) -> tuple[dict[str, object
             raise PinpointError("a form field could not be read")
         if name == "report":
             try:
-                parsed: object = json.loads(data)
+                parsed = _map_json_to_encodable(json.loads(data))
             except ValueError as error:
                 raise PinpointError("report is not JSON") from error
             if not isinstance(parsed, dict):
@@ -91,6 +91,18 @@ def map_form_to_report(body: bytes, content_type: str) -> tuple[dict[str, object
     if report is None:
         raise PinpointError("missing report field")
     return report, found
+
+
+def _map_json_to_encodable(value: object) -> object:
+    """The library cuts page text by UTF-16 units, so half an emoji arrives as a lone surrogate, which no file or
+    database row can hold; it becomes "?"."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode()
+    if isinstance(value, list):
+        return [_map_json_to_encodable(item) for item in cast(list[object], value)]
+    if isinstance(value, dict):
+        return {str(k): _map_json_to_encodable(v) for k, v in cast(dict[object, object], value).items()}
+    return value
 
 
 def write_report_folder(report: dict[str, object], found: list[tuple[str, bytes]], at_s: float) -> Path:

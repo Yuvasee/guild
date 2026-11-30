@@ -86,6 +86,18 @@ def test_a_report_and_its_images_land_in_a_folder_byte_for_byte(
     assert "- Files: screenshot.webp, shape-1.webp" in note
 
 
+def test_half_an_emoji_from_the_librarys_cut_text_is_saved_and_sent(
+    bridge_env: BridgeEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(bridge_env.state_dir))
+    # What JSON.stringify writes for a string cut inside an emoji: a lone high surrogate, escaped.
+    form = build_form({}, []).replace(b"{}", b'{"note": "cut \\ud83d", "shapes": [{"text": "a\\ud83d"}]}')
+    parsed, found = map_form_to_report(form, CONTENT_TYPE)
+    folder = write_report_folder(parsed, found, 1_764_253_805)
+    assert json.loads((folder / "report.json").read_text())["shapes"] == [{"text": "a?"}]
+    assert "cut ?" in (folder / "note.md").read_text()
+
+
 @pytest.mark.parametrize(
     ("files", "why"),
     [
@@ -335,6 +347,16 @@ const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " 
   answer({ ok: true, json: async () => ({}) });
   await waiting;
   eq(rendered, 0);
+
+  // An armed button's timeout and the clock tick draw outside refresh.
+  let alive = 0;
+  setAlive = () => { alive += 1; };
+  const STATE = state;
+  state = null;
+  renderVerdict();
+  renderQueue();
+  eq(alive, 0);
+  state = STATE;
   globalThis.bridgePinpointOpen = false;
 })().catch((error) => { console.error(error.stack); process.exit(1); });
 """
