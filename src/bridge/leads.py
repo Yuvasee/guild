@@ -4,6 +4,7 @@ import re
 import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import cast
 
 from bridge.agent_prefix import CLAUDE_PREFIX
@@ -44,10 +45,17 @@ CLAUDE_RULE = (
     f"description or an issue's first comment); never titles (nor Slack); "
     f"name nothing of ours (no lead's or {{assistant}}'s name, nor {', '.join(INTERNAL_WORDS)})."
 )
+NEW_ISSUE_RULES = MappingProxyType(
+    {
+        "ask": "No new issue without {owner}'s OK (Q#N or verbatim words): a fix PR uses an open issue's id, none "
+        "fits: ask",
+        "alone": "A new issue needs no OK from {owner} (new_issue alone): a fix PR uses an open issue's id or a new "
+        "one",
+    }
+)
 LINEAR_CREATE_RULE = (
-    "No new issue without {owner}'s OK (Q#N or verbatim words): a fix PR uses an open issue's id, none fits: ask; "
-    "never a sub-issue. Several PRs per issue are fine, not for scope growth: new scope is its own task (Tech Debt "
-    "if it can), with {owner}'s OK; out of scope too."
+    "{new_issue}; never a sub-issue. Several PRs per issue are fine, not for scope growth: new scope is its own task "
+    "(Tech Debt if it can), with {owner}'s OK; out of scope too."
 )
 WORKER_ISSUE_RULE = (
     "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue. A fix PR or "
@@ -586,6 +594,7 @@ def convert_lead_to_role(lead: Lead, config: Config) -> str:
         reviews=read_overlay(config, "lead-reviews", **names),
         bot=config.review_bot_name,
         pages_dir=config.pages_dir,
+        new_issue=NEW_ISSUE_RULES[config.autonomy_for("new_issue")].format(**names),
         **names,
     )
     return drop_empty_lines(role)

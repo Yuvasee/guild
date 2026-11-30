@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from unittest.mock import Mock
 
 import pytest
@@ -206,6 +207,32 @@ def test_an_answer_the_assistant_relays_arms_nothing(tmp_path: Path, clock: list
         answer_post(conn, item, "Run it", "sam", clock[0], relayed_by=Party("conv-aide", "aide"))
 
     assert _decide(conn, DEPLOY) == "deny"
+
+
+@pytest.mark.parametrize("prod_writes", [None, "ask", "never"])
+def test_prod_writes_never_offers_no_card_and_honours_no_approved_waiver(
+    tmp_path: Path, clock: list[int], prod_writes: str | None
+) -> None:
+    config = replace(PROD, autonomy=MappingProxyType({"prod_writes": prod_writes} if prod_writes else {}))
+    conn = connect(tmp_path / "b.db")
+    item = _post(conn)
+    with transaction(conn):
+        reply_on_card(conn, item, "Run it", "sam", clock[0])
+    payload: dict[str, object] = {"session_id": "conv-aide", "cwd": "/w", "tool_name": "Bash"}
+
+    output = json.loads(handle_pre_tool_use(conn, {**payload, "tool_input": {"command": DEPLOY}}, config) or "{}")
+    reason = str(find_rule_refusal(DEPLOY, config))
+
+    assert reason.startswith("bridge: acme-prod is a production context, and helm upgrade there is refused")
+    if prod_writes == "never":
+        assert output["hookSpecificOutput"]["permissionDecision"] == "deny"
+        assert "Sam runs anything else there themselves: no card can approve it." in reason
+        assert "card:" not in reason and "15 minutes" not in reason
+        assert conn.execute("SELECT command_run_at FROM user_items WHERE id = ?", (item,)).fetchone()[0] is None
+    else:
+        assert output == {}, "the approved waiver lets it run once"
+        assert "send aide the exact command for a card: once sam approves the card" in reason
+    assert find_rule_refusal("kubectl --context acme-prod get pods", config) is None
 
 
 def test_a_waiver_lifts_only_the_production_rule(tmp_path: Path, clock: list[int]) -> None:

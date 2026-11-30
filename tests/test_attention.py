@@ -3,6 +3,7 @@ import re
 import sqlite3
 from dataclasses import asdict, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 from unittest import mock
 
@@ -523,13 +524,15 @@ def test_urgent_is_only_for_questions_and_shows_on_the_card_and_in_the_audit(
     assert "Calm one" not in audit.stdout
 
 
-def render_role(owner: str = "Sam", overlay_dir: str = "") -> str:
+def render_role(owner: str = "Sam", overlay_dir: str = "", new_issue: str | None = None) -> str:
     lead = Lead(
         name="alex", display_name="Alex", scope="s", linear_refs=(), tint="blue", alias=None, surface=None,
         previous_handle=None, previous_handle_explicit=False, previous_tab_name=None, previous_workspace=None,
         previous_context=None, created_at=0, retired_at=None, label=None,
     )  # fmt: skip
     config = Config(owner_name=owner, assistant_handle="aide", user_alias="sam", overlay_dir=overlay_dir)
+    if new_issue is not None:
+        config = replace(config, autonomy=MappingProxyType({"new_issue": new_issue}))
     return convert_lead_to_role(lead, config)
 
 
@@ -537,7 +540,8 @@ def test_lead_role_says_the_urgent_criteria_and_stays_short() -> None:
     for words in ("--urgent", "prod or users are hurting", "money is leaking", "deadline is today"):
         assert words in ROLE_TEMPLATE
     for owner in ("the owner", "Sam"):
-        assert len(render_role(owner)) <= ROLE_MAX_CHARS
+        for new_issue in (None, "ask", "alone"):
+            assert len(render_role(owner, new_issue=new_issue)) <= ROLE_MAX_CHARS
 
 
 def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
@@ -546,6 +550,10 @@ def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     assert "never titles (nor Slack)" in role
     assert "name nothing of ours (no lead's or aide's name" in role
     assert "No new issue without Sam's OK (Q#N or verbatim words)" in role and "out of scope too" in role
+    assert render_role(new_issue="ask") == role
+    alone = render_role(new_issue="alone")
+    assert "No new issue without" not in alone and "Q#N" not in alone
+    assert "A new issue needs no OK from Sam (new_issue alone)" in alone and "out of scope too" in alone
     assert "approves the answers" not in role
     assert "A PR doc follows ~/.claude/skills/bridge/review-doc.md" in role
     assert "reasons OBSERVED, REPRODUCED or FROM CODE" in role

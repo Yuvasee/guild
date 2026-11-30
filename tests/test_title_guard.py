@@ -6,7 +6,9 @@ import pytest
 from conftest import VENV_BIN, BridgeEnv
 
 from bridge.agent_prefix import strip_agent_prefix
+from bridge.config import map_toml_to_config
 from bridge.enrich import map_node_to_pr
+from bridge.hooks import find_text_denial
 from bridge.install import convert_event_to_command, install_hooks
 from bridge.title_guard import (
     find_owner_label_writes,
@@ -244,6 +246,23 @@ def test_a_linear_create_needs_a_card_and_an_update_does_not() -> None:
     assert find_unbased_linear_create(tool, {"title": "Bug", "description": pr})
     assert not find_unbased_linear_create(tool, {"id": "PROJ-1", "description": "text"})
     assert not find_unbased_linear_create("mcp__claude_ai_Linear__save_comment", {"body": "x"})
+
+
+@pytest.mark.parametrize("new_issue", [None, "ask", "alone"])
+def test_new_issue_alone_lifts_only_the_card_check_of_a_linear_create(tmp_path: Path, new_issue: str | None) -> None:
+    config = map_toml_to_config({"autonomy": {"new_issue": new_issue}} if new_issue else {})
+    tool = "mcp__claude_ai_Linear__save_issue"
+    payload: dict[str, object] = {"session_id": "conv-t", "cwd": str(tmp_path), "tool_name": tool}
+    create = {**payload, "tool_input": {"title": "Bug", "team": "PROJ", "description": "Export fails"}}
+    prefixed = {**payload, "tool_input": {"title": "🤖 Claude: Bug", "team": "PROJ", "description": "Basis: Q#4"}}
+
+    unbased = find_text_denial(None, create, config)
+
+    if new_issue == "alone":
+        assert unbased == ""
+    else:
+        assert "no new Linear issue without the owner's OK" in unbased
+    assert "never at the start of a PR, issue or commit title" in find_text_denial(None, prefixed, config)
 
 
 def test_the_hook_denies_a_linear_create_without_a_basis_and_lets_the_rest_through(

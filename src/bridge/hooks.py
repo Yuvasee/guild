@@ -652,10 +652,13 @@ _CHAINED_APPLY = (
 )
 _PROD_VERB = (
     "bridge: {context} is a production context, and {program} {verb} there is refused for every session. Read it "
-    "with get, describe, logs or top.{writable} For anything else, send {assistant} the exact command for a card: "
-    "once {owner} approves the card, the session that asked for it may run the same command once, within 15 minutes. "
-    "Typing it into a tab is refused too."
+    "with get, describe, logs or top.{writable} {other_writes} Typing it into a tab is refused too."
 )
+_PROD_CARD = (
+    "For anything else, send {assistant} the exact command for a card: once {owner} approves the card, the session "
+    "that asked for it may run the same command once, within 15 minutes."
+)
+_PROD_OWNER_RUNS = "{owner_at_start} runs anything else there themselves: no card can approve it."
 _PROD_WRITABLE = (
     " In a namespace named literally with -n that matches {namespaces}, with no word the shell fills in ($ or a "
     "backtick), a deploy passes: kubectl apply -f without --prune, delete pod, rollout, scale or set "
@@ -779,13 +782,15 @@ def _map_command_to_rule_refusal(program: str, all_args: list[str], config: Conf
         writable = config.prod_kube_writable_namespaces
         if not filled and _is_writable_namespace(program, [*positional, *tail], args, writable):
             return None
+        other = _PROD_OWNER_RUNS if config.autonomy_for("prod_writes") == "never" else _PROD_CARD
         return _PROD_VERB.format(
             context=context,
             program=program,
             verb=first,
-            assistant=config.assistant_handle,
-            owner=config.owner_name,
             writable=_PROD_WRITABLE.format(namespaces=", ".join(writable)) if writable else "",
+            other_writes=other.format(
+                assistant=config.assistant_handle, owner=config.owner_name, owner_at_start=config.owner_name_at_start
+            ),
         )
     if program == "claude":
         positional = _list_claude_positionals(all_args)
@@ -1686,7 +1691,7 @@ def find_text_denial(
     tool = str(payload.get("tool_name") or "")
     if (linear_title := find_prefixed_linear_title(tool, tool_input)) is not None:
         return _deny(map_titles_to_denial([linear_title]))
-    if find_unbased_linear_create(tool, tool_input):
+    if config.autonomy_for("new_issue") == "ask" and find_unbased_linear_create(tool, tool_input):
         return _deny(CREATE_RULE)
     cwd = _str(payload, "cwd") or os.getcwd()
     if unsourced := find_unsourced_owner_refusal(config, tool, tool_input, cwd, read_files=host_checkout is None):
@@ -1751,7 +1756,11 @@ def _check_pre_tool_use(
     if payload.get("tool_name") == "Bash" and isinstance(command, str) and (rule := find_rule_refusal(command, config)):
         unprotected = replace(config, prod_kube_contexts=())
         session = _str(payload, "session_id") or ""
-        if find_rule_refusal(command, unprotected) or not find_command_waiver(conn, command, session, now_ms()):
+        if (
+            config.autonomy_for("prod_writes") == "never"
+            or find_rule_refusal(command, unprotected)
+            or not find_command_waiver(conn, command, session, now_ms())
+        ):
             return _deny(rule)
         # Waived: every other check still runs, and the waiver is spent only if none refuses.
         decision = _check_pre_tool_use(conn, payload, unprotected, host_checkout, env)

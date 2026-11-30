@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 
 import pytest
@@ -328,6 +329,28 @@ def test_create_is_refused_without_the_owners_card_and_records_the_basis() -> No
     assert api.calls == []
     create_issue(api, args(team="acme", title="x", project=None, description="Why.", ok="Q#12"), CONFIG)  # type: ignore[arg-type]
     assert api.calls[-1][1]["input"]["description"] == "Why.\n\nBasis: Q#12"  # type: ignore[index]
+
+
+def test_new_issue_alone_lifts_only_the_card_and_a_given_card_is_still_checked_and_recorded() -> None:
+    created: dict[str, object] = {
+        "teams(": {"teams": {"nodes": [{"id": "team-1"}]}},
+        "issueCreate": {"issueCreate": {"success": True, "issue": {"identifier": "ACME-15", "url": "u"}}},
+    }
+    alone = replace(CONFIG, autonomy=MappingProxyType({"new_issue": "alone"}))
+    api = FakeLinear(created)
+    create_issue(api, args(team="acme", title="x", project=None, description="Why.", ok=None), alone)  # type: ignore[arg-type]
+    assert api.calls[-1][1]["input"]["description"] == "Why."  # type: ignore[index]
+    create_issue(api, args(team="acme", title="x", project=None, description=None, ok="Q#3"), alone)  # type: ignore[arg-type]
+    assert api.calls[-1][1]["input"]["description"] == "Basis: Q#3"  # type: ignore[index]
+    sent = len(api.calls)
+    with pytest.raises(LinearCliError, match="pass --ok Q#N"):
+        create_issue(api, args(team="acme", title="x", project=None, description=None, ok="yes"), alone)  # type: ignore[arg-type]
+    with pytest.raises(LinearCliError, match="never at the start of a PR, issue or commit title"):
+        create_issue(api, args(team="acme", title="🤖 Claude: x", project=None, description=None, ok=None), alone)  # type: ignore[arg-type]
+    asked = replace(CONFIG, autonomy=MappingProxyType({"new_issue": "ask"}))
+    with pytest.raises(LinearCliError, match="no new Linear issue without the owner's OK"):
+        create_issue(api, args(team="acme", title="x", project=None, description="Why.", ok=None), asked)  # type: ignore[arg-type]
+    assert len(api.calls) == sent
 
 
 def test_an_issues_first_comment_has_no_prefix_and_a_reply_gets_one() -> None:

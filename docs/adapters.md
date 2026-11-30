@@ -179,7 +179,8 @@ the exact command (`bridge post decision "…" --command "<exact command>"`), wh
 run; the owner's own click on Run it lets the session that asked for it run that whole text (spaces normalised)
 once, within 15 minutes, if no other check refuses it. A lead or the assistant who cards another session's draft
 passes it on: the draft that carried the same command leads back to the asker. An answer the assistant relays gives no such waiver, and no other rule is ever
-waived. Whatever the config, the guard also refuses printing secret values (kubectl get secret
+waived. With `prod_writes = "never"` in `[autonomy]` no card waives a production write, even one already approved,
+and the refusal says the owner runs it themselves. Whatever the config, the guard also refuses printing secret values (kubectl get secret
 -o json, yaml, jsonpath, go-template, custom-columns), logging Claude out or touching its keychain entry, typing
 /logout into a tab, `aws iam simulate-*`, and a kubectl apply, kubectl create secret, helm upgrade or install chained
 with other steps.
@@ -194,6 +195,7 @@ bridge skill:
 | Large PRs name their reviews before the owner's queue | a review doc at 100+ lines with a Reviews section; no review is required by name | `required_reviews` and `review_bot_name` in config, the `brief-reviews` and `lead-reviews` texts (below), `REVIEW_LARGE_LOC` in `src/bridge/review_worktree.py` |
 | How a large PR's review doc looks | sections, folds, provenance marks | `agent/skills/bridge/review-doc.md` |
 | What agents write on GitHub, and their replies on the tracker, start with a prefix (a tracker description or an issue's first comment does not); none names an internal session | `🤖 Claude:`; leads' names and the words worker, lead, Guild, bridge | `CLAUDE_PREFIX` in `src/bridge/agent_prefix.py`, `INTERNAL_WORDS` in `src/bridge/leads.py` |
+| A new tracker issue cites the owner's card (`Q#N` in its description, `--ok Q#N` on `guild linear create`) | asked | `new_issue = "alone"` in `[autonomy]` lifts it; every other check stays |
 | Tab, workspace and worker names are in English | non-ASCII letters are refused | `is_english_name` in `src/bridge/registry.py` |
 
 Bridge tells agents' comments from the owner's on a shared GitHub account by that prefix, so keep one if agents post

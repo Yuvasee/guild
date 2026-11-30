@@ -129,15 +129,17 @@ def show_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> list
 
 
 def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> list[str]:
-    del config
     title = str(args.title).strip()
     if not title:
         raise LinearCliError("the title is empty")
     if is_prefixed(title):
         raise LinearCliError(f"{TITLE_RULE}; retitle it")
-    if not (args.ok and re.fullmatch(r"Q#\d+", str(args.ok))):
+    if args.ok is None and config.autonomy_for("new_issue") == "alone":
+        basis = ""
+    elif args.ok and re.fullmatch(r"Q#\d+", str(args.ok)):
+        basis = f"Basis: {args.ok}"
+    else:
         raise LinearCliError("no new Linear issue without the owner's OK: pass --ok Q#N (their card)")
-    basis = f"Basis: {args.ok}"
     team = str(args.team).upper()
     teams = _nodes(_get(api.query(_TEAM, {"key": team}), "teams"))
     if len(teams) != 1:
@@ -151,7 +153,7 @@ def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> li
         issue_input["projectId"] = projects[0].get("id")
     # The owner's rule: a tracker description carries no agent prefix (GitHub bodies keep theirs).
     text = strip_agent_prefix(_read_text(args.description).strip()) if args.description is not None else ""
-    issue_input["description"] = f"{text}\n\n{basis}" if text else basis
+    issue_input["description"] = "\n\n".join(part for part in (text, basis) if part)
     created = _get(api.query(_CREATE, {"input": issue_input}), "issueCreate")
     if _get(created, "success") is not True:
         raise LinearCliError("Linear did not confirm the new issue")
