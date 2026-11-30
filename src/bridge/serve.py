@@ -507,7 +507,7 @@ class DashboardState:
             for lead in cast(list[dict[str, object]], guild["leads"]):
                 lead["asks"] = by_owner.get(str(lead["name"]))
             guild["asks"] = asks
-            return map_page_to_ranked_page(guild, reviews, load_projects(conn))
+            return map_page_to_ranked_page(guild, reviews, load_projects(conn), self.config.project_short_names)
 
     def start_loop(self, name: str, once: Callable[[], None], every_s: float) -> None:
         self._loops.limits[name] = LOOP_STALL_AFTER_MIN[name] * 60_000

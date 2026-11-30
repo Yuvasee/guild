@@ -89,6 +89,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 h2 { font-size: 19px; font-weight: 650; letter-spacing: .005em; margin: 0; color: var(--ink); }
 .note { font-size: 12px; color: var(--faint); }
 header .end { margin-left: auto; }
+#priority { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.prio { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px 1px 2px; border-radius: 11px; background: var(--row); color: var(--soft); white-space: nowrap; cursor: help; }
+.prio b { min-width: 16px; line-height: 16px; border-radius: 8px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--raise); background: var(--soft); }
 
 .dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
 .dot.tiny { width: 7px; height: 7px; }
@@ -2579,15 +2582,28 @@ function renderQueueFreshness(queue) {
   box.append(alive);
 }
 
+function renderPriority(projects) {
+  const box = document.getElementById("priority");
+  const signature = JSON.stringify(projects);
+  if (box.dataset.shown === signature) return;
+  box.dataset.shown = signature;
+  box.replaceChildren();
+  if (projects.length) box.append("Priority");
+  projects.forEach((project, index) => {
+    const chip = el("span", "prio");
+    chip.append(el("b", null, String(index + 1)), project.label);
+    chip.title = project.name + ": " + project.issue_keys.join(", ");
+    box.append(chip);
+  });
+}
+
 function renderQueue() {
   const queue = state.reviews;
   const on = Boolean(queue && queue.enabled);
   const box = showSection("queue", on ? 1 : 0);
   if (on) renderQueueFreshness(queue);
   const attention = state.attention;
-  const priority = document.getElementById("priority");
-  priority.textContent = attention.priority.length ? "Priority: " + attention.priority.map((p) => p.name).join(", then ") : "";
-  priority.title = attention.priority.map((p) => p.name + ": " + p.issue_keys.join(", ")).join("\n");
+  renderPriority(attention.priority);
   if (!on || !changed("queue", { prs: queue.prs, error: queue.error, dry_run: queue.dry_run, ranking: attention.ranking, unranked: attention.unranked, sort: queueSort, form: queueForm })) return;
   const previous = box.querySelector(".tablewrap");
   const scrolled = previous ? previous.scrollLeft : 0;
