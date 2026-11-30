@@ -153,7 +153,11 @@ from bridge.registry import (
     set_handle,
 )
 from bridge.review_digest import build_digest
-from bridge.review_doc_check import find_unsourced_owner_words, map_owner_words_to_refusal
+from bridge.review_doc_check import (
+    find_missing_how_to_test,
+    find_unsourced_owner_words,
+    map_owner_words_to_refusal,
+)
 from bridge.review_owner import find_owner
 from bridge.review_post import (
     ReviewError,
@@ -1646,6 +1650,9 @@ def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: C
     print(f"{ref}: document registered")
     for warning in [*warn_lost_fixes(conn, ref, page), *screen_doc_for_warnings(page, config)]:
         print(f"warning: {warning}", file=sys.stderr)
+    if config.has_sandbox(ref.removeprefix("pr:").rsplit("#", 1)[0]):
+        for warning in find_missing_how_to_test(page.decode("utf-8", "replace")):
+            print(f"warning: {warning}", file=sys.stderr)
     rendered, skipped = check_review_doc(page)
     for warning in rendered:
         print(f"warning: {warning}", file=sys.stderr)

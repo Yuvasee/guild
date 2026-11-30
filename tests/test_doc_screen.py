@@ -1,5 +1,6 @@
 import argparse
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ from bridge.classifier import ModelAnswer
 from bridge.cli_guild import cmd_review_doc
 from bridge.config import Config
 from bridge.doc_screen import SCREENS, Ask, screen_doc, screen_doc_for_warnings
+from bridge.review_doc_check import find_missing_how_to_test
 from bridge.review_worktree import read_registered_doc
 
 HISTORY = "The first version of this change kept the list in a file instead."
@@ -130,3 +132,27 @@ def test_a_doc_longer_than_the_screen_reads_says_what_was_left_out(monkeypatch: 
         "the plain-doc screen read the first 2 sentences only; 1 were not read"
     ]
     assert len(asked) == 2
+
+
+def test_a_pr_with_a_sandbox_gets_a_warning_for_a_doc_without_how_to_test_never_a_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    source = tmp_path / "doc.html"
+    source.write_bytes(DOC)
+    sandbox = replace(CONFIG, sandbox_repos=("org/APP",))
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, sandbox) == 0
+    assert "warning: the PR has a sandbox but the doc has no 'How to test' section" in capsys.readouterr().err
+    source.write_bytes(DOC.replace(b"</body>", b"<h2>How to test</h2><ol><li>Click.</li></ol></body>"))
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, sandbox) == 0
+    assert "How to test" not in capsys.readouterr().err
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, CONFIG) == 0
+
+
+def test_the_standalone_check_finds_a_how_to_test_h2_or_h3_only_when_the_pr_has_a_sandbox() -> None:
+    assert find_missing_how_to_test("<h2>In short</h2>")
+    assert not find_missing_how_to_test("<h2>How to test it</h2>")
+    assert not find_missing_how_to_test("<h3 id=t> How to test</h3>")
+    assert not find_missing_how_to_test("<h2><strong>How to test</strong></h2>")
+    assert find_missing_how_to_test("<!-- <h2>How to test</h2> --><h2>In short</h2>")

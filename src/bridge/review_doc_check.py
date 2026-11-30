@@ -1793,6 +1793,19 @@ def _find_fixed_in_shas(text: str) -> list[str]:
     return list(dict.fromkeys(shas))
 
 
+_HOW_TO_TEST_RE = re.compile(r"<h[23][^>]*>(?:\s*<[^>]+>)*\s*how to test\b", re.IGNORECASE)
+_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+
+
+def find_missing_how_to_test(page: str) -> list[str]:
+    """A warning when the doc of a PR with a sandbox has no 'How to test' heading (h2 or h3)."""
+    if _HOW_TO_TEST_RE.search(_HTML_COMMENT_RE.sub("", page)):
+        return []
+    return [
+        "the PR has a sandbox but the doc has no 'How to test' section: numbered steps through the feature's UI flow"
+    ]
+
+
 def find_lost_fixes(page: str, repo: str, head: str) -> list[str]:
     """One line per 'fixed in <sha>' claim in the doc, folds included (the Reviews part keeps its outcomes there),
     whose commit's added lines in a file are all gone from that file at `head`: a later merge may have replaced the
@@ -1833,6 +1846,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--owner-reviewed", action="store_true", help="the owner has reviewed the PR: allows the Changes since section"
+    )
+    parser.add_argument(
+        "--sandbox", action="store_true", help="the PR has a sandbox: warn when the doc lacks How to test"
     )
     parser.add_argument("--reader-round", type=int, metavar="N", help="record first reader round N and exit")
     parser.add_argument("--term", action="append", default=[], help="a term that round flagged (repeat per term)")
@@ -1881,6 +1897,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"- {problem}")
     for lost in find_lost_fixes(page.decode("utf-8", "replace"), args.repo, commit):
         print(f"warning: {lost}")
+    for missing in find_missing_how_to_test(page.decode("utf-8", "replace")) if args.sandbox else []:
+        print(f"warning: {missing}")
     if files is None:
         print(f"note: {args.repo} has no commit {commit}, so Where to look paths were not looked up", file=sys.stderr)
     if problems:

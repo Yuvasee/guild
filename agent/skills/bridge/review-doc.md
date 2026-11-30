@@ -195,6 +195,11 @@ Nothing comes before In short but the verdict strip: no 'changed since' or updat
 an update. What changed goes only in **Changes since the last review**, which exists only once the owner has
 reviewed an earlier head, and stays last and folded.
 
+A PR whose repo has a sandbox also gets a **How to test** `h2`, after **Where to look** and outside any closed fold: a
+numbered list of the clicks through the feature's UI flow (where to click, what to expect, the expectation after a `→`),
+with at most one sentence of set-up before it. The sandbox card on the Guild page shows this section next to the
+sandbox's logins; `guild review doc` warns, never refuses, when the PR has a sandbox and the doc has no such heading.
+
 In **Where to look**, each file is named once, by its full path from the repo root (`src/app/run.py`, not `run.py`,
 `.../app/run.py` or a home or worktree path). Each row is a list item or table row whose first `<code>` is that path;
 a line number after it (`run.py:40-52`) is fine.
