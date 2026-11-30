@@ -142,13 +142,18 @@ def find_delivery(conn: sqlite3.Connection, config: Config, report: dict[str, ob
 
 
 def _is_on_a_host(conn: sqlite3.Connection, handle: str) -> bool:
-    """A worker on a remote host cannot open the report folder on this machine."""
+    """A worker on a remote host cannot open the report folder on this machine. A renamed one is found by its old
+    handle as delivery finds it."""
     row = conn.execute(
         """
         SELECT 1 FROM surfaces s JOIN instances i ON i.surface = s.surface AND i.ended_at IS NULL
-        WHERE s.handle = ? AND i.kind LIKE ? || '%'
+        WHERE i.kind LIKE ? || '%' AND (
+            s.handle = ?
+            OR (NOT EXISTS (SELECT 1 FROM surfaces WHERE handle = ?)
+                AND s.surface = (SELECT surface FROM handle_aliases WHERE handle = ?))
+        )
         """,
-        (handle, HOST_KIND_PREFIX),
+        (HOST_KIND_PREFIX, handle, handle, handle),
     ).fetchone()
     return row is not None
 

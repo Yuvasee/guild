@@ -27,6 +27,7 @@ from bridge.asks import (
     close_ask,
     close_settled_asks,
     map_db_to_asks_page,
+    map_words_to_sendable,
     reopen_ask,
     send_ask_nags,
     send_from_bridge,
@@ -1170,7 +1171,9 @@ class DashboardState:
         except PinpointError as error:
             return 400, str(error)
         folder = write_report_folder(report, found, time.time())
-        text = map_report_to_message(delivery.where, str(report["note"]), folder)
+        with self._connection() as conn:
+            # The note is quoted, not cited: a /p/ link in it that opens nothing would get the message refused.
+            text = map_words_to_sendable(conn, map_report_to_message(delivery.where, str(report["note"]), folder))
         refusals: list[str] = []
         for handle in dict.fromkeys(delivery.handles):
             ok, detail = self.send_from_user([handle], text, None)

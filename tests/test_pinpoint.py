@@ -245,6 +245,15 @@ def test_each_page_reports_to_its_owner_and_a_gone_or_remote_owner_falls_back_to
             "(SELECT surface FROM surfaces WHERE handle = 'a')"
         )
     assert send("/p/weekly-plan/", "Spot on a host")[1] == ["b"], "a worker on a host cannot open the folder here"
+    with transaction(conn):
+        surface = conn.execute("SELECT surface FROM surfaces WHERE handle = 'a'").fetchone()["surface"]
+        conn.execute("UPDATE surfaces SET handle = 'renamed-a' WHERE handle = 'a'")
+        conn.execute("INSERT INTO handle_aliases (handle, surface, retired_at) VALUES ('a', ?, 0)", (surface,))
+    assert send("/p/weekly-plan/", "Spot after a rename")[1] == ["b"], "the page still names its old handle"
+
+    body, recipients = send("/", "The link /p/no-such-page is broken")
+    assert recipients == ["b"]
+    assert "The link (page no-such-page, no local file) is broken" in body, "a quoted dead link must not block it"
 
 
 def test_find_delivery_reads_only_the_path_of_the_page_url(bridge_env: BridgeEnv) -> None:
