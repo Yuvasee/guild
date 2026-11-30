@@ -180,9 +180,10 @@ def map_db_to_dry_run(conn: sqlite3.Connection, config: Config) -> list[tuple[st
 def run_auto_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """One round after the queue poll: merges at most one PR, the first that passes the live check; a dry run only
     logs. Each head is tried once, so a failure is reported once and never looped on. Returns messages to deliver."""
-    if config.auto_merge == "off":
+    mode = config.autonomy_for("auto_merge")
+    if mode == "off":
         return []
-    dry = config.auto_merge == "dry-run"
+    dry = mode == "dry-run"
     poll = conn.execute("SELECT ok_at FROM review_poll WHERE id = 1").fetchone()
     if poll is None or poll["ok_at"] is None or now - int(poll["ok_at"]) > GITHUB_STALE_S * 1000:
         # A body changed since the last good poll is unknown: PERSIST_SANDBOX or a new PR it names.

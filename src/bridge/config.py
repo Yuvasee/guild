@@ -4,7 +4,7 @@ import pwd
 import re
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import cast
@@ -13,6 +13,19 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 HIDDEN_NAME_MARKS = ("🔒", "🔐", "🔏")
 """Tabs or workspaces whose name contains one of these are left out of the dashboard."""
 AUTO_MERGE_MODES = ("off", "dry-run", "on")
+AUTONOMY_CHOICES = MappingProxyType(
+    {
+        "merge": ("after-review", "alone", "hold"),
+        "auto_merge": AUTO_MERGE_MODES,
+        "prod_writes": ("ask", "never"),
+        "new_issue": ("ask", "alone"),
+        "verify": ("agent", "owner"),
+    }
+)
+AUTONOMY_DEFAULTS = MappingProxyType(
+    {"merge": "after-review", "prod_writes": "ask", "new_issue": "ask", "verify": "agent"}
+)
+AUTONOMY_REPO_KEYS = ("merge", "auto_merge")
 NIGHT_ENDS_HOUR = 12
 """A night runs noon to noon: a night-word dream before midnight and the next small hours are the same night."""
 
@@ -278,11 +291,25 @@ class Config:
     auto_merge: str = "off"
     """off, dry-run (logs what it would merge) or on: bridge merges a queue PR by itself under the owner's standing
     rule (a colleague approved, CI green, the review bot cleared the head, no PR it merges after open)."""
+    autonomy: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """The keys set in [autonomy] except auto_merge, which the table sets in auto_merge above."""
+    autonomy_repos: Mapping[str, Mapping[str, str]] = field(default_factory=lambda: MappingProxyType({}))
+    """Per "org/repo": the merge and auto_merge set in [autonomy.repo."org/repo"]."""
     auto_merge_decision: str = ""
     """The owner's decision that set the standing rule (e.g. "Q#12"), cited in each merge's feed line."""
     auto_merge_failures_to: str = ""
     """Handle told of bridge's own failures: an automatic merge that fails, in place of the assistant; a failing review
     poll and a review state stalled past its limit, beside it. Empty: the assistant alone."""
+
+    def autonomy_for(self, key: str, repo: str | None = None) -> str:
+        """The autonomy setting for key: the repo's own, else [autonomy], else the default."""
+        if key not in AUTONOMY_CHOICES:
+            raise KeyError(key)
+        if repo is not None and key in self.autonomy_repos.get(repo, {}):
+            return self.autonomy_repos[repo][key]
+        if key == "auto_merge":
+            return self.auto_merge
+        return self.autonomy.get(key, AUTONOMY_DEFAULTS[key])
 
     @property
     def owner_name_at_start(self) -> str:
@@ -490,10 +517,41 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         auto_merge_decision=_str(raw, "auto_merge_decision", defaults.auto_merge_decision),
         auto_merge_failures_to=_str(raw, "auto_merge_failures_to", defaults.auto_merge_failures_to),
     )
+    autonomy, autonomy_repos = map_table_to_autonomy(raw.get("autonomy", {}))
+    if "auto_merge" in autonomy:
+        config = replace(config, auto_merge=autonomy.pop("auto_merge"))
+    config = replace(config, autonomy=MappingProxyType(autonomy), autonomy_repos=MappingProxyType(autonomy_repos))
     named = [w for w in config.watchers if w.name == config.worker_host_watcher]
     if config.worker_host_watcher and len(named) != 1:
         raise ValueError(f"worker_host_watcher {config.worker_host_watcher!r} must name exactly one [[watchers]] entry")
     return config
+
+
+def _autonomy_settings(table: object, name: str, allowed: tuple[str, ...]) -> dict[str, str]:
+    if not isinstance(table, dict):
+        raise ValueError(f"{name} must be a table")
+    settings: dict[str, str] = {}
+    for key, value in cast(dict[str, object], table).items():
+        if key not in allowed:
+            raise ValueError(f"{name}.{key} is not a key; allowed keys: {', '.join(allowed)}")
+        if value not in AUTONOMY_CHOICES[key]:
+            raise ValueError(f"{name}.{key} must be one of {', '.join(AUTONOMY_CHOICES[key])}")
+        settings[key] = str(value)
+    return settings
+
+
+def map_table_to_autonomy(table: object) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    if not isinstance(table, dict):
+        raise ValueError("autonomy must be a table")
+    body = {k: v for k, v in cast(dict[str, object], table).items() if k != "repo"}
+    settings = _autonomy_settings(body, "autonomy", (*AUTONOMY_CHOICES, "repo"))
+    repos = cast(dict[str, object], table).get("repo", {})
+    if not isinstance(repos, dict):
+        raise ValueError("autonomy.repo must be a table of repos")
+    return settings, {
+        str(repo): _autonomy_settings(t, f'autonomy.repo."{repo}"', AUTONOMY_REPO_KEYS)
+        for repo, t in cast(dict[str, object], repos).items()
+    }
 
 
 def _weekday_or_none(raw: dict[str, object], key: str) -> int | None:

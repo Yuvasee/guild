@@ -93,3 +93,56 @@ def test_the_installs_review_and_worker_keys_default_off() -> None:
     assert config.host_worker_disabled_plugins == ("chat@plugins",)
     assert (Config().worker_denied_tools, config.worker_denied_tools) == ((), ("Artifact",))
     assert (Config().worker_denied_mcp_servers, config.worker_denied_mcp_servers) == ((), ("claude.ai Gmail",))
+
+
+def test_autonomy_defaults_equal_todays_behaviour() -> None:
+    config = map_toml_to_config({})
+    assert [config.autonomy_for(k) for k in ("merge", "auto_merge", "prod_writes", "new_issue", "verify")] == [
+        "after-review",
+        "off",
+        "ask",
+        "ask",
+        "agent",
+    ]
+
+
+def test_autonomy_table_and_a_repo_override_answer_in_that_order() -> None:
+    config = map_toml_to_config(
+        {
+            "autonomy": {
+                "merge": "hold",
+                "verify": "owner",
+                "repo": {"acme/lib": {"merge": "alone", "auto_merge": "on"}},
+            },
+        }
+    )
+    assert config.autonomy_for("merge") == "hold" and config.autonomy_for("merge", "acme/other") == "hold"
+    assert config.autonomy_for("merge", "acme/lib") == "alone"
+    assert config.autonomy_for("auto_merge") == "off" and config.autonomy_for("auto_merge", "acme/lib") == "on"
+    assert config.autonomy_for("verify", "acme/lib") == "owner"
+
+
+def test_the_old_auto_merge_key_works_and_the_autonomy_table_wins_over_it() -> None:
+    assert map_toml_to_config({"auto_merge": "dry-run"}).autonomy_for("auto_merge") == "dry-run"
+    both = map_toml_to_config({"auto_merge": "on", "autonomy": {"auto_merge": "off"}})
+    assert both.autonomy_for("auto_merge") == "off" and both.auto_merge == "off"
+    assert map_toml_to_config({"auto_merge": "on", "autonomy": {"merge": "hold"}}).autonomy_for("auto_merge") == "on"
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"autonomy": {"merge": "sometimes"}}, "autonomy.merge must be one of after-review, alone, hold"),
+        ({"autonomy": {"auto_merge": "yes"}}, "autonomy.auto_merge must be one of off, dry-run, on"),
+        ({"autonomy": {"colour": "red"}}, r"autonomy\.colour is not a key; allowed keys: merge, auto_merge"),
+        (
+            {"autonomy": {"repo": {"acme/lib": {"verify": "owner"}}}},
+            r"autonomy\.repo.*verify is not a key; allowed keys: merge, auto_merge",
+        ),
+        ({"autonomy": {"repo": {"acme/lib": {"merge": "never"}}}}, "must be one of after-review, alone, hold"),
+        ({"autonomy": "on"}, "autonomy must be a table"),
+    ],
+)
+def test_an_unknown_autonomy_key_or_value_is_a_config_error_naming_it(raw: dict[str, object], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        map_toml_to_config(raw)

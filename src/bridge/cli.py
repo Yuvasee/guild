@@ -391,7 +391,7 @@ def cmd_issue_sync(args: argparse.Namespace, conn: sqlite3.Connection, config: C
 
 
 def cmd_auto_merge(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    print(f"auto_merge = {config.auto_merge}")
+    print(f"auto_merge = {config.autonomy_for('auto_merge')}")
     for ref, block in map_db_to_dry_run(conn, config):
         print(f"{ref.removeprefix('pr:')}: {'would merge' if block is None else f'blocked by {block}'}")
     return 0
