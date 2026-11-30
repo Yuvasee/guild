@@ -368,6 +368,35 @@ def find_kill_by_name_refusal(command: str, depth: int = 0) -> str | None:
     return None
 
 
+CODEX_STDIN_REFUSAL = "codex exec reads stdin and waits on it: add < /dev/null (or pipe the prompt in with -)."
+_CODEX_VALUE_OPTIONS = frozenset({"-C", "--cd", "-c", "--config", "-m", "--model", "-p", "--profile"})
+_CODEX_INFO_FLAGS = frozenset({"-h", "--help", "-V", "--version"})
+_STDIN_REDIRECT_RE = re.compile(r"\d*<")
+
+
+def find_codex_stdin_refusal(command: str) -> str | None:
+    """Top-level segments only: a run wrapped in bash -c, ssh, ( ) or { } is not read."""
+    redirections: list[list[str]] = []
+    segments = segment_command(command, redirections=redirections)
+    depth = 0
+    for (tokens, joined_by), redirected in zip(segments, redirections, strict=True):
+        depth += (joined_by == "(") - (joined_by == ")") + (tokens[:1] == ["{"]) - (tokens[:1] == ["}"])
+        words = _drop_command_prefix(tokens)
+        if depth > 0 or not words or os.path.basename(words[0]) != "codex" or _CODEX_INFO_FLAGS & set(words):
+            continue
+        at = 1
+        while at < len(words) and words[at].startswith("-"):
+            at += 1 + (words[at] in _CODEX_VALUE_OPTIONS)
+        if (
+            words[at : at + 1] in (["exec"], ["e"])
+            and joined_by not in ("|", "|&")
+            and not any(_STDIN_REDIRECT_RE.match(r) for r in redirected)
+            and not any(w.startswith("<<") for w in words)
+        ):  # fmt: skip
+            return CODEX_STDIN_REFUSAL
+    return None
+
+
 # agtermctl acts on the tab the owner is looking at when no --target is given.
 _AGTERM_TAB_WRITES = frozenset({"rename", "close", "context", "info", "tint", "type", "restart", "restore", "move"})
 UNTARGETED_AGTERM_REFUSAL = (
@@ -1669,6 +1698,7 @@ def find_text_denial(
     refusal = (
         find_kill_by_name_refusal(command)
         or find_untargeted_agterm_refusal(command)
+        or find_codex_stdin_refusal(command)
         or (CARD_ANSWER_REFUSAL if is_card_answer(command) else None)
         or find_rule_refusal(command, config)
         or find_unnamed_cluster_refusal(command)
