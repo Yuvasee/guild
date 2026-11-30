@@ -31,7 +31,6 @@ as Safari's JPEG and a crop per circle stay well under it, and only one loopback
 NOTE_IN_MESSAGE_CHARS = 300
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _RESERVED = frozenset({"report.json", "note.md"})
-_OWN_IMAGE_SRC = re.compile(rb"""(<img\b[^>]*?\ssrc\s*=\s*)(["'])(\w[\w.-]*)\2""", re.IGNORECASE)
 _BASE_TAG = re.compile(rb"<base\b", re.IGNORECASE)
 
 
@@ -66,11 +65,10 @@ def build_doc_key(secret: str, repo: str, number: int) -> str:
 
 def convert_doc_to_pinpointed(doc: bytes, repo: str, number: int, key: str) -> bytes:
     """A review doc's opaque origin can post its report and re-read its own images for the snapshot only with its key,
-    so another doc or an outside site cannot do either."""
+    which the loader adds to them, so another doc or an outside site cannot do either."""
     # Under a <base> the loader, the library and the report address could all resolve to another site, with the key.
     if not bundle_file().is_file() or _BASE_TAG.search(doc):
         return doc
-    doc = _OWN_IMAGE_SRC.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + f"?k={key}".encode() + m.group(2), doc)
     url = html.escape(f"/api/pinpoint?doc={repo}/{number}")
     return convert_page_to_pinpointed(doc, f' data-key="{key}" data-url="{url}"')
 

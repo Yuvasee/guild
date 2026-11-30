@@ -50,6 +50,9 @@ def build_form(report: dict[str, object], files: list[tuple[str, bytes]]) -> byt
 
 CONTENT_TYPE = f"multipart/form-data; boundary={BOUNDARY}"
 DOC = b"<html><body><h1>Doc</h1></body></html>"
+DOC_WITH_IMAGES = (
+    b'<body><img alt="a src=\'x.png\'" src="shot.png"><textarea><img src="t.png"></textarea><img src="/a.png">'
+)
 
 
 def serve_doc(*_: object) -> bytes:
@@ -394,13 +397,32 @@ eq(window.bridgePinpointOpen, true);
 options.host.onClose();
 eq(window.bridgePinpointOpen, false);
 
-// A review doc's tag names its own address and key.
+// A review doc's tag names its own address and key, and the loader puts the key on the server's own images.
 delete window.bridgePinpoint;
+const own = "http://127.0.0.1:8765/reviews/Org/app/7/";
+globalThis.location = { origin: "http://127.0.0.1:8765", href: own + "doc" };
+const images = [
+  { src: own + "shot.png" },
+  { src: "https://cdn.example/a.png" },
+  { src: own + "b.png?v=2" },
+  { src: "data:image/png;base64,AAAA" },
+  { src: "" },
+];
+document.images = images;
 document.currentScript = { dataset: { url: "/api/pinpoint?doc=Org/app/7", key: "k7" } };
 eval(SCRIPT);
+eq(images[0].src, own + "shot.png?k=k7");
+eq(images[1].src, "https://cdn.example/a.png");
+eq(images[2].src, own + "b.png?v=2");
+eq(images[3].src, "data:image/png;base64,AAAA");
+eq(images[4].src, "");
 added[1].onload();
 eq(options.transport.transport.url, "/api/pinpoint?doc=Org/app/7");
 eq(options.transport.transport.key, "k7");
+images.push({ src: own + "late.png" });
+options.host.onOpen();
+eq(images[5].src, own + "late.png?k=k7");
+eq(images[0].src, own + "shot.png?k=k7");
 """
 
 
@@ -472,16 +494,14 @@ def test_a_review_docs_snapshot_reads_only_its_own_images_and_only_with_its_key(
         return None if found is None else ("image/png", found)
 
     def serve_doc_with_images(*_: object) -> bytes:
-        own = b'<img alt="x" src="shot.png"><img src="/a.png"><img\n src = \'b.png\'>'
-        return b"<body>" + own + b'<img data-src="c.png" src="c.png">'
+        return DOC_WITH_IMAGES
 
     monkeypatch.setattr(serve, "map_doc_to_served", serve_doc_with_images)
     monkeypatch.setattr(serve, "read_doc_image", read_image)
     key = build_doc_key(server.state.pinpoint_secret, "Org/app", 7)
 
     page = server.request("GET", path="/reviews/Org/app/7/doc")[2]
-    assert f'<img alt="x" src="shot.png?k={key}"><img src="/a.png"><img\n src = \'b.png?k={key}\'>' in page
-    assert f'<img data-src="c.png" src="c.png?k={key}">' in page, "the src attribute itself, not one ending in src"
+    assert page.startswith(DOC_WITH_IMAGES.decode()), "the server leaves the doc's own HTML as it is"
 
     status, response, body = server.request(
         "GET", headers={"Origin": "null"}, path=f"/reviews/Org/app/7/shot.png?k={key}"
@@ -528,16 +548,11 @@ def test_a_review_docs_report_goes_to_its_prs_owner_and_a_remote_or_missing_owne
     assert send("Nobody owns it")[1] == ["b"]
 
 
-def test_a_saved_served_doc_registers_its_images_again_and_a_doc_with_a_base_gets_no_pinpoint(
-    installed_bundle: Path,
-) -> None:
-    key = "a" * 64
-    quoted = f'<textarea><img src="shot.png?k={key}"></textarea><script>const s = "x.png?k={key}";</script>'
-    doc = f'<html><body><img alt="Before (main today)" src="shot.png">{quoted}</body></html>'.encode()
-    served = convert_doc_to_pinpointed(doc, "Org/app", 7, key)
-    assert served.count(f"shot.png?k={key}".encode()) == 2
-    saved, found = remove_injected_parts(served.decode())
-    assert saved == doc.decode(), "the loader tag and the real image's key go; text in a textarea or script stays"
-    assert "the pinpoint image keys" in found
+def test_a_served_doc_keeps_its_html_and_a_doc_with_a_base_gets_no_pinpoint(installed_bundle: Path) -> None:
+    served = convert_doc_to_pinpointed(DOC_WITH_IMAGES, "Org/app", 7, "a" * 64)
+    assert served.startswith(DOC_WITH_IMAGES) and b"pinpoint" in served[len(DOC_WITH_IMAGES) :]
+    assert remove_injected_parts(served.decode())[0] == DOC_WITH_IMAGES.decode(), "a saved copy is the doc again"
     based = b'<html><head><base href="https://cdn.example/r/"></head><body><img src="shot.png"></body></html>'
-    assert convert_doc_to_pinpointed(based, "Org/app", 7, key) == based, "its loader and key would go to cdn.example"
+    assert convert_doc_to_pinpointed(based, "Org/app", 7, "a" * 64) == based, (
+        "its loader and key would go to cdn.example"
+    )
