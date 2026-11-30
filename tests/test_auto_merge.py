@@ -12,7 +12,8 @@ from bridge.config import Config
 from bridge.db import connect, transaction
 from bridge.guard import NOT_OWNER_REVIEWED, find_standing_rule_block
 from bridge.review_github import GitHubError, LiveMergeFacts
-from bridge.reviews import map_prs_to_dependencies, store_dependencies, store_open_prs
+from bridge.review_stacks import map_prs_to_dependencies, store_dependencies
+from bridge.reviews import store_open_prs
 
 ON = replace(CONFIG, auto_merge="on", auto_merge_decision="Q#41", auto_merge_failures_to="lead-x", owner_name="Theo")
 CLEAN = {"approved_by": ("mira",), "bot_cleared": True, "checks": "SUCCESS", "merge_state": "CLEAN"}

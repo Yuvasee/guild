@@ -43,7 +43,8 @@ from bridge.review_github import (
     run_gh,
 )
 from bridge.review_owner import find_owner
-from bridge.reviews import list_stacked_on, send_to_handle, tell_owner
+from bridge.review_stacks import list_stacked_on
+from bridge.reviews import send_to_handle, tell_owner
 
 SANDBOX_BLOCK = "PERSIST_SANDBOX in its body"
 MERGE_TIMEOUT_S = 120
