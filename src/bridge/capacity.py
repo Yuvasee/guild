@@ -12,9 +12,11 @@ from bridge.board import AddressError, Recipient, convert_text_to_preview, resol
 from bridge.compaction import read_context_full
 from bridge.config import Config
 from bridge.enrich import load_enrichment
+from bridge.guard import READY
 from bridge.leads import Lead, LeadWork, is_surface_locked, lead_dir, list_lead_work, list_leads, read_notes
 from bridge.procinfo import read_process_table
 from bridge.refs import map_ref_to_label, map_text_to_ref
+from bridge.review_notices import record_signal_post
 from bridge.review_post import is_working_time
 from bridge.review_queue import (
     COMMENTS_OPEN,
@@ -25,7 +27,6 @@ from bridge.review_queue import (
     WAITING_FOR_YOU,
     map_db_to_reviews,
 )
-from bridge.reviews import READY, record_signal_post
 from bridge.workers import (
     WORKER_CAP,
     LiveWorker,

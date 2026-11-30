@@ -17,7 +17,8 @@ from bridge.board import (
 from bridge.db import connect, transaction
 from bridge.feed import add_post
 from bridge.outage import LOOP_FAILING_TELL_AFTER_MS, FailureSpell
-from bridge.reviews import poll_review_queue, send_to_handle
+from bridge.review_notices import send_to_handle
+from bridge.reviews import poll_review_queue
 
 MIN = 60_000
 

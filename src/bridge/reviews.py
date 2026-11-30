@@ -3,42 +3,22 @@ import random
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 from typing import Any
 
 from bridge.backport import BackportVerdict, check_backport, is_backport_base
 from bridge.board import (
-    BODY_MAX_CHARS,
-    SYSTEM_CONVERSATION,
-    AddressError,
-    Party,
     Recipient,
-    resolve_handle,
-    send_message,
 )
-from bridge.config import Config, read_overlay
+from bridge.config import Config
 from bridge.db import transaction
 from bridge.enrich import PrStatus, fetch_prs
 from bridge.errlog import log_slow
-from bridge.feed import REVIEW_QUEUE, resolve_tab
 from bridge.guard import (
     GITHUB_STALE_S,
-    READY,
 )
 from bridge.review_classify import (
-    _WAKING,  # pyright: ignore[reportPrivateUsage]
-    AGENT_PREFIX,
-    APPROVED,
-    CHANGES_REQUESTED,
-    COLLEAGUE,
-    HIS,
-    HOUR_MS,
-    OLD,
-    REVIEWER,
-    UNCLEAR,
-    WAKES_PER_HOUR_MAX,
     classify_pending_comments,
-    is_his_account,
     log_unclassified_comments,
     prune_marks,
     store_comments,
@@ -64,17 +44,20 @@ from bridge.review_github import (
 from bridge.review_marks import convert_reviews_to_text
 from bridge.review_merge import (
     is_mergeable_but_for_ci,
-    map_row_to_approval_words,
     store_merge_blocks,
 )
-from bridge.review_owner import Owner, find_lead_above, find_owner, record_tab_parents
+from bridge.review_notices import (
+    take_comment_wakes,
+    tell_bot_round_cap,
+    tell_bot_waits,
+    tell_issue_missing,
+    tell_overlaps,
+    tell_ready_to_merge,
+    tell_review_waits,
+)
+from bridge.review_owner import record_tab_parents
 from bridge.review_queue import (
-    find_bot_blocking_review_at,
-    find_bot_wait_since,
-    find_review_wait,
     map_row_to_backport_key,
-    map_row_to_bot_threads,
-    map_rows_to_overlaps,
 )
 from bridge.review_stacks import (
     map_prs_to_dependencies,
@@ -94,29 +77,10 @@ BACKPORT_CHECK_BUDGET_S = 20.0
 BACKPORT_CHECKS_PER_POLL = 2
 """Checks run serially before comments and wakes, so a round waits at most this many budgets for them."""
 CI_REREADS_PER_POLL = 5
-BOT_WAIT_OWNER_MS = 60 * 60 * 1000
-BOT_WAIT_ASSISTANT_MS = 2 * 60 * 60 * 1000
-BOT_WAIT_OWNER_GRACE_MS = 60 * 60 * 1000
-"""The owner's time to answer before the assistant hears of it, so a long wait found at once is not both at once."""
-BOT_WAIT_LINKS_MAX = 5
-BOT_ROUND_CAP = 3
-OVERLAP_KEY = "overlap:"
-OVERLAP_PATHS_SHOWN = 3
-OVERLAP_NAME_MAX_CHARS = 120
-"""A path or title in the overlap notice is cut to this, so the notice stays under the board's message limit."""
 BACKPORT_RECHECK_MS = 15 * 60_000
 """A refused check runs again this often on the same head: a named PR may merge meanwhile."""
 LOC_RULE = 1
 """Raised when what counts as a line changes, so cached counts are made again."""
-
-
-@dataclass(frozen=True)
-class WakeItem:
-    verdict: str
-    author: str
-    state: str | None
-    url: str
-    body: str
 
 
 def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> None:
@@ -263,214 +227,6 @@ def list_refs_with_new_activity(conn: sqlite3.Connection) -> list[tuple[str, str
         """
     ).fetchall()
     return [(str(r["ref"]), str(r["repo"]), int(r["number"]), str(r["updated_at"])) for r in rows]
-
-
-def take_comment_wakes(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """New comments and verdicts per PR, in one message to its owner. With no owner they wait for one."""
-    sent: list[tuple[int, Recipient]] = []
-    marks = ", ".join("?" * len(_WAKING))
-    refs = conn.execute(
-        f"""
-        SELECT DISTINCT c.ref FROM review_comments c JOIN review_prs p ON p.ref = c.ref
-        WHERE c.verdict IN ({marks}) AND c.told_at IS NULL AND p.closed_at IS NULL
-        """,
-        _WAKING,
-    ).fetchall()
-    for ref_row in refs:
-        ref = str(ref_row[0])
-        if count_recent_wakes(conn, ref, now) >= WAKES_PER_HOUR_MAX:
-            # A review bot answering every push ends here. The owner's and colleagues' words are what this is for, so
-            # they wait for the hour to pass and go out in one message; a misread agent reply then wakes at most 3 an
-            # hour.
-            conn.execute(
-                "UPDATE review_comments SET verdict = ?, reason = ? WHERE ref = ? AND verdict = ? AND told_at IS NULL",
-                (UNCLEAR, f"more than {WAKES_PER_HOUR_MAX} wakes on this PR in an hour", ref, REVIEWER),
-            )
-            continue
-        pr = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (ref,)).fetchone()
-        owner = find_owner(conn, config, ref, str(pr["repo"]), str(pr["head"]))
-        if owner is None:
-            continue
-        rows = conn.execute(
-            f"""
-            SELECT comment_id, verdict, author, state, body, url FROM review_comments
-            WHERE ref = ? AND verdict IN ({marks}) AND told_at IS NULL ORDER BY created_at
-            """,
-            (ref, *_WAKING),
-        ).fetchall()
-        approvers = set(json.loads(str(pr["approved_by"] or "[]")))
-        withdrawn = [r["comment_id"] for r in rows if r["state"] == APPROVED and r["author"] not in approvers]
-        conn.executemany(
-            "UPDATE review_comments SET verdict = ?, reason = ? WHERE ref = ? AND comment_id = ?",
-            [(OLD, "no longer approved", ref, comment_id) for comment_id in withdrawn],
-        )
-        rows = [r for r in rows if r["comment_id"] not in withdrawn]
-        # The owner's review with no text only wraps comments already in the message, or told before.
-        silent = [r for r in rows if r["verdict"] == HIS and r["state"] is not None and not str(r["body"]).strip()]
-        conn.executemany(
-            "UPDATE review_comments SET told_at = ? WHERE ref = ? AND comment_id = ?",
-            [(now, ref, r["comment_id"]) for r in silent],
-        )
-        rows = [r for r in rows if r not in silent]
-        if not rows:
-            continue
-        items = [
-            WakeItem(str(r["verdict"]), str(r["author"] or ""), r["state"], str(r["url"]), str(r["body"])) for r in rows
-        ]
-        wake = map_items_to_wake(str(pr["url"]), str(pr["title"]), items, config)
-        sent.append(tell_owner(conn, owner, wake, now))
-        if (lead := find_lead_above(conn, config, owner)) is not None:
-            # A worker may hold the PR's claim for a side task, so the lead hears every review too.
-            sent.append(tell_owner(conn, lead, f"{wake}\n\n(Also sent to {owner.handle}, which holds this PR.)", now))
-        conn.executemany(
-            """
-            INSERT INTO colleague_calls (ref, comment_id, owner_handle, owner_lead) VALUES (?, ?, ?, ?)
-            ON CONFLICT (ref, comment_id) DO UPDATE SET owner_handle = excluded.owner_handle,
-                                                        owner_lead = excluded.owner_lead
-            """,
-            [(ref, r["comment_id"], owner.handle, owner.lead) for r in rows if r["verdict"] == COLLEAGUE],
-        )
-        conn.executemany(
-            "UPDATE review_comments SET told_at = ? WHERE ref = ? AND comment_id = ?",
-            [(now, ref, r["comment_id"]) for r in rows],
-        )
-    return [*sent, *ask_owners_about_unplaced(conn, config, now)]
-
-
-def count_recent_wakes(conn: sqlite3.Connection, ref: str, now: int) -> int:
-    return int(
-        conn.execute(
-            """
-            SELECT count(DISTINCT told_at) FROM review_comments
-            WHERE ref = ? AND told_at > ? AND quiet IS NULL
-              AND NOT (verdict = ? AND state IS NOT NULL AND trim(body) = '')
-            """,
-            (ref, now - HOUR_MS, HIS),
-        ).fetchone()[0]
-    )
-
-
-def ask_owners_about_unplaced(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """What bridge cannot place under the owner's account is not shown to them: its owner looks, once per comment."""
-    sent: list[tuple[int, Recipient]] = []
-    rows = conn.execute(
-        """
-        SELECT c.ref, c.comment_id, c.author, c.body, c.url FROM review_comments c JOIN review_prs p ON p.ref = c.ref
-        WHERE c.verdict = ? AND c.owner_asked_at IS NULL AND p.closed_at IS NULL ORDER BY c.created_at
-        """,
-        (UNCLEAR,),
-    ).fetchall()
-    by_ref: dict[str, list[sqlite3.Row]] = {}
-    for row in rows:
-        if row["author"] is None or is_his_account(config, str(row["author"])):
-            by_ref.setdefault(str(row["ref"]), []).append(row)
-    for ref, comments in by_ref.items():
-        pr = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (ref,)).fetchone()
-        owner = find_owner(conn, config, ref, str(pr["repo"]), str(pr["head"]))
-        if owner is None:
-            continue
-        head = (
-            f"On {pr['url']} ({pr['title']}) bridge cannot tell whether these comments under {config.owner_name}'s "
-            f"account are {config.owner_name}'s or an agent's, so {config.owner_name} does not see them. Check each: "
-            f"if it is {config.owner_name}'s, act on it; if a session of ours wrote it, nothing to do."
-        )
-        items = [WakeItem(HIS, "", None, str(c["url"]), str(c["body"])) for c in comments]
-        sent.append(tell_owner(conn, owner, map_items_to_text(head, str(pr["url"]), items), now))
-        conn.executemany(
-            "UPDATE review_comments SET owner_asked_at = ? WHERE ref = ? AND comment_id = ?",
-            [(now, ref, c["comment_id"]) for c in comments],
-        )
-    return sent
-
-
-def map_items_to_wake(url: str, title: str, items: list[WakeItem], config: Config) -> str:
-    others = [i for i in items if i.verdict != HIS]
-    approvers = sorted({i.author for i in others if i.state == APPROVED})
-    requesters = sorted({_map_item_to_name(i) for i in others if i.state == CHANGES_REQUESTED})
-    commenters = sorted({_map_item_to_name(i) for i in others if i.state not in (APPROVED, CHANGES_REQUESTED)})
-    bot_words = any(i.verdict == REVIEWER and i.state != APPROVED for i in others)
-    colleague_words = [i for i in others if i.verdict == COLLEAGUE and (i.state != APPROVED or i.body.strip())]
-    colleague_requesters = sorted({i.author for i in colleague_words if i.state == CHANGES_REQUESTED})
-    lines = [f"New on {url} ({title}):"]
-    if any(i.verdict == HIS for i in items):
-        lines.append(
-            f"{config.owner_name_at_start} commented. Read it, fix what it asks and push; bridge shows the fixes on "
-            f"{config.owner_name}'s queue."
-        )
-    if requesters:
-        lines.append(f"{', '.join(requesters)} requested changes.")
-    if commenters:
-        lines.append(f"{', '.join(commenters)} commented.")
-    if bot_words:
-        lines.append(
-            "Fix what this PR introduced, defer the rest with a reason in a reply, and ask "
-            f"{config.owner_name} only for decisions."
-        )
-    if colleague_words:
-        lines.append(map_config_to_colleague_rule(config))
-    if colleague_requesters:
-        lines.append(
-            f"{', '.join(colleague_requesters)} requested changes: substantive, so reply and push for it are held "
-            f"until {config.owner_name} chooses."
-        )
-    if approvers:
-        rule = read_overlay(config, "merge-rule", "the merge rule")
-        lines.append(f"{', '.join(approvers)} approved: apply {rule}.")
-    lines.append(
-        f"Each comment or description body you post on GitHub starts with '{AGENT_PREFIX}' (a title never does). "
-        "Run gh in plain sight in a Bash command, not "
-        f"from a script, so bridge can tell your words from {config.owner_name}'s."
-    )
-    return map_items_to_text(" ".join(lines), url, items)
-
-
-def map_config_to_colleague_rule(config: Config) -> str:
-    owner, start = config.owner_name, config.owner_name_at_start
-    return (
-        f"{start} decides what we say to colleagues. Each colleague comment is yours to call: a small one (a typo, a "
-        'rename, a factual question) you handle, then run `guild comment small <link> "what you did"`. A substantive '
-        "one (a design change, changes requested, anything you would decline or argue with, anything that grows "
-        f"scope; unsure = substantive) gets no reply and no push until {owner} chooses: run "
-        f'`guild comment draft <link> --reply-file <path> --plan "…"`. {start} sees the comment, your draft and plan, '
-        "and picks Send as is, Edit or I'll answer myself; bridge posts the reply after that and tells you. A draft "
-        "says what happens to the PR (merge, keep, close), not only the facts. The page "
-        f"shows {owner} each call."
-    )
-
-
-def map_items_to_text(head: str, url: str, items: list[WakeItem]) -> str:
-    """Fits one message: as many links as fit, the rest counted, and each shown text gets an equal share of what is
-    left. A message too long to send would fail every poll's wakes."""
-    more = f"\n\n…and {len(items)} more on {url}"
-    budget = BODY_MAX_CHARS - len(head) - len(more) - 2
-    shown: list[tuple[str, WakeItem]] = []
-    for item in items:
-        label = item.url if item.verdict == HIS else f"{_map_item_to_name(item)}: {item.url}"
-        if sum(len(lbl) + 7 for lbl, _ in shown) + len(label) + 7 > budget:
-            break
-        shown.append((label, item))
-    share = max((budget - sum(len(lbl) + 7 for lbl, _ in shown)) // max(len(shown), 1), 0)
-    blocks = [f"{label}\n{item.body[:share]}" + ("…" if len(item.body) > share else "") for label, item in shown]
-    hidden = len(items) - len(shown)
-    return f"{head}\n\n" + "\n\n".join(blocks) + (f"\n\n…and {hidden} more on {url}" if hidden else "")
-
-
-def _map_item_to_name(item: WakeItem) -> str:
-    return f"{item.author} (review bot)" if item.verdict == REVIEWER else item.author
-
-
-def tell_owner(conn: sqlite3.Connection, owner: Owner, text: str, now: int) -> tuple[int, Recipient]:
-    recipient = resolve_tab(conn, owner.conversation_id, owner.handle)
-    result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", text, now)
-    conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (REVIEW_QUEUE, result.message_id))
-    return result.message_id, recipient
-
-
-def send_to_handle(conn: sqlite3.Connection, handle: str, text: str, now: int) -> tuple[int, Recipient]:
-    recipient = resolve_handle(conn, handle)
-    result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", text, now)
-    conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (REVIEW_QUEUE, result.message_id))
-    return result.message_id, recipient
 
 
 def load_known_heads(conn: sqlite3.Connection) -> KnownHeads:
@@ -695,225 +451,6 @@ def store_backport_check(
         WHERE ref = ?
         """,
         (key, bool(verdict and verdict.waived), verdict.reason if verdict else None, now, ref),
-    )
-
-
-def tell_ready_to_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """Once per PR, its owner is told it may merge; with no owner it waits for one."""
-    sent: list[tuple[int, Recipient]] = []
-    for row in conn.execute(
-        "SELECT * FROM review_prs WHERE closed_at IS NULL AND merge_path = ? AND merge_told_at IS NULL", (READY,)
-    ).fetchall():
-        owner = find_owner(conn, config, str(row["ref"]), str(row["repo"]), str(row["head"]))
-        if owner is None:
-            continue
-        ready = read_overlay(config, "ready-to-merge", "ready to merge")
-        read_at = time.strftime("%H:%M UTC", time.gmtime(int(row["fetched_at"]) / 1000))
-        text = (
-            f"{row['url']} ({row['title']}) is {ready}: {map_row_to_approval_words(row, config)}, CI green or none, "
-            f"no conflicts (GitHub's merge state {row['merge_state']} as read at {read_at}), and no comment of "
-            f"{config.owner_name}'s open. Merge it once you judge it safe: "
-            f"gh pr merge {row['url']}. Deploys still need {config.owner_name}."
-        )
-        sent.append(tell_owner(conn, owner, text, now))
-        conn.execute("UPDATE review_prs SET merge_told_at = ? WHERE ref = ?", (now, row["ref"]))
-    return sent
-
-
-def tell_review_waits(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """Its owner is told once per set of reasons it can fix that keep a PR out of the owner's review order, whatever
-    the head and whatever clears by itself; once the PR is clear they are forgotten, so the next one is told. With no
-    owner it waits for one."""
-    sent: list[tuple[int, Recipient]] = []
-    for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
-        wait = find_review_wait(conn, config, row)
-        if wait is None and row["review_wait_told"] is not None:
-            conn.execute("UPDATE review_prs SET review_wait_told = NULL WHERE ref = ?", (row["ref"],))
-        if wait is None or not wait.to_fix or wait.to_fix == row["review_wait_told"]:
-            continue
-        owner = find_owner(conn, config, str(row["ref"]), str(row["repo"]), str(row["head"]))
-        if owner is None:
-            continue
-        text = (
-            f"{row['url']} ({row['title']}) is not in {config.owner_name}'s review order: {wait.reason}. Clear it and "
-            "it gets a place."
-        )
-        sent.append(tell_owner(conn, owner, text, now))
-        conn.execute("UPDATE review_prs SET review_wait_told = ? WHERE ref = ?", (wait.to_fix, row["ref"]))
-    return sent
-
-
-def tell_bot_waits(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """The review bot blocking an open PR with no word from our account: its owner is told after an hour, and the
-    assistant after two once the owner had one of them, or had none. Each once until nothing of the bot's waits."""
-    sent: list[tuple[int, Recipient]] = []
-    for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
-        ref = str(row["ref"])
-        owner_key, assistant_key = f"bot-wait:{ref}:owner", f"bot-wait:{ref}:assistant"
-        since = None if row["draft"] else find_bot_wait_since(conn, config, row)
-        if since is None:
-            conn.execute("DELETE FROM signal_posts WHERE key IN (?, ?)", (owner_key, assistant_key))
-            continue
-        if now - since < BOT_WAIT_OWNER_MS:
-            continue
-        what = describe_bot_wait(conn, config, row)
-        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
-        told = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (owner_key,)).fetchone()
-        if owner is not None and told is None:
-            text = (
-                f"{row['url']} ({row['title']}): {what} has had no answer from our side for over an hour. Fix it and "
-                "push, or reply on each thread why not."
-            )
-            message_id, recipient = tell_owner(conn, owner, text, now)
-            sent.append((message_id, recipient))
-            record_signal_post(conn, owner_key, message_id, now)
-            continue
-        owner_waited = told is not None and now - int(told["posted_at"]) >= BOT_WAIT_OWNER_GRACE_MS
-        if now - since < BOT_WAIT_ASSISTANT_MS or not (owner is None or owner_waited):
-            continue
-        if conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (assistant_key,)).fetchone():
-            continue
-        whose = (
-            f"its owner {owner.handle} was told {round((now - int(told['posted_at'])) / 3_600_000)} h ago"
-            if owner is not None and told is not None
-            else "no session owns it"
-        )
-        hours = BOT_WAIT_ASSISTANT_MS // 3_600_000
-        text = f"{row['url']} ({row['title']}): {what} has had no answer from our side for over {hours} hours; {whose}."
-        try:
-            message_id, recipient = send_to_handle(conn, config.assistant_handle, text, now)
-        except AddressError as exc:
-            print(f"review bot wait: nobody to tell about {ref}: {exc}", flush=True)
-            continue
-        sent.append((message_id, recipient))
-        record_signal_post(conn, assistant_key, message_id, now)
-    return sent
-
-
-def tell_issue_missing(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """An open PR whose branch, title and body name no issue: its owner is told once per head. With no owner it waits
-    for one; once the PR names an issue the marks are forgotten."""
-    sent: list[tuple[int, Recipient]] = []
-    for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
-        ref = str(row["ref"])
-        prefix = f"no-issue:{ref}:"
-        key = f"{prefix}{row['head_oid']}"
-        if not row["issue_missing"]:
-            conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
-            continue
-        if conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone():
-            continue
-        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
-        if owner is None:
-            continue
-        example = f"{config.issue_prefixes[0]}-N" if config.issue_prefixes else "KEY-N"
-        text = (
-            f"{row['url']} ({row['title']}) names no Linear issue; its CI needs one: `guild linear search|create`, "
-            f"then add 'Fixes {example}' to the body."
-        )
-        message_id, recipient = tell_owner(conn, owner, text, now)
-        sent.append((message_id, recipient))
-        record_signal_post(conn, key, message_id, now)
-    return sent
-
-
-def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """Two open PRs changing the same files: the owner of each is told once per pair, in one message when one owns
-    both. A PR with no owner yet waits for one; a pair that no longer overlaps is forgotten."""
-    rows = conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall()
-    by_ref = {str(r["ref"]): r for r in rows}
-    overlaps = map_rows_to_overlaps(rows, config)
-    keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}": ((a, b), ref) for a, b in overlaps for ref in (a, b)}
-    told = {
-        str(r[0])
-        for r in conn.execute(
-            "SELECT key FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(OVERLAP_KEY), OVERLAP_KEY)
-        )
-    }
-    conn.executemany("DELETE FROM signal_posts WHERE key = ?", [(key,) for key in told - keys.keys()])
-    due: dict[tuple[tuple[str, str], str, str], tuple[Owner, list[str]]] = {}
-    for key, (pair, ref) in keys.items():
-        if key in told:
-            continue
-        row = by_ref[ref]
-        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
-        if owner is not None:
-            due.setdefault((pair, owner.handle, owner.conversation_id), (owner, []))[1].append(key)
-    sent: list[tuple[int, Recipient]] = []
-    for (pair, _, _), (owner, pair_keys) in due.items():
-        message_id, recipient = tell_owner(
-            conn, owner, map_overlap_to_text(by_ref[pair[0]], by_ref[pair[1]], overlaps[pair]), now
-        )
-        sent.append((message_id, recipient))
-        for key in pair_keys:
-            record_signal_post(conn, key, message_id, now)
-    return sent
-
-
-def map_overlap_to_text(a: sqlite3.Row, b: sqlite3.Row, paths: tuple[str, ...]) -> str:
-    shown = ", ".join(_cut_path(path) for path in paths[:OVERLAP_PATHS_SHOWN])
-    more = f", +{len(paths) - OVERLAP_PATHS_SHOWN} more" if len(paths) > OVERLAP_PATHS_SHOWN else ""
-    return (
-        f"{a['url']} ({_cut_title(str(a['title']))}) and {b['url']} "
-        f"({_cut_title(str(b['title']))}) change the same files ({shown}{more}): stack one on "
-        "the other, or say why they are independent; each body needs a line "
-        "'Related: #N — stacked | independent because …'."
-    )
-
-
-def _cut_path(path: str) -> str:
-    return path if len(path) <= OVERLAP_NAME_MAX_CHARS else "…" + path[1 - OVERLAP_NAME_MAX_CHARS :]
-
-
-def _cut_title(title: str) -> str:
-    return title if len(title) <= OVERLAP_NAME_MAX_CHARS else title[: OVERLAP_NAME_MAX_CHARS - 1] + "…"
-
-
-def tell_bot_round_cap(
-    conn: sqlite3.Connection, config: Config, bot_rounds: dict[str, int], now: int
-) -> list[tuple[int, Recipient]]:
-    """From the review bot's third round on, each PR's owner hears once per PR that only defects the PR made get code:
-    one message per owner per poll, listing every PR of theirs newly there."""
-    due: dict[tuple[str, str], tuple[Owner, list[tuple[str, str]]]] = {}
-    for ref, rounds in bot_rounds.items():
-        if (
-            rounds < BOT_ROUND_CAP
-            or conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (f"bot-round-cap:{ref}",)).fetchone()
-        ):
-            continue
-        row = conn.execute("SELECT * FROM review_prs WHERE ref = ? AND closed_at IS NULL", (ref,)).fetchone()
-        owner = None if row is None else find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
-        if row is None or owner is None:
-            continue
-        line = f"{row['url']} ({row['title']}): round {rounds}"
-        due.setdefault((owner.handle, owner.conversation_id), (owner, []))[1].append((ref, line))
-    sent: list[tuple[int, Recipient]] = []
-    for owner, prs in due.values():
-        listed = "\n".join(f"- {line}" for _, line in prs)
-        text = (
-            f"{config.review_bot_name} is at round 3 or later on:\n{listed}\nFrom now on, a finding that is not a "
-            "defect the PR introduced gets an accepted-risk reply or a comment on an existing issue, not code; a new "
-            f"issue only with {config.owner_name}'s OK."
-        )
-        message_id, recipient = tell_owner(conn, owner, text, now)
-        sent.append((message_id, recipient))
-        for ref, _ in prs:
-            record_signal_post(conn, f"bot-round-cap:{ref}", message_id, now)
-    return sent
-
-
-def describe_bot_wait(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> str:
-    waiting = [str(t["url"]) for t in map_row_to_bot_threads(row) if t["waiting_since"] is not None]
-    parts = ["review requesting changes on the head"] if find_bot_blocking_review_at(conn, config, row) else []
-    if waiting:
-        threads = "thread" if len(waiting) == 1 else "threads"
-        parts.append(f"{len(waiting)} must-fix {threads} ({', '.join(waiting[:BOT_WAIT_LINKS_MAX])})")
-    return f"{config.review_bot_name}'s {' and '.join(parts)}"
-
-
-def record_signal_post(conn: sqlite3.Connection, key: str, message_id: int, now: int) -> None:
-    conn.execute(
-        "INSERT OR REPLACE INTO signal_posts (key, message_id, posted_at) VALUES (?, ?, ?)", (key, message_id, now)
     )
 
 

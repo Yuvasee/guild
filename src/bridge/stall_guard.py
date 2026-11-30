@@ -11,6 +11,7 @@ from bridge.config import Config
 from bridge.guard import READY
 from bridge.leads import REVIEW_DOC_SPEC
 from bridge.review_classify import HIS, SETTLE_MS, WAKES_PER_HOUR_MAX
+from bridge.review_notices import count_recent_wakes
 from bridge.review_owner import find_owner
 from bridge.review_post import (
     FAILED,
@@ -21,7 +22,7 @@ from bridge.review_post import (
     map_stalled_post_to_reason,
 )
 from bridge.review_worktree import is_worth_preparing
-from bridge.reviews import count_recent_wakes, read_github_failure
+from bridge.reviews import read_github_failure
 
 POST_STALL_AFTER_MS = 15 * 60_000
 COMMENT_STALL_AFTER_MS = 10 * 60_000

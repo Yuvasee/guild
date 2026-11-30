@@ -21,6 +21,7 @@ from bridge.config import Config, read_overlay, state_dir
 from bridge.db import now_ms, transaction
 from bridge.leads import REVIEW_DOC_SPEC, find_internal_names, find_lead_of, list_internal_names
 from bridge.review_merge import store_merge_blocks
+from bridge.review_notices import tell_owner
 from bridge.review_owner import Owner, find_last_pusher, find_owner, map_lead_to_owner
 from bridge.review_queue import COMMENT_MAX_CHARS
 from bridge.review_worktree import (
@@ -30,7 +31,6 @@ from bridge.review_worktree import (
     map_row_to_doc_behind,
     map_row_to_doc_heads,
 )
-from bridge.reviews import tell_owner
 
 SEND_TOOL = "mcp__claude_ai_Slack__slack_send_message"
 REVIEW_POST_MODEL = "haiku"

@@ -18,7 +18,7 @@ from bridge.config import Config, map_table_to_autonomy
 from bridge.db import connect, transaction
 from bridge.domains import store_issue_projects
 from bridge.drivers import scan_transcripts
-from bridge.guard import NOT_APPROVED, NOT_OWNER_REVIEWED, list_merge_waits, map_row_to_merge_facts
+from bridge.guard import NOT_APPROVED, NOT_OWNER_REVIEWED, READY, list_merge_waits, map_row_to_merge_facts
 from bridge.guildview import post_signals_to_leads
 from bridge.registry import AgtermTab, sync_tab_parents
 from bridge.review_classify import (
@@ -70,6 +70,14 @@ from bridge.review_github import (
     map_threads_to_review_threads,
 )
 from bridge.review_merge import MergeOkRefused, can_ok_merge, record_merge_ok, store_merge_blocks
+from bridge.review_notices import (
+    take_comment_wakes,
+    tell_bot_round_cap,
+    tell_bot_waits,
+    tell_overlaps,
+    tell_ready_to_merge,
+    tell_review_waits,
+)
 from bridge.review_owner import find_issue_lead, find_last_pusher, find_owner, find_owner_of_ref, record_tab_parents
 from bridge.review_queue import (
     count_commits_since,
@@ -81,19 +89,12 @@ from bridge.review_queue import (
 from bridge.review_stacks import Dependencies, map_prs_to_dependencies, store_dependencies
 from bridge.review_worktree import has_owner_reviewed
 from bridge.reviews import (
-    READY,
     load_known_heads,
     map_pr_to_threads_key,
     poll_review_queue,
     read_dependency_states,
     store_open_prs,
     store_review_threads,
-    take_comment_wakes,
-    tell_bot_round_cap,
-    tell_bot_waits,
-    tell_overlaps,
-    tell_ready_to_merge,
-    tell_review_waits,
 )
 from bridge.serve import list_lead_work_prs
 from bridge.watcher import find_tab_parent

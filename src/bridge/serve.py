@@ -162,6 +162,7 @@ from bridge.remote import collect, list_remote_sessions
 from bridge.remote import store as store_remote
 from bridge.review_github import GitHubError, run_gh
 from bridge.review_merge import MergeOkRefused, record_merge_ok
+from bridge.review_notices import send_to_handle
 from bridge.review_owner import find_issue_lead, find_owner_of_ref
 from bridge.review_post import (
     ReviewError,
@@ -194,7 +195,7 @@ from bridge.review_worktree import (
     read_registered_doc,
     spawn_worktree_job,
 )
-from bridge.reviews import add_owner_label, poll_review_queue, read_github_failure, send_to_handle
+from bridge.reviews import add_owner_label, poll_review_queue, read_github_failure
 from bridge.rewake_marks import prune_rewake_marks
 from bridge.sandbox_card import build_card, probe_sandboxes
 from bridge.shadow_filter import EVERY_S as SHADOW_EVERY_S
