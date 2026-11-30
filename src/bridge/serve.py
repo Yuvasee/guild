@@ -136,6 +136,16 @@ from bridge.pinned import (
     map_slice_to_json,
     map_slice_to_page,
 )
+from bridge.pinpoint import (
+    MAX_PINPOINT_BYTES,
+    PinpointError,
+    bundle_file,
+    convert_page_to_pinpointed,
+    find_delivery,
+    map_form_to_report,
+    map_report_to_message,
+    write_report_folder,
+)
 from bridge.project_owner import PROJECTS_RETRY_MS, refresh_open_pr_projects
 from bridge.refs import map_ref_to_label
 from bridge.registry import (
@@ -443,7 +453,9 @@ class DashboardState:
             found = find_page_file(page, inner[1])
             if found is None:
                 return 404, None, _HTML, map_missing_page_to_html(name, False).encode()
-            return 200, None, mimetypes.guess_type(found.name)[0] or "application/octet-stream", found.read_bytes()
+            kind = mimetypes.guess_type(found.name)[0] or "application/octet-stream"
+            body = found.read_bytes()
+            return 200, None, kind, convert_page_to_pinpointed(body) if kind == "text/html" else body
         if not urllib.parse.urlsplit(path).path.endswith("/"):
             query = urllib.parse.urlsplit(path).query
             return 302, f"/p/{page.slug}/" + (f"?{query}" if query else ""), "", b""
@@ -455,7 +467,9 @@ class DashboardState:
             200,
             None,
             _HTML,
-            convert_page_to_themed(convert_served_page_to_styled(html_file.read_bytes()), self.read_theme()),
+            convert_page_to_pinpointed(
+                convert_page_to_themed(convert_served_page_to_styled(html_file.read_bytes()), self.read_theme())
+            ),
         )
 
     def _tell_owner_of_sourceless_page(self, page: Page) -> None:
@@ -1146,6 +1160,25 @@ class DashboardState:
             doc = map_doc_to_served(conn, repo, number)
         return None if doc is None else convert_page_to_themed(doc, self.read_theme())
 
+    def receive_pinpoint(self, body: bytes, content_type: str) -> tuple[int, str]:
+        """Saves the report, then hands it to the page's owner as the owner's message. The folder stays even when
+        nobody can take it, and the answer says where."""
+        try:
+            report, found = map_form_to_report(body, content_type)
+            with self._connection() as conn:
+                delivery = find_delivery(conn, self.config, report)
+        except PinpointError as error:
+            return 400, str(error)
+        folder = write_report_folder(report, found, time.time())
+        text = map_report_to_message(delivery.where, str(report["note"]), folder)
+        refusals: list[str] = []
+        for handle in dict.fromkeys(delivery.handles):
+            ok, detail = self.send_from_user([handle], text, None)
+            if ok:
+                return 200, f"sent to {detail}"
+            refusals.append(detail)
+        return 409, f"saved in {folder} but not delivered: {'; '.join(refusals)}"
+
     def read_sandbox_card(self, repo: str, number: int) -> str | None:
         if not self.config.has_sandbox(repo):
             return None
@@ -1670,8 +1703,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._trusted_request():
             return
         if self.path in ("/", "/guild"):
-            body = files("bridge").joinpath("web/guild.html").read_bytes()
+            body = convert_page_to_pinpointed(files("bridge").joinpath("web/guild.html").read_bytes())
             self._send(200, "text/html; charset=utf-8", body)
+        elif self.path in ("/pinpoint.js", "/pinpoint/lib.js"):
+            script = bundle_file() if self.path == "/pinpoint/lib.js" else files("bridge").joinpath("web/pinpoint.js")
+            if script.is_file():
+                self._send(200, "text/javascript; charset=utf-8", script.read_bytes())
+            else:
+                self._send(404, "text/plain", b"pinpoint is not installed")
         elif match := re.fullmatch(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/doc", self.path):
             doc = self.state.read_review_doc(match.group(1), int(match.group(2)))
             if doc is None:
@@ -1722,6 +1761,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._set_theme()
             return
         if not self._trusted_request():
+            return
+        if self.path == "/api/pinpoint":
+            self._receive_pinpoint()
             return
         # The custom header forces a CORS preflight, so other web pages cannot trigger actions; the fetch headers, which
         # a browser sets and curl does not, keep an agent's shell from answering the owner's cards.
@@ -1849,6 +1891,28 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         self.state.write_theme(theme)
         self._send(204, "text/plain", b"")
+
+    def _receive_pinpoint(self) -> None:
+        """Ahead of the general gate: the library's form post sends no X-Bridge header, and screenshots outgrow the
+        64 KB cap. The browser's own fetch headers are still required, so only our pages can send it."""
+        if (
+            self.headers.get("Sec-Fetch-Site") != "same-origin"
+            or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
+        ):
+            self._send(403, "text/plain", b"forbidden")
+            return
+        length = self.headers.get("Content-Length") or ""
+        if not length.isdigit():
+            self._send(411, "text/plain", b"no Content-Length")
+            return
+        if int(length) > MAX_PINPOINT_BYTES:
+            detail = f"too large: {int(length):,} bytes, the most is {MAX_PINPOINT_BYTES:,}"
+            self._send(413, "text/plain", detail.encode())
+            return
+        status, detail = self.state.receive_pinpoint(
+            self.rfile.read(int(length)), self.headers.get("Content-Type") or ""
+        )
+        self._send(status, "text/plain; charset=utf-8", detail.encode())
 
     def _trusted_request(self) -> bool:
         """Rejects DNS rebinding: only our own host names, and same-origin when a browser sends Origin."""

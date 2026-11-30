@@ -2895,7 +2895,8 @@ const RENDERERS = [renderNeeds, renderAnswers, renderAsks, renderQueue, renderCo
 
 let refreshing = false;
 async function refresh() {
-  if (refreshing) return;
+  // An open pinpoint reads the page under its circles when it sends, so the page holds still until it closes.
+  if (refreshing || globalThis.bridgePinpointOpen) return;
   refreshing = true;
   try {
     await load();
@@ -2912,6 +2913,8 @@ async function load() {
     lastUpdate = Date.now();
     offline = false;
     mismatch = false;
+    // A refresh that was already waiting when pinpoint opened must not redraw, nor reload, under it.
+    if (globalThis.bridgePinpointOpen) return;
     if (isPageOutdated()) return;
   } catch (error) {
     offline = true;

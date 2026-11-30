@@ -40,6 +40,7 @@ _PARTS = {
     "popover": "the term popover",
     "highlighter": "the code highlighter",
     "behind": "the behind-the-PR line",
+    "pinpoint": "the pinpoint widget",
 }
 """What each value of the mark names."""
 _LEGACY_IDS = {NAV_ID: "bar", VIEW_ID: "viewer", DOC_STYLE_ID: "style", "ds-theme": "switch", "bdv-pop": "popover"}

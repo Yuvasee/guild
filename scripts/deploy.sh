@@ -17,6 +17,7 @@ current=$root/current
 previous=$root/previous
 bin=$HOME/.local/bin
 keep=5
+pinpoint_ref=66125759b0b64668b37dd806731dc67bf53483f7
 # Tests set a check that opens no agterm tab and starts no Claude.
 check=${BRIDGE_DEPLOY_CHECK:-deploy-check}
 # Tests set a type check that needs no network: pyright fetches its own Node package on first use under a new HOME.
@@ -146,8 +147,28 @@ UV_TOOL_DIR=$release UV_TOOL_BIN_DIR=$release/links uv tool install --reinstall 
   >"$logs/$sha-install.txt" 2>&1 || { rm -rf "$release"; fail 1 "see $logs/$sha-install.txt"; }
 "$venv/bin/bridge" --help >/dev/null || { rm -rf "$release"; fail 1 "the new release does not start"; }
 installed=$("$venv/bin/python" -c 'import bridge, os; print(os.path.dirname(bridge.__file__))')
-diff -rq -x __pycache__ "$repo/src/bridge" "$installed" >"$logs/$sha-diff.txt" 2>&1 \
+diff -rq -x __pycache__ -x pinpoint.iife.js "$repo/src/bridge" "$installed" >"$logs/$sha-diff.txt" 2>&1 \
   || { rm -rf "$release"; fail 1 "the release is not this checkout's code: see $logs/$sha-diff.txt"; }
+
+# The page widget is the public pinpoint library's browser build, pinned here and fetched once per pin; without it the
+# pages simply have no pinpoint, and the deploy goes on.
+step="fetch pinpoint"
+bundle=$root/pinpoint/$pinpoint_ref.js
+fetch_pinpoint() {
+  local tmp
+  tmp=$(mktemp -d)
+  (cd "$tmp" && npm pack --silent "github:Yuvasee/pinpoint#$pinpoint_ref" && tar xzf pinpoint-*.tgz package/dist/pinpoint.iife.js) \
+    && [ -s "$tmp/package/dist/pinpoint.iife.js" ] && mkdir -p "$root/pinpoint" \
+    && mv "$tmp/package/dist/pinpoint.iife.js" "$bundle.part" && mv "$bundle.part" "$bundle"
+  local rc=$?
+  rm -rf "$tmp"
+  return $rc
+}
+if [ -s "$bundle" ] || fetch_pinpoint >"$logs/$sha-pinpoint.txt" 2>&1; then
+  cp "$bundle" "$installed/web/pinpoint.iife.js"
+else
+  echo "deploy: warning: no pinpoint on the pages, its bundle could not be fetched: see $logs/$sha-pinpoint.txt" >&2
+fi
 
 step="swap $current to $venv (was $was)"
 point "$previous" "$was"

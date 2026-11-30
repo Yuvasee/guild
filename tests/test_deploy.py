@@ -85,6 +85,9 @@ def deploy(bridge_env: BridgeEnv, tmp_path: Path) -> Deploy:
     gnu_mv = 'case "$1" in -*h*) echo "mv: invalid option -- h" >&2; exit 1;; esac\nexec /bin/mv "$@"'
     (stub_bin / "mv").write_text(f"#!/bin/sh\n{gnu_mv}\n")
     (stub_bin / "mv").chmod(0o755)
+    # uv's own folder may hold the real npm: no deploy under test fetches the pinpoint build from the network.
+    (stub_bin / "npm").write_text("#!/bin/sh\necho 'npm error code ENOTFOUND' >&2\nexit 1\n")
+    (stub_bin / "npm").chmod(0o755)
     env = {**bridge_env.env, **uv_dirs, "HOME": str(home), "CLAUDE_PID": str(os.getpid())}
     env["PATH"] = f"{stub_bin}{os.pathsep}{os.path.dirname(uv)}{os.pathsep}/usr/bin:/bin"
     subprocess.run(
@@ -147,6 +150,32 @@ def test_a_remote_the_rule_sync_cannot_reach_is_a_warning_not_a_failed_deploy(
     assert (
         "devbox: not synced: ssh to devbox: ssh: connect to host devbox port 22: Connection refused" in log.read_text()
     )
+
+
+def test_the_pinned_pinpoint_build_goes_into_the_release_once_fetched_and_its_absence_only_warns(
+    deploy: Deploy, bridge_env: BridgeEnv
+) -> None:
+    result = deploy.run()
+    assert result.returncode == 0, result.stderr
+    assert "deploy: warning: no pinpoint on the pages, its bundle could not be fetched" in result.stderr
+    assert not list(deploy.link("current").glob("lib/python*/site-packages/bridge/web/pinpoint.iife.js"))
+
+    stub_bin = Path(deploy.env["PATH"].split(os.pathsep)[0])
+    calls = stub_bin.parent / "npm.log"
+    (stub_bin / "npm").write_text(
+        f'#!/bin/sh\necho "$@" >> "{calls}"\nmkdir -p package/dist\n'
+        "echo 'var Pinpoint = {};' > package/dist/pinpoint.iife.js\ntar czf pinpoint-0.1.0.tgz package\n"
+    )
+    (stub_bin / "npm").chmod(0o755)
+    for _ in range(2):
+        deploy.commit("again")
+        result = deploy.run()
+        assert result.returncode == 0, result.stderr
+        assert "pinpoint" not in result.stderr
+        [bundle] = deploy.link("current").glob("lib/python*/site-packages/bridge/web/pinpoint.iife.js")
+        assert bundle.read_text() == "var Pinpoint = {};\n"
+    [call] = calls.read_text().splitlines()
+    assert call.startswith("pack --silent github:Yuvasee/pinpoint#")
 
 
 def test_a_second_deploy_installs_the_changed_code_not_uvs_cached_build(deploy: Deploy) -> None:

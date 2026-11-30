@@ -1,0 +1,171 @@
+"""Pinpoint reports from the owner's browser: a circled spot and a note on the dashboard or a /p page, saved under the
+state folder and handed to the session that owns the page as the owner's message."""
+
+import email
+import email.policy
+import json
+import re
+import sqlite3
+import time
+import urllib.parse
+from dataclasses import dataclass
+from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path
+from typing import cast
+
+from bridge.config import Config, state_dir
+from bridge.doc_nav import ADDED
+from bridge.host_workers import HOST_KIND_PREFIX
+from bridge.pages import find_page, map_request_path_to_slug
+
+MAX_PINPOINT_FILES = 50
+"""A screenshot and a crop per circle: far more than anyone circles, and it bounds the files one request writes."""
+MAX_PINPOINT_BYTES = 25 * 1024 * 1024
+"""The library's own local receiver takes this much, so a report it would save is never refused here: a 5K frame
+as Safari's JPEG and a crop per circle stay well under it, and only one loopback request is held in memory at a time."""
+NOTE_IN_MESSAGE_CHARS = 300
+_SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+_RESERVED = frozenset({"report.json", "note.md"})
+
+
+class PinpointError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class Delivery:
+    handles: tuple[str, ...]
+    """The page's owner first, then the assistant; the first one that can take a message gets it."""
+    where: str
+
+
+def bundle_file() -> Traversable:
+    """Deploy copies the pinned library build here; a checkout or an install without it has no pinpoint."""
+    return files("bridge").joinpath("web/pinpoint.iife.js")
+
+
+def convert_page_to_pinpointed(page: bytes) -> bytes:
+    """The page with the widget's loader just before its last </body>, or at the end, when the bundle is installed."""
+    if not bundle_file().is_file():
+        return page
+    tag = f'<script {ADDED}="pinpoint" src="/pinpoint.js"></script>'.encode()
+    at = page.lower().rfind(b"</body>")
+    return page + tag if at < 0 else page[:at] + tag + page[at:]
+
+
+def map_form_to_report(body: bytes, content_type: str) -> tuple[dict[str, object], list[tuple[str, bytes]]]:
+    """The library's multipart form: a "report" JSON field and one "file" field per image, names checked as the
+    library's own receivers check them before anything touches the disk."""
+    if not content_type.lower().startswith("multipart/form-data"):
+        raise PinpointError("expected multipart/form-data")
+    form = email.message_from_bytes(
+        f"Content-Type: {content_type}\r\n\r\n".encode("latin-1", "replace") + body, policy=email.policy.HTTP
+    )
+    report: dict[str, object] | None = None
+    found: list[tuple[str, bytes]] = []
+    taken = set(_RESERVED)
+    for part in form.iter_parts() if form.is_multipart() else ():
+        name = part.get_param("name", header="content-disposition")
+        data = part.get_payload(decode=True)
+        if not isinstance(data, bytes):
+            raise PinpointError("a form field could not be read")
+        if name == "report":
+            try:
+                parsed: object = json.loads(data)
+            except ValueError as error:
+                raise PinpointError("report is not JSON") from error
+            if not isinstance(parsed, dict):
+                raise PinpointError("report is not an object")
+            report = cast(dict[str, object], parsed)
+            if not isinstance(report.get("note"), str):
+                raise PinpointError("report has no note")
+        elif name == "file":
+            file_name = part.get_filename() or ""
+            if not _SAFE_NAME.fullmatch(file_name) or ".." in file_name or file_name.casefold() in taken:
+                raise PinpointError(f"bad file name: {file_name[:100]}")
+            if len(found) == MAX_PINPOINT_FILES:
+                raise PinpointError(f"more than {MAX_PINPOINT_FILES} files")
+            taken.add(file_name.casefold())
+            found.append((file_name, data))
+    if report is None:
+        raise PinpointError("missing report field")
+    return report, found
+
+
+def write_report_folder(report: dict[str, object], found: list[tuple[str, bytes]], at_s: float) -> Path:
+    """<state>/pinpoint/<YYYYMMDD-HHMMSS>-<note start>/ with report.json, note.md and the images, as the library's own
+    receivers lay it out; outside every checkout, so a screenshot is never committed by accident."""
+    note = str(report["note"])
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(at_s))
+    slug = re.sub(r"[\W_]+", "-", note.lower()).strip("-")[:40].rstrip("-")
+    base = state_dir() / "pinpoint" / (f"{stamp}-{slug}" if slug else stamp)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    folder, n = base, 2
+    while True:
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            folder, n = base.with_name(f"{base.name}-{n}"), n + 1
+    (folder / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    (folder / "note.md").write_text(map_report_to_note(report, [name for name, _ in found]), encoding="utf-8")
+    for name, data in found:
+        (folder / name).write_bytes(data)
+    return folder
+
+
+def map_report_to_note(report: dict[str, object], names: list[str]) -> str:
+    lines = [f"# Pinpoint {report.get('createdAt', '')}", "", str(report["note"]) or "(no note)", ""]
+    if (url := _read_text(report, "page", "url")) is not None:
+        lines.append(f"- Page: {url}")
+    if (selected := _read_text(report, "selection", "text")) is not None:
+        lines.append(f'- Selected text: "{" ".join(selected.split())[:300]}"')
+    if names:
+        lines.append(f"- Files: {', '.join(names)}")
+    return "\n".join(lines) + "\n"
+
+
+def find_delivery(conn: sqlite3.Connection, config: Config, report: dict[str, object]) -> Delivery:
+    """A /p page's report goes to the session that registered it, the rest to the assistant. The page address is the
+    browser's own; a wrong one only picks which of our sessions reads the report."""
+    path = urllib.parse.urlsplit(_read_text(report, "page", "url") or "").path
+    assistant = config.assistant_handle
+    if path.startswith("/p/"):
+        slug = map_request_path_to_slug("/p/" + path.removeprefix("/p/").partition("/")[0])
+        found = find_page(conn, slug) if slug else None
+        if found is not None:
+            owner = () if _is_on_a_host(conn, found.created_by) else (found.created_by,)
+            return Delivery((*owner, assistant), f"page {found.slug}")
+    # Not the path itself: a message naming an unregistered /p/ page is refused.
+    return Delivery((assistant,), "the dashboard" if path in ("", "/", "/guild") else "a page bridge does not know")
+
+
+def _is_on_a_host(conn: sqlite3.Connection, handle: str) -> bool:
+    """A worker on a remote host cannot open the report folder on this machine."""
+    row = conn.execute(
+        """
+        SELECT 1 FROM surfaces s JOIN instances i ON i.surface = s.surface AND i.ended_at IS NULL
+        WHERE s.handle = ? AND i.kind LIKE ? || '%'
+        """,
+        (handle, HOST_KIND_PREFIX),
+    ).fetchone()
+    return row is not None
+
+
+def _read_text(value: object, *keys: str) -> str | None:
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = cast(dict[str, object], value).get(key)
+    return value if isinstance(value, str) else None
+
+
+def map_report_to_message(where: str, note: str, folder: Path) -> str:
+    note = " ".join(note.split())
+    if len(note) > NOTE_IN_MESSAGE_CHARS:
+        note = note[: NOTE_IN_MESSAGE_CHARS - 1] + "…"
+    return (
+        f"Pinpoint on {where}: {note or '(no note)'}\n"
+        f"Report: {folder}/ (note.md first, then screenshot and a crop per circled spot)"
+    )

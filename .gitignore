@@ -9,3 +9,5 @@ dist/
 # This install's own skill rules, linked in from its overlay (SKILL.md reads it when present).
 agent/skills/bridge/house.md
 _private/
+# The pinpoint widget's build, copied in by deploy.sh; drop one here to try it from a checkout.
+src/bridge/web/pinpoint.iife.js
