@@ -57,6 +57,9 @@ PROBE_SETTLE_S = 0.5
 PROBE_LANDS_S = 5.0
 TEXT_LANDS_S = 5.0
 TEXT_LATE_S = 30.0
+VIM_NORMAL_STEADY_S = 5.0
+"""A fresh vim box draws its first frames with no mode, then INSERT on its own, 0.2 to 2 s later (REPRODUCED
+on Claude Code 2.1.332): "i" sent then lands as text, after the footer already shows INSERT."""
 LOOK_EVERY_S = 0.3
 PASTE_EDGE_CHARS = 40
 BRIDGE_TEXT_PREFIX = "[bridge]"
@@ -155,8 +158,8 @@ def type_when_idle(
     once text is claimed it is not asked.
     A draft a probe proved is judged: stray keys are cleared once and the wait goes on, someone's words are kept,
     and text neither goes to tell_unsure once while the wait goes on. A clear the box does not show gives "failed".
-    With Claude Code in vim mode, no key goes in unless the footer shows INSERT; a NORMAL-mode box that may be probed
-    gets "i" first, which enters INSERT and leaves the box as it is.
+    With Claude Code in vim mode, no key goes in unless the footer shows INSERT; a box that may be probed and has read
+    as NORMAL for VIM_NORMAL_STEADY_S gets "i" first, which enters INSERT and leaves the box as it is.
     """
     command = map_text_to_typable(command)
     vim = is_claude_vim()
@@ -202,6 +205,7 @@ def type_when_idle(
     retyped = False
     told_unsure = False
     suggested: str | None = None
+    normal_since: _Stopwatch | None = None
 
     def unclaim() -> None:
         nonlocal claimed
@@ -211,7 +215,7 @@ def type_when_idle(
 
     def attempt() -> TypeResult:
         nonlocal claimed, pressed, pressed_was_last, idle_before, known_draft, box, orphan_since, entered, looked
-        nonlocal may_probe_box, cleared, retyped, told_unsure, vim, own_chip, suggested
+        nonlocal may_probe_box, cleared, retyped, told_unsure, vim, own_chip, suggested, normal_since
         enter_rounds = 0
         busy = False
         while waiting.seconds() < wait_s or (entered is not None and entered.seconds() < ENTER_BUDGET_S):
@@ -221,6 +225,7 @@ def type_when_idle(
                 return "unwanted"
             if not claimed and may_type is not None and not may_type():
                 idle_before, known_draft, box, orphan_since, busy, suggested = False, None, None, None, False, None
+                normal_since = None
                 time.sleep(1)
                 continue
             screen = _read_screen(config, target)
@@ -232,14 +237,17 @@ def type_when_idle(
             if looked.slept():
                 # The Mac slept since the last look, or during this one: what showed is no proof of anything now.
                 idle_before, known_draft, box, orphan_since, busy, suggested = False, None, None, None, False, None
+                normal_since = None
                 looked = _Stopwatch()
                 continue
             looked = _Stopwatch()
+            if vim and screen is not None and map_screen_to_vim_normal(screen) and not map_screen_to_busy(screen):
+                normal_since = normal_since or _Stopwatch()
+            else:
+                normal_since = None
             if (
-                vim
-                and screen is not None
-                and map_screen_to_vim_normal(screen)
-                and not map_screen_to_busy(screen)
+                normal_since is not None
+                and normal_since.seconds() >= VIM_NORMAL_STEADY_S
                 and may_probe_box is not None
                 and may_probe_box()
             ):

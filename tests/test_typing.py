@@ -1466,8 +1466,8 @@ def test_with_vim_in_normal_mode_i_enters_insert_and_then_the_stray_dot_is_clear
     stray, empty = VimNormal({"S": "."}), VimNormal()
 
     results = [
-        _type(tmp_path, stray, wait_s=10, may_probe_box=lambda: True, vim=True),
-        _type(tmp_path, empty, wait_s=10, may_probe_box=lambda: True, vim=True),
+        _type(tmp_path, stray, wait_s=20, may_probe_box=lambda: True, vim=True),
+        _type(tmp_path, empty, wait_s=20, may_probe_box=lambda: True, vim=True),
     ]
 
     assert results == ["typed", "typed"]
@@ -1479,7 +1479,7 @@ def test_with_vim_in_normal_mode_i_enters_insert_and_then_the_stray_dot_is_clear
 def test_a_draft_that_already_is_i_stays_when_i_enters_insert(tmp_path: Path) -> None:
     fake = VimNormal({"S": "i"})
 
-    _type(tmp_path, fake, wait_s=4, may_probe_box=lambda: True, vim=True)
+    _type(tmp_path, fake, wait_s=10, may_probe_box=lambda: True, vim=True)
 
     assert fake.typed[:2] == ["i", "."], "INSERT entered, then the usual probe"
     assert fake.boxes["S"] == "i"
@@ -1559,6 +1559,43 @@ def test_an_i_that_lands_as_text_before_a_fresh_box_shows_insert_is_taken_back_a
 
     assert result == "typed"
     assert fake.typed[:2] == ["i", "\x7f"]
+    assert fake.submitted == ["hello"]
+
+
+def test_a_fresh_vim_box_that_shows_insert_on_its_own_gets_no_i(tmp_path: Path) -> None:
+    class FreshVimBox(GreySuggestion):
+        """Its first frames name no mode, then INSERT shows unasked; a key sent before then lands as text a frame after
+        INSERT shows, as Claude Code 2.1.332 does."""
+
+        def __init__(self, suggestion: str) -> None:
+            super().__init__(suggestion)
+            self.insert_at = tabinput.time.monotonic() + 1.5
+            self.early: list[str] = []
+            self.reads_in_insert = 0
+
+        def run(self, _: Config, args: list[str]) -> str | None:
+            insert = tabinput.time.monotonic() >= self.insert_at
+            if args[:2] == ["session", "type"] and not insert:
+                self.typed.append(args[-1])
+                self.early.append(args[-1])
+                return "ok"
+            if args[:2] == ["session", "text"] and insert:
+                self.reads_in_insert += 1
+                if self.reads_in_insert == 2:
+                    for key in self.early:
+                        super().run(_, ["session", "type", "--target", "S", key])
+                        self.typed.pop()
+            screen = super().run(_, args)
+            if args[:2] == ["session", "text"] and screen is not None and not insert:
+                return screen.replace("  -- INSERT --", "  \u23f8 manual mode on")
+            return screen
+
+    fake = FreshVimBox('Try "fix lint errors"')
+
+    result = _type(tmp_path, fake, wait_s=10, may_probe_box=lambda: True, vim=True)
+
+    assert result == "typed"
+    assert "i" not in fake.typed
     assert fake.submitted == ["hello"]
 
 
