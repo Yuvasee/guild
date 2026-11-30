@@ -6,14 +6,9 @@ import pytest
 from test_reviews import CONFIG, REF, comment, make_pr, setup_pr, store
 
 from bridge.db import transaction
+from bridge.review_classify import COMMENTS_LIST_LAG_MS, SETTLE_MS, UNCLASSIFIED_LOG_AFTER_MS, store_comments
 from bridge.review_github import FetchedComment, map_iso_to_ms
-from bridge.reviews import (
-    COMMENTS_LIST_LAG_MS,
-    SETTLE_MS,
-    UNCLASSIFIED_LOG_AFTER_MS,
-    poll_review_queue,
-    store_comments,
-)
+from bridge.reviews import poll_review_queue
 
 CHANGED = "2026-11-02T10:15:11Z"
 CHANGED_MS = map_iso_to_ms(CHANGED) or 0

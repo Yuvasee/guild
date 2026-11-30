@@ -21,9 +21,10 @@ from bridge.db import transaction
 from bridge.errors import UsageError
 from bridge.feed import FeedLink, add_post, resolve_tab
 from bridge.refs import map_ref_to_label
+from bridge.review_classify import AGENT, APPROVED, CHANGES_REQUESTED, COLLEAGUE
 from bridge.review_github import GitHubError
 from bridge.review_owner import find_owner
-from bridge.reviews import AGENT, APPROVED, CHANGES_REQUESTED, COLLEAGUE, COMMENT_MAX_CHARS
+from bridge.reviews import COMMENT_MAX_CHARS
 
 SMALL = "small"
 DRAFT = "draft"

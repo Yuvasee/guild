@@ -6,7 +6,7 @@ from pathlib import Path
 
 from bridge.board import flag_overdue
 from bridge.db import HOOK_BUSY_TIMEOUT_MS, MIGRATE_BUSY_TIMEOUT_MS, MIGRATIONS, connect
-from bridge.reviews import record_branch_writes
+from bridge.review_classify import record_branch_writes
 
 
 def _hold_and_connect(path: Path, wal: bool) -> tuple[sqlite3.Connection, float]:

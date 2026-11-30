@@ -10,7 +10,7 @@ from bridge.config import Remote
 from bridge.db import transaction
 from bridge.guard import SSH_VALUE_OPTIONS, segment_command
 from bridge.registry import NEVER_RECENT_TURN
-from bridge.reviews import record_agent_marks, record_branch_writes
+from bridge.review_classify import record_agent_marks, record_branch_writes
 from bridge.transcript import find_transcript, map_iso_to_ms
 
 FIRST_SCAN_BYTES = 5_000_000

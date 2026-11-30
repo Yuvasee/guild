@@ -9,9 +9,9 @@ import pytest
 from test_reviews import CONFIG, make_pr
 
 from bridge.db import connect
+from bridge.review_classify import COMMENTS_LIST_LAG_MS
 from bridge.review_github import GitHubError, OpenPr, RoundOver, bound_gh_round, map_iso_to_ms, run_gh
 from bridge.reviews import (
-    COMMENTS_LIST_LAG_MS,
     ROUND_LIMIT_S,
     SLOW_ROUND_S,
     list_refs_with_new_activity,

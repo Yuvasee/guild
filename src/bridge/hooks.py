@@ -1835,7 +1835,7 @@ def _check_pre_tool_use(
             if t.action == "git push" and len(parts := t.key.split(":", 2)) == 3 and parts[0] == "branch"
         ]
         if host_checkout is not None and conversation_id and pushed:
-            from bridge.reviews import record_host_pushes  # a third of every hook's start-up otherwise
+            from bridge.review_classify import record_host_pushes  # a third of every hook's start-up otherwise
 
             with transaction(conn):
                 record_host_pushes(conn, config, conversation_id, pushed, time.time_ns() // 1_000_000)

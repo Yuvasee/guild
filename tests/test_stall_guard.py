@@ -9,9 +9,9 @@ from test_reviews import CONFIG, REF, add_session, comment, setup_pr, store
 
 from bridge.config import Config
 from bridge.db import transaction
+from bridge.review_classify import HIS, SETTLE_MS
 from bridge.review_post import WAITING_SENTENCE, advance_posts, record_publish
 from bridge.review_worktree import REVIEW_LARGE_LOC
-from bridge.reviews import HIS, SETTLE_MS
 from bridge.serve import DashboardState
 from bridge.stall_guard import (
     COMMENT_STALL_AFTER_MS,

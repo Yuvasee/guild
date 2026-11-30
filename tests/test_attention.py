@@ -30,15 +30,9 @@ from bridge.db import connect, transaction
 from bridge.feed import answer_post, deliver_typed, record_failed_delivery
 from bridge.leads import ROLE_TEMPLATE, Lead, convert_lead_to_role
 from bridge.notify import UrgentNotice, release_urgent_notice, show_notification, take_next_urgent_notice
+from bridge.review_classify import store_comments
 from bridge.review_post import record_published_elsewhere
-from bridge.reviews import (
-    COMMENTS_OPEN,
-    FIXED,
-    WAITING_FOR_OWNER,
-    map_db_to_reviews,
-    store_comments,
-    store_open_prs,
-)
+from bridge.reviews import COMMENTS_OPEN, FIXED, WAITING_FOR_OWNER, map_db_to_reviews, store_open_prs
 
 ROLE_MAX_CHARS = 3250
 ONBOARDING = Project("onboarding", ("PROJ-39",))

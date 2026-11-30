@@ -23,6 +23,7 @@ from bridge.feed import ANSWER_KINDS, OPEN_KINDS
 from bridge.gh_quota import CoreQuota, find_quota_refusal, read_quota
 from bridge.guildview import map_body_to_sections, map_sections_to_card
 from bridge.leads import find_lead_of, find_lead_on_surface, is_conversation_locked, list_leads, list_tab_lineage
+from bridge.review_classify import HIS
 from bridge.review_github import (
     GitHubError,
     RoundOver,
@@ -31,7 +32,6 @@ from bridge.review_github import (
     map_files_to_loc,
     map_iso_to_ms,
 )
-from bridge.reviews import HIS
 from bridge.transcript import map_message_to_text
 
 PR_CACHE_FILE = "owner-stats-prs.json"
