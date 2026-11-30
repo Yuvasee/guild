@@ -19,6 +19,7 @@ from bridge.review_post import (
     WAITING_DRAFT,
     WAITING_SENTENCE,
     WAITING_STACK,
+    map_row_to_post_step,
     map_stalled_post_to_reason,
 )
 from bridge.review_worktree import is_worth_preparing
@@ -55,19 +56,20 @@ class Watch:
     find: Callable[[sqlite3.Connection, Config, int], list[Waiting]]
     """Everything in this state now, however short its wait: whatever is missing has moved on."""
     headline: Callable[[Config, Waiting, int, int], str]
-    reason: Callable[[sqlite3.Connection, Config, Waiting, int, int | None], tuple[str, str]]
-    """Why it waits, and what unblocks it; given when the transcript scan last finished, as tell_of_stalls is."""
+    reason: Callable[[sqlite3.Connection, Config, Waiting, int, int | None], tuple[str, str, bool]]
+    """Why it waits, what unblocks it, and whether bridge itself failed (an owner never told, a send that never
+    happened, a failed poll or scan) rather than someone not yet acting; given when the transcript scan last
+    finished, as tell_of_stalls is."""
 
 
 def tell_of_stalls(
     conn: sqlite3.Connection, config: Config, now: int, scan_finished_at: int | None = None
 ) -> list[tuple[int, Recipient]]:
-    """Once per PR and state past its limit, the assistant and whoever hears bridge's own failures each hear why it
-    waits and what unblocks it. One not reachable is tried again next round. A state that moves on is forgotten, so
-    its return is told again. scan_finished_at: when serve's transcript scan last finished, 0 for none since serve
-    started, None when not known."""
+    """Once per PR and state past its limit, the assistant hears why it waits and what unblocks it; whoever hears
+    bridge's own failures hears it only when bridge itself failed. One not reachable is tried again next round. A
+    state that moves on is forgotten, so its return is told again. scan_finished_at: when serve's transcript scan last
+    finished, 0 for none since serve started, None when not known."""
     told: list[tuple[int, Recipient]] = []
-    handles = list(dict.fromkeys(h for h in (config.assistant_handle, config.auto_merge_failures_to) if h))
     for watch in WATCHES:
         waiting = watch.find(conn, config, now)
         _forget_moved_on(conn, watch.prefix, {w.key for w in waiting})
@@ -75,16 +77,17 @@ def tell_of_stalls(
             since = w.since if w.since is not None else _read_first_seen(conn, w.key, now)
             if now - since < watch.limit_ms:
                 continue
+            why, unblock, bridge_failed = watch.reason(conn, config, w, now, scan_finished_at)
+            handles = [config.assistant_handle, *([config.auto_merge_failures_to] if bridge_failed else [])]
             due = [
                 h
-                for h in handles
+                for h in dict.fromkeys(h for h in handles if h)
                 if not conn.execute(
                     "SELECT 1 FROM signal_posts WHERE key = ?", (_map_key_to_told(w.key, h, config),)
                 ).fetchone()
             ]
             if not due:
                 continue
-            why, unblock = watch.reason(conn, config, w, now, scan_finished_at)
             text = map_words_to_sendable(
                 conn,
                 f"{w.pr['url']} ({_cut(str(w.pr['title']), TITLE_MAX_CHARS)}): "
@@ -174,8 +177,15 @@ def _headline_post(config: Config, w: Waiting, since: int, now: int) -> str:
 
 def _reason_post(
     conn: sqlite3.Connection, config: Config, w: Waiting, now: int, scan_finished_at: int | None
-) -> tuple[str, str]:
-    return map_stalled_post_to_reason(conn, config, w.pr)
+) -> tuple[str, str, bool]:
+    row = w.pr
+    why, unblock = map_stalled_post_to_reason(conn, config, row)
+    step = map_row_to_post_step(conn, config, row)
+    waits_on_someone = step in (WAITING_DRAFT, WAITING_STACK) or (
+        step == WAITING_SENTENCE and row["sentence_asked_at"] is not None
+    )
+    bridge_failed = row["post_state"] in (FAILED, INTERRUPTED) or not waits_on_someone
+    return why, unblock, bridge_failed
 
 
 def find_unrouted_comments(conn: sqlite3.Connection, config: Config, now: int) -> list[Waiting]:
@@ -200,11 +210,17 @@ def _headline_comments(config: Config, w: Waiting, since: int, now: int) -> str:
 
 def _reason_comments(
     conn: sqlite3.Connection, config: Config, w: Waiting, now: int, scan_finished_at: int | None
-) -> tuple[str, str]:
+) -> tuple[str, str, bool]:
     pr = w.pr
     whys: list[str] = []
     unblocks: list[str] = []
+    bridge_failed = False
     if unclassified := int(pr["stall_unclassified"]):
+        settled = conn.execute(
+            "SELECT 1 FROM review_comments WHERE ref = ? AND verdict IS NULL AND created_at + ? <= ?",
+            (pr["ref"], SETTLE_MS + COMMENT_STALL_AFTER_MS, now),
+        ).fetchone()
+        bridge_failed = settled is not None
         github = read_github_failure(conn)
         also = (
             f"; GitHub is failing too: the review poll's last read of it failed at {_format_at(config, github[1])}: "
@@ -234,6 +250,7 @@ def _reason_comments(
                 "the PR"
             )
             unblocks.append(_claim_hint(pr))
+            bridge_failed = True
         elif count_recent_wakes(conn, str(pr["ref"]), now) >= WAKES_PER_HOUR_MAX:
             whys.append(
                 f"{untold} of {config.owner_name}'s comment(s) wait: the PR had {WAKES_PER_HOUR_MAX} wakes in the last "
@@ -245,7 +262,8 @@ def _reason_comments(
                 f"{untold} of {config.owner_name}'s comment(s) are due to {owner.handle}, but no round has sent them"
             )
             unblocks.append("fix the error that bridge's serve.log shows under 'review queue poll failed'")
-    return "; ".join(whys), "; ".join(dict.fromkeys(unblocks))
+            bridge_failed = True
+    return "; ".join(whys), "; ".join(dict.fromkeys(unblocks)), bridge_failed
 
 
 def find_ready_unmerged(conn: sqlite3.Connection, config: Config, now: int) -> list[Waiting]:
@@ -259,17 +277,18 @@ def _headline_ready(config: Config, w: Waiting, since: int, now: int) -> str:
 
 def _reason_ready(
     conn: sqlite3.Connection, config: Config, w: Waiting, now: int, scan_finished_at: int | None
-) -> tuple[str, str]:
+) -> tuple[str, str, bool]:
     pr = w.pr
     failed = f"; the automatic merge failed: {pr['auto_merge_error']}" if pr["auto_merge_error"] else ""
     if pr["merge_told_at"] is not None:
         why = f"its owner was told at {_format_at(config, int(pr['merge_told_at']))} and has not merged it{failed}"
-        return why, f"its owner merges it once judged safe, gh pr merge {pr['url']}, or says why it waits"
+        return why, f"its owner merges it once judged safe, gh pr merge {pr['url']}, or says why it waits", False
     owner = find_owner(conn, config, str(pr["ref"]), str(pr["repo"]), str(pr["head"]))
     if owner is not None:
         why = f"it is due to be told to {owner.handle}, but no round has sent it{failed}"
-        return why, "fix the error that bridge's serve.log shows under 'review queue poll failed'"
-    return f"no owner was told: bridge finds no session that owns the PR{failed}", f"{_claim_hint(pr)}; then it is told"
+        return why, "fix the error that bridge's serve.log shows under 'review queue poll failed'", True
+    why = f"no owner was told: bridge finds no session that owns the PR{failed}"
+    return why, f"{_claim_hint(pr)}; then it is told", True
 
 
 def find_unregistered_docs(conn: sqlite3.Connection, config: Config, now: int) -> list[Waiting]:
@@ -296,15 +315,16 @@ def _headline_doc(config: Config, w: Waiting, since: int, now: int) -> str:
 
 def _reason_doc(
     conn: sqlite3.Connection, config: Config, w: Waiting, now: int, scan_finished_at: int | None
-) -> tuple[str, str]:
+) -> tuple[str, str, bool]:
     pr = w.pr
     owner = find_owner(conn, config, str(pr["ref"]), str(pr["repo"]), str(pr["head"]))
     who = f"its owner now is {owner.handle}" if owner is not None else "bridge now finds no session that owns it"
     why = f"the PR is large, so {config.owner_name}'s review needs a document; {who}"
-    return why, (
+    unblock = (
         f"its owner writes it as {REVIEW_DOC_SPEC} lays out and registers it: guild review doc {_name(pr)} "
         "/path/file.html"
     )
+    return why, unblock, owner is None
 
 
 def find_guessed_owners(conn: sqlite3.Connection, config: Config, now: int) -> list[Waiting]:
@@ -322,14 +342,14 @@ def _headline_owner(config: Config, w: Waiting, since: int, now: int) -> str:
 
 def _reason_owner(
     conn: sqlite3.Connection, config: Config, w: Waiting, now: int, scan_finished_at: int | None
-) -> tuple[str, str]:
+) -> tuple[str, str, bool]:
     pr = w.pr
     owner = find_owner(conn, config, str(pr["ref"]), str(pr["repo"]), str(pr["head"]))
     why = (
         f"its notices go to {owner.handle if owner else 'no one'} only because that live session mentioned it last; "
         "nothing stronger names an owner: no claim on it, no write to its branch, no lead's work naming it"
     )
-    return why, _claim_hint(pr)
+    return why, _claim_hint(pr), owner is None
 
 
 WATCHES = (

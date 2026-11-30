@@ -9,8 +9,8 @@ from test_reviews import CONFIG, REF, add_session, comment, setup_pr, store
 
 from bridge.config import Config
 from bridge.db import transaction
-from bridge.review_classify import HIS, SETTLE_MS
-from bridge.review_post import WAITING_SENTENCE, advance_posts, record_publish
+from bridge.review_classify import HIS, SETTLE_MS, WAKES_PER_HOUR_MAX
+from bridge.review_post import DESCRIPTION_MAX_WORDS, WAITING_DRAFT, WAITING_SENTENCE, advance_posts, record_publish
 from bridge.review_worktree import REVIEW_LARGE_LOC
 from bridge.serve import DashboardState
 from bridge.stall_guard import (
@@ -100,7 +100,7 @@ def test_ready_to_merge_for_thirty_minutes_alerts_once_and_again_after_it_left_a
     back = 3 * READY_STALL_AFTER_MS
     assert alert(conn, back) == []
     assert alert(conn, back + READY_STALL_AFTER_MS - 1) == []
-    assert len(alert(conn, back + READY_STALL_AFTER_MS)) == 2
+    assert alert(conn, back + READY_STALL_AFTER_MS) == [GUARDED.assistant_handle]
     assert "its owner was told at 11-02 10:00" in last_body(conn)
     assert "gh pr merge https://github.com/Org/app/pull/7" in last_body(conn)
 
@@ -131,7 +131,7 @@ def test_an_owner_known_only_from_the_last_mention_alerts_after_fifteen_minutes(
         conn.execute("INSERT INTO refs VALUES ('mention-c', ?, 'prompt', 0, 9, 0, 1, NULL, NULL)", (REF,))
     assert alert(conn, 1000) == []
     assert alert(conn, 1000 + OWNER_STALL_AFTER_MS - 1) == []
-    assert len(alert(conn, 1000 + OWNER_STALL_AFTER_MS)) == 2
+    assert alert(conn, 1000 + OWNER_STALL_AFTER_MS) == [GUARDED.assistant_handle]
     assert alert(conn, 1000 + 2 * OWNER_STALL_AFTER_MS) == []
     body = last_body(conn)
     assert "its owner has been only a guess for 15 min" in body
@@ -234,7 +234,7 @@ def test_replay_a_pr_listed_under_a_lead_that_only_mentioned_it(tmp_path: Path) 
         add_session(conn, "other-lead-c", "other-lead")
         conn.execute("INSERT INTO refs VALUES ('other-lead-c', ?, 'pr-link', 0, 9, 0, 1, NULL, NULL)", (REF,))
     assert alert(conn, 0) == []
-    assert len(alert(conn, OWNER_STALL_AFTER_MS)) == 2
+    assert alert(conn, OWNER_STALL_AFTER_MS) == [GUARDED.assistant_handle]
     assert "its notices go to other-lead only because" in last_body(conn)
     assert f"bridge claim {REF}" in last_body(conn)
 
@@ -251,12 +251,12 @@ def test_replay_a_post_waiting_for_a_description_asked_of_the_wrong_owner(tmp_pa
     assert "go-ahead" in last_body(conn), "the description was asked of the guessed owner"
     assert alert(conn, 1000) == []
     told = alert(conn, 1000 + POST_STALL_AFTER_MS)
-    assert len(told) == 4, "the post and the guessed owner, each to both"
-    bodies = [str(r[0]) for r in conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 4")]
+    assert len(told) == 2, "the post and the guessed owner: the owner was asked, so nothing in bridge failed"
+    bodies = [str(r[0]) for r in conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 2")]
     assert any("still not out (waiting-sentence)" in b and "bridge asked its owner" in b for b in bodies)
     assert any("its notices go to other-lead only because" in b for b in bodies)
     post, owner = f"post-stall:{REF}:{WAITING_SENTENCE}", f"stall:owner:{REF}"
-    assert keys(conn) == sorted([post, f"{post}>to:{FAILURES}", owner, f"{owner}>to:{FAILURES}", f"{owner}:seen"])
+    assert keys(conn) == sorted([post, owner, f"{owner}:seen"])
 
 
 def test_a_closed_pr_is_never_a_stall_and_its_keys_are_forgotten(tmp_path: Path) -> None:
@@ -313,3 +313,122 @@ def test_no_transcript_scan_since_serve_started_is_named_as_such(tmp_path: Path)
     with transaction(conn):
         assert tell_of_stalls(conn, GUARDED, 1000 + SETTLE_MS + COMMENT_STALL_AFTER_MS, scan_finished_at=0)
     assert "no transcript scan has finished since serve started" in last_body(conn)
+
+
+def _heard(conn: sqlite3.Connection, now: int) -> set[str]:
+    return set(alert(conn, now))
+
+
+def test_an_owner_delay_goes_to_the_assistant_only_for_each_watch(tmp_path: Path) -> None:
+    ASSISTANT = {GUARDED.assistant_handle}
+    # comment: the owner has a session, and the PR hit its wake limit, so the rest wait by design
+    conn = guarded(tmp_path / "c", head="feature/export")
+    with transaction(conn):
+        add_session(conn, "owner-c", "builder", branch="feature/export")
+    for i in range(WAKES_PER_HOUR_MAX):
+        store(conn, comment(f"old{i}", at=100 + i))
+    with transaction(conn):
+        conn.execute("UPDATE review_comments SET verdict = ?, told_at = created_at + 1", (HIS,))
+    store(conn, comment("p1", at=1000))
+    with transaction(conn):
+        conn.execute("UPDATE review_comments SET verdict = ? WHERE told_at IS NULL", (HIS,))
+    assert _heard(conn, 1000 + COMMENT_STALL_AFTER_MS) == ASSISTANT
+    # ready: the owner was told and has not merged
+    conn = guarded(tmp_path / "r")
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET merge_path = 'ready', merge_told_at = ?", (UPDATED_MS,))
+    alert(conn, 0)
+    assert _heard(conn, READY_STALL_AFTER_MS) == ASSISTANT
+    # doc: asked of a known owner
+    conn = guarded(tmp_path / "d", loc=REVIEW_LARGE_LOC, head="feature/export")
+    with transaction(conn):
+        add_session(conn, "owner-c", "builder", branch="feature/export")
+        conn.execute("UPDATE review_prs SET doc_asked_at = ?", (UPDATED_MS,))
+    assert _heard(conn, UPDATED_MS + DOC_STALL_AFTER_MS) == ASSISTANT
+    assert "its owner now is builder" in last_body(conn)
+    # post: waiting for the owner's description, which was asked
+    conn = guarded(tmp_path / "p", head="feature/export")
+    with transaction(conn):
+        add_session(conn, "owner-c", "builder", branch="feature/export")
+        record_publish(conn, Config(), REF, "owner-x", 1000)
+        advance_posts(conn, GUARDED, 1000)
+    assert _heard(conn, 1000 + POST_STALL_AFTER_MS) == ASSISTANT
+    # owner: a guess nobody confirmed
+    conn = guarded(tmp_path / "o")
+    with transaction(conn):
+        add_session(conn, "mention-c", "passerby")
+        conn.execute("INSERT INTO refs VALUES ('mention-c', ?, 'prompt', 0, 9, 0, 1, NULL, NULL)", (REF,))
+    alert(conn, 0)
+    assert _heard(conn, OWNER_STALL_AFTER_MS) == ASSISTANT
+
+
+def test_a_bridge_failure_goes_to_both_for_each_watch(tmp_path: Path) -> None:
+    both = {GUARDED.assistant_handle, FAILURES}
+    conn = guarded(tmp_path / "c")
+    store(conn, comment("p1", at=1000))
+    assert _heard(conn, 1000 + SETTLE_MS + COMMENT_STALL_AFTER_MS) == both
+    conn = guarded(tmp_path / "r")
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET merge_path = 'ready'")
+    alert(conn, 0)
+    assert _heard(conn, READY_STALL_AFTER_MS) == both
+    conn = guarded(tmp_path / "d", loc=REVIEW_LARGE_LOC)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET doc_asked_at = ?", (UPDATED_MS,))
+    assert _heard(conn, UPDATED_MS + DOC_STALL_AFTER_MS) == both
+    conn = guarded(tmp_path / "p")
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET reviewed_at = 1000, post_state = 'failed', post_detail = 'boom'")
+    assert _heard(conn, 1000 + POST_STALL_AFTER_MS) == both
+    conn = guarded(tmp_path / "o")
+    with transaction(conn):
+        add_session(conn, "mention-c", "passerby")
+        conn.execute("INSERT INTO refs VALUES ('mention-c', ?, 'prompt', 0, 9, 0, 1, NULL, NULL)", (REF,))
+    alert(conn, 0)
+    with transaction(conn):
+        conn.execute("DELETE FROM refs")
+    assert _heard(conn, OWNER_STALL_AFTER_MS) == set(), "no guess left: the state ended"
+
+
+def _publish_waiting(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        record_publish(conn, Config(), REF, "owner-x", 1000)
+        advance_posts(conn, GUARDED, 1000)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        "sentence = 'A short description', sentence_asked_at = 1000",
+        "post_state = 'waiting-draft', draft = 0, sentence = 'A short description', sentence_asked_at = 1000",
+        f"sentence = '{'long ' * (DESCRIPTION_MAX_WORDS + 1)}', sentence_asked_at = NULL",
+    ],
+    ids=["description-recorded", "draft-cleared", "overlong-and-never-asked"],
+)
+def test_a_post_whose_wait_has_cleared_or_was_never_asked_is_a_bridge_failure(tmp_path: Path, changes: str) -> None:
+    conn = guarded(tmp_path, head="feature/export")
+    with transaction(conn):
+        add_session(conn, "owner-c", "builder", branch="feature/export")
+    _publish_waiting(conn)
+    with transaction(conn):
+        conn.execute(f"UPDATE review_prs SET {changes}")
+    assert conn.execute("SELECT post_state FROM review_prs").fetchone()[0] in (WAITING_SENTENCE, WAITING_DRAFT)
+    assert _heard(conn, 1000 + POST_STALL_AFTER_MS) == {GUARDED.assistant_handle, FAILURES}
+
+
+def test_a_fresh_comment_inside_its_settle_does_not_turn_a_wake_limit_hold_into_a_bridge_failure(
+    tmp_path: Path,
+) -> None:
+    conn = guarded(tmp_path, head="feature/export")
+    with transaction(conn):
+        add_session(conn, "owner-c", "builder", branch="feature/export")
+    for i in range(WAKES_PER_HOUR_MAX):
+        store(conn, comment(f"old{i}", at=100 + i))
+    with transaction(conn):
+        conn.execute("UPDATE review_comments SET verdict = ?, told_at = created_at + 1", (HIS,))
+    store(conn, comment("held", at=1000))
+    with transaction(conn):
+        conn.execute("UPDATE review_comments SET verdict = ? WHERE comment_id = 'held'", (HIS,))
+    now = 1000 + COMMENT_STALL_AFTER_MS
+    store(conn, comment("fresh", at=now - 1))
+    assert _heard(conn, now) == {GUARDED.assistant_handle}

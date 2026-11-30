@@ -268,7 +268,7 @@ def advance_posts(conn: sqlite3.Connection, config: Config, now: int) -> tuple[l
         if state == SENDING and now - int(row["post_started_at"] or 0) > SENDING_STALE_MS:
             _set_post(conn, ref, INTERRUPTED, "the sender stopped; look in the channel before posting again")
         elif state in _WAITING:
-            next_state = _map_row_to_post_step(conn, config, row)
+            next_state = map_row_to_post_step(conn, config, row)
             if next_state == SENDING:
                 conn.execute(
                     "UPDATE review_prs SET post_state = ?, post_started_at = ?, post_detail = NULL WHERE ref = ?",
@@ -296,7 +296,7 @@ def needs_reviewers(row: sqlite3.Row) -> bool:
     return not row["post_direct"] and not row["requested"] and not row["others_reviewed"]
 
 
-def _map_row_to_post_step(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> str:
+def map_row_to_post_step(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> str:
     if is_published_elsewhere(row):
         return EXTERNAL
     if row["draft"] and not row["ready_at"]:
@@ -811,7 +811,7 @@ def run_review_post(conn: sqlite3.Connection, config: Config, ref: str, claim: i
         return None
     own_claim = row["post_started_at"]
     # Things can change between the claim and this start, by a poll of GitHub.
-    step = _map_row_to_post_step(conn, config, row)
+    step = map_row_to_post_step(conn, config, row)
     if step != SENDING:
         # Only its own claim: a post recorded by hand meanwhile must stay recorded.
         with transaction(conn):
