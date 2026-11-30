@@ -10,7 +10,7 @@ from bridge.review_github import GitHubError, run_gh
 
 GH_TIMEOUT_S = 15.0
 DETAILS_MARK = "**Namespace:**"
-HOW_TO_TEST = "how to test"
+_HOW_TO_TEST_RE = re.compile(r"how to test\b", re.IGNORECASE)
 NO_HOW_TO_TEST = "no How to test section in the doc yet"
 _LOGIN_RE = re.compile(r"^- ([^:\n]+): `([^`\n]*)` / `([^`\n]*)`\s*$", re.MULTILINE)
 _URL_RE = re.compile(r"https?://[^\s<>`]+")
@@ -83,7 +83,8 @@ def fetch_sandbox_comment(repo: str, number: int) -> str | None:
 
 
 class _SectionReader(HTMLParser):
-    """The 'How to test' h2 or h3 section: its paragraphs and list items, each with whether it is an ol step."""
+    """The 'How to test' section, an h2/h3 heading's or a <details> whose <summary> says so: its paragraphs and list
+    items, each with whether it is an ol step."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -96,6 +97,9 @@ class _SectionReader(HTMLParser):
         self._skip = 0
         self._pre = 0
         self._done = False
+        self._details = 0
+        self._fold: int | None = None
+        self._summary: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in ("h2", "h3"):
@@ -103,6 +107,11 @@ class _SectionReader(HTMLParser):
             if self.found and int(tag[1]) <= self._level:
                 self._done = True
             self._heading = ""
+        elif tag == "details":
+            self._details += 1
+        elif tag == "summary":
+            self.flush()
+            self._summary = ""
         elif tag in ("script", "style"):
             self._skip += 1
         elif tag == "pre":
@@ -118,9 +127,19 @@ class _SectionReader(HTMLParser):
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("h2", "h3") and self._heading is not None:
-            if self._heading.strip().casefold().startswith(HOW_TO_TEST) and not self.found:
+            if _HOW_TO_TEST_RE.match(self._heading.strip()) and not self.found:
                 self.found, self._level = True, int(tag[1])
             self._heading = None
+        elif tag == "summary" and self._summary is not None:
+            if self._details and not self.found and _HOW_TO_TEST_RE.match(self._summary.strip()):
+                self.found, self._fold = True, self._details
+            self._summary = None
+            self.flush()
+        elif tag == "details":
+            if self._fold == self._details:
+                self.flush()
+                self._done = True
+            self._details = max(0, self._details - 1)
         elif tag in ("script", "style"):
             self._skip = max(0, self._skip - 1)
         elif tag == "pre":
@@ -134,6 +153,8 @@ class _SectionReader(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._skip:
             return
+        if self._summary is not None:
+            self._summary += data
         if self._heading is not None:
             self._heading += data
         elif self.found and not self._done:

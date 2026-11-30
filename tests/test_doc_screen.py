@@ -155,4 +155,8 @@ def test_the_standalone_check_finds_a_how_to_test_h2_or_h3_only_when_the_pr_has_
     assert not find_missing_how_to_test("<h2>How to test it</h2>")
     assert not find_missing_how_to_test("<h3 id=t> How to test</h3>")
     assert not find_missing_how_to_test("<h2><strong>How to test</strong></h2>")
+    assert not find_missing_how_to_test("<details><summary>How to test on the sandbox</summary><ol></ol></details>")
+    assert find_missing_how_to_test("<summary>How to test</summary>")
+    assert find_missing_how_to_test("<details><summary>How to testify</summary></details>")
+    assert find_missing_how_to_test("<details><summary>Checks</summary><p>How to test</p></details>")
     assert find_missing_how_to_test("<!-- <h2>How to test</h2> --><h2>In short</h2>")

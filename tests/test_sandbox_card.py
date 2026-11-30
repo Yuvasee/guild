@@ -66,6 +66,58 @@ def test_how_to_test_is_the_section_up_to_the_next_h2_and_empty_without_one() ->
     assert read_how_to_test("<h2>In short</h2><p>x</p>") == ()
 
 
+FOLD_DOC = (
+    "<h2>In short</h2><p>x</p>"
+    "<details><summary>How to test on the sandbox (6 steps)</summary>"
+    "<p>Sign in first.</p><ol><li>Open Reports.</li><li>Click Run \u2192 a table appears.</li></ol>"
+    "</details><h2>Checks</h2><ol><li>unrelated</li></ol>"
+)
+NESTED_FOLD_DOC = (
+    "<details><summary>Checks</summary><ol><li>unrelated</li></ol></details>"
+    "<details><summary>HOW TO TEST it</summary><ol><li>Open Reports.</li></ol>"
+    "<details><summary>More</summary><ol><li>Click Run.</li></ol></details>"
+    "<ol><li>Read the table.</li></ol></details><ol><li>after the fold</li></ol>"
+)
+
+
+def test_how_to_test_in_a_details_fold_ends_with_that_fold() -> None:
+    assert read_how_to_test(FOLD_DOC) == (
+        ("Sign in first.", False),
+        ("Open Reports.", True),
+        ("Click Run \u2192 a table appears.", True),
+    )
+    assert read_how_to_test("<details><summary>Other</summary><ol><li>x</li></ol></details>") == ()
+
+
+def test_how_to_test_fold_keeps_a_nested_details_and_stops_at_the_outer_close() -> None:
+    assert read_how_to_test(NESTED_FOLD_DOC) == (
+        ("Open Reports.", True),
+        ("More", False),
+        ("Click Run.", True),
+        ("Read the table.", True),
+    )
+
+
+def test_a_summary_outside_a_details_or_a_stray_close_does_not_start_or_end_the_section() -> None:
+    assert read_how_to_test("<summary>How to test</summary><ol><li>x</li></ol>") == ()
+    assert read_how_to_test(
+        "</details><h2>How to test</h2><ol><li>Open.</li></ol></details><ol><li>Two.</li></ol>"
+    ) == (
+        ("Open.", True),
+        ("Two.", True),
+    )
+    assert read_how_to_test("<details><summary>How to testify</summary><ol><li>x</li></ol></details>") == ()
+
+
+def test_other_summaries_and_headings_inside_a_how_to_test_section_stay_in_it() -> None:
+    h2_doc = (
+        "<h2>How to test</h2><ol><li>One.</li></ol><details><summary>Tip</summary><p>Wait.</p></details><h2>End</h2>"
+    )
+    assert read_how_to_test(h2_doc) == (("One.", True), ("Tip", False), ("Wait.", False))
+    fold_doc = "<details><summary>How to test</summary><h2>Part</h2><ol><li>One.</li></ol></details>"
+    assert read_how_to_test(fold_doc) == (("One.", True),)
+
+
 def test_the_card_shows_links_logins_with_copy_buttons_the_doc_and_the_section(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_comment(monkeypatch, COMMENT)
     page = build_card("Org/app", 7, "Add export", DOC, "/reviews/Org/app/7/doc")

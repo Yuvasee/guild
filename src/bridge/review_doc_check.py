@@ -1793,12 +1793,12 @@ def _find_fixed_in_shas(text: str) -> list[str]:
     return list(dict.fromkeys(shas))
 
 
-_HOW_TO_TEST_RE = re.compile(r"<h[23][^>]*>(?:\s*<[^>]+>)*\s*how to test\b", re.IGNORECASE)
+_HOW_TO_TEST_RE = re.compile(r"<(?:h[23]|details[^>]*>\s*<summary)[^>]*>(?:\s*<[^>]+>)*\s*how to test\b", re.IGNORECASE)
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 def find_missing_how_to_test(page: str) -> list[str]:
-    """A warning when the doc of a PR with a sandbox has no 'How to test' heading (h2 or h3)."""
+    """A warning when the doc of a PR with a sandbox has no 'How to test' h2/h3 heading or <details> summary."""
     if _HOW_TO_TEST_RE.search(_HTML_COMMENT_RE.sub("", page)):
         return []
     return [
