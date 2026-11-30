@@ -185,11 +185,10 @@ def map_db_to_dry_run(conn: sqlite3.Connection, config: Config) -> list[tuple[st
 
 def run_auto_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """One round after the queue poll: merges at most one PR, the first that passes the live check; a dry run only
-    logs. Each head is tried once, so a failure is reported once and never looped on. Returns messages to deliver."""
-    mode = config.autonomy_for("auto_merge")
-    if mode == "off":
+    logs; each PR follows its repo's own mode. Each head is tried once, so a failure is reported once and never
+    looped on. Returns messages to deliver."""
+    if not config.is_auto_merge_possible():
         return []
-    dry = mode == "dry-run"
     poll = conn.execute("SELECT ok_at FROM review_poll WHERE id = 1").fetchone()
     if poll is None or poll["ok_at"] is None or now - int(poll["ok_at"]) > GITHUB_STALE_S * 1000:
         # A body changed since the last good poll is unknown: PERSIST_SANDBOX or a new PR it names.
@@ -197,6 +196,10 @@ def run_auto_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[t
     sent: list[tuple[int, Recipient]] = []
     for row in list_open_rows(conn):
         ref, head = str(row["ref"]), str(row["head_oid"])
+        mode = config.autonomy_for("auto_merge", str(row["repo"]))
+        if mode == "off":
+            continue
+        dry = mode == "dry-run"
         block = map_row_to_auto_merge_block(config, row, load_open_siblings(conn, row))
         if block == SANDBOX_BLOCK and not dry and row["sandbox_told_oid"] != head:
             with transaction(conn):

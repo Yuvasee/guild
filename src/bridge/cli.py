@@ -11,7 +11,7 @@ import urllib.request
 from dataclasses import asdict
 from pathlib import Path
 
-from bridge.auto_merge import map_db_to_dry_run
+from bridge.auto_merge import list_open_rows, map_db_to_dry_run
 from bridge.board import (
     HINT_SENT,
     SYSTEM_CONVERSATION,
@@ -392,8 +392,11 @@ def cmd_issue_sync(args: argparse.Namespace, conn: sqlite3.Connection, config: C
 
 def cmd_auto_merge(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     print(f"auto_merge = {config.autonomy_for('auto_merge')}")
+    rows = {str(r["ref"]): str(r["repo"]) for r in list_open_rows(conn)}
     for ref, block in map_db_to_dry_run(conn, config):
-        print(f"{ref.removeprefix('pr:')}: {'would merge' if block is None else f'blocked by {block}'}")
+        mode = config.autonomy_for("auto_merge", rows.get(ref))
+        own = f" [{mode} in its repo]" if mode != config.autonomy_for("auto_merge") else ""
+        print(f"{ref.removeprefix('pr:')}: {'would merge' if block is None else f'blocked by {block}'}{own}")
     return 0
 
 

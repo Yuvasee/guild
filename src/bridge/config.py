@@ -318,6 +318,12 @@ class Config:
             return self.auto_merge
         return self.autonomy.get(key, AUTONOMY_DEFAULTS[key])
 
+    def is_auto_merge_possible(self) -> bool:
+        """False only when auto_merge is off globally and in every repo that sets it."""
+        return self.autonomy_for("auto_merge") != "off" or any(
+            r.get("auto_merge", "off") != "off" for r in self.autonomy_repos.values()
+        )
+
     @property
     def owner_name_at_start(self) -> str:
         return self.owner_name[:1].upper() + self.owner_name[1:]

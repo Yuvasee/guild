@@ -258,6 +258,29 @@ def test_off_and_dry_run_write_nothing_and_merge_nothing(tmp_path: Path, mode: s
     assert gh.calls == [] and conn.total_changes == before
 
 
+def merges_with(tmp_path: Path, table: dict[str, Any], mode: str) -> tuple[Gh, Any]:
+    conn = setup(tmp_path)
+    return run(conn, config=with_autonomy(replace(ON, auto_merge=mode), table)), conn
+
+
+def test_a_repos_own_auto_merge_wins_over_global(tmp_path: Path, capsys: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bridge.auto_merge._LOGGED", set[tuple[str, str, str]]())
+    repo_off = {"repo": {"org/app": {"auto_merge": "off"}}}
+    gh, _ = merges_with(tmp_path / "a", repo_off, "on")
+    assert gh.calls == []
+    gh, _ = merges_with(tmp_path / "b", {"repo": {"org/app": {"auto_merge": "dry-run"}}}, "on")
+    assert gh.calls == [] and "would merge" in capsys.readouterr().out
+    gh, conn = merges_with(tmp_path / "c", {"repo": {"Org/APP": {"auto_merge": "on"}}}, "off")
+    assert gh.calls != [] and row(conn)["auto_merge_oid"] is not None
+
+
+def test_without_a_repo_setting_the_global_auto_merge_decides(tmp_path: Path) -> None:
+    gh, _ = merges_with(tmp_path / "a", {}, "on")
+    assert gh.calls != []
+    gh, _ = merges_with(tmp_path / "b", {"repo": {"org/app": {"merge": "hold"}}}, "off")
+    assert gh.calls == []
+
+
 def test_the_dry_run_lists_each_open_pr_with_its_verdict(tmp_path: Path) -> None:
     draft = make_pr(**CLEAN, ref="pr:Org/app#8", number=8, draft=True)
     conn = setup(tmp_path, make_pr(**CLEAN), draft)
