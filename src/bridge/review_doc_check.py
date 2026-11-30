@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -953,6 +954,9 @@ _VOID_TAGS = frozenset(
 )
 
 
+_BLOCK_BREAK = "\n\n"
+
+
 class _VisibleImages(HTMLParser):
     """The src of every <img>, the href of every <a> and the text the doc shows when it opens: outside any <details>
     that is closed, outside an element with the `hidden` attribute, and outside script, style, template and textarea,
@@ -963,6 +967,7 @@ class _VisibleImages(HTMLParser):
         self.srcs: list[str] = []
         self.hrefs: list[str] = []
         self.text: list[str] = []
+        self.text_with_folds: list[str] = []
         self._details: list[bool] = []
         self._hidden = 0
         self._hidden_el: tuple[str, int] | None = None
@@ -973,6 +978,8 @@ class _VisibleImages(HTMLParser):
             if tag == self._hidden_el[0]:
                 self._hidden_el = (tag, self._hidden_el[1] + 1)
             return
+        if _is_block(tag):
+            self.text_with_folds.append(_BLOCK_BREAK)
         if "hidden" in values and tag not in _VOID_TAGS:
             self._hidden_el = (tag, 1)
         elif tag in _HIDDEN_TAGS:
@@ -985,8 +992,10 @@ class _VisibleImages(HTMLParser):
             self.hrefs.append(str(values["href"]))
 
     def handle_data(self, data: str) -> None:
-        if all(self._details) and not self._hidden and not self._hidden_el:
-            self.text.append(data)
+        if not self._hidden and not self._hidden_el:
+            self.text_with_folds.append(data)
+            if all(self._details):
+                self.text.append(data)
 
     def handle_endtag(self, tag: str) -> None:
         if self._hidden_el:
@@ -994,6 +1003,8 @@ class _VisibleImages(HTMLParser):
                 depth = self._hidden_el[1] - 1
                 self._hidden_el = (tag, depth) if depth else None
             return
+        if _is_block(tag):
+            self.text_with_folds.append(_BLOCK_BREAK)
         if tag in _HIDDEN_TAGS:
             self._hidden = max(0, self._hidden - 1)
         elif tag == "details" and self._details:
@@ -1708,6 +1719,96 @@ def read_doc_head(html: bytes) -> str:
     return ""
 
 
+_FIXED_IN_RE = re.compile(r"\b(?:fixed\s+(?:in|by)|fix:)\s+`?([0-9a-f]{7,40})\b", re.I)
+_GIT_ESCAPE_RE = re.compile(r"\\(?:([0-7]{3})|(.))")
+FIXED_IN_BUDGET_S = 10.0
+
+
+def _run_git(repo: str, deadline: float, *args: str) -> str | None:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None
+    try:
+        done = subprocess.run(
+            ["git", "-C", repo, "--literal-pathspecs", "-c", "core.quotepath=off", "-c", "color.ui=never", *args],
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=left, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return done.stdout.decode("utf-8", "replace") if done.returncode == 0 else None
+
+
+def _read_diff_path(header: str) -> str | None:
+    path = header.removeprefix("+++ ").rstrip("\t")
+    if path.startswith('"') and path.endswith('"') and len(path) > 1:
+        escapes = {"t": "\t", "n": "\n"}
+        path = _GIT_ESCAPE_RE.sub(lambda m: chr(int(m[1], 8)) if m[1] else escapes.get(m[2], m[2]), path[1:-1])
+    return path[2:] if path.startswith("b/") else None
+
+
+def _read_added_lines(repo: str, deadline: float, sha: str) -> dict[str, set[str]]:
+    shown = _run_git(
+        repo,
+        deadline,
+        "show",
+        sha,
+        "-U0",
+        "--format=",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+    )
+    added: dict[str, set[str]] = {}
+    path: str | None = None
+    in_header = False
+    for line in (shown or "").splitlines():
+        if line.startswith("diff --git "):
+            in_header, path = True, None
+        elif in_header and line.startswith("+++ "):
+            path = _read_diff_path(line)
+        elif line.startswith("@@"):
+            in_header = False
+        elif not in_header and path and line.startswith("+") and line[1:].strip():
+            added.setdefault(path, set()).add(line[1:].strip())
+    return added
+
+
+def _has_lost_fix(repo: str, deadline: float, head: str, path: str, lines: set[str]) -> bool:
+    """True only when the file is at `head` and holds none of `lines`; a file missing there may have moved, and a
+    failed git read proves nothing."""
+    if not _run_git(repo, deadline, "ls-tree", "--name-only", head, "--", path):
+        return False
+    now = _run_git(repo, deadline, "cat-file", "blob", f"{head}:{path}")
+    return now is not None and not lines & {line.strip() for line in now.splitlines()}
+
+
+def _find_fixed_in_shas(text: str) -> list[str]:
+    shas = [
+        match[1].lower()
+        for sentence in split_sentences(text)
+        if not HEDGE_RE.search(sentence)
+        for match in _FIXED_IN_RE.finditer(sentence)
+    ]
+    return list(dict.fromkeys(shas))
+
+
+def find_lost_fixes(page: str, repo: str, head: str) -> list[str]:
+    """One line per 'fixed in <sha>' claim in the doc, folds included (the Reviews part keeps its outcomes there),
+    whose commit's added lines in a file are all gone from that file at `head`: a later merge may have replaced the
+    fix. A sentence that negates or hedges the claim, a sha the repo lacks, a file missing at `head` and any failed or
+    slow git read leave the claim alone."""
+    deadline = time.monotonic() + FIXED_IN_BUDGET_S
+    if _run_git(repo, deadline, "rev-parse", "--verify", f"{head}^{{commit}}") is None:
+        return []
+    return [
+        f"'fixed in {sha}' is not at the head: its changes to {path} are gone"
+        for sha in _find_fixed_in_shas("".join(_read_visible(page).text_with_folds))
+        for path, lines in _read_added_lines(repo, deadline, sha).items()
+        if _has_lost_fix(repo, deadline, head, path, lines)
+    ]
+
+
 def list_files_at(repo: str, commit: str) -> frozenset[str] | None:
     try:
         listed = subprocess.run(
@@ -1778,6 +1879,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     for problem in problems:
         print(f"- {problem}")
+    for lost in find_lost_fixes(page.decode("utf-8", "replace"), args.repo, commit):
+        print(f"warning: {lost}")
     if files is None:
         print(f"note: {args.repo} has no commit {commit}, so Where to look paths were not looked up", file=sys.stderr)
     if problems:

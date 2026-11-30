@@ -19,6 +19,7 @@ from bridge.review_worktree import (
     list_changed_files,
     read_registered_doc,
     register_doc,
+    warn_lost_fixes,
 )
 
 WHERE = """
@@ -967,3 +968,111 @@ def test_a_reader_that_explains_right_passes_and_from_round_three_its_findings_a
     (refused,) = review_doc_check.find_first_reader_problems(verified, [(2, ["scheduler"], "right")], text)
     assert "flagged terms the doc still uses bare (scheduler)" in refused
     assert review_doc_check.find_first_reader_problems("first reader: not explained right", [], text)
+
+
+def test_a_fixed_in_claim_whose_changes_are_gone_at_the_head_is_found(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git("init", "-q", "-b", "main", cwd=repo)
+    git("config", "user.email", "t@e", cwd=repo)
+    git("config", "user.name", "t", cwd=repo)
+    (repo / "a.py").write_text("keep = 1\nfix = 2\n")
+    (repo / "b.py").write_text("other = 1\n")
+    git("add", ".", cwd=repo)
+    git("commit", "-qm", "base", cwd=repo)
+    (repo / "a.py").write_text("keep = 1\nfix = 2\nfixed = True\n")
+    (repo / "b.py").write_text("other = 1\nmore = 2\n")
+    git("commit", "-qam", "fix", cwd=repo)
+    fix = git("rev-parse", "--short", "HEAD", cwd=repo)
+    (repo / "a.py").write_text("keep = 1\nfix = 2\n")
+    git("commit", "-qam", "merge replaced it", cwd=repo)
+    (repo / "c.py").write_text("")
+    git("add", ".", cwd=repo)
+    git("commit", "-qm", "empty file", cwd=repo)
+    head = git("rev-parse", "HEAD", cwd=repo)
+    find = review_doc_check.find_lost_fixes
+
+    def page(claim: str) -> str:
+        return f"<p>{claim}</p>"
+
+    assert find(page("Fixed in " + fix), str(repo), head) == [
+        f"'fixed in {fix}' is not at the head: its changes to a.py are gone"
+    ]
+    assert find(page(f"fix: {fix}"), str(repo), head) == find(page(f"fixed by {fix}"), str(repo), head) != []
+    folded = f"<details><summary>fixed in {fix}</summary><p>fixed by {fix}</p></details>"
+    assert len(find(folded, str(repo), head)) == 1, "the Reviews part keeps its outcomes in a fold"
+    assert find(f"<script>fixed in {fix}</script>", str(repo), head) == []
+    assert find(f"<p>It is not fixed in {fix}. Once fixed by {fix}, it ships.</p>", str(repo), head) == []
+    assert find(f"<p>Fixed in {fix} if we cherry-pick it.</p>", str(repo), head) == []
+    assert len(find(f"<ul><li>Logging: not a bug</li><li>Race: fixed in {fix}</li></ul>", str(repo), head)) == 1
+    git("config", "color.ui", "always", cwd=repo)
+    git("config", "diff.noprefix", "true", cwd=repo)
+    assert len(find(page(f"fixed in {fix}"), str(repo), head)) == 1, "the user's git display settings do not matter"
+    assert find(page(f"fixed in {fix}"), str(repo), fix) == [], "at the fix commit itself the lines are there"
+    assert find(page("fixed in " + "0" * 12), str(repo), head) == [], "a sha the repo lacks is skipped"
+    assert find(page(f"fixed in {fix}"), str(repo), "0" * 40) == [], "a head the repo lacks fails open"
+    assert find(page(f"fixed in {fix}"), str(tmp_path / "none"), head) == []
+    deleting = git("rev-parse", "--short", "HEAD~1", cwd=repo)
+    assert find(page(f"fixed in {deleting}"), str(repo), head) == [], "a commit with only deletions is skipped"
+
+
+def test_registered_doc_warns_about_a_fixed_in_claim_that_is_not_at_the_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    worktree, second = make_worktree(tmp_path)
+    git("checkout", "-q", second, cwd=worktree)
+    (worktree / "tests" / "test_run.py").write_text("x = 3\n")
+    git("commit", "-qam", "three", cwd=worktree)
+    head = git("rev-parse", "HEAD", cwd=worktree)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET wt_path = ?", (str(worktree),))
+    marker = f'<html><head><meta name="pr-head" content="{head}"></head>'.encode()
+    claim = f"<p>The race is fixed in {second[:10]}.</p>".encode()
+    page = make_doc().replace(b"<html>", marker + claim)
+    register(conn, tmp_path, page)
+    assert warn_lost_fixes(conn, REF, page) == [
+        f"'fixed in {second[:10]}' is not at the head: its changes to tests/test_run.py are gone"
+    ]
+    git("rm", "-q", "tests/test_run.py", cwd=worktree)
+    git("commit", "-qm", "moved", cwd=worktree)
+    moved = marker.replace(head.encode(), git("rev-parse", "HEAD", cwd=worktree).encode())
+    assert warn_lost_fixes(conn, REF, make_doc().replace(b"<html>", moved + claim)) == [], (
+        "a missing file may have moved"
+    )
+
+
+def test_a_failed_git_read_is_no_warning_and_a_path_with_spaces_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git("init", "-q", "-b", "main", cwd=repo)
+    git("config", "user.email", "t@e", cwd=repo)
+    git("config", "user.name", "t", cwd=repo)
+    (repo / "read me.txt").write_text("base\n")
+    (repo / 'say "hi".txt').write_text("base\n")
+    git("add", ".", cwd=repo)
+    git("commit", "-qm", "base", cwd=repo)
+    (repo / "read me.txt").write_text("base\nfixed\n")
+    (repo / 'say "hi".txt').write_text("base\nfixed\n")
+    git("commit", "-qam", "fix", cwd=repo)
+    fix = git("rev-parse", "--short", "HEAD", cwd=repo)
+    page = f"<p>fixed in {fix}</p>"
+    find = review_doc_check.find_lost_fixes
+    assert find(page, str(repo), "HEAD") == [], "spaces and quotes in the path are read as the file's name"
+    (repo / "read me.txt").write_text("base\n")
+    git("commit", "-qam", "revert", cwd=repo)
+    assert find(page, str(repo), "HEAD") == [
+        f"'fixed in {fix}' is not at the head: its changes to read me.txt are gone"
+    ]
+    real_run = subprocess.run
+
+    def timing_out(command: list[str], *args: object, **kwargs: object) -> object:
+        if "cat-file" in command:
+            raise subprocess.TimeoutExpired(command, 60)
+        return real_run(command, *args, **kwargs)  # type: ignore[call-overload]
+
+    monkeypatch.setattr(review_doc_check.subprocess, "run", timing_out)
+    assert find(page, str(repo), "HEAD") == []

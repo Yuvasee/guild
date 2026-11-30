@@ -163,7 +163,7 @@ from bridge.review_post import (
     record_unhold,
     reopen_unsent_post,
 )
-from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc
+from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc, warn_lost_fixes
 from bridge.reviews import clear_approval_waiver, find_owner, map_db_to_reviews, record_approval_waiver
 from bridge.start_context import CONSTITUTION_PATH
 from bridge.stats import convert_week_to_lines
@@ -1641,7 +1641,7 @@ def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: C
     with transaction(conn):
         page = register_doc(conn, config, ref, source, now_ms())
     print(f"{ref}: document registered")
-    for warning in screen_doc_for_warnings(page, config):
+    for warning in [*warn_lost_fixes(conn, ref, page), *screen_doc_for_warnings(page, config)]:
         print(f"warning: {warning}", file=sys.stderr)
     rendered, skipped = check_review_doc(page)
     for warning in rendered:

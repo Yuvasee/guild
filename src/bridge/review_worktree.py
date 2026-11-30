@@ -23,6 +23,7 @@ from bridge.review_doc_check import (
     RASTER_SUFFIXES,
     PlainLimits,
     find_doc_problems,
+    find_lost_fixes,
     find_sandbox_problems,
     find_screenshot_problems,
     read_doc_head,
@@ -1078,6 +1079,17 @@ def register_doc(
         ),
     )
     return page
+
+
+def warn_lost_fixes(conn: sqlite3.Connection, ref: str, page: bytes) -> list[str]:
+    """Warnings, for a registered doc, about 'fixed in <sha>' claims whose changes are gone at the doc's head. Local git
+    on the review worktree, so it runs with no transaction open."""
+    row = conn.execute("SELECT wt_path, head_oid FROM review_prs WHERE ref = ?", (ref,)).fetchone()
+    if row is None or not row["wt_path"] or not Path(str(row["wt_path"])).is_dir():
+        return []
+    return find_lost_fixes(
+        page.decode("utf-8", "replace"), str(row["wt_path"]), read_doc_head(page) or str(row["head_oid"])
+    )
 
 
 def refuse_stale_doc_head(conn: sqlite3.Connection, ref: str, source: Path) -> None:
