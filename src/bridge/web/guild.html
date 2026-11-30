@@ -2472,6 +2472,9 @@ function renderQueueTableRow(pr) {
     const docWhy = [docBehind, queueReviewMarksWhy(pr)].filter(Boolean).join("; ");
     reviewCell.prepend(...queueStaleLink(pr.doc_url, "doc", docWhy, pr.doc_stale, pr.doc_behind), " · ");
   }
+  if (pr.sandbox_url) {
+    reviewCell.prepend(queueLink(pr.sandbox_url, "sandbox", "logins, links and how to test this PR's sandbox"), " · ");
+  }
 
   queueCell(row, String(pr.loc), "num", pr.loc + " lines changed" + (pr.large ? ": large, so it gets a doc and a folder" : ""));
   const ci = QUEUE_CHECKS[pr.checks];

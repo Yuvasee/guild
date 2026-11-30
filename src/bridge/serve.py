@@ -178,6 +178,7 @@ from bridge.review_worktree import (
     map_doc_to_served,
     pick_worktree_job,
     read_doc_image,
+    read_registered_doc,
     spawn_worktree_job,
 )
 from bridge.reviews import (
@@ -191,6 +192,7 @@ from bridge.reviews import (
     send_to_handle,
 )
 from bridge.rewake_marks import prune_rewake_marks
+from bridge.sandbox_card import build_card
 from bridge.shadow_filter import EVERY_S as SHADOW_EVERY_S
 from bridge.shadow_filter import ask_model as ask_shadow_model
 from bridge.shadow_filter import find_start_id as find_shadow_start_id
@@ -1144,6 +1146,20 @@ class DashboardState:
             doc = map_doc_to_served(conn, repo, number)
         return None if doc is None else convert_page_to_themed(doc, self.read_theme())
 
+    def read_sandbox_card(self, repo: str, number: int) -> str | None:
+        if not self.config.has_sandbox(repo):
+            return None
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT repo, title FROM review_prs WHERE repo = ? COLLATE NOCASE AND number = ?", (repo, number)
+            ).fetchone()
+            if row is None:
+                return None
+            doc = read_registered_doc(conn, row["repo"], number)
+        doc_url = f"/reviews/{row['repo']}/{number}/doc" if doc is not None else None
+        text = doc.decode("utf-8", errors="replace") if doc is not None else None
+        return build_card(row["repo"], number, str(row["title"]), text, doc_url)
+
     def read_review_image(self, repo: str, number: int, name: str) -> tuple[str, bytes] | None:
         with self._connection() as conn:
             return read_doc_image(conn, repo, number, name)
@@ -1662,6 +1678,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(404, "text/plain", b"no document registered for this PR")
             else:
                 self._send_sandboxed_html(doc)
+        elif match := re.fullmatch(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/sandbox", self.path):
+            card = self.state.read_sandbox_card(match.group(1), int(match.group(2)))
+            if card is None:
+                self._send(404, "text/plain", b"no sandbox for this repo")
+            else:
+                self._send_card(card)
         elif match := re.fullmatch(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/([\w][\w.-]*)", self.path):
             image = self.state.read_review_image(match.group(1), int(match.group(2)), match.group(3))
             if image is None:
@@ -1856,6 +1878,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_card(self, body: str) -> None:
+        # Holds passwords: never cached, and its inline script is the only code it may run.
+        data = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+            "base-uri 'none'; frame-ancestors 'none'",
+        )
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def _send_image(self, content_type: str, body: bytes) -> None:
         self.send_response(200)

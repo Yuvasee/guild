@@ -1,0 +1,245 @@
+import json
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from html import escape
+from html.parser import HTMLParser
+from itertools import groupby
+
+from bridge.review_github import GitHubError, run_gh
+
+GH_TIMEOUT_S = 15.0
+DETAILS_MARK = "**Namespace:**"
+HOW_TO_TEST = "how to test"
+NO_HOW_TO_TEST = "no How to test section in the doc yet"
+_LOGIN_RE = re.compile(r"^- ([^:\n]+): `([^`\n]*)` / `([^`\n]*)`\s*$", re.MULTILINE)
+_URL_RE = re.compile(r"https?://[^\s<>`]+")
+_VALUE_RE = r"\*\*{label}:\*\*[ \t]*`?([^`\n]*)`?"
+
+CARD_STYLE = """
+:root { color-scheme: light dark; --muted: #59636e; --tint: rgba(110,118,129,.12); --link: #0b5ad8; }
+@media (prefers-color-scheme: dark) { :root { --muted: #9198a1; --link: #6ea8fe; } }
+body { font: 17px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 1.5rem auto; padding: 0 1rem; }
+a { color: var(--link); }
+header { padding: .6rem 1rem; border-radius: 14px; background: var(--tint); }
+.kicker { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { font-size: 1.5rem; margin: .2rem 0; }
+.warn { margin: 1rem 0; padding: .5rem 1rem; border-radius: 10px; background: rgba(154,103,0,.14); font-size: .9rem; }
+table { width: 100%; border-spacing: 0; margin: 1rem 0; }
+td { padding: .35rem .6rem; vertical-align: baseline; } tr:nth-child(odd) td { background: var(--tint); }
+td:first-child { white-space: nowrap; color: var(--muted); width: 1%; }
+code { font: .88em ui-monospace, monospace; background: var(--tint); padding: .08em .4em; border-radius: 6px; }
+button { margin-left: .4rem; font: inherit; font-size: .8rem; cursor: pointer; }
+h2 { font-size: 1.25rem; margin-top: 1.8rem; } li { margin: .35em 0; }
+.exp, .note { color: var(--muted); }
+li, p { white-space: pre-line; }
+"""
+
+CARD_SCRIPT = """
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-copy]");
+  if (!button) return;
+  const was = button.textContent;
+  const say = (word) => { button.textContent = word; setTimeout(() => { button.textContent = was; }, 1200); };
+  navigator.clipboard.writeText(button.dataset.copy).then(() => say("copied"), () => say("copy failed"));
+});
+"""
+
+
+@dataclass(frozen=True)
+class Login:
+    role: str
+    user: str
+    password: str
+
+
+@dataclass(frozen=True)
+class SandboxDetails:
+    app: str
+    chat: str
+    namespace: str
+    image: str
+    logins: tuple[Login, ...]
+
+
+def parse_sandbox_comment(body: str) -> SandboxDetails:
+    def value(label: str) -> str:
+        found = re.search(_VALUE_RE.format(label=label), body)
+        return found.group(1).strip() if found else ""
+
+    logins = tuple(Login(role.strip(), user, password) for role, user, password in _LOGIN_RE.findall(body))
+    return SandboxDetails(value("App"), value("Chat"), value("Namespace"), value("Image"), logins)
+
+
+def fetch_sandbox_comment(repo: str, number: int) -> str | None:
+    """The newest github-actions comment holding the sandbox details, in one gh call; None when the PR has none."""
+    select = f'select(.user.login == "github-actions[bot]" and (.body | contains("{DETAILS_MARK}")))'
+    out = run_gh(
+        ["api", f"repos/{repo}/issues/{number}/comments", "--paginate", "--jq", f".[] | {select} | .body | @json"],
+        GH_TIMEOUT_S,
+    )
+    lines = [line for line in out.splitlines() if line.strip()]
+    return str(json.loads(lines[-1])) if lines else None
+
+
+class _SectionReader(HTMLParser):
+    """The 'How to test' h2 or h3 section: its paragraphs and list items, each with whether it is an ol step."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[tuple[str, bool]] = []
+        self.found = False
+        self._level = 0
+        self._heading: str | None = None
+        self._text: list[str] = []
+        self._numbers: list[int] = []
+        self._skip = 0
+        self._pre = 0
+        self._done = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("h2", "h3"):
+            self.flush()
+            if self.found and int(tag[1]) <= self._level:
+                self._done = True
+            self._heading = ""
+        elif tag in ("script", "style"):
+            self._skip += 1
+        elif tag == "pre":
+            self._pre += 1
+        elif tag == "br":
+            self._text.append("\n")
+        elif tag == "ol":
+            self._numbers.append(0)
+        elif tag in ("p", "li", "ul"):
+            self.flush()
+            if tag == "li" and self._numbers:
+                self._numbers[-1] += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("h2", "h3") and self._heading is not None:
+            if self._heading.strip().casefold().startswith(HOW_TO_TEST) and not self.found:
+                self.found, self._level = True, int(tag[1])
+            self._heading = None
+        elif tag in ("script", "style"):
+            self._skip = max(0, self._skip - 1)
+        elif tag == "pre":
+            self._pre = max(0, self._pre - 1)
+        elif tag == "ol" and self._numbers:
+            self.flush()
+            self._numbers.pop()
+        elif tag in ("p", "li", "ul"):
+            self.flush()
+
+    def handle_data(self, data: str) -> None:
+        if self._skip:
+            return
+        if self._heading is not None:
+            self._heading += data
+        elif self.found and not self._done:
+            self._text.append(data if self._pre else re.sub(r"\s+", " ", data))
+
+    def flush(self) -> None:
+        text = "\n".join(line.strip() for line in "".join(self._text).split("\n")).strip()
+        self._text = []
+        if text:
+            self.lines.append((text, bool(self._numbers)))
+
+
+def read_how_to_test(doc_html: str) -> tuple[tuple[str, bool], ...]:
+    reader = _SectionReader()
+    reader.feed(doc_html)
+    reader.close()
+    reader.flush()
+    return tuple(reader.lines)
+
+
+def _link(url: str) -> str:
+    if not url:
+        return "none"
+    shown = escape(url)
+    return f'<a href="{shown}" target="_blank" rel="noopener">{shown}</a>' if _URL_RE.fullmatch(url) else shown
+
+
+def _copy_button(text: str) -> str:
+    return f'<button type="button" data-copy="{escape(text, quote=True)}">copy</button>'
+
+
+def _render_step(text: str) -> str:
+    do, arrow, expected = text.partition("→")
+    return escape(do.strip()) + (f' <span class="exp">→ {escape(expected.strip())}</span>' if arrow else "")
+
+
+def _render_how_to_test(lines: Sequence[tuple[str, bool]] | None) -> str:
+    if not lines:
+        return f'<p class="note">{NO_HOW_TO_TEST}</p>'
+    out: list[str] = []
+    for is_step, group in groupby(lines, key=lambda line: line[1]):
+        texts = [text for text, _ in group]
+        if is_step:
+            out.append("<ol>" + "".join(f"<li>{_render_step(t)}</li>" for t in texts) + "</ol>")
+        else:
+            out.extend(f"<p>{escape(t)}</p>" for t in texts)
+    return "".join(out)
+
+
+def render_card(
+    repo: str,
+    number: int,
+    title: str,
+    details: SandboxDetails | None,
+    problem: str | None,
+    doc_url: str | None,
+    how_to_test: Sequence[tuple[str, bool]] | None,
+) -> str:
+    rows: list[tuple[str, str]] = []
+    if details is None:
+        rows.append(("Sandbox", escape(problem or "no sandbox details")))
+    else:
+        rows += [("Sandbox", _link(details.app)), ("Chat", _link(details.chat))]
+        for login in details.logins:
+            rows.append(
+                (
+                    escape(login.role),
+                    f"<code>{escape(login.user)}</code>{_copy_button(login.user)} / "
+                    f"<code>{escape(login.password)}</code>{_copy_button(login.password)}",
+                )
+            )
+        rows += [
+            ("Namespace", f"<code>{escape(details.namespace)}</code>"),
+            ("Image", f"<code>{escape(details.image)}</code>"),
+        ]
+    github = (
+        f'<a href="https://github.com/{escape(repo)}/pull/{number}" target="_blank" rel="noopener">GitHub #{number}</a>'
+    )
+    doc = (
+        f'<a href="{escape(doc_url, quote=True)}" target="_blank" rel="noopener">review doc</a>'
+        if doc_url
+        else '<span class="note">no review doc yet</span>'
+    )
+    rows.append(("PR · review doc", f"{github} · {doc}"))
+    table = "".join(f"<tr><td>{label}</td><td>{value}</td></tr>" for label, value in rows)
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>sandbox</title>'
+        f"<style>{CARD_STYLE}</style></head><body>"
+        f'<header><span class="kicker">{escape(repo)} · PR #{number}</span><h1>{escape(title)}</h1></header>'
+        '<div class="warn">This card holds sandbox test passwords. Only this Mac serves it; nothing is stored.</div>'
+        f"<table>{table}</table><h2>How to test</h2>{_render_how_to_test(how_to_test)}"
+        f"<script>{CARD_SCRIPT}</script></body></html>"
+    )
+
+
+def build_card(repo: str, number: int, title: str, doc_html: str | None, doc_url: str | None) -> str:
+    details: SandboxDetails | None = None
+    problem: str | None = None
+    try:
+        comment = fetch_sandbox_comment(repo, number)
+    except (GitHubError, ValueError) as error:
+        problem = f"could not read the sandbox comment: {error}"
+    else:
+        if comment is None:
+            problem = "this PR has no sandbox details comment yet"
+        else:
+            details = parse_sandbox_comment(comment)
+    how = read_how_to_test(doc_html) if doc_html is not None else None
+    return render_card(repo, number, title, details, problem, doc_url, how)
