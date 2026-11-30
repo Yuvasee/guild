@@ -16,8 +16,8 @@ MIN_HEADINGS = 2
 NAV_MAX_BYTES = 2_000_000
 _HEAD_END_RE = re.compile(r"</head\s*>", re.I)
 ADDED = "data-bridge-added"
-_IMAGE_KEY_RE = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*["']\w[\w.-]*)\?k=[0-9a-f]{64}(?=["'])""", re.I)
 """Marks every element bridge adds to a page, served or live, so a saved copy loses exactly those."""
+_IMAGE_KEY_RE = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*["']\w[\w.-]*)\?k=[0-9a-f]{64}(?=["'])""", re.I)
 TERMS_ADDED = "data-bridge-terms"
 """Beside the terms flag when bridge, not the doc, set it."""
 ROOT_RECORD = "data-bridge-root"
