@@ -71,3 +71,27 @@ def test_the_macs_shell_gate_starts_the_hook_without_a_claim(tmp_path: Path) -> 
     )
 
     assert done.stdout.strip() == "started"
+
+
+@pytest.mark.parametrize(
+    ("output", "started"), [("plain output", False), ("<!-- sandbox-logins -->\npw-invented", True)]
+)
+def test_a_pending_hint_does_not_skip_the_hook_for_a_result_with_sandbox_logins(
+    tmp_path: Path, output: str, started: bool
+) -> None:
+    hook = tmp_path / "hook"
+    hook.write_text("#!/bin/sh\ncat > /dev/null; echo started\n")
+    hook.chmod(0o755)
+    (tmp_path / "hints").mkdir()
+    (tmp_path / "hints" / "7").write_text(f"{2**40}\n")
+    payload = json.dumps({"tool_name": "Bash", "tool_response": {"stdout": output}})
+
+    done = subprocess.run(
+        ["sh", "-c", convert_event_to_command(str(hook), "PostToolUse")],
+        input=payload,
+        capture_output=True,
+        text=True,
+        env={"BRIDGE_STATE_DIR": str(tmp_path), "CLAUDE_PID": "7", "PATH": "/usr/bin:/bin"},
+    )
+
+    assert (done.stdout.strip() == "started") is started

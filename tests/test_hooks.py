@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sqlite3
@@ -8,13 +9,14 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess, wait_for
 from test_leads import Team
 
-from bridge import db
-from bridge.config import load_config
+from bridge import db, hooks
+from bridge.config import Config, load_config
 from bridge.hooks import handle_hook
 from bridge.procinfo import process_age_us, process_start_ms
 from bridge.registry import add_refs, take_focus_nudge
@@ -618,3 +620,89 @@ print(json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"], fi
         [sys.executable, "-c", code.replace("CONNECT", connect)], capture_output=True, text=True, check=True
     )
     assert done.stderr.strip().splitlines()[-1] == "deny"
+
+
+_LOGINS_OPEN = "<!-- sandbox-logins -->"
+_LOGINS_CLOSE = "<!-- /sandbox-logins -->"
+
+
+def _bash_payload(stdout: str, stderr: str = "") -> dict[str, object]:
+    response = {"stdout": stdout, "stderr": stderr, "interrupted": False, "isImage": False}
+    return {"tool_name": "Bash", "tool_input": {"command": "gh pr view 1 --comments"}, "tool_response": response}
+
+
+def _read_updated_output(reply: str) -> dict[str, object]:
+    return json.loads(reply)["hookSpecificOutput"]["updatedToolOutput"]
+
+
+def test_a_sandbox_logins_block_is_hidden_from_a_bash_result() -> None:
+    body = f"Sandbox Ready\n{_LOGINS_OPEN}\nadmin@example.test / hunter2-invented\n{_LOGINS_CLOSE}\nbye\n"
+    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(body), ""))
+    assert updated == {
+        "stdout": f"Sandbox Ready\n{hooks.SANDBOX_LOGINS_HIDDEN}\nbye\n",
+        "stderr": "",
+        "interrupted": False,
+        "isImage": False,
+    }
+
+
+def test_two_sandbox_logins_blocks_are_both_hidden() -> None:
+    block = f"{_LOGINS_OPEN}\nuser / pw-one-invented\n{_LOGINS_CLOSE}"
+    other = f"{_LOGINS_OPEN}\nuser / pw-two-invented\n{_LOGINS_CLOSE}"
+    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(f"a\n{block}\nb\n{other}\nc"), ""))
+    assert updated["stdout"] == f"a\n{hooks.SANDBOX_LOGINS_HIDDEN}\nb\n{hooks.SANDBOX_LOGINS_HIDDEN}\nc"
+
+
+def test_an_unterminated_sandbox_logins_block_is_hidden_to_the_end() -> None:
+    updated = _read_updated_output(
+        hooks.hide_sandbox_logins(_bash_payload("top\n", f"{_LOGINS_OPEN}\nuser / pw-invented\nmore"), "")
+    )
+    assert updated["stdout"] == "top\n"
+    assert updated["stderr"] == hooks.SANDBOX_LOGINS_HIDDEN
+
+
+def test_a_bash_result_without_the_marker_is_left_alone_and_nothing_is_emitted() -> None:
+    assert hooks.hide_sandbox_logins(_bash_payload("just output"), "") == ""
+    assert hooks.hide_sandbox_logins(_bash_payload("just output"), '{"x": 1}') == '{"x": 1}'
+
+
+def test_the_marker_in_another_tool_is_left_alone() -> None:
+    payload = {**_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), "tool_name": "Read"}
+    assert hooks.hide_sandbox_logins(payload, "") == ""
+
+
+@pytest.mark.parametrize("encoder", ["gh_api", "go_json"])
+def test_the_json_escaped_form_of_a_sandbox_logins_block_is_hidden(encoder: str) -> None:
+    body = f"Ready\n{_LOGINS_OPEN}\nuser / pw-invented\n{_LOGINS_CLOSE}\nend"
+    escaped = json.dumps({"body": body})
+    if encoder == "go_json":
+        escaped = escaped.replace("<", "\\u003c").replace(">", "\\u003e")
+    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(escaped), ""))
+    assert "pw-invented" not in str(updated["stdout"])
+    shown = str(updated["stdout"]).replace(hooks.SANDBOX_LOGINS_HIDDEN, "X")
+    assert json.loads(shown)["body"] == "Ready\nX\nend"
+
+
+def test_the_hidden_result_joins_the_additional_context_in_one_reply() -> None:
+    own = hooks.convert_context_to_hook_output("PostToolUse", "mail for you")
+    reply = json.loads(hooks.hide_sandbox_logins(_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), own))
+    specific = reply["hookSpecificOutput"]
+    assert specific["additionalContext"] == "mail for you"
+    assert specific["hookEventName"] == "PostToolUse"
+    assert specific["updatedToolOutput"]["stdout"] == hooks.SANDBOX_LOGINS_HIDDEN
+
+
+def test_run_hook_hides_sandbox_logins_in_a_post_tool_use_reply(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    payload = _bash_payload(f"{_LOGINS_OPEN}\nuser / pw-invented\n{_LOGINS_CLOSE}")
+    own = hooks.HookResult(None, hooks.convert_context_to_hook_output("PostToolUse", "mail"), "ok")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(payload)))
+    monkeypatch.setattr(hooks, "load_config", Config)
+    monkeypatch.setattr(hooks, "connect", Mock(return_value=sqlite3.connect(":memory:")))
+    monkeypatch.setattr(hooks, "handle_hook", Mock(return_value=own))
+    monkeypatch.setattr(hooks, "record_typing_that_ran", Mock())
+    hooks.run_hook("PostToolUse")
+    specific = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert specific["additionalContext"] == "mail"
+    assert specific["updatedToolOutput"]["stdout"] == hooks.SANDBOX_LOGINS_HIDDEN

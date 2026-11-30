@@ -267,9 +267,49 @@ def run_hook(event: str) -> int:
                 output = find_text_denial(None, payload, config, env=os.environ)
         except Exception:
             log_error(f"hook {event}", traceback.format_exc())
+    if event == "PostToolUse":
+        output = hide_sandbox_logins(payload, output)
     if output:
         sys.stdout.write(output)
     return 0
+
+
+SANDBOX_LOGINS_HIDDEN = "<!-- sandbox-logins: hidden by bridge; open the PR's sandbox card on the dashboard -->"
+_LT = r"(?:<|\\u003c)"
+_GT = r"(?:>|\\u003e)"
+# The \u003c form is how Go's JSON encoder (gh --json) writes "<".
+_SANDBOX_LOGINS_RE = re.compile(
+    rf"{_LT}!--\s*sandbox-logins\s*--{_GT}.*?(?:{_LT}!--\s*/sandbox-logins\s*--{_GT}|\Z)", re.S | re.I
+)
+_STREAMS = ("stdout", "stderr")
+
+
+def hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
+    """A PR's sandbox comment wraps the test logins in sandbox-logins markers; a Bash result that reads it must not
+    put their passwords into the agent's context. An unterminated block is hidden to the end. The replacement joins
+    the reply already built (additionalContext) in one JSON object."""
+    response = payload.get("tool_response")
+    if payload.get("tool_name") != "Bash" or not isinstance(response, dict):
+        return output
+    fields = cast(dict[str, object], response)
+    if not any("sandbox-logins" in str(fields.get(key)) for key in _STREAMS):
+        return output
+    hidden = dict(fields)
+    for key in _STREAMS:
+        if isinstance(hidden.get(key), str):
+            hidden[key] = _SANDBOX_LOGINS_RE.sub(SANDBOX_LOGINS_HIDDEN, cast(str, hidden[key]))
+    reply: dict[str, object] = {}
+    specific: dict[str, object] = {}
+    try:
+        if output:
+            reply = cast(dict[str, object], json.loads(output))
+            specific = cast(dict[str, object], reply.get("hookSpecificOutput") or {})
+    except (ValueError, AttributeError):
+        log_error("hook PostToolUse", "sandbox logins hidden; the hook's own reply was not JSON and was dropped")
+        reply, specific = {}, {}
+    specific.update({"hookEventName": "PostToolUse", "updatedToolOutput": hidden})
+    reply["hookSpecificOutput"] = specific
+    return json.dumps(reply)
 
 
 def run_artifact_hook() -> int:
