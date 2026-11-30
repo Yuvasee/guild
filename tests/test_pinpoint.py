@@ -407,6 +407,8 @@ const images = [
   { src: own + "b.png?v=2" },
   { src: "data:image/png;base64,AAAA" },
   { src: "" },
+  { src: "http://[bad" },
+  { src: own + "old.png?k=stale" },
 ];
 document.images = images;
 document.currentScript = { dataset: { url: "/api/pinpoint?doc=Org/app/7", key: "k7" } };
@@ -416,12 +418,14 @@ eq(images[1].src, "https://cdn.example/a.png");
 eq(images[2].src, own + "b.png?v=2");
 eq(images[3].src, "data:image/png;base64,AAAA");
 eq(images[4].src, "");
+eq(images[5].src, "http://[bad");
+eq(images[6].src, own + "old.png?k=k7");
 added[1].onload();
 eq(options.transport.transport.url, "/api/pinpoint?doc=Org/app/7");
 eq(options.transport.transport.key, "k7");
 images.push({ src: own + "late.png" });
 options.host.onOpen();
-eq(images[5].src, own + "late.png?k=k7");
+eq(images[7].src, own + "late.png?k=k7");
 eq(images[0].src, own + "shot.png?k=k7");
 """
 

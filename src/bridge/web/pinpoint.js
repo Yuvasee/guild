@@ -5,11 +5,17 @@
   if (window.bridgePinpoint) return;
   const key = me?.dataset.key;
   // A review doc's snapshot reads each image again from the doc's opaque origin, which the server allows only with the
-  // doc's key; the server's own images get it, other sites' never.
+  // doc's key; the server's own images get it, other sites' never. A key from before a server restart is replaced.
   const keyImages = () => {
     for (const img of key ? Array.from(document.images) : []) {
-      const url = img.src ? new URL(img.src) : null;
-      if (!url || url.origin !== location.origin || url.search) continue;
+      let url;
+      try {
+        url = new URL(img.src);
+      } catch {
+        continue;
+      }
+      const keyed = url.searchParams.has("k");
+      if (url.origin !== location.origin || (url.search && !keyed) || url.search === `?k=${key}`) continue;
       url.search = `?k=${key}`;
       img.src = url.href;
     }
