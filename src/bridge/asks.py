@@ -319,10 +319,17 @@ def _is_claimed_before(conn: sqlite3.Connection, ask_id: int, claim: str) -> boo
 
 
 def verify_ask(
-    conn: sqlite3.Connection, ask_id: int, by: Actor, evidence: str, how: str, at_ms: int, decision: str = ""
+    conn: sqlite3.Connection,
+    ask_id: int,
+    by: Actor,
+    evidence: str,
+    how: str,
+    at_ms: int,
+    decision: str = "",
+    owner_only: bool = False,
 ) -> Ask:
     """Verified closes it at once, by the owner's standing rule, cited from the config when it names it; a reopen
-    brings it back."""
+    brings it back. With owner_only only the assistant, relaying the owner's OK, verifies."""
     ask = get_ask(conn, ask_id)
     _require(ask, ("done_claimed",), "verify")
     row = conn.execute("SELECT claim_conversation FROM asks WHERE id = ?", (ask_id,)).fetchone()
@@ -331,6 +338,8 @@ def verify_ask(
             f"#{ask_id} was claimed done by {ask.claim_by}, and the session that claimed it cannot verify it: "
             "its verifier (`guild ask show` names it), another lead or the assistant verifies it"
         )
+    if owner_only and by.role != "assistant":
+        raise AskError(f"#{ask_id} needs the owner's OK (verify = owner): only the assistant verifies it, relaying it")
     if by.role == "other":
         raise AskError("only a lead or the assistant verifies; ask the lead that started you to check the claim")
     evidence, how = evidence.strip(), how.strip()
@@ -422,13 +431,18 @@ def close_ask(
     at_ms: int,
     dropped: str | None = None,
     note: str | None = None,
+    accept_claim: bool = False,
 ) -> Ask:
     """Verified is the normal way in; a drop closes an unfinished ask only with the reason it was let go. A drop by the
-    ask's own session has no `how`: the history row names who dropped it."""
+    ask's own session has no `how`: the history row names who dropped it. With accept_claim (the owner's click under
+    verify = owner) a claim by the assistant closes too: no other session may verify it."""
     if how not in CLOSED_HOW and not (how is None and dropped is not None):
         raise ValueError(how)
     ask = get_ask(conn, ask_id)
-    if dropped is None:
+    row = conn.execute("SELECT claim_role FROM asks WHERE id = ?", (ask_id,)).fetchone()
+    if accept_claim and dropped is None and ask.state == "done_claimed" and row["claim_role"] == "assistant":
+        note = note or "closed on the owner's OK of the assistant's claim"
+    elif dropped is None:
         _require(
             ask,
             ("verified",),
@@ -634,10 +648,11 @@ def is_ask_due_check(ask: Ask, now: int) -> bool:
     )
 
 
-def find_asks_to_verify(conn: sqlite3.Connection, now: int, after_ms: int) -> list[Ask]:
+def find_asks_to_verify(conn: sqlite3.Connection, now: int, after_ms: int, owner_only: bool = False) -> list[Ask]:
     """Claimed, or given its verifier, this long ago; not verified, waiting on someone or not; and not sent since to
     its verifier, or with none to the assistant: a new verifier, a reopen and a new claim each start the clock again,
-    and a verifier dropped for none leaves the claim due to the assistant."""
+    and a verifier dropped for none leaves the claim due to the assistant. Under verify = owner the assistant is the
+    one told, whatever verifier an earlier setting left on the claim."""
     rows = conn.execute(
         """
         SELECT * FROM (
@@ -653,11 +668,12 @@ def find_asks_to_verify(conn: sqlite3.Connection, now: int, after_ms: int) -> li
           AND NOT EXISTS (
             SELECT 1 FROM ask_events e
             WHERE e.ask_id = a.id AND e.by = 'bridge' AND e.state IS NULL AND e.at >= a.clock
-              AND e.note = 'sent to ' || coalesce(a.verifier, 'the assistant') || ' to verify'
+              AND e.note = 'sent to ' || iif(?3, 'the assistant', coalesce(a.verifier, 'the assistant'))
+                || ' to verify'
           )
         ORDER BY id
         """,
-        (now - after_ms, now),
+        (now - after_ms, now, owner_only),
     )
     return [map_row_to_ask(r) for r in rows]
 
@@ -667,7 +683,13 @@ def compute_nag_gap(nag_count: int, stale_ms: int) -> int:
 
 
 def map_overdue_to_assistant_nag(
-    asks: list[Ask], to_verify: list[Ask], assistant: str, owner_name: str, now: int, unreached: list[str]
+    asks: list[Ask],
+    to_verify: list[Ask],
+    assistant: str,
+    owner_name: str,
+    now: int,
+    unreached: list[str],
+    owner_only: bool = False,
 ) -> Nag | None:
     """Its own reminders, claims to verify under their own heading, and an ask overdue with a lead only once a reminder
     to that lead went unanswered or reached no one: a lead reminded of an ask that waits on the owner marks it so.
@@ -684,7 +706,13 @@ def map_overdue_to_assistant_nag(
     lines = [f"Not told, no live session: {', '.join(unreached)}"] if unreached else []
     for nag in map_asks_to_owner_nags(own, owner_name, now):
         lines.append(nag.text)
-    if to_verify:
+    if to_verify and owner_only:
+        lines.append(
+            f"Claimed done over {ASK_TO_VERIFY_HOURS}h ago and awaiting {owner_name}'s OK, which you relay; each is "
+            f"sent once ({owner_name}'s words):"
+        )
+        lines.extend(convert_claim_to_owner_ok_line(a, now, assistant) for a in to_verify)
+    elif to_verify:
         lines.append(
             f"To verify, claimed done over {ASK_TO_VERIFY_HOURS}h ago and still not verified, and no live lead can "
             f"verify them; each is sent once ({owner_name}'s words):"
@@ -701,20 +729,27 @@ def map_overdue_to_assistant_nag(
     return Nag(assistant, "\n".join(lines), tuple(ask.id for ask in own + overdue))
 
 
-def map_asks_to_owner_nags(asks: list[Ask], owner_name: str, now: int) -> list[Nag]:
+def map_asks_to_owner_nags(asks: list[Ask], owner_name: str, now: int, owner_only: bool = False) -> list[Nag]:
     by_owner: dict[str, list[Ask]] = {}
     for ask in asks:
         by_owner.setdefault(ask.owner, []).append(ask)
     nags: list[Nag] = []
     for owner, owned in by_owner.items():
         lines = [f"Asks from {owner_name} waiting on you (`guild ask show N` for the rest):"]
-        lines.extend(convert_overdue_to_owner_line(ask, owner, owner_name, now) for ask in owned)
+        lines.extend(convert_overdue_to_owner_line(ask, owner, owner_name, now, owner_only) for ask in owned)
         nags.append(Nag(owner, "\n".join(lines), tuple(ask.id for ask in owned)))
     return nags
 
 
 def is_claimed_by_owner(ask: Ask) -> bool:
     return ask.state == "done_claimed" and ask.claim_by == ask.owner
+
+
+def convert_claim_to_owner_ok_line(ask: Ask, now: int, assistant: str) -> str:
+    line = f"#{ask.id} {ask.owner} {ask.state}, {_convert_wait(ask, now)}: {_cut(ask.words, 80)}"
+    if ask.claim_by == assistant:
+        return f"{line} → you claimed it: once the owner says yes, `guild ask close {ask.id}`"
+    return f"{line} → once the owner says yes: `guild ask verify {ask.id} --evidence '…' --how '…'`"
 
 
 def convert_overdue_to_assistant_line(ask: Ask, now: int, assistant: str) -> str:
@@ -729,7 +764,7 @@ def convert_overdue_to_assistant_line(ask: Ask, now: int, assistant: str) -> str
     return f"{line} → its owner claimed it, so you or another lead verify: {verify}"
 
 
-def convert_overdue_to_owner_line(ask: Ask, owner: str, owner_name: str, now: int) -> str:
+def convert_overdue_to_owner_line(ask: Ask, owner: str, owner_name: str, now: int, owner_only: bool = False) -> str:
     state = ask.state
     if ask.reopened_by and ask.reopened_at is not None:
         at = time.strftime("%H:%M", time.localtime(ask.reopened_at / 1000))
@@ -751,6 +786,11 @@ def convert_overdue_to_owner_line(ask: Ask, owner: str, owner_name: str, now: in
             f"stops these reminders; else `guild ask done {ask.id} --claim '…'` when it is done, "
             f"`guild ask note {ask.id} '…'` with news, `guild ask wait {ask.id} --on approval|release '…'`, or "
             f"`guild ask wait {ask.id} --until YYYY-MM-DD[THH:MM] '…'` to pause it"
+        )
+    if owner_only:
+        return (
+            f"{head} → claimed done; it closes only on {owner_name}'s OK, relayed by the assistant: tell it, then "
+            f"`guild ask wait {ask.id} --on approval '…'`, or `guild ask reopen {ask.id} --why '…'`"
         )
     if ask.claim_by == owner:
         return (
@@ -792,7 +832,8 @@ def _send_reminders(conn: sqlite3.Connection, config: Config, now: int) -> list[
 
     found = find_overdue_asks(conn, now, ASK_STALE_HOURS * hour, ASK_VERIFY_HOURS * hour)
     overdue = sendable([a for a in found if not (a.owner == assistant and a.state == "done_claimed")])
-    due_claims = sendable(find_asks_to_verify(conn, now, ASK_TO_VERIFY_HOURS * hour))
+    owner_only = config.autonomy_for("verify") == "owner"
+    due_claims = sendable(find_asks_to_verify(conn, now, ASK_TO_VERIFY_HOURS * hour, owner_only))
     if not overdue and not due_claims:
         return replaced
     sent, to_verify = remind_verifiers(conn, config, due_claims, now)
@@ -808,14 +849,16 @@ def _send_reminders(conn: sqlite3.Connection, config: Config, now: int) -> list[
             return None
         return {int(i) for body, _, _ in delivered for i in _ASK_LINE.findall(body)}
 
-    for nag in map_asks_to_owner_nags([a for a in overdue if a.owner != assistant], config.owner_name, now):
+    for nag in map_asks_to_owner_nags([a for a in overdue if a.owner != assistant], config.owner_name, now, owner_only):
         lines = send(nag)
         if lines is None:
             unreached.append(nag.to)
         else:
             told.update(lines & set(nag.ask_ids))
     # Last, so it can name every owner that could not be told.
-    to_assistant = map_overdue_to_assistant_nag(overdue, to_verify, assistant, config.owner_name, now, unreached)
+    to_assistant = map_overdue_to_assistant_nag(
+        overdue, to_verify, assistant, config.owner_name, now, unreached, owner_only
+    )
     if to_assistant is not None and not is_recipient_locked(conn, config, assistant):
         lines = send(to_assistant) or set()
         told.update(lines & set(to_assistant.ask_ids))
@@ -861,7 +904,9 @@ def list_live_leads(conn: sqlite3.Connection, config: Config) -> list[LiveLead]:
 def pick_verifier(conn: sqlite3.Connection, config: Config, ask: Ask) -> LiveLead | None:
     """A live lead that is neither the ask's owner, nor its claimer, nor the lead above a worker that claimed it: the
     configured verifier_lead when it fits, else fewest open verifications first, then fewest live workers, then by
-    name."""
+    name. None under verify = owner: no lead can verify, so the assistant has the claim."""
+    if config.autonomy_for("verify") == "owner":
+        return None
     row = conn.execute("SELECT claim_conversation FROM asks WHERE id = ?", (ask.id,)).fetchone()
     claim_conversation: str | None = row["claim_conversation"] if row else None
     claim_lead = _find_claim_lead_surface(conn, claim_conversation)
@@ -1024,8 +1069,9 @@ def remind_verifiers(
     live = {lead.name: lead for lead in list_live_leads(conn, config)}
     by_lead: dict[str, tuple[LiveLead, list[Ask]]] = {}
     left: list[Ask] = []
+    owner_only = config.autonomy_for("verify") == "owner"
     for ask in asks:
-        if is_claim_locked(conn, config, ask.id) or is_owner_hidden(conn, config, ask.owner):
+        if owner_only or is_claim_locked(conn, config, ask.id) or is_owner_hidden(conn, config, ask.owner):
             left.append(ask)
             continue
         lead = live.get(ask.verifier or "")

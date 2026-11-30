@@ -301,7 +301,14 @@ def cmd_ask_verify(args: argparse.Namespace, conn: sqlite3.Connection, config: C
     at = now_ms()
     with transaction(conn):
         ask = verify_ask(
-            conn, int(args.id), actor, str(args.evidence), str(args.how), at, config.ask_autoclose_decision
+            conn,
+            int(args.id),
+            actor,
+            str(args.evidence),
+            str(args.how),
+            at,
+            config.ask_autoclose_decision,
+            config.autonomy_for("verify") == "owner",
         )
     told = (
         f"; {config.owner_name} already has its result in Answers"
@@ -336,7 +343,15 @@ def cmd_ask_close(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
             f"only {config.assistant_handle} closes an ask, relaying the owner; the page has the owner's own button"
         )
     with transaction(conn):
-        ask = close_ask(conn, int(args.id), "assistant", actor.handle, now_ms(), args.dropped)
+        ask = close_ask(
+            conn,
+            int(args.id),
+            "assistant",
+            actor.handle,
+            now_ms(),
+            args.dropped,
+            accept_claim=config.autonomy_for("verify") == "owner",
+        )
     print(f"#{ask.id} closed")
     return 0
 

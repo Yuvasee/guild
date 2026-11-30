@@ -53,6 +53,13 @@ NEW_ISSUE_RULES = MappingProxyType(
         "one",
     }
 )
+VERIFY_RULES = MappingProxyType(
+    {
+        "agent": "to verified with evidence of what {owner} sees. After a batch of verifies, one `guild ask summary` "
+        "tells {assistant}.",
+        "owner": "to done with a claim: only {owner}'s OK, relayed by {assistant}, verifies it.",
+    }
+)
 LINEAR_CREATE_RULE = (
     "{new_issue}; never a sub-issue. Several PRs per issue are fine, not for scope growth: new scope is its own task "
     "(Tech Debt if it can), with {owner}'s OK; out of scope too."
@@ -88,8 +95,7 @@ ROLE_TEMPLATE = "\n".join(
         '- Main chunks on the page: `guild work set "<chunk>" <refs> --about "<what and why>"` at start, '
         "`guild work done` at end.",
         "- Typing in your tab is {owner}: answer there; send {assistant} one line per decision.",
-        "- {owner}'s asks (typed here or relayed): `guild ask add` at once, verbatim; to verified with evidence of "
-        "what {owner} sees. After a batch of verifies, one `guild ask summary` tells {assistant}.",
+        "- {owner}'s asks (typed here or relayed): `guild ask add` at once, verbatim; {verify}",
         "- No PR review request as a decision: the page lists open PRs. For {owner}: essence "
         f"visible, details folded. A PR doc follows {REVIEW_DOC_SPEC}; reasons OBSERVED, REPRODUCED or FROM CODE.",
         "- A fix PR or issue needs an observed harm (a failure, user impact, real cost or lost time) with its "
@@ -595,6 +601,7 @@ def convert_lead_to_role(lead: Lead, config: Config) -> str:
         bot=config.review_bot_name,
         pages_dir=config.pages_dir,
         new_issue=NEW_ISSUE_RULES[config.autonomy_for("new_issue")].format(**names),
+        verify=VERIFY_RULES[config.autonomy_for("verify")].format(**names),
         **names,
     )
     return drop_empty_lines(role)

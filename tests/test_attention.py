@@ -518,7 +518,9 @@ def test_urgent_is_only_for_questions_and_shows_on_the_card_and_in_the_audit(
     assert "Calm one" not in audit.stdout
 
 
-def render_role(owner: str = "Sam", overlay_dir: str = "", new_issue: str | None = None) -> str:
+def render_role(
+    owner: str = "Sam", overlay_dir: str = "", new_issue: str | None = None, verify: str | None = None
+) -> str:
     lead = Lead(
         name="alex", display_name="Alex", scope="s", linear_refs=(), tint="blue", alias=None, surface=None,
         previous_handle=None, previous_handle_explicit=False, previous_tab_name=None, previous_workspace=None,
@@ -527,6 +529,8 @@ def render_role(owner: str = "Sam", overlay_dir: str = "", new_issue: str | None
     config = Config(owner_name=owner, assistant_handle="aide", user_alias="sam", overlay_dir=overlay_dir)
     if new_issue is not None:
         config = replace(config, autonomy=MappingProxyType({"new_issue": new_issue}))
+    if verify is not None:
+        config = replace(config, autonomy=MappingProxyType({**config.autonomy, "verify": verify}))
     return convert_lead_to_role(lead, config)
 
 
@@ -535,7 +539,8 @@ def test_lead_role_says_the_urgent_criteria_and_stays_short() -> None:
         assert words in ROLE_TEMPLATE
     for owner in ("the owner", "Sam"):
         for new_issue in (None, "ask", "alone"):
-            assert len(render_role(owner, new_issue=new_issue)) <= ROLE_MAX_CHARS
+            for verify in (None, "agent", "owner"):
+                assert len(render_role(owner, new_issue=new_issue, verify=verify)) <= ROLE_MAX_CHARS
 
 
 def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
@@ -926,3 +931,15 @@ def test_a_stack_child_of_a_pr_held_by_its_gates_sits_with_the_drafts_in_progres
     ]  # fmt: skip
     assert shown["child"]["group_why"] == "in progress: follows parent, which has not passed its gates"
     assert cast(Any, page["attention"])["unranked"] == []
+
+
+def test_lead_role_says_who_verifies_an_ask_by_the_verify_key() -> None:
+    role = render_role()
+    assert (
+        "`guild ask add` at once, verbatim; to verified with evidence of what Sam sees. After a batch of verifies, "
+        "one `guild ask summary` tells aide." in role
+    )
+    assert render_role(verify="agent") == role
+    owner = render_role(verify="owner")
+    assert "to verified" not in owner and "guild ask summary" not in owner
+    assert "only Sam's OK, relayed by aide, verifies it." in owner

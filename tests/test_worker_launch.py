@@ -323,7 +323,7 @@ def test_a_host_worker_runs_on_the_chosen_model_under_a_prefixed_tab_and_a_bare_
 
 def test_lead_role_and_skill_say_no_browser_unless_the_task_says_so() -> None:
     assert "No browser (Chrome, Playwright) unless the task says so, then a hidden tab group" in ROLE_TEMPLATE
-    assert "one `guild ask summary` tells {assistant}." in ROLE_TEMPLATE
+    assert "{verify}" in ROLE_TEMPLATE
     assert " ".join(BROWSER_RULE.split()) in " ".join(SKILL.read_text().split())
 
 

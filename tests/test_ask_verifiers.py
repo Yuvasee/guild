@@ -1,6 +1,8 @@
 import sqlite3
 from collections.abc import Generator
+from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 from conftest import BridgeEnv, SpawnProcess
@@ -17,12 +19,14 @@ from bridge.asks import (
     assign_verifiers,
     change_ask_refs,
     claim_ask_done,
+    close_ask,
     find_overdue_asks,
     get_ask,
     link_card_to_ask,
     list_ask_events,
     list_unassigned_claims,
     pick_verifier,
+    remind_verifiers,
     reopen_ask,
     send_ask_nags,
     send_card_notices,
@@ -629,3 +633,72 @@ def test_a_ref_change_refuses_a_non_url_a_ref_the_ask_lacks_and_no_change(team: 
     ):
         with pytest.raises(AskError, match=message):
             change_ask_refs(team, ask_id, ALEX, added, dropped, 1)
+
+
+OWNER_VERIFIES = replace(CONFIG, autonomy=MappingProxyType({"verify": "owner"}))
+
+
+def test_under_verify_owner_no_lead_is_picked_or_reminded_and_the_assistant_hears_of_the_claim(
+    team: sqlite3.Connection,
+) -> None:
+    assigned = claim(team, "alex", ALEX)
+    assign_verifiers(team, CONFIG, [get_ask(team, assigned)], 0)
+    assert get_ask(team, assigned).verifier == "cleo"
+    fresh = claim(team, "alex", ALEX)
+    assert pick(team, fresh, OWNER_VERIFIES) is None
+    assert assign_verifiers(team, OWNER_VERIFIES, [get_ask(team, fresh)], 0)[0] == [(get_ask(team, fresh), None)]
+    sent, left = remind_verifiers(team, OWNER_VERIFIES, [get_ask(team, assigned)], DAY)
+    assert (sent, [a.id for a in left]) == ([], [assigned])
+    assert pick(team, claim(team, "alex", ALEX)) is not None
+
+
+def test_switching_to_verify_owner_tells_the_assistant_once_even_with_a_lead_assigned(
+    team: sqlite3.Connection,
+) -> None:
+    ask_id = claim(team, "alex", ALEX)
+    assign_verifiers(team, CONFIG, [get_ask(team, ask_id)], 0)
+    assert get_ask(team, ask_id).verifier == "cleo"
+    sent = send_ask_nags(team, OWNER_VERIFIES, DAY, owner_off=False)
+    assert bodies_to(team, sent, "cleo") == []
+    (body,) = bodies_to(team, sent, "aide")
+    assert "awaiting Theo's OK, which you relay" in body
+    assert f"#{ask_id} alex done_claimed" in body and f"once the owner says yes: `guild ask verify {ask_id} " in body
+    assert "no live lead can verify" not in body
+    assert send_ask_nags(team, OWNER_VERIFIES, DAY + HOUR, owner_off=False) == []
+
+
+@pytest.mark.parametrize("claimer", [ALEX, WORKER_OF_BORIS])
+@pytest.mark.parametrize(
+    ("config", "has", "lacks"),
+    [
+        (CONFIG, "verif", "closes only on"),
+        (OWNER_VERIFIES, "it closes only on Theo's OK, relayed by the assistant", "guild ask verify"),
+    ],
+)
+def test_the_owner_session_is_told_to_verify_only_where_verify_is_allowed(
+    team: sqlite3.Connection, claimer: Actor, config: Config, has: str, lacks: str
+) -> None:
+    claim(team, "alex", claimer)
+    (body,) = bodies_to(team, send_ask_nags(team, config, HOUR, owner_off=False), "alex")
+    assert has in body and lacks not in body
+
+
+def test_under_verify_owner_the_assistants_own_claim_is_closed_on_the_owners_yes(team: sqlite3.Connection) -> None:
+    ask_id = claim(team, "aide", Actor("aide", "conv-aide", "assistant"))
+    (body,) = bodies_to(team, send_ask_nags(team, OWNER_VERIFIES, DAY, owner_off=False), "aide")
+    assert f"you claimed it: once the owner says yes, `guild ask close {ask_id}`" in body
+    assert "a lead verifies it" not in body
+
+
+def test_under_verify_owner_the_assistants_close_takes_an_assistant_claim_only(team: sqlite3.Connection) -> None:
+    by_aide = Actor("aide", "conv-aide", "assistant")
+    mine, leads = claim(team, "alex", by_aide), claim(team, "alex", ALEX)
+    with pytest.raises(AskError, match="not verified yet"):
+        close_ask(team, mine, "assistant", "aide", 5)
+    with pytest.raises(AskError, match="not verified yet"):
+        close_ask(team, leads, "assistant", "aide", 5, accept_claim=True)
+    with pytest.raises(AskError, match="says why"):
+        close_ask(team, mine, "assistant", "aide", 5, dropped=" ", accept_claim=True)
+    closed = close_ask(team, mine, "assistant", "aide", 5, accept_claim=True)
+    assert (closed.state, closed.closed_how) == ("closed", "assistant")
+    assert list_ask_events(team, mine)[-1]["note"] == "closed on the owner's OK of the assistant's claim"

@@ -133,6 +133,33 @@ def test_the_claimer_cannot_verify_its_own_claim(conn: sqlite3.Connection) -> No
     assert verify_ask(conn, ask_id, OTHER_LEAD, EVIDENCE, HOW, 4000).state == "closed"
 
 
+@pytest.mark.parametrize("owner_only", [False, True])
+def test_the_claimer_cannot_verify_its_own_claim_under_either_verify_key(
+    conn: sqlite3.Connection, owner_only: bool
+) -> None:
+    ask_id = claimed(conn, by=ASSISTANT)
+    with pytest.raises(AskError, match="claimed done by aide"):
+        verify_ask(conn, ask_id, ASSISTANT, EVIDENCE, HOW, 4000, owner_only=owner_only)
+    assert get_ask(conn, ask_id).state == "done_claimed"
+
+
+def test_verify_owner_refuses_every_session_but_the_assistant_and_its_relayed_ok_closes_the_ask(
+    conn: sqlite3.Connection,
+) -> None:
+    ask_id = claimed(conn, by=LEAD)
+    for other in (OTHER_LEAD, Actor("work-2", "conv-w2", "other")):
+        with pytest.raises(AskError, match=r"needs the owner's OK \(verify = owner\)"):
+            verify_ask(conn, ask_id, other, EVIDENCE, HOW, 4000, owner_only=True)
+    assert get_ask(conn, ask_id).state == "done_claimed"
+    closed = verify_ask(conn, ask_id, ASSISTANT, EVIDENCE, HOW, 4000, owner_only=True)
+    assert (closed.state, closed.evidence_by) == ("closed", "aide")
+
+
+def test_verify_agent_lets_another_lead_verify_as_before(conn: sqlite3.Connection) -> None:
+    ask_id = claimed(conn, by=LEAD)
+    assert verify_ask(conn, ask_id, OTHER_LEAD, EVIDENCE, HOW, 4000, owner_only=False).state == "closed"
+
+
 def test_a_worker_cannot_verify(conn: sqlite3.Connection) -> None:
     ask_id = claimed(conn, by=LEAD)
     with pytest.raises(AskError, match="only a lead or the assistant verifies"):
