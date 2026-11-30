@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import subprocess
 import sys
 import time
@@ -473,3 +474,80 @@ def test_typing_a_bang_or_a_refused_command_into_a_tab_is_refused(command: str) 
 )
 def test_typing_a_read_or_plain_text_into_a_tab_passes(command: str) -> None:
     assert find_rule_refusal(command, PROD) is None
+
+
+SANDBOX = Config(sandbox_repos=("acme/shop",))
+KEPT = "PR 4821 asks to keep its sandbox (PERSIST_SANDBOX in its body): remove the flag from the PR body first"
+
+
+def _queue_pr(conn: sqlite3.Connection, repo: str, number: int, persist: int, closed: bool = False) -> None:
+    conn.execute(
+        "INSERT INTO review_prs (ref, repo, number, title, url, draft, head, head_oid, base, loc, updated_at, "
+        "first_seen_at, fetched_at, persist_sandbox, closed_at) VALUES (?, ?, ?, 't', 'u', 0, 'b', 'o', 'main', 1, 0, "
+        "0, 0, ?, ?)",
+        (f"pr:{repo}#{number}", repo, number, persist, 1 if closed else None),
+    )
+
+
+def _sandbox_decision(conn: sqlite3.Connection, command: str) -> str:
+    output = handle_pre_tool_use(conn, _payload(command), SANDBOX)
+    return json.loads(output)["hookSpecificOutput"]["permissionDecisionReason"] if output else ""
+
+
+TEARDOWNS = [
+    "helm uninstall shop-pr-{n}",
+    "helm --kube-context test-cluster uninstall shop-pr-{n} -n pr-{n}",
+    "helm uninstall shop-pr-{n} --kube-context test-cluster --wait",
+    "kubectl delete ns pr-{n}",
+    "kubectl --context test-cluster delete namespace pr-{n}",
+    "kubectl delete ns pr-{n} --context test-cluster -n other",
+    "ssh box 'helm uninstall shop-pr-{n}'",
+    "helm --kube-context test-cluster uninstall -- shop-pr-{n}",
+    "kubectl --context test-cluster delete ns -- pr-{n}",
+    "kubectl --context test-cluster delete ns/pr-{n}",
+    "kubectl --context test-cluster delete namespace/pr-{n} --grace-period 0",
+    "kubectl --context test-cluster delete --grace-period 0 ns pr-{n}",
+    "helm --kube-context test-cluster uninstall shop-pr-{n} --dry-run",
+    "helm --kube-context test-cluster uninstall shop-pr-{n} --help",
+    "kubectl --context test-cluster delete ns pr-{n} --dry-run=client",
+    "kubectl --context test-cluster delete ns pr-{n} --dry-run --dry-run=false",
+]
+
+
+@pytest.mark.parametrize("template", TEARDOWNS)
+def test_tearing_down_a_sandbox_whose_pr_asks_to_keep_it_is_refused(tmp_path: Path, template: str) -> None:
+    conn = connect(tmp_path / "b.db")
+    _queue_pr(conn, "acme/shop", 4821, 1)
+
+    assert KEPT in _sandbox_decision(conn, template.format(n=4821))
+
+
+@pytest.mark.parametrize("template", TEARDOWNS)
+def test_tearing_down_a_sandbox_the_pr_does_not_keep_or_nobody_knows_passes(tmp_path: Path, template: str) -> None:
+    conn = connect(tmp_path / "b.db")
+    _queue_pr(conn, "acme/shop", 4821, 0)
+    _queue_pr(conn, "acme/shop", 4822, 1, closed=True)
+    _queue_pr(conn, "acme/other", 4823, 1)
+
+    for number in (4821, 4822, 4823, 4824):
+        assert KEPT.split(" asks")[0][:3] not in _sandbox_decision(conn, template.format(n=number))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "helm uninstall shop-pr-4821x --kube-context t",
+        "helm uninstall shop-pr-48210 --kube-context t",
+        "helm uninstall other-shop-pr-4821 --kube-context t",
+        "helm status shop-pr-4821 --kube-context t",
+        "kubectl --context t delete ns pr-4821-foo",
+        "kubectl --context t delete ns xpr-4821",
+        "kubectl --context t delete pod pr-4821",
+        "kubectl --context t get ns pr-4821",
+    ],
+)
+def test_other_names_and_verbs_pass(tmp_path: Path, command: str) -> None:
+    conn = connect(tmp_path / "b.db")
+    _queue_pr(conn, "acme/shop", 4821, 1)
+
+    assert _sandbox_decision(conn, command) == ""

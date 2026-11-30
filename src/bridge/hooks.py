@@ -674,6 +674,44 @@ def _map_cluster_command_to_refusal(program: str, all_args: list[str]) -> str | 
     return _UNNAMED_CLUSTER
 
 
+_KEPT_SANDBOX = (
+    "bridge: PR {number} asks to keep its sandbox (PERSIST_SANDBOX in its body): remove the flag from the PR body "
+    "first, or the next CI run recreates the sandbox"
+)
+_SANDBOX_NAMES_RE = {"kubectl": re.compile(r"pr-(\d+)"), "helm": re.compile(r"[a-z][a-z0-9]*-pr-(\d+)")}
+
+
+def find_kept_sandbox_refusal(conn: sqlite3.Connection, config: Config, command: str) -> str | None:
+    """helm uninstall <release>-pr-<N> or kubectl delete ns pr-<N> while open PR <N> of a sandbox repo carries
+    PERSIST_SANDBOX: CI recreates the sandbox on its next run. A closed PR runs no CI, so its sandbox may go. Only the
+    plain routes: a mistake-stopper, not a lock."""
+    for line, _ in _list_command_lines(command):
+        for words, _ in line:
+            program = os.path.basename(words[0]) if words else ""
+            if program not in _SANDBOX_NAMES_RE:
+                continue
+            args = [word for word in words[1:] if word != "--"]
+            verbs = ("uninstall", "un", "delete", "del") if program == "helm" else ("delete",)
+            positional = _list_positionals(args, limit=None, value_options=_KUBECTL_DEPLOY_VALUE_OPTIONS)
+            if not positional or positional[0] not in verbs:
+                continue
+            names = positional[1:]
+            if program == "kubectl":
+                kinds = ("ns", "namespace", "namespaces")
+                typed = [t.split("/", 1) for t in names if "/" in t]
+                names = [n for k, n in typed if k in kinds] + (names[1:] if names[:1] and names[0] in kinds else [])
+            repos = [r.lower() for r in config.sandbox_repos]
+            query = (
+                "SELECT 1 FROM review_prs WHERE number = ? AND persist_sandbox = 1 AND closed_at IS NULL "
+                f"AND lower(repo) IN ({','.join('?' * len(repos))})"
+            )
+            for name in names:
+                found = _SANDBOX_NAMES_RE[program].fullmatch(name)
+                if found and conn.execute(query, (int(found[1]), *repos)).fetchone():
+                    return _KEPT_SANDBOX.format(number=found[1])
+    return None
+
+
 _SECRET_VALUES = (
     "bridge: this prints secret values (kubectl get secret with -o json, yaml, jsonpath, go-template or "
     "custom-columns). Never read secret values, even filtered. Key names only: kubectl describe secret <name>."
@@ -1746,6 +1784,7 @@ def find_text_denial(
         or find_codex_stdin_refusal(command)
         or (CARD_ANSWER_REFUSAL if is_card_answer(command) else None)
         or find_rule_refusal(command, config)
+        or (find_kept_sandbox_refusal(conn, config, command) if conn else None)
         or find_unnamed_cluster_refusal(command)
         or (find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd()) if local else None)
         or find_overwrite_refusal(command, _str(payload, "cwd") or os.getcwd(), host_checkout)
