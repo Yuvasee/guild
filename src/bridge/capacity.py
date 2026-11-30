@@ -16,17 +16,16 @@ from bridge.leads import Lead, LeadWork, is_surface_locked, lead_dir, list_lead_
 from bridge.procinfo import read_process_table
 from bridge.refs import map_ref_to_label, map_text_to_ref
 from bridge.review_post import is_working_time
-from bridge.reviews import (
+from bridge.review_queue import (
     COMMENTS_OPEN,
     DRAFTS,
     FIXED,
     PUBLISHED,
-    READY,
     WAITING_FOR_OWNER,
     WAITING_FOR_YOU,
     map_db_to_reviews,
-    record_signal_post,
 )
+from bridge.reviews import READY, record_signal_post
 from bridge.workers import (
     WORKER_CAP,
     LiveWorker,

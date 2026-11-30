@@ -181,6 +181,7 @@ from bridge.review_post import (
     spawn_review_post,
     tell_assistant_of_stale_docs,
 )
+from bridge.review_queue import GITHUB_EVERY_S, map_db_to_reviews
 from bridge.review_slack import TOKEN_EVERY_S, apply_seen_posts, map_db_to_slack_freshness, read_slack_once
 from bridge.review_worktree import (
     fill_doc_heads,
@@ -193,14 +194,7 @@ from bridge.review_worktree import (
     read_registered_doc,
     spawn_worktree_job,
 )
-from bridge.reviews import (
-    GITHUB_EVERY_S,
-    add_owner_label,
-    map_db_to_reviews,
-    poll_review_queue,
-    read_github_failure,
-    send_to_handle,
-)
+from bridge.reviews import add_owner_label, poll_review_queue, read_github_failure, send_to_handle
 from bridge.rewake_marks import prune_rewake_marks
 from bridge.sandbox_card import build_card, probe_sandboxes
 from bridge.shadow_filter import EVERY_S as SHADOW_EVERY_S

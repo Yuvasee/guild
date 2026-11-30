@@ -8,7 +8,7 @@ from typing import Any, cast
 from bridge.attention import convert_items_to_parent_order
 from bridge.config import Config
 from bridge.review_post import EXTERNAL, POSTED, POSTED_NO_LINK
-from bridge.reviews import PUBLISHED, map_db_to_reviews
+from bridge.review_queue import PUBLISHED, map_db_to_reviews
 
 TITLE_MAX = 70
 NO_ISSUE = "no issue"

@@ -7,7 +7,7 @@ from types import MappingProxyType
 from typing import cast
 
 from bridge.domains import map_name_to_slug
-from bridge.reviews import BACKPORTS, DRAFTS, FIXED, WAITING_FOR_OWNER, WAITING_FOR_YOU
+from bridge.review_queue import BACKPORTS, DRAFTS, FIXED, WAITING_FOR_OWNER, WAITING_FOR_YOU
 
 MARKED = 3
 QUESTION_MINUTES = 1

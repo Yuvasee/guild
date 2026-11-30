@@ -22,6 +22,7 @@ from bridge.review_post import (
     advance_posts,
     record_publish,
 )
+from bridge.review_queue import map_db_to_reviews
 from bridge.review_slack import (
     CONNECTOR,
     CONNECTOR_RUN_MAX_MS,
@@ -48,7 +49,7 @@ from bridge.review_slack import (
     run_connector_read,
     store_read_state,
 )
-from bridge.reviews import map_db_to_reviews, store_open_prs
+from bridge.reviews import store_open_prs
 
 CHANNEL = "C1"
 TEAM = "https://acme.slack.com/"

@@ -20,7 +20,8 @@ from bridge.guard import Target, find_merge_blocks
 from bridge.hooks import handle_pre_tool_use
 from bridge.restricted import is_ok_message
 from bridge.review_github import GitHubError
-from bridge.reviews import map_db_to_reviews, store_open_prs
+from bridge.review_queue import map_db_to_reviews
+from bridge.reviews import store_open_prs
 from bridge.title_guard import find_restricted_path_refusal
 
 PRICING = RestrictedPath(path="services/pricing/", label="Pricing service", owner="Mira")

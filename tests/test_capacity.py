@@ -33,7 +33,7 @@ from bridge.config import Config
 from bridge.db import connect
 from bridge.leads import LeadWork, lead_dir, set_lead_domains, write_notes
 from bridge.procinfo import ProcessRow
-from bridge.reviews import PUBLISHED, WAITING_FOR_OWNER, WAITING_FOR_YOU
+from bridge.review_queue import PUBLISHED, WAITING_FOR_OWNER, WAITING_FOR_YOU
 from bridge.workers import queue_worker_launch
 
 CONFIG = Config(owner_name="the owner", assistant_handle="aide", work_timezone="UTC")

@@ -17,6 +17,7 @@ from bridge.db import connect, transaction
 from bridge.doc_nav import convert_doc_to_viewable
 from bridge.review_github import DocDiff
 from bridge.review_post import ask_for_doc_updates, ask_for_docs
+from bridge.review_queue import map_db_to_reviews
 from bridge.review_worktree import (
     DETACHED,
     DIRTY,
@@ -44,7 +45,7 @@ from bridge.review_worktree import (
     run_worktree_job,
     write_editor_settings,
 )
-from bridge.reviews import list_docs_to_compare, map_db_to_reviews, store_doc_diff, store_open_prs
+from bridge.reviews import list_docs_to_compare, store_doc_diff, store_open_prs
 
 NOW = 1_793_000_000_000
 UPDATED = "2026-10-26T00:00:00+00:00"

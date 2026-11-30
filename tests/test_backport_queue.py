@@ -9,17 +9,9 @@ from bridge.attention import QueuedPr, map_page_to_ranked_page, map_streams_to_r
 from bridge.backport import BackportVerdict
 from bridge.db import connect, transaction
 from bridge.review_post import ReviewError, advance_posts, ask_for_docs, ask_to_mark_drafts_ready, refuse_backport_post
+from bridge.review_queue import BACKPORTS, WAITING_FOR_OWNER, WAITING_FOR_YOU, map_db_to_reviews
 from bridge.review_worktree import is_worth_preparing, pick_worktree_job
-from bridge.reviews import (
-    BACKPORT_RECHECK_MS,
-    BACKPORTS,
-    WAITING_FOR_OWNER,
-    WAITING_FOR_YOU,
-    list_backports_to_check,
-    map_db_to_reviews,
-    store_backport_check,
-    store_open_prs,
-)
+from bridge.reviews import BACKPORT_RECHECK_MS, list_backports_to_check, store_backport_check, store_open_prs
 
 BACKPORTING = dataclasses.replace(CONFIG, backport_bases=("release/*",))
 BACKPORT = "pr:Org/app#9"

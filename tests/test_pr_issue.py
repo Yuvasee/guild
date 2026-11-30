@@ -31,7 +31,8 @@ from bridge.linear_cli import (
 )
 from bridge.refs import names_issue, needs_issue
 from bridge.review_github import map_node_to_open_pr
-from bridge.reviews import map_db_to_reviews, store_open_prs, tell_issue_missing
+from bridge.review_queue import map_db_to_reviews
+from bridge.reviews import store_open_prs, tell_issue_missing
 from bridge.title_guard import find_missing_issue_refusal
 
 CONFIG = replace(REVIEW_CONFIG, issue_prefixes=("ACME", "OPS"))

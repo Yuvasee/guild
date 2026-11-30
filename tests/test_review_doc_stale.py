@@ -23,8 +23,9 @@ from bridge.review_github import (
 )
 from bridge.review_owner import find_last_pusher
 from bridge.review_post import DOC_ESCALATE_AFTER_MS, ask_for_doc_updates, tell_assistant_of_stale_docs
+from bridge.review_queue import map_db_to_reviews
 from bridge.review_worktree import DocError, map_doc_to_served, register_doc
-from bridge.reviews import list_docs_to_compare, map_db_to_reviews, poll_review_queue, store_open_prs
+from bridge.reviews import list_docs_to_compare, poll_review_queue, store_open_prs
 
 DOC_COMMIT = "d0c" * 13 + "d"
 HEAD = "e1e" * 13 + "e"

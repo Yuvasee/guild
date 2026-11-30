@@ -44,8 +44,9 @@ from bridge.review_post import (
     run_review_post,
     send_to_slack,
 )
+from bridge.review_queue import map_db_to_reviews
 from bridge.review_worktree import REVIEW_LARGE_LOC
-from bridge.reviews import map_db_to_reviews, store_open_prs
+from bridge.reviews import store_open_prs
 from bridge.stall_guard import POST_STALL_AFTER_MS, tell_of_stalls
 
 TEXT = "https://github.com/Org/app/pull/7 - Part of the export project."

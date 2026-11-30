@@ -169,8 +169,8 @@ from bridge.review_post import (
     record_unhold,
     reopen_unsent_post,
 )
+from bridge.review_queue import map_db_to_reviews
 from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc, warn_lost_fixes
-from bridge.reviews import map_db_to_reviews
 from bridge.start_context import CONSTITUTION_PATH
 from bridge.stats import convert_week_to_lines
 from bridge.status_watchers import read_watcher

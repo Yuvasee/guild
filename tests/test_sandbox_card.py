@@ -243,10 +243,10 @@ CARD = "/reviews/Org/app/7/sandbox"
 
 
 def read_sandbox_url(conn: Any, sandbox_repos: tuple[str, ...] = ("org/APP",), app_url: str = APP_URL) -> str | None:
-    import bridge.reviews as reviews
+    import bridge.review_queue as review_queue
 
     config = replace(CONFIG, sandbox_repos=sandbox_repos, sandbox_app_url=app_url)
-    prs = cast(list[dict[str, Any]], reviews.map_db_to_reviews(conn, config, 200_000)["prs"])
+    prs = cast(list[dict[str, Any]], review_queue.map_db_to_reviews(conn, config, 200_000)["prs"])
     return cast("str | None", prs[0]["sandbox_url"])
 
 

@@ -24,7 +24,7 @@ from bridge.refs import map_ref_to_label
 from bridge.review_classify import AGENT, APPROVED, CHANGES_REQUESTED, COLLEAGUE
 from bridge.review_github import GitHubError
 from bridge.review_owner import find_owner
-from bridge.reviews import COMMENT_MAX_CHARS
+from bridge.review_queue import COMMENT_MAX_CHARS
 
 SMALL = "small"
 DRAFT = "draft"
