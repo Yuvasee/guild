@@ -191,7 +191,7 @@ from bridge.reviews import (
     send_to_handle,
 )
 from bridge.rewake_marks import prune_rewake_marks
-from bridge.sandbox_card import build_card
+from bridge.sandbox_card import build_card, probe_sandboxes
 from bridge.shadow_filter import EVERY_S as SHADOW_EVERY_S
 from bridge.shadow_filter import ask_model as ask_shadow_model
 from bridge.shadow_filter import find_start_id as find_shadow_start_id
@@ -1017,6 +1017,7 @@ class DashboardState:
                 for result in settle_unfinished_choices(conn, self.config, self._github, user, now_ms()):
                     self._deliver(result, result.recipients)
                 self._advance_reviews(conn, sent)
+                probe_sandboxes(conn, self.config, now_ms(), self._connection)
         except Exception as exc:
             # Not raised: its own spell tells a failing poll, and the stall watch would tell it a second time.
             print(f"review queue poll failed: {exc}", flush=True)

@@ -1,11 +1,22 @@
+import http.client
 import json
 import re
-from collections.abc import Sequence
+import sqlite3
+import threading
+import traceback
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
 from itertools import groupby
+from typing import Any
 
+from bridge.config import Config
+from bridge.db import now_ms, transaction
+from bridge.errlog import log_error
 from bridge.review_github import GitHubError, run_gh
 
 GH_TIMEOUT_S = 15.0
@@ -264,3 +275,74 @@ def build_card(repo: str, number: int, title: str, doc_html: str | None, doc_url
             details = parse_sandbox_comment(comment)
     how = read_how_to_test(doc_html) if doc_html is not None else None
     return render_card(repo, number, title, details, problem, doc_url, how)
+
+
+SANDBOX_ALIVE_TTL_MS = 5 * 60_000
+SANDBOX_PROBE_TIMEOUT_S = 4.0
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def is_sandbox_alive(url: str) -> bool:
+    """Any answer below 500 from the app address. A dead namespace answers 404 from the ingress default, 502/503, or
+    does not answer at all, so a refused, timed-out, unresolvable or malformed answer counts as dead. A redirect is
+    the sandbox's own answer and is not followed: another endpoint's state is not the sandbox's."""
+    try:
+        with _OPENER.open(url, timeout=SANDBOX_PROBE_TIMEOUT_S) as response:
+            return int(response.status) < 500
+    except urllib.error.HTTPError as exc:
+        return exc.code < 500 and exc.code != 404
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+_PROBE_ROUND = threading.Lock()
+
+
+OpenConnection = Callable[[], AbstractContextManager[sqlite3.Connection]]
+
+
+def probe_sandboxes(
+    conn: sqlite3.Connection, config: Config, now: int, open_connection: OpenConnection
+) -> threading.Thread | None:
+    """Starts a round that stores whether each open PR's sandbox answers, for those not looked at within the TTL: the
+    PRs table links the card only for a live one. One daemon thread asks them one at a time and stores each answer as
+    it comes, so the poll never waits and at most one request is in flight; a round that finds the previous one still
+    running is skipped. Returns the thread, or None when nothing was started."""
+    if not config.sandbox_app_url:
+        return None
+    due = [
+        (str(r["ref"]), config.sandbox_app_url.format(number=r["number"]))
+        for r in conn.execute(
+            "SELECT ref, repo, number FROM review_prs WHERE closed_at IS NULL "
+            "AND (sandbox_checked_at IS NULL OR sandbox_checked_at < ?)",
+            (now - SANDBOX_ALIVE_TTL_MS,),
+        )
+        if config.has_sandbox(str(r["repo"]))
+    ]
+    if not due or not _PROBE_ROUND.acquire(blocking=False):
+        return None
+    thread = threading.Thread(target=_probe_round, args=(due, open_connection), daemon=True)
+    thread.start()
+    return thread
+
+
+def _probe_round(due: list[tuple[str, str]], open_connection: OpenConnection) -> None:
+    try:
+        for ref, url in due:
+            alive = is_sandbox_alive(url)
+            with open_connection() as conn, transaction(conn):
+                conn.execute(
+                    "UPDATE review_prs SET sandbox_alive = ?, sandbox_checked_at = ? WHERE ref = ?",
+                    (int(alive), now_ms(), ref),
+                )
+    except Exception:
+        log_error("sandbox_probe", traceback.format_exc())
+    finally:
+        _PROBE_ROUND.release()

@@ -1,18 +1,20 @@
 import threading
+import time
 import urllib.error
 import urllib.request
-from collections.abc import Generator
+from collections.abc import Callable, Generator
+from contextlib import AbstractContextManager, closing
 from dataclasses import replace
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from conftest import BridgeEnv
-from test_reviews import CONFIG, make_pr, ready_view, setup_pr
+from test_reviews import CONFIG, make_pr, setup_pr
 
 from bridge import sandbox_card
-from bridge.db import transaction
+from bridge.db import connect, transaction
 from bridge.review_github import GitHubError
 from bridge.reviews import store_open_prs
 from bridge.sandbox_card import (
@@ -235,13 +237,204 @@ def test_the_state_serves_the_card_only_for_a_listed_repo_and_a_known_pr_and_fin
     assert calls == ["Org/app"]
 
 
-def test_only_a_pr_of_a_sandbox_repo_gets_the_link(tmp_path: Path) -> None:
-    conn = setup_pr(tmp_path)
-    assert ready_view(conn)[0]["sandbox_url"] is None
+APP_URL = "https://pr-{number}.sandbox.example.test"
+URL7 = "https://pr-7.sandbox.example.test"
+CARD = "/reviews/Org/app/7/sandbox"
+
+
+def read_sandbox_url(conn: Any, sandbox_repos: tuple[str, ...] = ("org/APP",), app_url: str = APP_URL) -> str | None:
     import bridge.reviews as reviews
 
-    prs = cast(
-        list[dict[str, Any]],
-        reviews.map_db_to_reviews(conn, replace(CONFIG, sandbox_repos=("org/APP",)), 200_000)["prs"],
+    config = replace(CONFIG, sandbox_repos=sandbox_repos, sandbox_app_url=app_url)
+    prs = cast(list[dict[str, Any]], reviews.map_db_to_reviews(conn, config, 200_000)["prs"])
+    return cast("str | None", prs[0]["sandbox_url"])
+
+
+def open_db_of(conn: Any) -> Callable[[], AbstractContextManager[Any]]:
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    return lambda: closing(connect(Path(path)))
+
+
+def start_probe(conn: Any, now: int, monkeypatch: pytest.MonkeyPatch) -> threading.Thread | None:
+    monkeypatch.setattr(sandbox_card, "now_ms", lambda: now)
+    config = replace(CONFIG, sandbox_repos=("org/APP",), sandbox_app_url=APP_URL)
+    return sandbox_card.probe_sandboxes(conn, config, now, open_db_of(conn))
+
+
+def probe(conn: Any, now: int, alive_now: bool, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    asked: list[str] = []
+
+    def alive(url: str) -> bool:
+        asked.append(url)
+        return alive_now
+
+    monkeypatch.setattr(sandbox_card, "is_sandbox_alive", alive)
+    thread = start_probe(conn, now, monkeypatch)
+    if thread:
+        thread.join(5)
+    return asked
+
+
+def test_a_pr_has_no_link_before_its_sandbox_is_known_to_answer(tmp_path: Path) -> None:
+    assert read_sandbox_url(setup_pr(tmp_path)) is None
+
+
+def test_a_live_sandbox_shows_the_link_and_a_dead_one_hides_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = setup_pr(tmp_path)
+    probe(conn, 1_000_000, True, monkeypatch)
+    assert read_sandbox_url(conn) == CARD
+    probe(conn, 1_000_000 + sandbox_card.SANDBOX_ALIVE_TTL_MS + 1, False, monkeypatch)
+    assert read_sandbox_url(conn) is None
+
+
+def test_a_live_sandbox_of_a_repo_without_sandboxes_shows_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = setup_pr(tmp_path)
+    probe(conn, 1_000_000, True, monkeypatch)
+    assert read_sandbox_url(conn, sandbox_repos=()) is None
+
+
+def test_clearing_the_app_address_hides_a_link_stored_while_it_was_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = setup_pr(tmp_path)
+    probe(conn, 1_000_000, True, monkeypatch)
+    assert read_sandbox_url(conn, app_url="") is None
+
+
+def test_a_second_round_is_skipped_while_one_runs_and_the_poll_does_not_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = setup_pr(tmp_path)
+    release = threading.Event()
+    asked: list[str] = []
+
+    def slow(url: str) -> bool:
+        asked.append(url)
+        release.wait(5)
+        return True
+
+    monkeypatch.setattr(sandbox_card, "is_sandbox_alive", slow)
+    first = start_probe(conn, 1_000_000, monkeypatch)
+    assert first is not None and start_probe(conn, 1_000_001, monkeypatch) is None
+    assert read_sandbox_url(conn) is None
+    release.set()
+    first.join(5)
+    assert asked == [URL7] and read_sandbox_url(conn) == CARD
+
+
+def test_each_answer_is_stored_as_it_arrives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(), make_pr(ref="pr:Org/app#8", number=8, head="dev/y", head_oid="b1")], 500)
+    stored_when_asked: list[int] = []
+    open_db = open_db_of(conn)
+
+    def alive(url: str) -> bool:
+        with open_db() as other:
+            stored_when_asked.append(
+                other.execute("SELECT count(*) FROM review_prs WHERE sandbox_alive IS NOT NULL").fetchone()[0]
+            )
+        return True
+
+    monkeypatch.setattr(sandbox_card, "is_sandbox_alive", alive)
+    thread = start_probe(conn, 1_000_000, monkeypatch)
+    assert thread is not None
+    thread.join(5)
+    assert stored_when_asked == [0, 1]
+
+
+def test_a_probe_that_times_out_is_recorded_as_dead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Hang(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            time.sleep(1)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Hang)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(sandbox_card, "SANDBOX_PROBE_TIMEOUT_S", 0.2)
+    conn = setup_pr(tmp_path)
+    config = replace(
+        CONFIG, sandbox_repos=("org/APP",), sandbox_app_url=f"http://127.0.0.1:{server.server_port}/{{number}}"
     )
-    assert prs[0]["sandbox_url"] == "/reviews/Org/app/7/sandbox"
+    try:
+        thread = sandbox_card.probe_sandboxes(conn, config, 1_000_000, open_db_of(conn))
+        assert thread is not None
+        thread.join(5)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert conn.execute("SELECT sandbox_alive, sandbox_checked_at FROM review_prs").fetchone()[0] == 0
+
+
+def test_the_probe_does_not_ask_again_inside_its_lifetime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = setup_pr(tmp_path)
+    ttl = sandbox_card.SANDBOX_ALIVE_TTL_MS
+    assert probe(conn, 1_000_000, True, monkeypatch) == [URL7]
+    assert probe(conn, 1_000_000 + ttl - 1, False, monkeypatch) == []
+    assert read_sandbox_url(conn) == CARD
+    assert probe(conn, 1_000_000 + ttl + 1, False, monkeypatch) == [URL7]
+
+
+def test_nothing_is_probed_without_an_app_address_or_for_a_repo_without_sandboxes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = setup_pr(tmp_path)
+
+    def fail(url: str) -> bool:
+        pytest.fail(url)
+
+    monkeypatch.setattr(sandbox_card, "is_sandbox_alive", fail)
+    open_db = open_db_of(conn)
+    assert sandbox_card.probe_sandboxes(conn, replace(CONFIG, sandbox_repos=("org/APP",)), 1_000_000, open_db) is None
+    assert sandbox_card.probe_sandboxes(conn, replace(CONFIG, sandbox_app_url=APP_URL), 1_000_000, open_db) is None
+
+
+class _Answer(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        if self.path == "/garbage":
+            self.wfile.write(b"not http\r\n\r\n")
+            return
+        self.send_response(int(self.path.removeprefix("/")))
+        if self.path == "/302":
+            self.send_header("Location", "/404")
+        self.end_headers()
+
+    def log_message(self, format: str, *args: Any) -> None:
+        pass
+
+
+def test_a_sandbox_is_alive_for_an_answer_below_500_except_the_ingress_404() -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Answer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert [sandbox_card.is_sandbox_alive(f"{base}/{code}") for code in (200, 401, 302, 404, 503)] == [
+            True,
+            True,
+            True,
+            False,
+            False,
+        ]
+        assert not sandbox_card.is_sandbox_alive(f"{base}/garbage")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert not sandbox_card.is_sandbox_alive(base)
+
+
+def test_each_answer_is_stamped_when_it_arrives(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = setup_pr(tmp_path)
+
+    def alive(url: str) -> bool:
+        monkeypatch.setattr(sandbox_card, "now_ms", lambda: 1_234_567)
+        return True
+
+    monkeypatch.setattr(sandbox_card, "is_sandbox_alive", alive)
+    thread = start_probe(conn, 1_000_000, monkeypatch)
+    assert thread is not None
+    thread.join(5)
+    assert conn.execute("SELECT sandbox_checked_at FROM review_prs").fetchone()[0] == 1_234_567

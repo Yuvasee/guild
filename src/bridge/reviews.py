@@ -1422,7 +1422,11 @@ def map_row_to_review(
         "head_oid": row["head_oid"],
         "can_ok_merge": can_ok_merge(config, row, siblings),
         "persist_sandbox": bool(row["persist_sandbox"]),
-        "sandbox_url": f"/reviews/{row['repo']}/{row['number']}/sandbox" if config.has_sandbox(row["repo"]) else None,
+        "sandbox_url": (
+            f"/reviews/{row['repo']}/{row['number']}/sandbox"
+            if config.has_sandbox(row["repo"]) and config.sandbox_app_url and row["sandbox_alive"]
+            else None
+        ),
         "merge_ok_needs": map_row_to_merge_ok_needs(row, siblings),
         "merge_blocked_by_github": map_row_to_merge_blocked_by_github(row),
         "merge_ok": load_merge_ok(conn, ref, str(row["head_oid"])),

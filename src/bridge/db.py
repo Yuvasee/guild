@@ -1022,6 +1022,10 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE review_prs ADD COLUMN changes_requested_by TEXT NOT NULL DEFAULT '[]';
     """,
+    """
+    ALTER TABLE review_prs ADD COLUMN sandbox_alive INTEGER;
+    ALTER TABLE review_prs ADD COLUMN sandbox_checked_at INTEGER;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

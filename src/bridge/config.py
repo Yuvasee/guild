@@ -137,7 +137,9 @@ class Config:
     review_excluded_repos: tuple[str, ...] = ()
     """owner/repo whose PRs never enter the review queue: no owner queue, no approval gate, no Slack post."""
     sandbox_repos: tuple[str, ...] = ()
-    """owner/repo whose PRs get a sandbox: the PRs table links each one's sandbox card."""
+    """owner/repo whose PRs get a sandbox: the PRs table links each one's sandbox card while the sandbox answers."""
+    sandbox_app_url: str = ""
+    """A sandbox's app address with {number} for the PR number; empty means no sandbox is probed and no link shows."""
     pr_issue_exempt_repos: tuple[str, ...] = ()
     """owner/repo of review_org whose PRs may name no issue: the guard lets gh pr create pass, the queue marks none."""
     """Base-branch globs (e.g. "release/*") whose PRs need no approval when their diff equals merged default-branch PRs
@@ -441,6 +443,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         backport_bases=_str_list(raw, "backport_bases", defaults.backport_bases),
         review_excluded_repos=_str_list(raw, "review_excluded_repos", defaults.review_excluded_repos),
         sandbox_repos=_str_list(raw, "sandbox_repos", defaults.sandbox_repos),
+        sandbox_app_url=_str(raw, "sandbox_app_url", defaults.sandbox_app_url),
         pr_issue_exempt_repos=_str_list(raw, "pr_issue_exempt_repos", defaults.pr_issue_exempt_repos),
         laptop_agent_cap=_int(raw, "laptop_agent_cap", defaults.laptop_agent_cap),
         worker_model=_str(raw, "worker_model", defaults.worker_model),
