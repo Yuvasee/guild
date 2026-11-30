@@ -150,6 +150,7 @@ from bridge.registry import (
 from bridge.remote import collect, list_remote_sessions
 from bridge.remote import store as store_remote
 from bridge.review_github import GitHubError, run_gh
+from bridge.review_merge import MergeOkRefused, record_merge_ok
 from bridge.review_owner import find_issue_lead, find_owner_of_ref
 from bridge.review_post import (
     ReviewError,
@@ -183,12 +184,10 @@ from bridge.review_worktree import (
 )
 from bridge.reviews import (
     GITHUB_EVERY_S,
-    MergeOkRefused,
     add_owner_label,
     map_db_to_reviews,
     poll_review_queue,
     read_github_failure,
-    record_merge_ok,
     send_to_handle,
 )
 from bridge.rewake_marks import prune_rewake_marks

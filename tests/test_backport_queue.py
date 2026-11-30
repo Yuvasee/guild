@@ -155,7 +155,7 @@ def test_a_backport_never_reads_waiting_for_you_shows_no_doc_and_loses_its_revie
 
 
 def test_a_waiver_from_an_answered_decision_stands_in_for_the_approval(tmp_path: Path) -> None:
-    from bridge.reviews import clear_approval_waiver, record_approval_waiver
+    from bridge.review_merge import clear_approval_waiver, record_approval_waiver
 
     conn = setup(tmp_path)
     with transaction(conn):

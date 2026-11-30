@@ -13,6 +13,7 @@ from test_reviews import CONFIG, REF, add_lead, add_session, make_pr, setup_pr
 
 from bridge.config import Config
 from bridge.db import transaction
+from bridge.review_merge import store_merge_blocks
 from bridge.review_post import (
     COMMENT_MAX_CHARS,
     DRY_RUN,
@@ -44,7 +45,7 @@ from bridge.review_post import (
     send_to_slack,
 )
 from bridge.review_worktree import REVIEW_LARGE_LOC
-from bridge.reviews import map_db_to_reviews, store_merge_blocks, store_open_prs
+from bridge.reviews import map_db_to_reviews, store_open_prs
 from bridge.stall_guard import POST_STALL_AFTER_MS, tell_of_stalls
 
 TEXT = "https://github.com/Org/app/pull/7 - Part of the export project."

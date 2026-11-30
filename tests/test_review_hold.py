@@ -25,8 +25,9 @@ from bridge.guard import (
     map_merge_blocks_to_lines,
 )
 from bridge.hooks import handle_pre_tool_use
+from bridge.review_merge import store_merge_blocks
 from bridge.review_post import ReviewError, record_hold, record_publish, record_published_elsewhere, record_unhold
-from bridge.reviews import READY, WAITING_FOR_YOU, map_db_to_reviews, store_merge_blocks, store_open_prs
+from bridge.reviews import READY, WAITING_FOR_YOU, map_db_to_reviews, store_open_prs
 
 OWNER = Config(review_org="Org", review_author="me", review_bot_logins=("bot",), owner_name="Theo")
 

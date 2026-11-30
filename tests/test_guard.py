@@ -262,7 +262,8 @@ def test_a_merge_waits_for_approval_owners_comments_and_green_ci_by_number_and_b
 ) -> None:
     from test_reviews import make_pr
 
-    from bridge.reviews import store_merge_blocks, store_open_prs
+    from bridge.review_merge import store_merge_blocks
+    from bridge.reviews import store_open_prs
 
     pair = Pair(bridge_env, spawn_process)
     web = repo(bridge_env.root / "web")

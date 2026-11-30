@@ -69,13 +69,12 @@ from bridge.review_github import (
     map_reviews_to_change_requesters,
     map_threads_to_review_threads,
 )
+from bridge.review_merge import MergeOkRefused, can_ok_merge, record_merge_ok, store_merge_blocks
 from bridge.review_owner import find_issue_lead, find_last_pusher, find_owner, find_owner_of_ref, record_tab_parents
 from bridge.review_stacks import Dependencies, map_prs_to_dependencies, store_dependencies
 from bridge.review_worktree import has_owner_reviewed
 from bridge.reviews import (
     READY,
-    MergeOkRefused,
-    can_ok_merge,
     count_commits_since,
     load_known_heads,
     map_db_to_reviews,
@@ -85,8 +84,6 @@ from bridge.reviews import (
     map_row_to_backport_state,
     poll_review_queue,
     read_dependency_states,
-    record_merge_ok,
-    store_merge_blocks,
     store_open_prs,
     store_review_threads,
     take_comment_wakes,

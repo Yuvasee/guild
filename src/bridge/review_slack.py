@@ -15,6 +15,7 @@ from typing import Any, cast
 
 from bridge.config import Config, state_dir
 from bridge.db import now_ms, transaction
+from bridge.review_merge import store_merge_blocks
 from bridge.review_post import (
     EXTERNAL,
     POSTED,
@@ -24,7 +25,6 @@ from bridge.review_post import (
     build_send_env,
     read_event_blocks,
 )
-from bridge.reviews import store_merge_blocks
 
 TOKEN = "token"
 CONNECTOR = "connector"
