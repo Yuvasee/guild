@@ -31,7 +31,8 @@ as Safari's JPEG and a crop per circle stay well under it, and only one loopback
 NOTE_IN_MESSAGE_CHARS = 300
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _RESERVED = frozenset({"report.json", "note.md"})
-_OWN_IMAGE_SRC = re.compile(rb"""(<img\b[^>]*?\ssrc=)(["'])(\w[\w.-]*)\2""", re.IGNORECASE)
+_OWN_IMAGE_SRC = re.compile(rb"""(<img\b[^>]*?\bsrc\s*=\s*)(["'])(\w[\w.-]*)\2""", re.IGNORECASE)
+_BASE_TAG = re.compile(rb"<base\b", re.IGNORECASE)
 
 
 class PinpointError(ValueError):
@@ -68,7 +69,11 @@ def convert_doc_to_pinpointed(doc: bytes, repo: str, number: int, key: str) -> b
     so another doc or an outside site cannot do either."""
     if not bundle_file().is_file():
         return doc
-    doc = _OWN_IMAGE_SRC.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + f"?k={key}".encode() + m.group(2), doc)
+    # Under a <base> a bare name may point at another site, which would then get the key.
+    if not _BASE_TAG.search(doc):
+        doc = _OWN_IMAGE_SRC.sub(
+            lambda m: m.group(1) + m.group(2) + m.group(3) + f"?k={key}".encode() + m.group(2), doc
+        )
     url = html.escape(f"/api/pinpoint?doc={repo}/{number}")
     return convert_page_to_pinpointed(doc, f' data-key="{key}" data-url="{url}"')
 
@@ -166,7 +171,8 @@ def find_delivery(
     assistant = config.assistant_handle
     if doc is not None:
         repo, number = doc
-        found_owner = find_owner_of_ref(conn, config, f"pr:{repo}#{number}", "")
+        # Only a known owner: a guessed one could be any session that mentioned the PR, and this is the owner's message.
+        found_owner = find_owner_of_ref(conn, config, f"pr:{repo}#{number}", "", owned_only=True)
         owner = () if found_owner is None or _is_on_a_host(conn, found_owner.handle) else (found_owner.handle,)
         return Delivery((*owner, assistant), f"the review doc /reviews/{repo}/{number}/doc")
     if path.startswith("/p/"):

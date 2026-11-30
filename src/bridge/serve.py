@@ -1168,7 +1168,8 @@ class DashboardState:
         return convert_doc_to_pinpointed(convert_page_to_themed(doc, self.read_theme()), repo, number, key)
 
     def is_doc_key(self, key: str | None, repo: str, number: int) -> bool:
-        return hmac.compare_digest(key or "", build_doc_key(self.pinpoint_secret, repo, number))
+        # Bytes: a header may carry any character, and compare_digest refuses non-ASCII text.
+        return hmac.compare_digest((key or "").encode(), build_doc_key(self.pinpoint_secret, repo, number).encode())
 
     def receive_pinpoint(self, body: bytes, content_type: str, doc: tuple[str, int] | None = None) -> tuple[int, str]:
         """Saves the report, then hands it to the page's owner as the owner's message. The folder stays even when
@@ -1797,15 +1798,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._set_theme()
             return
         if match := _DOC_PINPOINT_PATH.fullmatch(self.path):
-            repo, number = match.group(1), int(match.group(2))
-            if (
-                self.headers.get("Origin") != "null"
-                or not self._own_host()
-                or not self.state.is_doc_key(self.headers.get("X-Pinpoint-Key"), repo, number)
-            ):
-                self._send(403, "text/plain", b"forbidden", _FROM_DOC)
-                return
-            self._receive_pinpoint((repo, number), _FROM_DOC)
+            self._receive_pinpoint((match.group(1), int(match.group(2))))
             return
         if not self._trusted_request():
             return
@@ -1939,15 +1932,24 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.state.write_theme(theme)
         self._send(204, "text/plain", b"")
 
-    def _receive_pinpoint(self, doc: tuple[str, int] | None = None, cors: tuple[tuple[str, str], ...] = ()) -> None:
+    def _receive_pinpoint(self, doc: tuple[str, int] | None = None) -> None:
         """Ahead of the general gate: the library's form post sends no X-Bridge header, and screenshots outgrow the
         64 KB cap. The browser's own fetch headers are still required, so only our pages can send it; a review doc,
-        whose origin is opaque, was checked by its key."""
+        whose origin is opaque, only with its own key."""
+        cors = _FROM_DOC if doc is not None else ()
         if doc is None and (
             self.headers.get("Sec-Fetch-Site") != "same-origin"
             or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
         ):
             self._send(403, "text/plain", b"forbidden")
+            return
+        if doc is not None and (self.headers.get("Origin") != "null" or not self._own_host()):
+            self._send(403, "text/plain", b"forbidden", cors)
+            return
+        if doc is not None and not self.state.is_doc_key(self.headers.get("X-Pinpoint-Key"), *doc):
+            # Each server start makes new keys, so a doc opened before a restart is the usual case.
+            detail = b"this doc's key is out of date: copy your note, reload the doc and send again"
+            self._send(403, "text/plain", detail, cors)
             return
         length = self.headers.get("Content-Length") or ""
         if not length.isdigit():
@@ -1962,14 +1964,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
         )
         self._send(status, "text/plain; charset=utf-8", detail.encode(), cors)
 
-    def _own_host(self) -> bool:
+    def _own_hosts(self) -> tuple[str, str]:
         port = int(self.server.server_address[1])  # pyright: ignore[reportUnknownArgumentType, reportIndexIssue]
-        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+        return f"127.0.0.1:{port}", f"localhost:{port}"
+
+    def _own_host(self) -> bool:
+        return self.headers.get("Host") in self._own_hosts()
 
     def _trusted_request(self) -> bool:
         """Rejects DNS rebinding: only our own host names, and same-origin when a browser sends Origin."""
-        port = int(self.server.server_address[1])  # pyright: ignore[reportUnknownArgumentType, reportIndexIssue]
-        allowed = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        allowed = self._own_hosts()
         origin = self.headers.get("Origin")
         if self.headers.get("Host") not in allowed or (
             origin is not None and origin.removeprefix("http://") not in allowed

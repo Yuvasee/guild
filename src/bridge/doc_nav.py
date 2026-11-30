@@ -16,6 +16,7 @@ MIN_HEADINGS = 2
 NAV_MAX_BYTES = 2_000_000
 _HEAD_END_RE = re.compile(r"</head\s*>", re.I)
 ADDED = "data-bridge-added"
+_IMAGE_KEY_RE = re.compile(r"""(<img\b[^>]*?\bsrc\s*=\s*["']\w[\w.-]*)\?k=[0-9a-f]{64}(?=["'])""", re.I)
 """Marks every element bridge adds to a page, served or live, so a saved copy loses exactly those."""
 TERMS_ADDED = "data-bridge-terms"
 """Beside the terms flag when bridge, not the doc, set it."""
@@ -538,7 +539,9 @@ def remove_injected_parts(text: str) -> tuple[str, list[str]]:
         return text, []
     for start, end, piece in sorted(scanner.edits, key=lambda edit: edit[0], reverse=True):
         text = text[:start] + piece + text[end:]
-    return text, scanner.found
+    # The pinpoint key on a served review doc's images, so a saved copy registers its images again.
+    text, keyed = _IMAGE_KEY_RE.subn(r"\1", text)
+    return text, scanner.found + (["pinpoint image keys"] if keyed else [])
 
 
 def convert_doc_to_viewable(doc: bytes) -> bytes:

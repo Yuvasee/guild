@@ -18,11 +18,13 @@ from test_sandbox_card import COMMENT
 from bridge import pinpoint, sandbox_card, serve
 from bridge.config import load_config
 from bridge.db import transaction
+from bridge.doc_nav import remove_injected_parts
 from bridge.pages import add_page
 from bridge.pinpoint import (
     MAX_PINPOINT_BYTES,
     PinpointError,
     build_doc_key,
+    convert_doc_to_pinpointed,
     find_delivery,
     map_form_to_report,
     write_report_folder,
@@ -391,6 +393,14 @@ options.host.onOpen();
 eq(window.bridgePinpointOpen, true);
 options.host.onClose();
 eq(window.bridgePinpointOpen, false);
+
+// A review doc's tag names its own address and key.
+delete window.bridgePinpoint;
+document.currentScript = { dataset: { url: "/api/pinpoint?doc=Org/app/7", key: "k7" } };
+eval(SCRIPT);
+added[1].onload();
+eq(options.transport.transport.url, "/api/pinpoint?doc=Org/app/7");
+eq(options.transport.transport.key, "k7");
 """
 
 
@@ -426,6 +436,7 @@ def test_a_review_doc_posts_only_to_its_own_address_with_its_own_key(server: Ser
     doc = "/api/pinpoint?doc=Org/app/7"
     for path, headers in (
         (doc, {**doc_headers(server, other)}),
+        (doc, {**doc_headers(server, "é")}),
         (doc, {k: v for k, v in doc_headers(server, key).items() if k != "X-Pinpoint-Key"}),
         (doc, {**doc_headers(server, key), "Origin": "https://evil.example"}),
         (doc, {**doc_headers(server, key), "Host": "evil.example"}),
@@ -435,6 +446,9 @@ def test_a_review_doc_posts_only_to_its_own_address_with_its_own_key(server: Ser
     ):
         status, response, _ = server.request("POST", form, headers, path)
         assert status == 403, (path, headers)
+    assert "reload the doc" in server.request("POST", form, doc_headers(server, other), doc)[2], (
+        "a key from before a restart"
+    )
     status, response, detail = server.request("POST", form, doc_headers(server, key), doc)
     assert status == 409 and "saved in" in detail, "nobody is live to take it, but the report is kept"
     assert response["Access-Control-Allow-Origin"] == "null", "the doc's page may read the answer"
@@ -458,14 +472,14 @@ def test_a_review_docs_snapshot_reads_only_its_own_images_and_only_with_its_key(
         return None if found is None else ("image/png", found)
 
     def serve_doc_with_images(*_: object) -> bytes:
-        return b'<body><img alt="x" src="shot.png"><img src="/a.png">'
+        return b'<body><img alt="x" src="shot.png"><img src="/a.png"><img\n src = \'b.png\'>'
 
     monkeypatch.setattr(serve, "map_doc_to_served", serve_doc_with_images)
     monkeypatch.setattr(serve, "read_doc_image", read_image)
     key = build_doc_key(server.state.pinpoint_secret, "Org/app", 7)
 
     page = server.request("GET", path="/reviews/Org/app/7/doc")[2]
-    assert f'<img alt="x" src="shot.png?k={key}"><img src="/a.png">' in page, "only its own images carry its key"
+    assert f'<img alt="x" src="shot.png?k={key}"><img src="/a.png"><img\n src = \'b.png?k={key}\'>' in page
 
     status, response, body = server.request(
         "GET", headers={"Origin": "null"}, path=f"/reviews/Org/app/7/shot.png?k={key}"
@@ -510,3 +524,12 @@ def test_a_review_docs_report_goes_to_its_prs_owner_and_a_remote_or_missing_owne
     with transaction(conn):
         conn.execute("DELETE FROM claims")
     assert send("Nobody owns it")[1] == ["b"]
+
+
+def test_a_saved_served_doc_registers_its_images_again_and_a_doc_with_a_base_keys_none(installed_bundle: Path) -> None:
+    doc = b'<html><body><img alt="Before (main today)" src="shot.png"></body></html>'
+    served = convert_doc_to_pinpointed(doc, "Org/app", 7, "a" * 64)
+    assert b"shot.png?k=" in served
+    assert remove_injected_parts(served.decode())[0] == doc.decode(), "the loader tag and the image keys both go"
+    based = b'<html><head><base href="https://cdn.example/r/"></head><body><img src="shot.png"></body></html>'
+    assert b"?k=" not in convert_doc_to_pinpointed(based, "Org/app", 7, "a" * 64), "the key would go to cdn.example"
