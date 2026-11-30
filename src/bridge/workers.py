@@ -45,7 +45,7 @@ _LABEL_MAX_CHARS = 80
 _SUBAGENT_QUIET_MS = 120_000
 _HOST_STATUS_WORDS = {"active": "active", "idle": "completed"}
 _STATUS_WORDS = {"active": "working", "completed": "done, idle", "blocked": "waiting on a dialog"}
-_CHILD_HELPER_MARKS = ("mcp", "caffeinate", WAITER_SCRIPT)
+_CHILD_HELPER_MARKS = ("mcp", "caffeinate", "langserver", WAITER_SCRIPT)
 _TMUX_OWN_SOCKET_RE = re.compile(r"\btmux(\s+-\S+)*\s+-[LS]\b")
 # Left behind by ordinary commands and not anyone's work. A tmux server is judged by its sessions instead.
 # zmx hosts a live agterm session: the tab itself, which closing the tab ends.

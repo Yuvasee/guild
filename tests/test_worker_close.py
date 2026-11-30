@@ -170,7 +170,11 @@ def test_live_background_shell_refuses(worker: Worker) -> None:
 
 def test_helpers_alone_do_not_refuse(worker: Worker) -> None:
     pid = worker.team.b
-    worker.stub_output("ps", f"801 {pid} npm exec @playwright/mcp@latest\n802 {pid} caffeinate -i -t 300\n")
+    worker.stub_output(
+        "ps",
+        f"801 {pid} npm exec @playwright/mcp@latest\n802 {pid} caffeinate -i -t 300\n"
+        f"803 {pid} node /opt/node/bin/pyright-langserver --stdio\n",
+    )
 
     done = worker.close()
 

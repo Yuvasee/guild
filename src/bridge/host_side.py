@@ -23,7 +23,8 @@ TMUX_SOCKET = "gbridge"
 GBRIDGE_MARK = "# gbridge: installed by bridge"
 WORKER_RE = re.compile(r"g-[a-z0-9][a-z0-9-]{0,48}")
 SNAPSHOT_MARK = "/shell-snapshots/snapshot-"
-HELPER_MARKS = ("mcp", "caffeinate")
+# Claude Code's language servers (an LSP plugin) live and die with the claude process, like its MCP servers.
+HELPER_MARKS = ("mcp", "caffeinate", "langserver")
 SUBAGENT_QUIET_S = 120
 HOOK_EVENTS = (
     "SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "PostToolUse", "PostToolUseFailure", "Notification",
