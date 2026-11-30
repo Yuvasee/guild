@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from bridge.agent_prefix import ROBOT
 from bridge.claims import Holder, map_row_to_holder
-from bridge.config import Config, state_dir
+from bridge.config import AUTONOMY_DEFAULTS, Config, state_dir
 from bridge.db import transaction
 from bridge.gitinfo import RepoFacts, read_repo_facts
 from bridge.procinfo import process_start_ms
@@ -1052,6 +1052,8 @@ class MergeFacts:
     """Why a PR it merges after keeps it from merging: see find_dependency_wait."""
     colleague_block: str | None = None
     """A colleague's comments our side has not answered: see map_logins_to_colleague_block."""
+    merge_setting: str = AUTONOMY_DEFAULTS["merge"]
+    """The repo's autonomy merge setting: "alone" needs no owner's review."""
 
 
 @dataclass(frozen=True)
@@ -1083,7 +1085,7 @@ def list_merge_waits(facts: MergeFacts) -> tuple[str, ...]:
         waits.append(COLLEAGUE_COMMENTS_OPEN)
     if facts.waits_on:
         waits.append(WAITS_ON_PR)
-    if not facts.owner_reviewed:
+    if not facts.owner_reviewed and facts.merge_setting != "alone":
         waits.append(NOT_OWNER_REVIEWED)
     if not facts.approved:
         waits.append(NOT_APPROVED)
@@ -1114,7 +1116,19 @@ def is_approved_row(row: sqlite3.Row) -> bool:
     return bot or bool(json.loads(str(row["approved_by"] or "[]")))
 
 
-def map_row_to_merge_facts(row: sqlite3.Row, merge_block: str | None, waits_on: str | None = None) -> MergeFacts:
+def is_owner_reviewed_row(row: sqlite3.Row) -> bool:
+    """The owner pressed Publish or recorded a decision, waived the approval, or pressed Merge for this head."""
+    return row["reviewed_at"] is not None or row["approval_waived_at"] is not None or has_merge_ok_at_head(row)
+
+
+def is_held_by_repo_setting(config: Config, row: sqlite3.Row) -> bool:
+    """Its repo's autonomy merge setting is hold and the owner has not reviewed it: no merge stands in for them."""
+    return config.autonomy_for("merge", str(row["repo"])) == "hold" and not is_owner_reviewed_row(row)
+
+
+def map_row_to_merge_facts(
+    config: Config, row: sqlite3.Row, merge_block: str | None, waits_on: str | None = None
+) -> MergeFacts:
     return MergeFacts(
         draft=bool(row["draft"]),
         approved=is_approved_row(row) or row["approval_waived_at"] is not None,
@@ -1122,11 +1136,10 @@ def map_row_to_merge_facts(row: sqlite3.Row, merge_block: str | None, waits_on: 
         merge_state=row["merge_state"],
         merge_block=merge_block,
         held=row["held_at"] is not None,
-        owner_reviewed=row["reviewed_at"] is not None
-        or row["approval_waived_at"] is not None
-        or has_merge_ok_at_head(row),
+        owner_reviewed=is_owner_reviewed_row(row),
         waits_on=waits_on,
         colleague_block=map_row_to_colleague_block(row),
+        merge_setting=config.autonomy_for("merge", str(row["repo"])),
     )
 
 
@@ -1250,6 +1263,7 @@ def map_siblings_to_wait(
 
 def find_dependency_wait(
     conn: sqlite3.Connection,
+    config: Config,
     row: sqlite3.Row,
     why_not: Callable[[sqlite3.Row], str | None] | None = None,
     siblings: Sequence[sqlite3.Row] | None = None,
@@ -1262,14 +1276,14 @@ def find_dependency_wait(
     if blockers := map_row_to_dependency_blockers(row, live=live):
         return blockers[0]
     found = load_open_siblings(conn, row) if siblings is None else siblings
-    return map_siblings_to_wait(row, found, why_not or (lambda sibling: find_lead_wait_alone(sibling, live)))
+    return map_siblings_to_wait(row, found, why_not or (lambda sibling: find_lead_wait_alone(config, sibling, live)))
 
 
-def find_lead_wait_alone(row: sqlite3.Row, live: Mapping[str, str] | None = None) -> str | None:
+def find_lead_wait_alone(config: Config, row: sqlite3.Row, live: Mapping[str, str] | None = None) -> str | None:
     """What keeps a PR from its lead's merge, its siblings aside."""
     if blockers := map_row_to_dependency_blockers(row, with_siblings=False, live=live):
         return blockers[0]
-    waits = list_merge_waits(map_row_to_merge_facts(row, row["merge_block"]))
+    waits = list_merge_waits(map_row_to_merge_facts(config, row, row["merge_block"]))
     # A backport whose diff check passed at this head needs no approval, as the guard's own check of it finds.
     if row["backport_waived"] and str(row["backport_key"] or "").startswith(f"{row['head_oid']} "):
         waits = tuple(w for w in waits if w != NOT_APPROVED)
@@ -1366,7 +1380,9 @@ def find_merge_blocks(
         if row["held_at"] is not None:
             refusals.append(MergeRefusal(ref, (HELD,), row["merge_block"], held_why=row["held_why"]))
             continue
-        facts = map_row_to_merge_facts(row, row["merge_block"], find_live_dependency_wait(conn, row, read_body))
+        facts = map_row_to_merge_facts(
+            config, row, row["merge_block"], find_live_dependency_wait(conn, config, row, read_body)
+        )
         # A fresh cache may still be one poll behind a CI rerun or an approval, so a refusal is confirmed live first.
         cached_waits = list_merge_waits(facts) if fresh else ()
         head_oid: str | None = row["head_oid"]
@@ -1404,6 +1420,7 @@ def find_merge_blocks(
                 owner_reviewed=facts.owner_reviewed,
                 waits_on=facts.waits_on,
                 colleague_block=map_row_to_colleague_block(row, (threads, comments)),
+                merge_setting=facts.merge_setting,
             )
         if heads is not None and head_oid:
             heads[ref] = head_oid
@@ -1478,7 +1495,7 @@ def find_live_restricted_block(
 
 
 def find_live_dependency_wait(
-    conn: sqlite3.Connection, row: sqlite3.Row, read_body: Callable[[str, int], str]
+    conn: sqlite3.Connection, config: Config, row: sqlite3.Row, read_body: Callable[[str, int], str]
 ) -> str | None:
     """find_dependency_wait, but a wait on a sentence of a PR's body, its own or a sibling's, holds only if the body
     read from GitHub now still says it: the queue's copy has lagged an edit by minutes. A body that cannot be read
@@ -1486,7 +1503,7 @@ def find_live_dependency_wait(
     from bridge.review_deps import PRECONDITION_PREFIX
     from bridge.review_github import GitHubError
 
-    wait = find_dependency_wait(conn, row)
+    wait = find_dependency_wait(conn, config, row)
     if wait is None or PRECONDITION_PREFIX not in wait:
         return wait
     siblings = load_open_siblings(conn, row)
@@ -1503,7 +1520,7 @@ def find_live_dependency_wait(
             live[str(pr["ref"])] = read_body(repo, number)
         except GitHubError as exc:
             unread.append(f"{repo}#{number} ({exc})")
-    wait = find_dependency_wait(conn, row, siblings=siblings, live=live)
+    wait = find_dependency_wait(conn, config, row, siblings=siblings, live=live)
     if wait is not None and PRECONDITION_PREFIX in wait and unread:
         return f"{wait}; the body text is as of the queue's last poll: reading {', '.join(unread)} live failed"
     return wait
@@ -1518,9 +1535,10 @@ def map_live_threads_to_merge_block(row: sqlite3.Row, his_threads: int) -> str |
 
 def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeFacts") -> MergeRefusal | None:
     """The guard's check under the owner's standing rule for merging without them, on facts just read from GitHub.
-    Their review is replaced by the rule: a colleague's approval (the review bot's alone or a waiver does not count),
-    the review bot's review of the head without changes asked, GitHub's CLEAN, the head the queue read, and a base
-    that is the default branch or a backport branch. None: it may merge."""
+    Their review is replaced by the rule, unless the repo's autonomy merge setting is "hold": a colleague's approval
+    (the review bot's alone or a waiver does not count), the review bot's review of the head without changes asked,
+    GitHub's CLEAN, the head the queue read, and a base that is the default branch or a backport branch. None: it may
+    merge."""
     from bridge.backport import is_backport_base
 
     ref = str(row["ref"])
@@ -1534,7 +1552,7 @@ def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeF
         live.checks,
         live.merge_state,
         block,
-        owner_reviewed=True,
+        owner_reviewed=not is_held_by_repo_setting(config, row),
         colleague_block=colleague,
     )
     waits = list(list_merge_waits(facts))
@@ -1557,11 +1575,11 @@ def find_ci_blocked_by(row: sqlite3.Row, waits: tuple[str, ...], head_oid: str |
 
 def map_merge_blocks_to_lines(refusals: list[MergeRefusal], owner: str, owner_at_start: str) -> list[str]:
     rule = (
-        f"{owner_at_start}'s rule: a PR merges once {owner} has reviewed it (Publish or a recorded decision) and it "
-        "is approved on GitHub (a colleague or the review bot), CI is "
-        f"green or absent, it is not a draft and has no conflicts, no comment or thread of {owner}'s is open, and "
-        "every colleague's thread is resolved or answered and their comments answered (an approval's text aside); "
-        f"settle {owner}'s comments first (fix or answer, and {owner} resolves the threads)."
+        f"{owner_at_start}'s rule: a PR merges once {owner} has reviewed it (Publish or a recorded decision; not "
+        "needed where its repo's autonomy merge setting is alone) and it is approved on GitHub (a colleague or the "
+        "review bot), CI is green or absent, it is not a draft and has no conflicts, no comment or thread of "
+        f"{owner}'s is open, and every colleague's thread is resolved or answered and their comments answered (an "
+        f"approval's text aside); settle {owner}'s comments first (fix or answer, and {owner} resolves the threads)."
     )
     lines: list[str] = []
     for refusal in refusals:

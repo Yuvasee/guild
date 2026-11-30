@@ -141,6 +141,7 @@ def test_the_old_auto_merge_key_works_and_the_autonomy_table_wins_over_it() -> N
         ),
         ({"autonomy": {"repo": {"acme/lib": {"merge": "never"}}}}, "must be one of after-review, alone, hold"),
         ({"autonomy": "on"}, "autonomy must be a table"),
+        ({"autonomy": {"repo": {"Org/app": {"merge": "hold"}, "org/app": {"auto_merge": "off"}}}}, "already set"),
     ],
 )
 def test_an_unknown_autonomy_key_or_value_is_a_config_error_naming_it(raw: dict[str, object], message: str) -> None:

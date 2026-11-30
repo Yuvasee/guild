@@ -124,7 +124,7 @@ def test_what_the_owner_picked_in_the_form_shapes_the_post(tmp_path: Path) -> No
     conn = setup_pr(tmp_path)
     add_sentence(conn)
     with transaction(conn):
-        record_publish(conn, REF, "sam", 1000, True, ("U01AAAA0001",))
+        record_publish(conn, Config(), REF, "sam", 1000, True, ("U01AAAA0001",))
         assert advance_posts(conn, CONFIG, 1000)[0] == [REF]
     with mock.patch.dict("os.environ", {"BRIDGE_STATE_DIR": str(tmp_path)}):
         run_review_post(conn, CONFIG, REF)
@@ -136,7 +136,7 @@ def test_owners_comment_is_stored_and_logged_with_the_post(tmp_path: Path) -> No
     conn = setup_pr(tmp_path)
     add_sentence(conn)
     with transaction(conn):
-        record_publish(conn, REF, "sam", 1000, False, ("U01AAAA0001",), "the retry path <@U77>")
+        record_publish(conn, Config(), REF, "sam", 1000, False, ("U01AAAA0001",), "the retry path <@U77>")
         assert advance_posts(conn, CONFIG, 1000)[0] == [REF]
     assert conn.execute("SELECT post_comment FROM review_prs").fetchone()[0] == "the retry path <@U77>"
     with mock.patch.dict("os.environ", {"BRIDGE_STATE_DIR": str(tmp_path)}):
@@ -149,7 +149,7 @@ def test_a_comment_with_nobody_mentioned_is_dropped(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     add_sentence(conn)
     with transaction(conn):
-        record_publish(conn, REF, "sam", 1000, True, (), "nobody reads this")
+        record_publish(conn, Config(), REF, "sam", 1000, True, (), "nobody reads this")
         assert advance_posts(conn, CONFIG, 1000)[0] == [REF]
     assert conn.execute("SELECT post_comment FROM review_prs").fetchone()[0] is None
     with mock.patch.dict("os.environ", {"BRIDGE_STATE_DIR": str(tmp_path)}):
@@ -244,7 +244,7 @@ def test_no_channel_sends_nothing() -> None:
 
 def publish(conn: sqlite3.Connection, now: int = 1000) -> tuple[list[str], list[Any]]:
     with transaction(conn):
-        record_publish(conn, REF, "sam", now)
+        record_publish(conn, Config(), REF, "sam", now)
         return advance_posts(conn, CONFIG, now)
 
 
@@ -342,9 +342,9 @@ def told_text(tmp_path: Path, name: str, published: str, direct: bool = False, *
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
         if published == "by hand":
-            record_published_elsewhere(conn, REF, "https://acme.slack.com/archives/C/p1", 1000)
+            record_published_elsewhere(conn, Config(), REF, "https://acme.slack.com/archives/C/p1", 1000)
         else:
-            record_publish(conn, REF, "sam", 1000, direct=direct)
+            record_publish(conn, Config(), REF, "sam", 1000, direct=direct)
             link = "https://acme.slack.com/archives/C/p1" if published == POSTED else None
             conn.execute("UPDATE review_prs SET post_state = ?, post_link = ?", (published, link))
         assert len(advance_posts(conn, CONFIG, 2000)[1]) == 1
@@ -411,9 +411,9 @@ def test_the_owner_can_publish_a_pr_that_already_has_reviewers(tmp_path: Path) -
 def test_a_post_recorded_by_hand_is_never_posted(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
-        record_published_elsewhere(conn, REF, "https://acme.slack.com/archives/C/p1", 1000)
+        record_published_elsewhere(conn, Config(), REF, "https://acme.slack.com/archives/C/p1", 1000)
     with pytest.raises(ReviewError), transaction(conn):
-        record_publish(conn, REF, "sam", 1000)
+        record_publish(conn, Config(), REF, "sam", 1000)
     view: Any = map_db_to_reviews(conn, CONFIG, 0)
     assert view["prs"][0]["state"] == "published" and view["prs"][0]["post_link"].endswith("p1")
 
@@ -536,7 +536,7 @@ def test_a_pr_turned_draft_after_publish_holds_its_post(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     add_sentence(conn)
     with transaction(conn):
-        record_publish(conn, REF, "sam", 1000)
+        record_publish(conn, Config(), REF, "sam", 1000)
         store_open_prs(conn, [make_pr(draft=True)], 1500)
         assert advance_posts(conn, CONFIG, 2000)[0] == []
     assert post_state(conn) == WAITING_DRAFT
@@ -597,7 +597,7 @@ def test_the_senders_recheck_does_not_erase_a_post_recorded_by_hand(tmp_path: Pa
             result = real(sql, *args)
             if sql.startswith("SELECT * FROM review_prs WHERE ref"):
                 row = result.fetchone()
-                record_published_elsewhere(conn, REF, "https://acme.slack.com/archives/C/p1", 1600)
+                record_published_elsewhere(conn, Config(), REF, "https://acme.slack.com/archives/C/p1", 1600)
                 return mock.Mock(fetchone=lambda: row)
             return result
 
@@ -642,7 +642,7 @@ def test_a_post_recorded_by_hand_also_tells_the_owner_to_request_reviewers(tmp_p
     conn = setup_pr(tmp_path)
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
-        record_published_elsewhere(conn, REF, "https://acme.slack.com/archives/C/p1", 1000)
+        record_published_elsewhere(conn, Config(), REF, "https://acme.slack.com/archives/C/p1", 1000)
         told = advance_posts(conn, CONFIG, 2000)[1]
         assert len(told) == 1
         assert advance_posts(conn, CONFIG, 3000)[1] == []
@@ -654,7 +654,7 @@ def test_no_reviewers_are_asked_for_once_someone_reviewed_as_on_47(tmp_path: Pat
     conn = setup_pr(tmp_path, requested=0, others_reviewed=True)
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
-        record_published_elsewhere(conn, REF, "https://acme.slack.com/archives/C/p1", 1000)
+        record_published_elsewhere(conn, Config(), REF, "https://acme.slack.com/archives/C/p1", 1000)
         assert advance_posts(conn, CONFIG, 2000)[1] == []
         store_open_prs(conn, [make_pr(requested=0, others_reviewed=False)], 3000)
         assert advance_posts(conn, CONFIG, 4000)[1] == []
@@ -671,7 +671,7 @@ def test_a_post_on_a_row_not_yet_polled_since_the_upgrade_waits_for_the_poll(tmp
     with transaction(conn):
         conn.execute("UPDATE review_prs SET others_reviewed = NULL")
         add_session(conn, "c1", "worker", branch="dev/x")
-        record_published_elsewhere(conn, REF, "https://acme.slack.com/archives/C/p1", 1000)
+        record_published_elsewhere(conn, Config(), REF, "https://acme.slack.com/archives/C/p1", 1000)
         assert advance_posts(conn, CONFIG, 2000)[1] == []
         store_open_prs(conn, [make_pr()], 3000)
         assert len(advance_posts(conn, CONFIG, 4000)[1]) == 1
@@ -954,17 +954,17 @@ def test_behind_asks_too_and_drafts_and_clean_prs_do_not(tmp_path: Path) -> None
 def test_owners_publish_frees_an_approved_merge_and_a_post_elsewhere_does_not(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
-        record_publish(conn, REF, "theo", 1000)
+        record_publish(conn, Config(), REF, "theo", 1000)
     assert conn.execute("SELECT merge_path FROM review_prs").fetchone()[0] is None, "still needs an approval"
     with transaction(conn):
         conn.execute("""UPDATE review_prs SET approved_by = '["mira"]'""")
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert conn.execute("SELECT merge_path FROM review_prs").fetchone()[0] == "ready"
     (tmp_path / "other").mkdir()
     other = setup_pr(tmp_path / "other")
     with transaction(other):
         other.execute("""UPDATE review_prs SET approved_by = '["mira"]'""")
-        record_published_elsewhere(other, REF, "https://x/post", 1000)
+        record_published_elsewhere(other, Config(), REF, "https://x/post", 1000)
     assert other.execute("SELECT merge_path FROM review_prs").fetchone()[0] is None
 
 

@@ -5,11 +5,12 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from test_reviews import CONFIG, REF, add_lead, add_session, make_pr
+from test_reviews import CONFIG, REF, add_lead, add_session, make_pr, with_autonomy
 
 from bridge.auto_merge import SANDBOX_BLOCK, map_db_to_dry_run, map_row_to_auto_merge_block, run_auto_merge
 from bridge.config import Config
 from bridge.db import connect, transaction
+from bridge.guard import NOT_OWNER_REVIEWED, find_standing_rule_block
 from bridge.review_github import GitHubError, LiveMergeFacts
 from bridge.reviews import map_prs_to_dependencies, store_dependencies, store_open_prs
 
@@ -104,6 +105,21 @@ def test_a_clean_pr_merges_once_with_a_feed_line_and_its_lead_told_merged_not_de
     body, handle = told.fetchone()
     assert handle == "worker" and "is merged as c0ffee1" in body and "Merged is not deployed" in body
     assert run(conn).merges == [], "never the same head twice"
+
+
+def test_a_repo_whose_merge_setting_is_hold_merges_only_after_the_owners_review(tmp_path: Path) -> None:
+    conn = setup(tmp_path)
+    held = with_autonomy(ON, {"repo": {"org/APP": {"merge": "hold"}}})
+    assert "its repo's autonomy merge setting is hold" in (map_row_to_auto_merge_block(held, row(conn)) or "")
+    refusal = find_standing_rule_block(held, row(conn), LIVE)
+    assert refusal is not None and refusal.waits == (NOT_OWNER_REVIEWED,)
+    assert run(conn, held).merges == []
+    free = with_autonomy(ON, {"merge": "hold", "repo": {"Org/app": {"merge": "after-review"}}})
+    assert map_row_to_auto_merge_block(free, row(conn)) is None
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET reviewed_at = 900")
+    assert map_row_to_auto_merge_block(held, row(conn)) is None
+    assert len(run(conn, held).merges) == 1
 
 
 def test_at_most_one_merge_per_round(tmp_path: Path) -> None:

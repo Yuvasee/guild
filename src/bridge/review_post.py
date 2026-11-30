@@ -113,6 +113,7 @@ def refuse_backport_post(conn: sqlite3.Connection, config: Config, ref: str) -> 
 
 def record_publish(
     conn: sqlite3.Connection,
+    config: Config,
     ref: str,
     by: str,
     now: int,
@@ -138,7 +139,7 @@ def record_publish(
     )
     if row["draft"]:
         _set_ready(conn, ref, by, now)
-    store_merge_blocks(conn)
+    store_merge_blocks(conn, config)
 
 
 def record_post_choice(
@@ -183,14 +184,14 @@ def record_sentence(conn: sqlite3.Connection, config: Config, ref: str, sentence
     )
 
 
-def record_published_elsewhere(conn: sqlite3.Connection, ref: str, link: str, now: int) -> None:
+def record_published_elsewhere(conn: sqlite3.Connection, config: Config, ref: str, link: str, now: int) -> None:
     cursor = conn.execute(
         "UPDATE review_prs SET post_state = ?, post_link = ?, post_at = ?, post_detail = NULL WHERE ref = ?",
         (EXTERNAL, link, now, ref),
     )
     if cursor.rowcount == 0:
         raise ReviewError(f"{ref} is not in the queue")
-    store_merge_blocks(conn)
+    store_merge_blocks(conn, config)
 
 
 def record_hold(conn: sqlite3.Connection, config: Config, ref: str, why: str, by: str, now: int) -> None:
@@ -216,17 +217,17 @@ def record_hold(conn: sqlite3.Connection, config: Config, ref: str, why: str, by
         """,
         (now, by, text, ref),
     )
-    store_merge_blocks(conn)
+    store_merge_blocks(conn, config)
 
 
-def record_unhold(conn: sqlite3.Connection, ref: str) -> None:
+def record_unhold(conn: sqlite3.Connection, config: Config, ref: str) -> None:
     cursor = conn.execute(
         "UPDATE review_prs SET held_at = NULL, held_by = NULL, held_why = NULL WHERE ref = ? AND held_at IS NOT NULL",
         (ref,),
     )
     if cursor.rowcount == 0:
         raise ReviewError(f"{ref} is not held")
-    store_merge_blocks(conn)
+    store_merge_blocks(conn, config)
 
 
 def reopen_unsent_post(conn: sqlite3.Connection, ref: str) -> None:

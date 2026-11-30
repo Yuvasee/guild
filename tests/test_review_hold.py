@@ -54,7 +54,7 @@ def test_a_held_approved_green_pr_waits_for_the_owner_and_its_lead_hears_once_th
     view, sent = ready_view(conn)
     assert view["held"] is None and view["merge_path"] is None and view["approval_left"] == "your review"
     with transaction(conn):
-        record_publish(conn, REF, "theo", 2200)
+        record_publish(conn, Config(), REF, "theo", 2200)
     view, sent = ready_view(conn)
     assert view["merge_path"] == READY and len(sent) == 1
 
@@ -65,9 +65,9 @@ def test_publishing_ends_a_hold_and_a_published_pr_cannot_be_held(tmp_path: Path
     hold(conn)
     with transaction(conn):
         if publish == "page":
-            record_publish(conn, REF, "theo", 1600)
+            record_publish(conn, Config(), REF, "theo", 1600)
         else:
-            record_published_elsewhere(conn, REF, "https://x.slack.com/archives/C1/p1", 1600)
+            record_published_elsewhere(conn, Config(), REF, "https://x.slack.com/archives/C1/p1", 1600)
 
     view, _ = ready_view(conn)
     assert view["held"] is None and view["group"] == group, "only the owner's Publish, not a post, makes it ready"
@@ -94,13 +94,13 @@ def test_a_hold_needs_a_reason_an_open_pr_and_unhold_needs_a_hold(tmp_path: Path
     with pytest.raises(ReviewError, match="gh pr ready first"):
         hold(setup_pr(tmp_path / "d", draft=True))
     with pytest.raises(ReviewError, match="not held"), transaction(conn):
-        record_unhold(conn, REF)
+        record_unhold(conn, Config(), REF)
     hold(conn)
     hold(conn, why="second reason", now=9000)
     row = conn.execute("SELECT held_at, held_why FROM review_prs").fetchone()
     assert (row["held_at"], row["held_why"]) == (1500, "second reason")
     with transaction(conn):
-        record_unhold(conn, REF)
+        record_unhold(conn, Config(), REF)
     assert ready_view(conn)[0]["approval_left"] == "your review"
 
 
@@ -129,7 +129,7 @@ def test_a_held_parent_rejoins_open_by_priority_and_its_dependent_follows_it(tmp
     conn = connect(tmp_path / "t.db")
     with transaction(conn):
         store_open_prs(conn, [code, docs, other], 500)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     priority = [Project("sso", ("PROJ-40",))]
 
     def page() -> tuple[list[tuple[str, str]], list[str]]:
@@ -329,7 +329,7 @@ def test_a_held_branch_is_open_to_pushes_again_once_unheld_or_once_the_owner_com
     repo = _git_repo(tmp_path / "app")
     hold(conn)
     with transaction(conn):
-        record_unhold(conn, REF)
+        record_unhold(conn, Config(), REF)
     assert _verdict(conn, "git push origin dev/x", repo) is None
 
     hold(conn, now=1_500)

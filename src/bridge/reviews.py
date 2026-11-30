@@ -1136,7 +1136,7 @@ def poll_review_queue(
             classify_pending_comments(conn, config, scanned_from)
             prune_marks(conn, now)
         log_unclassified_comments(conn, now, scanned_from)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, config)
         wakes = [
             *take_comment_wakes(conn, config, now),
             *tell_ready_to_merge(conn, config, now),
@@ -1445,7 +1445,7 @@ def map_row_to_answered_threads(conn: sqlite3.Connection, row: sqlite3.Row, now:
     return answered
 
 
-def store_merge_blocks(conn: sqlite3.Connection) -> None:
+def store_merge_blocks(conn: sqlite3.Connection, config: Config) -> None:
     end_reviewed_holds(conn)
     for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
         # The owner's comments reopen the telling, so once they are settled the lead hears it is ready again.
@@ -1459,10 +1459,10 @@ def store_merge_blocks(conn: sqlite3.Connection) -> None:
         )
     # Every block is current before any is read: a PR waits on its siblings' blocks.
     for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
-        waits_on = find_dependency_wait(conn, row)
+        waits_on = find_dependency_wait(conn, config, row)
         conn.execute(
             "UPDATE review_prs SET merge_path = ? WHERE ref = ?",
-            (map_row_to_merge_path(row, row["merge_block"], waits_on), row["ref"]),
+            (map_row_to_merge_path(config, row, row["merge_block"], waits_on), row["ref"]),
         )
     # The shell hook reaches the guard only while its flag is up.
     sync_claims_flag(conn)
@@ -1483,10 +1483,12 @@ def end_reviewed_holds(conn: sqlite3.Connection) -> None:
     )
 
 
-def map_row_to_merge_path(row: sqlite3.Row, merge_block: str | None, waits_on: str | None = None) -> str | None:
+def map_row_to_merge_path(
+    config: Config, row: sqlite3.Row, merge_block: str | None, waits_on: str | None = None
+) -> str | None:
     """READY when the owner's rule lets the PR's lead merge it: reviewed by the owner, approved, CI green, not a draft,
     no conflicts, nothing of the owner's open and no PR it merges after in the way. A Slack post alone is no review."""
-    return None if list_merge_waits(map_row_to_merge_facts(row, merge_block, waits_on)) else READY
+    return None if list_merge_waits(map_row_to_merge_facts(config, row, merge_block, waits_on)) else READY
 
 
 def is_approved(row: sqlite3.Row) -> bool:
@@ -1519,14 +1521,16 @@ _APPROVAL_LEFT = {
 }
 
 
-def map_row_to_approval_left(row: sqlite3.Row, threads_to_resolve: int, waits_on: str | None = None) -> str | None:
+def map_row_to_approval_left(
+    config: Config, row: sqlite3.Row, threads_to_resolve: int, waits_on: str | None = None
+) -> str | None:
     """What an approved PR still waits for before its lead merges it. None when it is not approved, or is a draft,
     which waits on its owner first."""
     if not is_approved(row) or row["draft"]:
         return None
     if threads_to_resolve:
         return "resolve your threads"
-    waits = list_merge_waits(map_row_to_merge_facts(row, row["merge_block"], waits_on))
+    waits = list_merge_waits(map_row_to_merge_facts(config, row, row["merge_block"], waits_on))
     # A wait this table lacks is shown by its own name: one unknown wait must not take the whole page down.
     return _APPROVAL_LEFT.get(waits[0], waits[0]) if waits else "ready to merge (lead)"
 
@@ -2215,7 +2219,7 @@ def map_row_to_review(
     group, group_why = map_row_to_group(row, config)
     resolve_threads = map_row_to_threads_to_resolve(conn, config, row)
     siblings = load_open_siblings(conn, row)
-    waits_on = find_dependency_wait(conn, row, siblings=siblings)
+    waits_on = find_dependency_wait(conn, config, row, siblings=siblings)
     wait = find_review_wait(conn, config, row)
     reviews_gap = (
         None
@@ -2236,7 +2240,7 @@ def map_row_to_review(
     if published:
         state = "published"
     elif group == BACKPORTS:
-        state = map_row_to_backport_state(row, waits_on)
+        state = map_row_to_backport_state(config, row, waits_on)
     elif comments_open:
         state = COMMENTS_OPEN
     elif group == READY:
@@ -2284,7 +2288,7 @@ def map_row_to_review(
         "group_why": group_why,
         "approved_by": json.loads(str(row["approved_by"])),
         "approvers": map_row_to_approvers(row, config),
-        "approval_left": map_row_to_approval_left(row, len(resolve_threads), waits_on),
+        "approval_left": map_row_to_approval_left(config, row, len(resolve_threads), waits_on),
         "waits_on": waits_on,
         "merge_state": "in queue" if row["in_merge_queue"] else row["merge_state"],
         "conflict_asked_at": row["conflict_asked_at"] if row["conflict_asked_oid"] == row["head_oid"] else None,
@@ -2488,9 +2492,9 @@ _BACKPORT_WAIT_WORDS = {
 }
 
 
-def map_row_to_backport_state(row: sqlite3.Row, waits_on: str | None = None) -> str:
+def map_row_to_backport_state(config: Config, row: sqlite3.Row, waits_on: str | None = None) -> str:
     """A backport is its lead's to merge, never the owner's to review: its state says what the lead waits on."""
-    waits = list_merge_waits(map_row_to_merge_facts(row, row["merge_block"], waits_on))
+    waits = list_merge_waits(map_row_to_merge_facts(config, row, row["merge_block"], waits_on))
     if not waits:
         return "lead merges: ready"
     words = {**_BACKPORT_WAIT_WORDS, WAITS_ON_PR: f"another PR ({waits_on})" if waits_on else "another PR"}

@@ -289,7 +289,7 @@ def test_review_list_shows_a_stack_parent_first_when_the_stack_s_base_is_publish
     )
     with bridge_env.connect() as conn, transaction(conn):
         store_open_prs(conn, [c, b, a, base], 1)
-        record_published_elsewhere(conn, base.ref, "https://chat.example/p1", 2)
+        record_published_elsewhere(conn, Config(), base.ref, "https://chat.example/p1", 2)
 
     listed = json.loads(Team(bridge_env, spawn_process).guild("review", "list").stdout)["prs"]
 
@@ -552,7 +552,8 @@ def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     assert "essence visible, details folded" in role
     assert "Typing in your tab is Sam: answer there; send aide one line per decision." in role
     assert "run independent pieces in parallel workers, never queued; inline/subagent only for a quick lookup." in role
-    assert "approved on GitHub (ReviewBot counts)" in role and "- Pages: source in ~/pages/<slug>/" in role
+    assert "approved (ReviewBot too)" in role and "- Pages: source in ~/pages/<slug>/" in role
+    assert "Sam resolved their threads" in role and "Sam's review unless repo autonomy merge is alone" in role
     assert "\n\n" not in role and "{" not in role
 
 

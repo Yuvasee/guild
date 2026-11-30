@@ -1112,7 +1112,7 @@ class DashboardState:
     def _advance_reviews(self, conn: sqlite3.Connection, sent: list[tuple[int, Recipient]]) -> None:
         claim = now_ms()
         with transaction(conn):
-            apply_seen_posts(conn, claim)
+            apply_seen_posts(conn, self.config, claim)
             to_send, told = advance_posts(conn, self.config, claim)
             fill_doc_heads(conn)
             fill_doc_reviews(conn, self.config)
@@ -1194,7 +1194,7 @@ class DashboardState:
                     else:
                         by = self.config.user_alias or "user"
                         ids = tuple(people[name] for name in mention)
-                        record_publish(conn, ref, by, now_ms(), direct, ids, post_comment)
+                        record_publish(conn, self.config, ref, by, now_ms(), direct, ids, post_comment)
                         published = conn.execute("SELECT repo, number FROM review_prs WHERE ref = ?", (ref,)).fetchone()
                 self._advance_reviews(conn, [])
         except ReviewError as exc:

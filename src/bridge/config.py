@@ -299,7 +299,7 @@ class Config:
     autonomy: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """The keys set in [autonomy] except auto_merge, which the table sets in auto_merge above."""
     autonomy_repos: Mapping[str, Mapping[str, str]] = field(default_factory=lambda: MappingProxyType({}))
-    """Per "org/repo": the merge and auto_merge set in [autonomy.repo."org/repo"]."""
+    """Per "org/repo", casefolded as GitHub matches it: the merge and auto_merge set in [autonomy.repo."org/repo"]."""
     auto_merge_decision: str = ""
     """The owner's decision that set the standing rule (e.g. "Q#12"), cited in each merge's feed line."""
     auto_merge_failures_to: str = ""
@@ -310,8 +310,8 @@ class Config:
         """The autonomy setting for key: the repo's own, else [autonomy], else the default."""
         if key not in AUTONOMY_CHOICES:
             raise KeyError(key)
-        if repo is not None and key in self.autonomy_repos.get(repo, {}):
-            return self.autonomy_repos[repo][key]
+        if repo is not None and key in self.autonomy_repos.get(repo.casefold(), {}):
+            return self.autonomy_repos[repo.casefold()][key]
         if key == "auto_merge":
             return self.auto_merge
         return self.autonomy.get(key, AUTONOMY_DEFAULTS[key])
@@ -554,10 +554,12 @@ def map_table_to_autonomy(table: object) -> tuple[dict[str, str], dict[str, dict
     repos = cast(dict[str, object], table).get("repo", {})
     if not isinstance(repos, dict):
         raise ValueError("autonomy.repo must be a table of repos")
-    return settings, {
-        str(repo): _autonomy_settings(t, f'autonomy.repo."{repo}"', AUTONOMY_REPO_KEYS)
-        for repo, t in cast(dict[str, object], repos).items()
-    }
+    by_repo: dict[str, dict[str, str]] = {}
+    for repo, t in cast(dict[str, object], repos).items():
+        if str(repo).casefold() in by_repo:
+            raise ValueError(f'autonomy.repo."{repo}" names a repo already set (GitHub ignores case)')
+        by_repo[str(repo).casefold()] = _autonomy_settings(t, f'autonomy.repo."{repo}"', AUTONOMY_REPO_KEYS)
+    return settings, by_repo
 
 
 def _weekday_or_none(raw: dict[str, object], key: str) -> int | None:

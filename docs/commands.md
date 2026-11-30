@@ -651,7 +651,8 @@ options:
 With `auto_merge = "on"` the dashboard service merges, after each queue poll, at most one of the owner's PRs that the
 owner's standing rule lets through: a colleague approved it (the review bot's approval or a waiver does not count), CI
 is green or absent, the review bot's latest review is of the head and asks for no changes, GitHub says CLEAN, it is not
-a draft, held or stacked, none of the owner's comments is open, a backport's default-branch PRs and a PR its body
+a draft, held or stacked (in a repo whose `[autonomy]` `merge` is `hold`, it also waits for the owner's review), none
+of the owner's comments is open, a backport's default-branch PRs and a PR its body
 says it merges after are merged (a PR the body only names is no wait), every PR a body says it goes with ("goes with
 #12", "merge together with #12") passes the same rule, and its body has no `PERSIST_SANDBOX`. It checks the PR live
 first, merges with `gh pr merge --squash --match-head-commit`, posts one feed line and tells the PR's lead

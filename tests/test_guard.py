@@ -12,6 +12,7 @@ import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess
 from test_board import Pair
 
+from bridge.config import Config
 from bridge.db import transaction
 from bridge.empty_files import EMPTY_BLOB, map_raw_diff_to_new_empty_files
 from bridge.guard import (
@@ -270,7 +271,7 @@ def test_a_merge_waits_for_approval_owners_comments_and_green_ci_by_number_and_b
     def update(sql: str) -> None:
         with bridge_env.connect() as conn, transaction(conn):
             conn.execute(sql)
-            store_merge_blocks(conn)
+            store_merge_blocks(conn, Config())
             with mock.patch.dict(os.environ, {"BRIDGE_STATE_DIR": str(bridge_env.state_dir)}):
                 sync_claims_flag(conn)
 
@@ -413,6 +414,30 @@ def test_recording_a_sandbox_warning_waits_on_a_busy_database_only_until_the_mer
         700,
         "conv-b a1",
     )
+
+
+def test_the_merge_guard_drops_the_owners_review_only_where_the_repos_merge_setting_is_alone(tmp_path: Path) -> None:
+    from test_reviews import CONFIG, make_pr, with_autonomy
+
+    from bridge.db import connect
+    from bridge.reviews import store_open_prs
+
+    web = repo(tmp_path / "web")
+    conn = connect(tmp_path / "t.db")
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(ref="pr:Acme/Web#12", repo="Acme/Web", number=12, head="feat/x")], 500)
+        conn.execute("""UPDATE review_prs SET approved_by = '["mira"]', merge_state = 'CLEAN'""")
+        conn.execute("INSERT OR REPLACE INTO review_poll (id, ok_at) VALUES (1, 1000)")
+    targets = map_command_to_targets("gh pr merge 12", str(web))
+    alone = with_autonomy(CONFIG, {"repo": {"acme/web": {"merge": "alone"}}})
+    elsewhere = with_autonomy(CONFIG, {"merge": "alone", "repo": {"Acme/Web": {"merge": "hold"}}})
+    for now in (1000, 1000 + GITHUB_STALE_S * 1000 + 1):
+        with mock.patch(
+            "bridge.review_github.fetch_merge_facts", return_value=(False, True, None, "CLEAN", 0, "a1", (), ())
+        ):
+            assert find_merge_blocks(conn, alone, targets, now) == []
+            [refused] = find_merge_blocks(conn, elsewhere, targets, now)
+        assert refused.waits == ("not reviewed by the owner",)
 
 
 def test_a_stale_queue_reads_github_once_and_an_unreadable_pr_is_refused(tmp_path: Path) -> None:

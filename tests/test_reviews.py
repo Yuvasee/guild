@@ -14,7 +14,7 @@ from test_status_watchers import STUBS
 
 from bridge.attention import Project, store_projects
 from bridge.board import BODY_MAX_CHARS, SYSTEM_CONVERSATION
-from bridge.config import Config
+from bridge.config import Config, map_table_to_autonomy
 from bridge.db import connect, transaction
 from bridge.domains import store_issue_projects
 from bridge.drivers import scan_transcripts
@@ -1579,22 +1579,22 @@ def test_owners_open_thread_or_unanswered_comment_blocks_the_merge_whatever_the_
     conn = setup_pr(tmp_path, **{"approved_by": ("bot",), "open_threads": 1, "thread_flags": "o"})
     with transaction(conn):
         store_review_threads(conn, REF, map_pr_to_threads_key(pr), ReviewThreads(1, (thread(1, replies=0),)))
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     view = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
     assert view["merge_block"] == "1 review thread is unresolved"  # type: ignore[index]
     with transaction(conn):
         store_open_prs(conn, [make_pr(approved_by=("bot",))], 600)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert conn.execute("SELECT merge_block FROM review_prs").fetchone()[0] is None
     store(conn, comment("i1", at=2000, body="Why this?"))
     with transaction(conn):
         classify_pending_comments(conn, CONFIG, 100_000)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert "no answer and no commit after it" in conn.execute("SELECT merge_block FROM review_prs").fetchone()[0]
     store(conn, comment("i2", at=2500, body="🤖 Claude: Because the API needs it."))
     with transaction(conn):
         classify_pending_comments(conn, CONFIG, 100_000)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert conn.execute("SELECT merge_block FROM review_prs").fetchone()[0] is None
 
 
@@ -1673,7 +1673,7 @@ def resolve_view(conn: Any, *threads: HisThread, **changes: Any) -> Any:
     with transaction(conn):
         store_open_prs(conn, [pr], 600)
         store_review_threads(conn, REF, map_pr_to_threads_key(pr), ReviewThreads(pr.open_threads, threads))
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     return map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
 
 
@@ -1700,7 +1700,7 @@ def test_threads_not_read_since_they_changed_block_the_merge_and_offer_nothing_t
     resolve_view(conn, thread(1))
     with transaction(conn):
         store_open_prs(conn, [make_pr(approved_by=("bot",), open_threads=2, thread_flags="oo")], 700)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     view = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
     assert "could not be read yet" in view["merge_block"]  # type: ignore[index]
     assert view["resolve_threads"] == []  # type: ignore[index]
@@ -2129,7 +2129,7 @@ def test_finished_work_names_nobody(tmp_path: Path) -> None:
 def ready_view(conn: Any, now: int = 200_000) -> tuple[dict[str, Any], list[Any]]:
     with transaction(conn):
         classify_pending_comments(conn, CONFIG, now)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
         sent = tell_ready_to_merge(conn, CONFIG, now)
     prs = cast(list[dict[str, Any]], map_db_to_reviews(conn, CONFIG, now)["prs"])
     return prs[0], sent
@@ -2183,7 +2183,7 @@ def test_an_install_names_its_merge_rule_in_the_ready_and_approval_texts(tmp_pat
     with transaction(conn):
         classify_pending_comments(conn, config, 200_000)
         take_comment_wakes(conn, config, 200_000)
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
         tell_ready_to_merge(conn, config, 200_000)
     bodies = [str(r[0]) for r in conn.execute("SELECT body FROM messages ORDER BY id")]
     assert any("mira approved: apply the merge rule (rule M)." in b for b in bodies)
@@ -2361,7 +2361,7 @@ def test_an_unapproved_pr_gets_no_merge_ok_and_a_press_is_never_an_approval(tmp_
     with transaction(conn):
         conn.execute("UPDATE review_prs SET merge_ok_oid = 'a1'")
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (REF,)).fetchone()
-    assert NOT_APPROVED in list_merge_waits(map_row_to_merge_facts(row, None))
+    assert NOT_APPROVED in list_merge_waits(map_row_to_merge_facts(Config(), row, None))
 
 
 def test_a_backport_gets_the_merge_button_and_its_press_satisfies_the_guard(tmp_path: Path) -> None:
@@ -2373,7 +2373,7 @@ def test_a_backport_gets_the_merge_button_and_its_press_satisfies_the_guard(tmp_
         add_session(conn, "c1", "worker", branch="dev/x")
         record_merge_ok(conn, config, REF, "a1", "theo", 700)
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (REF,)).fetchone()
-    assert list_merge_waits(map_row_to_merge_facts(row, None)) == ()
+    assert list_merge_waits(map_row_to_merge_facts(Config(), row, None)) == ()
 
 
 def test_a_merge_ok_for_a_pr_that_keeps_a_sandbox_says_merging_deletes_it(tmp_path: Path) -> None:
@@ -2476,7 +2476,7 @@ def test_merge_ok_tells_the_owner_once_per_head_and_a_new_commit_voids_it(tmp_pa
 
 def owner_review_waits(conn: Any) -> bool:
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (REF,)).fetchone()
-    return NOT_OWNER_REVIEWED in list_merge_waits(map_row_to_merge_facts(row, None))
+    return NOT_OWNER_REVIEWED in list_merge_waits(map_row_to_merge_facts(Config(), row, None))
 
 
 def test_merge_ok_is_the_owners_word_for_the_guard_until_a_new_commit(tmp_path: Path) -> None:
@@ -2493,6 +2493,30 @@ def test_merge_ok_is_the_owners_word_for_the_guard_until_a_new_commit(tmp_path: 
             800,
         )
     assert owner_review_waits(conn)
+
+
+def with_autonomy(config: Config, table: dict[str, Any]) -> Config:
+    autonomy, repos = map_table_to_autonomy(table)
+    return replace(config, autonomy=MappingProxyType(autonomy), autonomy_repos=MappingProxyType(repos))
+
+
+def test_the_repos_merge_setting_drops_or_keeps_the_owners_review_wait_and_the_queue_agrees(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, approved_by=("mira",), merge_state="CLEAN")
+    row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (REF,)).fetchone()
+
+    def waits(table: dict[str, Any]) -> tuple[str, ...]:
+        return list_merge_waits(map_row_to_merge_facts(with_autonomy(CONFIG, table), row, None))
+
+    assert waits({}) == waits({"merge": "after-review"}) == (NOT_OWNER_REVIEWED,)
+    assert waits({"merge": "alone"}) == ()
+    assert waits({"merge": "hold"}) == (NOT_OWNER_REVIEWED,)
+    assert waits({"merge": "alone", "repo": {"Org/app": {"merge": "after-review"}}}) == (NOT_OWNER_REVIEWED,)
+    assert waits({"merge": "after-review", "repo": {"ORG/App": {"merge": "alone"}}}) == ()
+    assert waits({"repo": {"Org/other": {"merge": "alone"}}}) == (NOT_OWNER_REVIEWED,)
+    for table, path in (({}, None), ({"repo": {"Org/app": {"merge": "alone"}}}, READY)):
+        with transaction(conn):
+            store_merge_blocks(conn, with_autonomy(CONFIG, table))
+        assert conn.execute("SELECT merge_path FROM review_prs").fetchone()[0] == path
 
 
 def test_merge_ok_with_no_owner_goes_to_the_assistant(tmp_path: Path) -> None:
@@ -2789,7 +2813,7 @@ def answered_view(conn: Any, *comments: FetchedComment, threads: tuple[HisThread
         store_comments(conn, CONFIG, REF, "U", list(comments), 0)
         classify_pending_comments(conn, CONFIG, ANSWERED_AT + 100_000)
         store_review_threads(conn, REF, map_pr_to_threads_key(pr), ReviewThreads(len(threads), threads))
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     return map_db_to_reviews(conn, CONFIG, now or ANSWERED_AT + 60_000)["prs"][0]  # type: ignore[index]
 
 
@@ -3196,7 +3220,7 @@ def test_the_ready_group_and_its_lead_wait_for_a_sibling_that_is_not_ready(tmp_p
     conn = store_siblings(tmp_path, sibling_prs(**{A: ready, B: ready}))
     with transaction(conn):
         conn.execute("UPDATE review_prs SET reviewed_at = 550")
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     view = queue_view(conn, A)
     assert view["group"] != READY and view["merge_path"] is None
     assert view["approval_left"] == "waits on another PR"
@@ -3204,7 +3228,7 @@ def test_the_ready_group_and_its_lead_wait_for_a_sibling_that_is_not_ready(tmp_p
     assert tell_ready_to_merge(conn, CONFIG, 700) == []
     with transaction(conn):
         conn.execute("""UPDATE review_prs SET approved_by = '["mira"]'""")
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert [queue_view(conn, ref)["group"] for ref in (A, B, C)] == [READY] * 3
 
 
@@ -3213,14 +3237,14 @@ def test_a_sibling_backport_whose_diff_check_passed_at_its_head_needs_no_approva
     with transaction(conn):
         conn.execute("UPDATE review_prs SET reviewed_at = 550")
         conn.execute("UPDATE review_prs SET backport_waived = 1, backport_key = 'old main' WHERE ref = ?", (B,))
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert (
         queue_view(conn, A)["waits_on"]
         == 'goes with Org/app#8 (its body says: "Goes with #8."), which is not ready: not approved'
     )
     with transaction(conn):
         conn.execute("UPDATE review_prs SET backport_key = head_oid || ' ' || base WHERE ref = ?", (B,))
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert queue_view(conn, A)["waits_on"] is None and queue_view(conn, A)["group"] == READY
 
 
@@ -3229,7 +3253,7 @@ def test_the_ready_group_waits_for_a_pr_its_body_names_and_a_backport_names_what
     with transaction(conn):
         conn.execute("UPDATE review_prs SET reviewed_at = 550")
         conn.execute("""UPDATE review_prs SET dep_blockers = '["waits for Org/web#1 to merge"]' WHERE ref = ?""", (C,))
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, Config())
     assert queue_view(conn, C)["waits_on"] == "waits for Org/web#1 to merge"
     assert (
         queue_view(conn, A)["waits_on"]
@@ -3237,7 +3261,7 @@ def test_the_ready_group_waits_for_a_pr_its_body_names_and_a_backport_names_what
     )
     assert all(queue_view(conn, ref)["merge_path"] is None for ref in (A, B, C))
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (C,)).fetchone()
-    assert map_row_to_backport_state(row, "waits for Org/web#1 to merge") == (
+    assert map_row_to_backport_state(Config(), row, "waits for Org/web#1 to merge") == (
         "lead merges: waiting on another PR (waits for Org/web#1 to merge)"
     )
 

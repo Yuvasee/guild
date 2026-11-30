@@ -129,7 +129,7 @@ def test_a_hand_post_like_a_colleagues_publishes_and_tells_nobody(tmp_path: Path
     conn = setup_pr(tmp_path)
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
-        changed = record_seen_posts(conn, [seen(), seen("1793636000.000001")], NOW)
+        changed = record_seen_posts(conn, Config(), [seen(), seen("1793636000.000001")], NOW)
         assert changed == [REF] and advance_posts(conn, CONFIG, NOW)[1] == []
     row = conn.execute("SELECT post_state, post_link FROM review_prs").fetchone()
     assert (row[0], row[1]) == (EXTERNAL, "https://acme.slack.com/archives/C1/p1793622222000222")
@@ -141,7 +141,7 @@ def test_a_hand_post_like_a_colleagues_publishes_and_tells_nobody(tmp_path: Path
 def test_an_ignored_post_publishes_nothing(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
-        assert record_seen_posts(conn, [seen("1793600000.000001")], NOW, ("1793600000.000001",)) == []
+        assert record_seen_posts(conn, Config(), [seen("1793600000.000001")], NOW, ("1793600000.000001",)) == []
     assert conn.execute("SELECT post_state FROM review_prs").fetchone()[0] is None
 
 
@@ -149,17 +149,17 @@ def test_any_link_form_and_repo_case_match(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     text = "waiting approval: <https://github.com/org/APP/pull/7|github.com/org/APP/pull/7> please"
     with transaction(conn):
-        assert record_seen_posts(conn, [seen(text=text)], NOW) == [REF]
-        assert record_seen_posts(conn, [seen(text="<https://github.com/Org/app/pull/70>")], NOW) == []
+        assert record_seen_posts(conn, Config(), [seen(text=text)], NOW) == [REF]
+        assert record_seen_posts(conn, Config(), [seen(text="<https://github.com/Org/app/pull/70>")], NOW) == []
 
 
 @pytest.mark.parametrize("state", [None, WAITING_SENTENCE, DRY_RUN, "failed", "interrupted"])
 def test_a_post_seen_before_bridge_sent_one_ends_any_send_to_come(tmp_path: Path, state: str | None) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
-        record_publish(conn, REF, "sam", 900)
+        record_publish(conn, Config(), REF, "sam", 900)
         conn.execute("UPDATE review_prs SET post_state = ?", (state,))
-        record_seen_posts(conn, [seen()], NOW)
+        record_seen_posts(conn, Config(), [seen()], NOW)
         assert post_state(conn) == EXTERNAL and advance_posts(conn, CONFIG, NOW)[0] == []
 
 
@@ -168,9 +168,9 @@ def test_a_send_in_flight_or_a_known_post_is_left_alone_and_a_missing_link_is_fi
     with transaction(conn):
         for state, link in ((SENDING, None), (POSTED, "https://x/p1"), (EXTERNAL, "https://x/p1")):
             conn.execute("UPDATE review_prs SET post_state = ?, post_link = ?", (state, link))
-            assert record_seen_posts(conn, [seen()], NOW) == []
+            assert record_seen_posts(conn, Config(), [seen()], NOW) == []
         conn.execute("UPDATE review_prs SET post_state = ?, post_link = NULL", (POSTED_NO_LINK,))
-        assert record_seen_posts(conn, [seen()], NOW) == [REF]
+        assert record_seen_posts(conn, Config(), [seen()], NOW) == [REF]
     row = conn.execute("SELECT post_state, post_link FROM review_prs").fetchone()
     assert (row[0], row[1]) == (POSTED_NO_LINK, "https://acme.slack.com/archives/C1/p1793622222000222")
 
@@ -348,10 +348,10 @@ def test_a_token_read_fences_out_a_search_still_running(tmp_path: Path) -> None:
 def test_a_post_first_seen_without_its_link_gets_it_from_a_later_read(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
-        assert record_seen_posts(conn, [SeenPost("1793622222.000222", PR_URL, None)], NOW) == [REF]
-        assert record_seen_posts(conn, [SeenPost("1793622222.000222", PR_URL, None)], NOW + 1) == []
-        assert record_seen_posts(conn, [seen()], NOW + 2) == [REF]
-        assert record_seen_posts(conn, [seen("1793635999.000001")], NOW + 3) == []
+        assert record_seen_posts(conn, Config(), [SeenPost("1793622222.000222", PR_URL, None)], NOW) == [REF]
+        assert record_seen_posts(conn, Config(), [SeenPost("1793622222.000222", PR_URL, None)], NOW + 1) == []
+        assert record_seen_posts(conn, Config(), [seen()], NOW + 2) == [REF]
+        assert record_seen_posts(conn, Config(), [seen("1793635999.000001")], NOW + 3) == []
     row = conn.execute("SELECT post_state, post_link, post_at FROM review_prs").fetchone()
     assert tuple(row) == (EXTERNAL, "https://acme.slack.com/archives/C1/p1793622222000222", NOW)
 
@@ -424,11 +424,13 @@ def test_a_post_seen_before_github_lists_the_pr_publishes_it_once_listed(tmp_pat
     eight = "https://github.com/Org/app/pull/8"
     with transaction(conn):
         assert (
-            record_seen_posts(conn, [seen("1793636000.000002", f"<{eight}>"), seen("1793636000.000001", eight)], NOW)
+            record_seen_posts(
+                conn, Config(), [seen("1793636000.000002", f"<{eight}>"), seen("1793636000.000001", eight)], NOW
+            )
             == []
         )
         store_open_prs(conn, [make_pr(ref="pr:Org/app#8", number=8, url=eight)], NOW)
-        assert apply_seen_posts(conn, NOW) == ["pr:Org/app#8"]
+        assert apply_seen_posts(conn, Config(), NOW) == ["pr:Org/app#8"]
     row = conn.execute("SELECT post_state, post_link FROM review_prs WHERE number = 8").fetchone()
     assert (row[0], row[1]) == (EXTERNAL, "https://acme.slack.com/archives/C1/p1793636000000001")
 
@@ -441,7 +443,7 @@ def test_a_published_pr_says_when_its_slack_message_went_out(tmp_path: Path) -> 
         return map_db_to_reviews(conn, config, NOW)["prs"][0]["posted_at"]  # type: ignore[index]
 
     with transaction(conn):
-        record_seen_posts(conn, [seen("1793622222.000222")], NOW)
+        record_seen_posts(conn, Config(), [seen("1793622222.000222")], NOW)
     assert posted_at() == 1793622222000
     with transaction(conn):
         conn.execute("UPDATE review_prs SET post_link = post_link || '?thread_ts=1793622222.000222&cid=C1'")

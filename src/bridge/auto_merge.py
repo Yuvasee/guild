@@ -19,6 +19,7 @@ from bridge.guard import (
     GITHUB_STALE_S,
     MergeRefusal,
     find_standing_rule_block,
+    is_held_by_repo_setting,
     load_open_siblings,
     map_row_to_colleague_block,
     map_row_to_dependency_blockers,
@@ -67,7 +68,8 @@ def map_row_to_auto_merge_block(config: Config, row: sqlite3.Row, siblings: Sequ
 def map_row_to_own_auto_merge_block(config: Config, row: sqlite3.Row, with_siblings: bool = True) -> str | None:
     """The rule, siblings aside: a colleague approved (the review bot's approval or the owner's
     waiver does not count), CI green or none, the review bot's latest review is of the head and asks for no changes,
-    GitHub says CLEAN, no PR it merges after is open, not stacked, a draft or held, nothing of the owner's open and
+    GitHub says CLEAN, no PR it merges after is open, not stacked, a draft or held (by its lead, or by its repo's
+    autonomy merge setting until the owner's review), nothing of the owner's open and
     every colleague's comment answered or resolved."""
     owner = config.owner_name
     if row["closed_at"] is not None:
@@ -78,6 +80,8 @@ def map_row_to_own_auto_merge_block(config: Config, row: sqlite3.Row, with_sibli
         return "a draft"
     if row["held_at"] is not None:
         return f"held for {owner}'s review"
+    if is_held_by_repo_setting(config, row):
+        return f"waits for {owner}'s review: its repo's autonomy merge setting is hold"
     if row["merge_block"]:
         return f"{owner}'s comments are open ({row['merge_block']})"
     if colleague := map_row_to_colleague_block(row):

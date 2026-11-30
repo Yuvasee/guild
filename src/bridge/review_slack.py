@@ -285,7 +285,7 @@ def map_search_to_state(page: SearchPage, request: dict[str, Any], state: ReadSt
 
 
 def record_seen_posts(
-    conn: sqlite3.Connection, posts: list[SeenPost], now: int, ignored: tuple[str, ...] = ()
+    conn: sqlite3.Connection, config: Config, posts: list[SeenPost], now: int, ignored: tuple[str, ...] = ()
 ) -> list[str]:
     """Kept per PR link, the earliest post first, whether or not the PR is in the queue yet: GitHub may list it after
     Slack does. Refs whose record changed."""
@@ -307,10 +307,10 @@ def record_seen_posts(
                 """,
                 (repo.lower(), int(number), post.ts, post.link, now),
             )
-    return apply_seen_posts(conn, now)
+    return apply_seen_posts(conn, config, now)
 
 
-def apply_seen_posts(conn: sqlite3.Connection, now: int) -> list[str]:
+def apply_seen_posts(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
     """Before any send is claimed, so a post seen in the channel is never posted again."""
     rows = conn.execute(
         """
@@ -322,7 +322,7 @@ def apply_seen_posts(conn: sqlite3.Connection, now: int) -> list[str]:
     changed = [str(r["ref"]) for r in rows if record_seen_post(conn, str(r["ref"]), r["link"], now)]
     if changed:
         # The merge guard reads the stored path, which a post has just changed.
-        store_merge_blocks(conn)
+        store_merge_blocks(conn, config)
     return changed
 
 
@@ -399,7 +399,7 @@ def read_with_token(conn: sqlite3.Connection, config: Config, token: str, team_u
             raise SlackError("auth.test gave no workspace URL")
     posts, state, error = read_history(fetch, config.review_channel_id, team_url, load_read_state(conn), now)
     with transaction(conn):
-        record_seen_posts(conn, posts, now, config.review_ignored_posts)
+        record_seen_posts(conn, config, posts, now, config.review_ignored_posts)
         store_read_state(conn, state)
         record_read_outcome(conn, error, now)
     return team_url
@@ -468,7 +468,7 @@ def run_connector_read(conn: sqlite3.Connection, config: Config, claim: int) -> 
             store_read_state(conn, replace(current, search_cursor=None, finished_at=now))
             record_read_outcome(conn, error, now)
             return
-        record_seen_posts(conn, page.posts, now, config.review_ignored_posts)
+        record_seen_posts(conn, config, page.posts, now, config.review_ignored_posts)
         store_read_state(conn, replace(map_search_to_state(page, request, current), finished_at=now))
         record_read_outcome(conn, None, now)
 

@@ -1666,7 +1666,7 @@ def cmd_review_published(args: argparse.Namespace, conn: sqlite3.Connection, con
         raise UsageError("the link is the https:// permalink of the post")
     with transaction(conn):
         ref = map_arg_to_ref(conn, str(args.pr))
-        record_published_elsewhere(conn, ref, str(args.link), now_ms())
+        record_published_elsewhere(conn, config, ref, str(args.link), now_ms())
     print(f"{ref}: published, and it will not be posted again")
     return 0
 
@@ -1701,7 +1701,7 @@ def cmd_review_unhold(args: argparse.Namespace, conn: sqlite3.Connection, config
     ref = map_arg_to_ref(conn, str(args.pr))
     _check_may_hold(conn, config, ref)
     with transaction(conn):
-        record_unhold(conn, ref)
+        record_unhold(conn, config, ref)
     print(f"{ref}: no longer held; the usual merge rule applies")
     return 0
 

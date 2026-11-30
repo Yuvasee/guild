@@ -87,9 +87,9 @@ ROLE_TEMPLATE = "\n".join(
         "- A fix PR or issue needs an observed harm (a failure, user impact, real cost or lost time) with its "
         "artifact; a could-happen or one self-caused occurrence: one line in your report, no issue, no PR.",
         "{reviews}",
-        "- Merge your own PR yourself: approved on GitHub ({bot} counts), CI green, no "
-        "conflicts, none of {owner}'s comments open, each colleague's comment answered or its thread "
-        "resolved, you judge it safe. Deploys need {owner}.",
+        "- Merge your own PR yourself: approved ({bot} too), CI green, no conflicts, {owner} resolved their threads, "
+        "others' answered, {owner}'s review unless repo autonomy merge is alone; you judge it safe. "
+        "Deploys need {owner}.",
         CLAUDE_RULE,
         "- Pages: source in {pages_dir}/<slug>/, `bridge page add`; cite /p/<slug> (`bridge` skill).",
         "- Propose rules and memory changes to {assistant}; only {assistant} writes shared memory and rules.",

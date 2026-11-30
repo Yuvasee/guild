@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 from test_reviews import CONFIG, REF, add_session, comment, setup_pr, store
 
+from bridge.config import Config
 from bridge.db import transaction
 from bridge.review_post import WAITING_SENTENCE, advance_posts, record_publish
 from bridge.review_worktree import REVIEW_LARGE_LOC
@@ -244,7 +245,7 @@ def test_replay_a_post_waiting_for_a_description_asked_of_the_wrong_owner(tmp_pa
     with transaction(conn):
         add_session(conn, "other-lead-c", "other-lead")
         conn.execute("INSERT INTO refs VALUES ('other-lead-c', ?, 'prompt', 0, 9, 0, 1, NULL, NULL)", (REF,))
-        record_publish(conn, REF, "owner-x", 1000)
+        record_publish(conn, Config(), REF, "owner-x", 1000)
         advance_posts(conn, GUARDED, 1000)
     assert conn.execute("SELECT post_state FROM review_prs").fetchone()[0] == WAITING_SENTENCE
     assert "go-ahead" in last_body(conn), "the description was asked of the guessed owner"
