@@ -22,6 +22,7 @@ from bridge.pages import add_page
 from bridge.pinpoint import (
     MAX_PINPOINT_BYTES,
     PinpointError,
+    build_doc_key,
     find_delivery,
     map_form_to_report,
     write_report_folder,
@@ -185,7 +186,7 @@ def test_only_a_post_from_bridges_own_pages_is_taken(server: Server) -> None:
         assert server.request("POST", form, headers)[0] == 403, change
     status, _, detail = server.request("POST", form, server.page)
     assert status == 409 and "saved in" in detail, "nobody is live to take it, but the report is kept"
-    assert server.request("OPTIONS", headers={"Origin": "null"})[0] == 501, "no preflight is ever answered"
+    assert server.request("OPTIONS", headers={"Origin": "null"})[0] == 403, "only a review doc's address is preflighted"
 
 
 def test_a_report_over_the_cap_is_refused_before_it_is_read(server: Server) -> None:
@@ -274,7 +275,7 @@ def test_find_delivery_reads_only_the_path_of_the_page_url(bridge_env: BridgeEnv
     assert find_delivery(conn, CONFIG, {"note": "x", "page": "not a dict"}).where == "the dashboard"
 
 
-def test_the_widget_is_on_the_dashboard_and_pages_only_when_the_bundle_is_installed_never_on_review_docs(
+def test_the_widget_is_on_the_dashboard_pages_and_review_docs_only_when_the_bundle_is_installed(
     bridge_env: BridgeEnv, server: Server, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     source = tmp_path / "plan"
@@ -294,6 +295,7 @@ def test_the_widget_is_on_the_dashboard_and_pages_only_when_the_bundle_is_instal
         ]
 
     assert not any('data-bridge-added="pinpoint"' in page for page in surfaces())
+    assert "pinpoint" not in server.request("GET", path="/reviews/Org/app/7/doc")[2]
     assert server.request("GET", path="/pinpoint/lib.js")[0] == 404
 
     bundle = tmp_path / "pinpoint.iife.js"
@@ -302,7 +304,10 @@ def test_the_widget_is_on_the_dashboard_and_pages_only_when_the_bundle_is_instal
     monkeypatch.setattr(serve, "bundle_file", lambda: bundle)
     for page in surfaces():
         assert page.count(tag) == 1 and page.index(tag) < page.rindex("</body>"), page[-300:]
-    assert "pinpoint" not in server.request("GET", path="/reviews/Org/app/7/doc")[2]
+    key = build_doc_key(server.state.pinpoint_secret, "org/APP", 7)
+    doc_tag = f'<script data-bridge-added="pinpoint" src="/pinpoint.js" data-key="{key}"'
+    doc_tag += ' data-url="/api/pinpoint?doc=Org/app/7"></script></body>'
+    assert doc_tag in server.request("GET", path="/reviews/Org/app/7/doc")[2]
     assert server.request("GET", path="/pinpoint/lib.js")[2] == "var Pinpoint = {};"
     assert "Pinpoint.createPinpoint" in server.request("GET", path="/pinpoint.js")[2]
 
@@ -407,3 +412,101 @@ def test_the_loader_loads_the_bundle_once_and_sets_the_snapshot_and_the_pause(tm
     path.write_text(f"const SCRIPT = {json.dumps((WEB / 'pinpoint.js').read_text())};\n" + LOADER_CHECKS)
     done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def doc_headers(server: Server, key: str) -> dict[str, str]:
+    """What a browser sends with a post from a review doc: its origin is opaque, so "null"."""
+    return {"Origin": "null", "Sec-Fetch-Site": "cross-site", "Content-Type": CONTENT_TYPE, "X-Pinpoint-Key": key}
+
+
+def test_a_review_doc_posts_only_to_its_own_address_with_its_own_key(server: Server) -> None:
+    key = build_doc_key(server.state.pinpoint_secret, "Org/app", 7)
+    other = build_doc_key(server.state.pinpoint_secret, "Org/app", 8)
+    form = build_form(report(f"{server.base}/reviews/Org/app/7/doc"), [("screenshot.webp", IMAGE)])
+    doc = "/api/pinpoint?doc=Org/app/7"
+    for path, headers in (
+        (doc, {**doc_headers(server, other)}),
+        (doc, {k: v for k, v in doc_headers(server, key).items() if k != "X-Pinpoint-Key"}),
+        (doc, {**doc_headers(server, key), "Origin": "https://evil.example"}),
+        (doc, {**doc_headers(server, key), "Host": "evil.example"}),
+        (doc, {**server.page}),
+        (doc, {**server.page, "X-Pinpoint-Key": key}),
+        ("/api/pinpoint", doc_headers(server, key)),
+    ):
+        status, response, _ = server.request("POST", form, headers, path)
+        assert status == 403, (path, headers)
+    status, response, detail = server.request("POST", form, doc_headers(server, key), doc)
+    assert status == 409 and "saved in" in detail, "nobody is live to take it, but the report is kept"
+    assert response["Access-Control-Allow-Origin"] == "null", "the doc's page may read the answer"
+
+    preflight = {"Origin": "null", "Access-Control-Request-Headers": "x-pinpoint-key"}
+    status, response, _ = server.request("OPTIONS", headers=preflight, path=doc)
+    assert status == 204
+    assert response["Access-Control-Allow-Origin"] == "null"
+    assert response["Access-Control-Allow-Headers"] == "X-Pinpoint-Key"
+    assert server.request("OPTIONS", headers={**preflight, "Origin": "https://evil.example"}, path=doc)[0] == 403
+    assert server.request("OPTIONS", headers={**preflight, "Host": "evil.example"}, path=doc)[0] == 403
+
+
+def test_a_review_docs_snapshot_reads_only_its_own_images_and_only_with_its_key(
+    server: Server, installed_bundle: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    images = {("Org/app", 7, "shot.png"): b"seven", ("Org/app", 8, "shot.png"): b"eight"}
+
+    def read_image(_: object, repo: str, number: int, name: str) -> tuple[str, bytes] | None:
+        found = images.get((repo, number, name))
+        return None if found is None else ("image/png", found)
+
+    def serve_doc_with_images(*_: object) -> bytes:
+        return b'<body><img alt="x" src="shot.png"><img src="/a.png">'
+
+    monkeypatch.setattr(serve, "map_doc_to_served", serve_doc_with_images)
+    monkeypatch.setattr(serve, "read_doc_image", read_image)
+    key = build_doc_key(server.state.pinpoint_secret, "Org/app", 7)
+
+    page = server.request("GET", path="/reviews/Org/app/7/doc")[2]
+    assert f'<img alt="x" src="shot.png?k={key}"><img src="/a.png">' in page, "only its own images carry its key"
+
+    status, response, body = server.request(
+        "GET", headers={"Origin": "null"}, path=f"/reviews/Org/app/7/shot.png?k={key}"
+    )
+    assert (status, body, response["Access-Control-Allow-Origin"]) == (200, "seven", "null")
+    for path in ("/reviews/Org/app/7/shot.png", f"/reviews/Org/app/8/shot.png?k={key}"):
+        status, response, _ = server.request("GET", headers={"Origin": "null"}, path=path)
+        assert "Access-Control-Allow-Origin" not in response and status != 200, path
+    status, response, body = server.request("GET", path=f"/reviews/Org/app/7/shot.png?k={key}")
+    assert (status, body) == (200, "seven") and "Access-Control-Allow-Origin" not in response, "the doc's own <img>"
+
+
+def test_a_review_docs_report_goes_to_its_prs_owner_and_a_remote_or_missing_owner_to_the_assistant(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, server: Server
+) -> None:
+    start(bridge_env, spawn_process, agterm_tabs=False)
+    conn = bridge_env.connect()
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO claims (resource, token, holder_conversation, holder_handle, acquired_at, renewed_at,"
+            " expires_at) VALUES ('pr:org/app#7', 't', 'conv-a', 'a', 1, 2, 9999999999999)"
+        )
+    key = build_doc_key(server.state.pinpoint_secret, "Org/app", 7)
+
+    def send(note: str) -> tuple[str, list[str]]:
+        form = build_form(report(f"{server.base}/reviews/Org/app/7/doc", note=note), [("screenshot.webp", b"img")])
+        status, _, detail = server.request("POST", form, doc_headers(server, key), "/api/pinpoint?doc=Org/app/7")
+        assert status == 200, detail
+        return last_message(bridge_env)
+
+    body, recipients = send("This step is wrong")
+    assert recipients == ["a"]
+    assert body.startswith("Pinpoint on the review doc /reviews/Org/app/7/doc: This step is wrong\nReport: "), body
+    sender = conn.execute("SELECT from_handle FROM messages ORDER BY id DESC LIMIT 1").fetchone()
+    assert sender["from_handle"] == "user"
+    with transaction(conn):
+        conn.execute(
+            "UPDATE instances SET kind = 'host:devbox' WHERE ended_at IS NULL AND surface = "
+            "(SELECT surface FROM surfaces WHERE handle = 'a')"
+        )
+    assert send("On a host")[1] == ["b"], "a worker on a host cannot open the folder here"
+    with transaction(conn):
+        conn.execute("DELETE FROM claims")
+    assert send("Nobody owns it")[1] == ["b"]

@@ -1,9 +1,11 @@
 import contextlib
 import hashlib
+import hmac
 import json
 import mimetypes
 import os
 import re
+import secrets
 import sqlite3
 import subprocess
 import sys
@@ -140,7 +142,9 @@ from bridge.pinned import (
 from bridge.pinpoint import (
     MAX_PINPOINT_BYTES,
     PinpointError,
+    build_doc_key,
     bundle_file,
+    convert_doc_to_pinpointed,
     convert_page_to_pinpointed,
     find_delivery,
     map_form_to_report,
@@ -263,6 +267,9 @@ GIL_SWITCH_INTERVAL_S = 0.0005
 PAGES_ON_PINNED = "/pinned?kind=page"
 UNPUBLISHED_TOLD_EVERY_MS = 30 * 60_000
 _HTML = "text/html; charset=utf-8"
+_DOC_IMAGE_PATH = re.compile(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/([\w][\w.-]*)(?:\?k=([0-9a-f]{64}))?")
+_DOC_PINPOINT_PATH = re.compile(r"/api/pinpoint\?doc=([\w.-]+/[\w.-]+)/(\d{1,9})")
+_FROM_DOC = (("Access-Control-Allow-Origin", "null"), ("Vary", "Origin"))
 
 
 def serve(config: Config, port: int) -> None:
@@ -400,6 +407,7 @@ class DashboardState:
         self._github: Callable[[list[str]], str] = run_gh
         self._prompts = PromptReader()
         self._prs = PrStore(state_dir() / PR_CACHE_FILE)
+        self.pinpoint_secret = secrets.token_urlsafe(32)
 
     def snapshot(self) -> dict[str, object]:
         with self._connection() as conn:
@@ -1154,15 +1162,21 @@ class DashboardState:
     def read_review_doc(self, repo: str, number: int) -> bytes | None:
         with self._connection() as conn:
             doc = map_doc_to_served(conn, repo, number)
-        return None if doc is None else convert_page_to_themed(doc, self.read_theme())
+        if doc is None:
+            return None
+        key = build_doc_key(self.pinpoint_secret, repo, number)
+        return convert_doc_to_pinpointed(convert_page_to_themed(doc, self.read_theme()), repo, number, key)
 
-    def receive_pinpoint(self, body: bytes, content_type: str) -> tuple[int, str]:
+    def is_doc_key(self, key: str | None, repo: str, number: int) -> bool:
+        return hmac.compare_digest(key or "", build_doc_key(self.pinpoint_secret, repo, number))
+
+    def receive_pinpoint(self, body: bytes, content_type: str, doc: tuple[str, int] | None = None) -> tuple[int, str]:
         """Saves the report, then hands it to the page's owner as the owner's message. The folder stays even when
         nobody can take it, and the answer says where."""
         try:
             report, found = map_form_to_report(body, content_type)
             with self._connection() as conn:
-                delivery = find_delivery(conn, self.config, report)
+                delivery = find_delivery(conn, self.config, report, doc)
         except PinpointError as error:
             return 400, str(error)
         folder = write_report_folder(report, found, time.time())
@@ -1698,6 +1712,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
     state: DashboardState
 
     def do_GET(self) -> None:
+        image = _DOC_IMAGE_PATH.fullmatch(self.path)
+        if image and self.headers.get("Origin") == "null" and self._own_host():
+            repo, number, name, key = image.group(1), int(image.group(2)), image.group(3), image.group(4)
+            # A review doc's snapshot re-reads its images from its opaque origin; only its own, by its key.
+            keyed = self.state.is_doc_key(key, repo, number)
+            if not keyed or (found := self.state.read_review_image(repo, number, name)) is None:
+                self._send(404, "text/plain", b"no such image")
+            else:
+                self._send_image(*found, _FROM_DOC)
+            return
         if not self._trusted_request():
             return
         if self.path in ("/", "/guild"):
@@ -1721,7 +1745,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(404, "text/plain", b"no sandbox for this repo")
             else:
                 self._send_card(card)
-        elif match := re.fullmatch(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/([\w][\w.-]*)", self.path):
+        elif match := _DOC_IMAGE_PATH.fullmatch(self.path):
             image = self.state.read_review_image(match.group(1), int(match.group(2)), match.group(3))
             if image is None:
                 self._send(404, "text/plain", b"no such image")
@@ -1754,9 +1778,34 @@ class DashboardHandler(BaseHTTPRequestHandler):
         else:
             self._send(404, "text/plain", b"not found")
 
+    def do_OPTIONS(self) -> None:
+        # A review doc's report carries its key in a header, so the browser asks first.
+        if not _DOC_PINPOINT_PATH.fullmatch(self.path) or self.headers.get("Origin") != "null" or not self._own_host():
+            self._send(403, "text/plain", b"forbidden")
+            return
+        self.send_response(204)
+        for name, value in _FROM_DOC:
+            self.send_header(name, value)
+        self.send_header("Access-Control-Allow-Methods", "POST")
+        self.send_header("Access-Control-Allow-Headers", "X-Pinpoint-Key")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self) -> None:
         if self.path == "/theme":
             self._set_theme()
+            return
+        if match := _DOC_PINPOINT_PATH.fullmatch(self.path):
+            repo, number = match.group(1), int(match.group(2))
+            if (
+                self.headers.get("Origin") != "null"
+                or not self._own_host()
+                or not self.state.is_doc_key(self.headers.get("X-Pinpoint-Key"), repo, number)
+            ):
+                self._send(403, "text/plain", b"forbidden", _FROM_DOC)
+                return
+            self._receive_pinpoint((repo, number), _FROM_DOC)
             return
         if not self._trusted_request():
             return
@@ -1890,10 +1939,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.state.write_theme(theme)
         self._send(204, "text/plain", b"")
 
-    def _receive_pinpoint(self) -> None:
+    def _receive_pinpoint(self, doc: tuple[str, int] | None = None, cors: tuple[tuple[str, str], ...] = ()) -> None:
         """Ahead of the general gate: the library's form post sends no X-Bridge header, and screenshots outgrow the
-        64 KB cap. The browser's own fetch headers are still required, so only our pages can send it."""
-        if (
+        64 KB cap. The browser's own fetch headers are still required, so only our pages can send it; a review doc,
+        whose origin is opaque, was checked by its key."""
+        if doc is None and (
             self.headers.get("Sec-Fetch-Site") != "same-origin"
             or self.headers.get("Origin") != f"http://{self.headers.get('Host')}"
         ):
@@ -1901,16 +1951,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         length = self.headers.get("Content-Length") or ""
         if not length.isdigit():
-            self._send(411, "text/plain", b"no Content-Length")
+            self._send(411, "text/plain", b"no Content-Length", cors)
             return
         if int(length) > MAX_PINPOINT_BYTES:
             detail = f"too large: {int(length):,} bytes, the most is {MAX_PINPOINT_BYTES:,}"
-            self._send(413, "text/plain", detail.encode())
+            self._send(413, "text/plain", detail.encode(), cors)
             return
         status, detail = self.state.receive_pinpoint(
-            self.rfile.read(int(length)), self.headers.get("Content-Type") or ""
+            self.rfile.read(int(length)), self.headers.get("Content-Type") or "", doc
         )
-        self._send(status, "text/plain; charset=utf-8", detail.encode())
+        self._send(status, "text/plain; charset=utf-8", detail.encode(), cors)
+
+    def _own_host(self) -> bool:
+        port = int(self.server.server_address[1])  # pyright: ignore[reportUnknownArgumentType, reportIndexIssue]
+        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
 
     def _trusted_request(self) -> bool:
         """Rejects DNS rebinding: only our own host names, and same-origin when a browser sends Origin."""
@@ -1957,8 +2011,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _send_image(self, content_type: str, body: bytes) -> None:
+    def _send_image(self, content_type: str, body: bytes, extra: tuple[tuple[str, str], ...] = ()) -> None:
         self.send_response(200)
+        for name, value in extra:
+            self.send_header(name, value)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Security-Policy", "sandbox")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -1974,8 +2030,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _send(self, status: int, content_type: str, body: bytes) -> None:
+    def _send(self, status: int, content_type: str, body: bytes, extra: tuple[tuple[str, str], ...] = ()) -> None:
         self.send_response(status)
+        for name, value in extra:
+            self.send_header(name, value)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))

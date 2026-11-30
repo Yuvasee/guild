@@ -1,8 +1,11 @@
-"""Pinpoint reports from the owner's browser: a circled spot and a note on the dashboard or a /p page, saved under the
-state folder and handed to the session that owns the page as the owner's message."""
+"""Pinpoint reports from the owner's browser: a circled spot and a note on the dashboard, a /p page or a review doc,
+saved under the state folder and handed to the session that owns the page as the owner's message."""
 
 import email
 import email.policy
+import hashlib
+import hmac
+import html
 import json
 import re
 import sqlite3
@@ -18,6 +21,7 @@ from bridge.config import Config, state_dir
 from bridge.doc_nav import ADDED
 from bridge.host_workers import HOST_KIND_PREFIX
 from bridge.pages import find_page, map_request_path_to_slug
+from bridge.review_owner import find_owner_of_ref
 
 MAX_PINPOINT_FILES = 50
 """A screenshot and a crop per circle: far more than anyone circles, and it bounds the files one request writes."""
@@ -27,6 +31,7 @@ as Safari's JPEG and a crop per circle stay well under it, and only one loopback
 NOTE_IN_MESSAGE_CHARS = 300
 _SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _RESERVED = frozenset({"report.json", "note.md"})
+_OWN_IMAGE_SRC = re.compile(rb"""(<img\b[^>]*?\ssrc=)(["'])(\w[\w.-]*)\2""", re.IGNORECASE)
 
 
 class PinpointError(ValueError):
@@ -45,13 +50,27 @@ def bundle_file() -> Traversable:
     return files("bridge").joinpath("web/pinpoint.iife.js")
 
 
-def convert_page_to_pinpointed(page: bytes) -> bytes:
+def convert_page_to_pinpointed(page: bytes, attrs: str = "") -> bytes:
     """The page with the widget's loader just before its last </body>, or at the end, when the bundle is installed."""
     if not bundle_file().is_file():
         return page
-    tag = f'<script {ADDED}="pinpoint" src="/pinpoint.js"></script>'.encode()
+    tag = f'<script {ADDED}="pinpoint" src="/pinpoint.js"{attrs}></script>'.encode()
     at = page.lower().rfind(b"</body>")
     return page + tag if at < 0 else page[:at] + tag + page[at:]
+
+
+def build_doc_key(secret: str, repo: str, number: int) -> str:
+    return hmac.new(secret.encode(), f"{repo.lower()}#{number}".encode(), hashlib.sha256).hexdigest()
+
+
+def convert_doc_to_pinpointed(doc: bytes, repo: str, number: int, key: str) -> bytes:
+    """A review doc's opaque origin can post its report and re-read its own images for the snapshot only with its key,
+    so another doc or an outside site cannot do either."""
+    if not bundle_file().is_file():
+        return doc
+    doc = _OWN_IMAGE_SRC.sub(lambda m: m.group(1) + m.group(2) + m.group(3) + f"?k={key}".encode() + m.group(2), doc)
+    url = html.escape(f"/api/pinpoint?doc={repo}/{number}")
+    return convert_page_to_pinpointed(doc, f' data-key="{key}" data-url="{url}"')
 
 
 def map_form_to_report(body: bytes, content_type: str) -> tuple[dict[str, object], list[tuple[str, bytes]]]:
@@ -138,11 +157,18 @@ def map_report_to_note(report: dict[str, object], names: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def find_delivery(conn: sqlite3.Connection, config: Config, report: dict[str, object]) -> Delivery:
-    """A /p page's report goes to the session that registered it, the rest to the assistant. The page address is the
-    browser's own; a wrong one only picks which of our sessions reads the report."""
+def find_delivery(
+    conn: sqlite3.Connection, config: Config, report: dict[str, object], doc: tuple[str, int] | None = None
+) -> Delivery:
+    """A review doc's report goes to its PR's owner, a /p page's to the session that registered it, the rest to the
+    assistant. The page address is the browser's own; a wrong one only picks which of our sessions reads the report."""
     path = urllib.parse.urlsplit(_read_text(report, "page", "url") or "").path
     assistant = config.assistant_handle
+    if doc is not None:
+        repo, number = doc
+        found_owner = find_owner_of_ref(conn, config, f"pr:{repo}#{number}", "")
+        owner = () if found_owner is None or _is_on_a_host(conn, found_owner.handle) else (found_owner.handle,)
+        return Delivery((*owner, assistant), f"the review doc /reviews/{repo}/{number}/doc")
     if path.startswith("/p/"):
         slug = map_request_path_to_slug("/p/" + path.removeprefix("/p/").partition("/")[0])
         found = find_page(conn, slug) if slug else None
