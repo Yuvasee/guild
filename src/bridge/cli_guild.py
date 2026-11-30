@@ -1620,7 +1620,9 @@ def cmd_comment_list(args: argparse.Namespace, conn: sqlite3.Connection, config:
 
 def cmd_review_list(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     # Questions only sit between PRs, so without them the PRs keep the page's order.
-    view = map_page_to_ranked_page({"needs": []}, map_db_to_reviews(conn, config, now_ms()), load_projects(conn))
+    view = map_page_to_ranked_page(
+        {"needs": []}, map_db_to_reviews(conn, config, now_ms()), load_projects(conn), config.project_short_names
+    )
     print(json.dumps(view["reviews"], indent=2, ensure_ascii=False))
     return 0
 

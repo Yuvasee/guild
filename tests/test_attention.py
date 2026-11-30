@@ -140,6 +140,44 @@ def test_other_prs_go_by_project_then_stack_parent_then_size_then_age() -> None:
     assert "no project" in ranking[-1].why
 
 
+def test_a_pr_ranks_by_its_linear_project_before_its_issue_keys() -> None:
+    projects = [Project("route-planner", ("PROJ-61",)), Project("chat", ("PROJ-83",)), ONBOARDING]
+    prs = [
+        queued("chat-by-key", issue_keys=("PROJ-83",), project="Chat Widgets", loc=1),
+        queued("planner-old-key", issue_keys=("OLD-2240",), project="Route Planner", loc=900),
+        queued("chat-by-short-name", issue_keys=("OLD-7",), project="Agentic Chat (Beta)", loc=2),
+        queued("chat-over-planner-key", issue_keys=("PROJ-61",), project="Chat", loc=3),
+        queued("onboarding-by-key", issue_keys=("PROJ-39",), project="Billing", loc=1),
+        queued("no-match", issue_keys=("OLD-1",), project="Billing", loc=1),
+        queued("unicode-names-match-nothing", issue_keys=("OLD-3",), project="Доставка", loc=1),
+    ]
+    short_names = {"Agentic Chat (Beta)": "Chat"}
+
+    ranking = map_streams_to_ranking([], prs, [*projects, Project("Оплата", ("PROJ-1",))], short_names)
+
+    assert [item.key for item in ranking] == [
+        "planner-old-key", "chat-by-key", "chat-by-short-name", "chat-over-planner-key", "onboarding-by-key",
+        "no-match", "unicode-names-match-nothing",
+    ]  # fmt: skip
+    assert "project route-planner, 1 of 4" in ranking[0].why
+    assert "no project" in ranking[-1].why
+
+
+def test_each_priority_is_labelled_by_its_linear_project_s_short_name_else_its_name_else_its_own() -> None:
+    projects = [
+        Project("route-planner", ("PROJ-61",)), Project("chat", ("PROJ-83",)), Project("data-export", ("PROJ-9",)),
+        Project("billing", ("PROJ-5",)),
+    ]  # fmt: skip
+    prs = [asdict(queued(f"pr:Acme/Web#{n}", project=name)) for n, name in enumerate(["Route Planner", "Billing"])]
+    short_names = {"Agentic Chat (Beta)": "Chat", "Billing": "Bills"}
+
+    page = map_page_to_ranked_page({"needs": []}, {"prs": prs}, projects, short_names)
+
+    assert [p["label"] for p in cast(Any, page["attention"])["priority"]] == [
+        "Route Planner", "Chat", "Data Export", "Bills",
+    ]  # fmt: skip
+
+
 def test_a_pr_that_merges_after_another_follows_it_and_takes_the_next_number() -> None:
     code = queued("pr:Acme-Org/monorepo#50", label="mono#50", loc=1572, first_seen_at=1)
     docs = queued("pr:Acme-Org/acme-platform-docs#22", label="plat#22", loc=0, first_seen_at=2,

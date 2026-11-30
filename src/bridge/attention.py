@@ -1,10 +1,12 @@
 import json
 import re
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
+from types import MappingProxyType
 from typing import cast
 
+from bridge.domains import map_name_to_slug
 from bridge.reviews import BACKPORTS, DRAFTS, FIXED, WAITING_FOR_OWNER, WAITING_FOR_YOU
 
 MARKED = 3
@@ -15,6 +17,7 @@ PROJECT_NAME_MAX_CHARS = 40
 ESTIMATE_RULE = "Rough, from size only: a minute per 10 lines, at least 5 minutes. A question, 1 minute."
 _ISSUE_KEY_RE = re.compile(r"[A-Z]{2,}-\d+")
 _NO_PROJECT = 1 << 30
+_NO_SHORT_NAMES: Mapping[str, str] = MappingProxyType({})
 
 
 class PriorityError(Exception):
@@ -52,6 +55,15 @@ class QueuedPr:
     draft: bool = False
     depends_on: str | None = None
     """The PR its body says it merges only after."""
+    project: str | None = None
+    """The Linear project of its issues."""
+
+
+@dataclass(frozen=True)
+class _Positions:
+    by_name: dict[str, int]
+    by_key: dict[str, int]
+    short_names: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -62,7 +74,12 @@ class Ranked:
     estimate: str | None
 
 
-def map_streams_to_ranking(questions: list[Question], prs: list[QueuedPr], projects: list[Project]) -> list[Ranked]:
+def map_streams_to_ranking(
+    questions: list[Question],
+    prs: list[QueuedPr],
+    projects: list[Project],
+    short_names: Mapping[str, str] = _NO_SHORT_NAMES,
+) -> list[Ranked]:
     """PRs only the owner's own answered threads keep from merging, in any group but backports, then urgent
     questions, other questions, PRs with fixes after the owner's comments, other PRs waiting for the owner. A PR with
     the owner's comments still open waits on the lead that owns it, so it is not ranked, like a PR whose reviews are
@@ -79,7 +96,7 @@ def map_streams_to_ranking(questions: list[Question], prs: list[QueuedPr], proje
     others = sorted((q for q in questions if not q.urgent), key=lambda q: (q.asked_at, q.id))
     waiting = [pr for pr in prs if pr.group == WAITING_FOR_YOU and not pr.resolve_threads and not pr.not_ready]
     fixed = sorted((pr for pr in waiting if pr.state == FIXED), key=lambda pr: (-(pr.fixed_at or 0), pr.loc, pr.ref))
-    position = _map_projects_to_positions(projects)
+    position = _map_projects_to_positions(projects, short_names)
 
     def sort_key(pr: QueuedPr) -> tuple[int, bool, int, int, str]:
         return (
@@ -205,20 +222,37 @@ def _map_prs_to_stack_children(prs: list[QueuedPr]) -> dict[str, list[str]]:
     return children
 
 
-def _map_projects_to_positions(projects: list[Project]) -> dict[str, int]:
-    position: dict[str, int] = {}
+def _map_projects_to_positions(projects: list[Project], short_names: Mapping[str, str]) -> _Positions:
+    by_name: dict[str, int] = {}
+    by_key: dict[str, int] = {}
     for index, project in enumerate(projects):
+        by_name.setdefault(map_name_to_slug(project.name), index)
         for key in project.issue_keys:
-            position.setdefault(key.upper(), index)
-    return position
+            by_key.setdefault(key.upper(), index)
+    return _Positions(by_name, by_key, short_names)
 
 
-def _find_project_position(pr: QueuedPr, position: dict[str, int]) -> int:
-    return min((position[key.upper()] for key in pr.issue_keys if key.upper() in position), default=_NO_PROJECT)
+def _find_linear_project_position(project: str | None, position: _Positions) -> int | None:
+    """The priority named like the Linear project, else like its configured short name."""
+    for name in (project, position.short_names.get(project or "")):
+        slug = map_name_to_slug(name or "")
+        if slug and slug in position.by_name:
+            return position.by_name[slug]
+    return None
+
+
+def _find_project_position(pr: QueuedPr, position: _Positions) -> int:
+    """Its Linear project first: a project's PRs may carry issue keys older than the ones its priority lists."""
+    index = _find_linear_project_position(pr.project, position)
+    if index is not None:
+        return index
+    return min(
+        (position.by_key[key.upper()] for key in pr.issue_keys if key.upper() in position.by_key), default=_NO_PROJECT
+    )
 
 
 def _describe_waiting_pr(
-    pr: QueuedPr, projects: list[Project], position: dict[str, int], children: dict[str, list[str]]
+    pr: QueuedPr, projects: list[Project], position: _Positions, children: dict[str, list[str]]
 ) -> str:
     index = _find_project_position(pr, position)
     project = (
@@ -272,7 +306,10 @@ def load_projects(conn: sqlite3.Connection) -> list[Project]:
 
 
 def map_page_to_ranked_page(
-    guild: dict[str, object], reviews: dict[str, object], projects: list[Project]
+    guild: dict[str, object],
+    reviews: dict[str, object],
+    projects: list[Project],
+    short_names: Mapping[str, str] = _NO_SHORT_NAMES,
 ) -> dict[str, object]:
     """Everything the page lists keeps to the ranking's order; unmarked items stay in order, without a number."""
     needs = cast(list[dict[str, object]], guild["needs"])
@@ -280,12 +317,13 @@ def map_page_to_ranked_page(
     prs = _move_children_of_held_prs_to_drafts(prs)
     queued = [map_review_to_queued_pr(pr) for pr in prs]
     ranking = map_streams_to_ranking(
-        [_map_need_to_question(need) for need in needs if _is_open_question(need)], queued, projects
+        [_map_need_to_question(need) for need in needs if _is_open_question(need)], queued, projects, short_names
     )
     place = {item.key: index for index, item in enumerate(ranking)}
-    unranked = _list_unranked_priority_prs(queued, projects, set(place))
+    position = _map_projects_to_positions(projects, short_names)
+    unranked = _list_unranked_priority_prs(queued, projects, position, set(place))
     leads = [
-        _map_lead_to_ranked_holds(lead, place, _map_projects_to_positions(projects), queued)
+        _map_lead_to_ranked_holds(lead, place, position, queued)
         for lead in cast(list[dict[str, object]], guild.get("leads", []))
     ]
     ordered = convert_items_to_parent_order(
@@ -300,11 +338,31 @@ def map_page_to_ranked_page(
         "reviews": {**reviews, "prs": ordered},
         "attention": {
             "ranking": [asdict(item) for item in ranking],
-            "priority": [asdict(project) for project in projects],
+            "priority": [
+                {**asdict(project), "label": label}
+                for project, label in zip(
+                    projects, _map_projects_to_labels(projects, position, queued, short_names), strict=True
+                )
+            ],
             "unranked": unranked,
             "estimate_rule": ESTIMATE_RULE,
         },
     }
+
+
+def _map_projects_to_labels(
+    projects: list[Project], position: _Positions, queued: list[QueuedPr], short_names: Mapping[str, str]
+) -> list[str]:
+    """The configured short name of its Linear project, else that project's name, else its own name made readable."""
+    labels = [" ".join(word[:1].upper() + word[1:] for word in project.name.replace("-", " ").split())
+              for project in projects]  # fmt: skip
+    found: set[int] = set()
+    for name in [*short_names, *(pr.project for pr in queued if pr.project)]:
+        index = _find_linear_project_position(name, position)
+        if index is not None and index not in found:
+            found.add(index)
+            labels[index] = short_names.get(name, name)
+    return labels
 
 
 def _move_children_of_held_prs_to_drafts(prs: list[dict[str, object]]) -> list[dict[str, object]]:
@@ -333,11 +391,10 @@ def _move_children_of_held_prs_to_drafts(prs: list[dict[str, object]]) -> list[d
 
 
 def _list_unranked_priority_prs(
-    queued: list[QueuedPr], projects: list[Project], ranked: set[str]
+    queued: list[QueuedPr], projects: list[Project], position: _Positions, ranked: set[str]
 ) -> list[dict[str, str]]:
     """Every PR of a priority project waiting for the owner that has no place in the ranking, with its reason; one that
     has not passed its gates sits with the drafts in progress instead."""
-    position = _map_projects_to_positions(projects)
     parents = map_prs_to_parents(queued)
     by_ref = {pr.ref: pr for pr in queued}
     listed: list[dict[str, str]] = []
@@ -356,12 +413,12 @@ def _list_unranked_priority_prs(
 
 
 def _map_lead_to_ranked_holds(
-    lead: dict[str, object], place: dict[str, int], position: dict[str, int], queued: list[QueuedPr]
+    lead: dict[str, object], place: dict[str, int], position: _Positions, queued: list[QueuedPr]
 ) -> dict[str, object]:
-    """What the lead and each worker hold, top priority first: the page's numbered order, then the project an
-    issue key places it in; the rest keep their order."""
+    """What the lead and each worker hold, top priority first: the page's numbered order, then the project its
+    Linear project or an issue key places it in; the rest keep their order."""
     # A claim stores its repo in lower case; GitHub's refs keep the repo's own.
-    keys_of = {pr.ref.lower(): pr.issue_keys for pr in queued}
+    queued_of = {pr.ref.lower(): pr for pr in queued}
     place_of = {ref.lower(): index for ref, index in place.items()}
 
     def priority(hold: dict[str, object]) -> tuple[int, int]:
@@ -369,8 +426,10 @@ def _map_lead_to_ranked_holds(
         if ref in place_of:
             return 0, place_of[ref]
         kind, _, value = ref.partition(":")
-        keys = (value,) if kind == "issue" else keys_of.get(ref, ())
-        return 1, min((position.get(key.upper(), _NO_PROJECT) for key in keys), default=_NO_PROJECT)
+        if kind == "issue":
+            return 1, position.by_key.get(value.upper(), _NO_PROJECT)
+        pr = queued_of.get(ref)
+        return 1, _find_project_position(pr, position) if pr else _NO_PROJECT
 
     def rank(holds: object) -> list[dict[str, object]]:
         return sorted(cast(list[dict[str, object]], holds or []), key=priority)
@@ -417,4 +476,5 @@ def map_review_to_queued_pr(pr: dict[str, object]) -> QueuedPr:
         not_ready=bool(pr.get("reviews_gap") or pr.get("review_wait")),
         draft=bool(pr.get("draft")),
         depends_on=str(pr["depends_on"]) if pr.get("depends_on") else None,
+        project=str(pr["project"]) if pr.get("project") else None,
     )
