@@ -18,7 +18,7 @@ FetchProjects = Callable[[list[str]], dict[str, str | None]]
 
 
 def map_name_to_slug(name: str) -> str:
-    """A domain and a project name compared as slugs: 'issue-detector' is the project 'Issue Detector'."""
+    """A domain and a project name compared as slugs: 'billing-export' is the project 'Billing Export'."""
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
