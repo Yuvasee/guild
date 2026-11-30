@@ -2,7 +2,7 @@ import json
 import re
 import sqlite3
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 from bridge.board import (
     SYSTEM_CONVERSATION,
@@ -51,7 +51,24 @@ def map_row_to_merge_block(conn: sqlite3.Connection, row: sqlite3.Row) -> str | 
         reasons.append(f"{threads} review thread{'s are' if threads > 1 else ' is'} unresolved")
     if _is_his_last_word_unanswered(conn, str(row["ref"])):
         reasons.append("the last comment has no answer and no commit after it")
+    reasons.extend(map_url_to_open_owner_items(conn, str(row["url"])))
     return "; ".join(reasons) or None
+
+
+def map_url_to_open_owner_items(conn: sqlite3.Connection, url: str) -> list[str]:
+    """One reason per unanswered card or open ask that names exactly this PR's URL."""
+    reasons: list[str] = []
+    for item in conn.execute(
+        "SELECT id, links FROM user_items WHERE kind IN ('decision', 'blocked') AND answered_at IS NULL "
+        "AND resolved_at IS NULL AND links IS NOT NULL ORDER BY id"
+    ):
+        links: list[Any] = json.loads(item["links"])
+        if any(isinstance(link, dict) and cast(dict[str, Any], link).get("url") == url for link in links):
+            reasons.append(f"{convert_item_id_to_question_ref(item['id'])} for the owner is still open")
+    for ask in conn.execute("SELECT id, refs FROM asks WHERE state IN ('open', 'in_progress') ORDER BY id"):
+        if url in json.loads(ask["refs"]):
+            reasons.append(f"ask #{ask['id']} is still open")
+    return reasons
 
 
 def _are_threads_current(row: sqlite3.Row) -> bool:

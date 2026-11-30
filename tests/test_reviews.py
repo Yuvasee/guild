@@ -1574,6 +1574,56 @@ def test_comments_reread_and_still_unplaced_ask_nobody(tmp_path: Path) -> None:
     assert conn.execute("SELECT verdict FROM review_comments").fetchone()[0] == UNCLEAR
 
 
+def test_an_open_card_or_ask_naming_the_pr_blocks_the_merge_until_it_is_answered_resolved_or_closed(
+    tmp_path: Path,
+) -> None:
+    conn = setup_pr(tmp_path, approved_by=("bot",))
+    url, other = "https://github.com/Org/app/pull/7", "https://github.com/Org/app/pull/8"
+
+    def card(kind: str, link: str, **set: int) -> int:
+        cursor = conn.execute(
+            "INSERT INTO user_items (created_at, severity, text, source, kind, links, answered_at, resolved_at) "
+            "VALUES (1, 'action', 't', 'agent', ?, ?, ?, ?)",
+            (kind, json.dumps([{"label": "PR", "url": link}]), set.get("answered_at"), set.get("resolved_at")),
+        )
+        return int(cursor.lastrowid or 0)
+
+    def ask(state: str, ref: str) -> int:
+        cursor = conn.execute(
+            "INSERT INTO asks (owner, recorded_by, words, source, refs, state, created_at, updated_at) "
+            "VALUES ('o', 'r', 'w', 's', ?, ?, 1, 1)",
+            (json.dumps([ref]), state),
+        )
+        return int(cursor.lastrowid or 0)
+
+    def block() -> str | None:
+        with transaction(conn):
+            store_merge_blocks(conn, Config())
+        return conn.execute("SELECT merge_block FROM review_prs").fetchone()[0]
+
+    with transaction(conn):
+        card("decision", other)
+        card("decision", url, answered_at=5)
+        card("blocked", url, resolved_at=5)
+        card("insight", url)
+        ask("open", other)
+        ask("closed", url)
+        ask("verified", url)
+    assert block() is None
+    with transaction(conn):
+        waiting_card = card("blocked", url)
+    assert block() == f"Q#{waiting_card} for the owner is still open"
+    with transaction(conn):
+        conn.execute("UPDATE user_items SET answered_at = 9 WHERE id = ?", (waiting_card,))
+    assert block() is None
+    with transaction(conn):
+        waiting_ask = ask("in_progress", url)
+    assert block() == f"ask #{waiting_ask} is still open"
+    with transaction(conn):
+        conn.execute("UPDATE asks SET state = 'done_claimed' WHERE id = ?", (waiting_ask,))
+    assert block() is None
+
+
 def test_owners_open_thread_or_unanswered_comment_blocks_the_merge_whatever_the_approvals(tmp_path: Path) -> None:
     pr = make_pr(approved_by=("bot",), open_threads=1, thread_flags="o")
     conn = setup_pr(tmp_path, **{"approved_by": ("bot",), "open_threads": 1, "thread_flags": "o"})
