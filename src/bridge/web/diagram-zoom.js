@@ -1,0 +1,242 @@
+/* Bridge adds this to /p pages and review docs: each large diagram or image gets a button that opens it full-window,
+   to drag, wheel or pinch-zoom; double-click fits it again, Esc closes. The page's author adds nothing. */
+(function () {
+  "use strict";
+  if (window.bridgeDiagramZoom) return;
+  window.bridgeDiagramZoom = true;
+  var MIN_SIDE = 300;
+  var MARK = "data-bridge-added";
+  var buttons = new Map();
+  var open = null;
+
+  var css = document.createElement("style");
+  css.setAttribute(MARK, "zoom");
+  css.textContent =
+    ".bdz-btn{position:absolute;z-index:2147482000;width:30px;height:30px;margin:0;padding:0;border:1px solid " +
+    "rgba(0,0,0,.25);border-radius:6px;background:rgba(255,255,255,.92);color:#1a1a1a;font:18px/1 system-ui,sans-serif;" +
+    "cursor:zoom-in;opacity:0;transition:opacity .12s;box-shadow:0 1px 4px rgba(0,0,0,.2)}" +
+    ".bdz-btn.bdz-show,.bdz-btn:hover,.bdz-btn:focus-visible{opacity:1}" +
+    ".bdz-btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}" +
+    ".bdz-overlay{position:fixed;inset:0;z-index:2147483640;overflow:hidden;touch-action:none;cursor:grab}" +
+    ".bdz-overlay.bdz-drag{cursor:grabbing}" +
+    ".bdz-stage{position:absolute;left:0;top:0;transform-origin:0 0}" +
+    ".bdz-stage>*{display:block;max-width:none!important;max-height:none!important;margin:0!important}" +
+    ".bdz-close{position:absolute;top:12px;right:12px;width:36px;height:36px;border:1px solid rgba(0,0,0,.25);" +
+    "border-radius:8px;background:rgba(255,255,255,.95);color:#1a1a1a;font:22px/1 system-ui,sans-serif;cursor:pointer}" +
+    ".bdz-close:focus-visible{outline:2px solid #2563eb;outline-offset:2px}" +
+    ".bdz-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);padding:4px 10px;border-radius:6px;" +
+    "background:rgba(0,0,0,.6);color:#fff;font:13px system-ui,sans-serif;pointer-events:none}";
+  (document.head || document.documentElement).appendChild(css);
+
+  function isCandidate(el) {
+    if (el.closest("[" + MARK + "],button,[data-ds-skip]")) return false;
+    if (el.tagName.toLowerCase() === "svg" && el.parentElement && el.parentElement.closest("svg")) return false;
+    var r = el.getBoundingClientRect();
+    return r.width >= MIN_SIDE || r.height >= MIN_SIDE;
+  }
+
+  function place(el, btn) {
+    btn.style.left = "0px";
+    btn.style.top = "0px";
+    var at = btn.getBoundingClientRect(), r = el.getBoundingClientRect();
+    // A diagram wider than its scroll box: the button stays at the box's visible edge.
+    var right = Math.min(r.right, (el.parentElement || el).getBoundingClientRect().right);
+    btn.style.left = right - at.width - 8 - at.left + "px";
+    btn.style.top = r.top + 8 - at.top + "px";
+  }
+
+  function addButton(el) {
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "bdz-btn";
+    btn.setAttribute(MARK, "zoom");
+    btn.setAttribute("data-ds-skip", "");
+    btn.setAttribute("aria-label", "Maximize diagram");
+    btn.title = "Maximize (drag to pan, wheel to zoom, Esc to close)";
+    btn.textContent = "⤢";
+    var show = function () { place(el, btn); btn.classList.add("bdz-show"); };
+    var hide = function () { btn.classList.remove("bdz-show"); };
+    el.addEventListener("pointerenter", show);
+    el.addEventListener("pointerleave", hide);
+    btn.addEventListener("focus", function () { place(el, btn); });
+    btn.addEventListener("click", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openOverlay(el, btn);
+    });
+    el.insertAdjacentElement("afterend", btn);
+    place(el, btn);
+    buttons.set(el, btn);
+  }
+
+  function scan() {
+    buttons.forEach(function (btn, el) {
+      if (!el.isConnected) {
+        btn.remove();
+        buttons.delete(el);
+      }
+    });
+    var found = document.querySelectorAll("svg,img");
+    for (var i = 0; i < found.length; i++) {
+      var el = found[i];
+      if (buttons.has(el)) place(el, buttons.get(el));
+      else if (isCandidate(el)) addButton(el);
+    }
+  }
+
+  var pending = 0;
+  function later() {
+    if (!pending) pending = setTimeout(function () { pending = 0; scan(); }, 150);
+  }
+
+  function backgroundOf(el) {
+    for (var at = el; at && at.nodeType === 1; at = at.parentElement) {
+      var bg = getComputedStyle(at).backgroundColor;
+      if (bg && bg !== "transparent" && !/rgba\(.*,\s*0\)$/.test(bg)) return bg;
+    }
+    return "Canvas";
+  }
+
+  function openOverlay(el, btn) {
+    if (open) return;
+    var r = el.getBoundingClientRect();
+    var isImg = el.tagName.toLowerCase() === "img";
+    var w = (isImg && el.naturalWidth) || r.width, h = (isImg && el.naturalHeight) || r.height;
+    var copy = el.cloneNode(true);
+    copy.style.width = w + "px";
+    copy.style.height = h + "px";
+    var overlay = document.createElement("div");
+    overlay.className = "bdz-overlay";
+    overlay.setAttribute(MARK, "zoom");
+    overlay.setAttribute("data-ds-skip", "");
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "Diagram, full window");
+    overlay.style.background = backgroundOf(el.parentElement || el);
+    var parentStyle = getComputedStyle(el.parentElement || el);
+    var stage = document.createElement("div");
+    stage.className = "bdz-stage";
+    stage.style.color = parentStyle.color;
+    stage.style.font = parentStyle.font;
+    stage.appendChild(copy);
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "bdz-close";
+    close.setAttribute("aria-label", "Close");
+    close.textContent = "×";
+    var hint = document.createElement("div");
+    hint.className = "bdz-hint";
+    hint.textContent = "Drag to pan · wheel or pinch to zoom · double-click to fit · Esc to close";
+    overlay.appendChild(stage);
+    overlay.appendChild(close);
+    overlay.appendChild(hint);
+
+    var view = { x: 0, y: 0, s: 1 };
+    function draw() {
+      stage.style.transform = "translate(" + view.x + "px," + view.y + "px) scale(" + view.s + ")";
+    }
+    function fit() {
+      var W = overlay.clientWidth || window.innerWidth, H = overlay.clientHeight || window.innerHeight;
+      view.s = Math.min((W - 48) / w, (H - 72) / h) || 1;
+      view.x = (W - w * view.s) / 2;
+      view.y = (H - h * view.s) / 2;
+      draw();
+    }
+    function zoomAt(px, py, factor) {
+      var s = Math.min(Math.max(view.s * factor, 0.05), 40);
+      view.x = px - (px - view.x) * (s / view.s);
+      view.y = py - (py - view.y) * (s / view.s);
+      view.s = s;
+      draw();
+    }
+
+    var pointers = new Map(), pinch = 0;
+    function spread() {
+      var p = Array.from(pointers.values());
+      return { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
+    }
+    overlay.addEventListener("pointerdown", function (e) {
+      if (e.target === close) return;
+      overlay.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) pinch = spread().d;
+      overlay.classList.add("bdz-drag");
+    });
+    overlay.addEventListener("pointermove", function (e) {
+      var last = pointers.get(e.pointerId);
+      if (!last) return;
+      if (pointers.size === 1) {
+        view.x += e.clientX - last.x;
+        view.y += e.clientY - last.y;
+        draw();
+      }
+      last.x = e.clientX;
+      last.y = e.clientY;
+      if (pointers.size === 2) {
+        var now = spread();
+        if (pinch) zoomAt(now.x, now.y, now.d / pinch);
+        pinch = now.d;
+      }
+    });
+    function lift(e) {
+      pointers.delete(e.pointerId);
+      pinch = 0;
+      if (!pointers.size) overlay.classList.remove("bdz-drag");
+    }
+    overlay.addEventListener("pointerup", lift);
+    overlay.addEventListener("pointercancel", lift);
+    overlay.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      // A trackpad pinch arrives as a wheel with ctrlKey and small steps.
+      var step = e.ctrlKey ? 0.01 : 0.0015;
+      var dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomAt(e.clientX, e.clientY, Math.exp(-dy * step));
+    }, { passive: false });
+    overlay.addEventListener("dblclick", fit);
+
+    var root = document.documentElement, rootOverflow = root.style.overflow;
+    function shut() {
+      document.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", fit);
+      overlay.remove();
+      root.style.overflow = rootOverflow;
+      open = null;
+      btn.focus();
+    }
+    function onKey(e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        shut();
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        close.focus();
+      }
+    }
+    close.addEventListener("click", shut);
+    document.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", fit);
+    root.style.overflow = "hidden";
+    document.body.appendChild(overlay);
+    open = shut;
+    fit();
+    close.focus();
+  }
+
+  function start() {
+    scan();
+    // Our own buttons move and show on hover; only the page's changes can add or reveal a diagram.
+    new MutationObserver(function (records) {
+      for (var i = 0; i < records.length; i++) {
+        var t = records[i].target;
+        if (!(t.closest && t.closest("[" + MARK + "]"))) return later();
+      }
+    }).observe(document.body, { childList: true, subtree: true, attributes: true,
+      attributeFilter: ["open", "class", "style", "hidden"] });
+    document.addEventListener("load", later, true);
+    document.addEventListener("toggle", later, true);
+    window.addEventListener("resize", later);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();

@@ -301,6 +301,11 @@ def test_the_widget_is_on_the_dashboard_pages_and_review_docs_only_when_the_bund
 
     assert not any('data-bridge-added="pinpoint"' in page for page in surfaces())
     assert "pinpoint" not in server.request("GET", path="/reviews/Org/app/7/doc")[2]
+    zoom = '<script data-bridge-added="zoom">'
+    dashboard, *pages = surfaces()
+    assert zoom not in dashboard, "the dashboard draws its own charts"
+    for page in [*pages, server.request("GET", path="/reviews/Org/app/7/doc")[2]]:
+        assert page.count(zoom) == 1 and page.index(zoom) < page.rindex("</body>"), "zoom needs no pinpoint bundle"
     assert server.request("GET", path="/pinpoint/lib.js")[0] == 404
 
     bundle = tmp_path / "pinpoint.iife.js"
@@ -315,6 +320,7 @@ def test_the_widget_is_on_the_dashboard_pages_and_review_docs_only_when_the_bund
     assert doc_tag in server.request("GET", path="/reviews/Org/app/7/doc")[2]
     assert server.request("GET", path="/pinpoint/lib.js")[2] == "var Pinpoint = {};"
     assert "Pinpoint.createPinpoint" in server.request("GET", path="/pinpoint.js")[2]
+    assert all(page.count(zoom) == 1 for page in surfaces()[1:])
 
 
 def test_a_sandbox_card_never_gets_the_widget(

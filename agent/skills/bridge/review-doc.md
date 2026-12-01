@@ -275,6 +275,7 @@ fallback for reading the file outside the viewer applies only without it.
 
 One in **What changes and why** (before and after); **How it works**, when the doc has it, gets its own only when
 the mechanism needs one. Inline SVG or Mermaid.
+Strong colours with high-contrast text (dark on a light page), never pale fills or grey labels.
 Each gets a one-line caption that says what to notice. Readable in light and dark, and on a phone (scrolls
 sideways inside its own box, never the page).
 

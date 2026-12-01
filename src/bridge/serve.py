@@ -76,7 +76,7 @@ from bridge.config import Config, config_path, db_path, load_config, state_dir
 from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_screen, record_context_screens
 from bridge.db import connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
-from bridge.doc_nav import THEMES, convert_page_to_themed, convert_served_page_to_styled
+from bridge.doc_nav import THEMES, convert_page_to_themed, convert_page_to_zoomable, convert_served_page_to_styled
 from bridge.dream import (
     ALL,
     find_night_start,
@@ -462,7 +462,12 @@ class DashboardState:
                 return 404, None, _HTML, map_missing_page_to_html(name, False).encode()
             kind = mimetypes.guess_type(found.name)[0] or "application/octet-stream"
             body = found.read_bytes()
-            return 200, None, kind, convert_page_to_pinpointed(body) if kind == "text/html" else body
+            return (
+                200,
+                None,
+                kind,
+                convert_page_to_pinpointed(convert_page_to_zoomable(body)) if kind == "text/html" else body,
+            )
         if not urllib.parse.urlsplit(path).path.endswith("/"):
             query = urllib.parse.urlsplit(path).query
             return 302, f"/p/{page.slug}/" + (f"?{query}" if query else ""), "", b""
@@ -475,7 +480,9 @@ class DashboardState:
             None,
             _HTML,
             convert_page_to_pinpointed(
-                convert_page_to_themed(convert_served_page_to_styled(html_file.read_bytes()), self.read_theme())
+                convert_page_to_zoomable(
+                    convert_page_to_themed(convert_served_page_to_styled(html_file.read_bytes()), self.read_theme())
+                )
             ),
         )
 
@@ -1179,7 +1186,8 @@ class DashboardState:
         if doc is None:
             return None
         key = build_doc_key(self.pinpoint_secret, repo, number)
-        return convert_doc_to_pinpointed(convert_page_to_themed(doc, self.read_theme()), repo, number, key)
+        themed = convert_page_to_zoomable(convert_page_to_themed(doc, self.read_theme()))
+        return convert_doc_to_pinpointed(themed, repo, number, key)
 
     def is_doc_key(self, key: str | None, repo: str, number: int) -> bool:
         # Bytes: a header may carry any character, and compare_digest refuses non-ASCII text.

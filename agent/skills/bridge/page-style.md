@@ -69,17 +69,18 @@ solid hue). Fonts: `--ds-serif`, `--ds-sans`.
 ## Diagram
 
 SVG presentation attributes do not read CSS variables: put tokens in `style`, not in `fill="…"`.
+Strong fills (a token at 30% or more, never a pale wash) and high-contrast text (`var(--ds-fg)`).
 
 ```html
 <figure class="ds-figure">
   <svg class="ds-wide" viewBox="0 0 520 90" role="img" aria-label="Order flow: intake, queue, kitchen">
-    <rect x="10" y="20" width="140" height="50" rx="12" style="fill:color-mix(in srgb,var(--ds-s1) 16%,transparent)"/>
+    <rect x="10" y="20" width="140" height="50" rx="12" style="fill:color-mix(in srgb,var(--ds-s1) 30%,transparent)"/>
     <text x="80" y="50" text-anchor="middle" style="fill:var(--ds-fg);font:600 14px var(--ds-sans)">Intake</text>
     <path d="M150 45H190" style="stroke:var(--ds-muted);stroke-width:2"/>
-    <rect x="190" y="20" width="140" height="50" rx="12" style="fill:color-mix(in srgb,var(--ds-red) 16%,transparent)"/>
+    <rect x="190" y="20" width="140" height="50" rx="12" style="fill:color-mix(in srgb,var(--ds-red) 30%,transparent)"/>
     <text x="260" y="50" text-anchor="middle" style="fill:var(--ds-red);font:600 14px var(--ds-sans)">Queue</text>
     <path d="M330 45H370" style="stroke:var(--ds-muted);stroke-width:2"/>
-    <rect x="370" y="20" width="140" height="50" rx="12" style="fill:color-mix(in srgb,var(--ds-s2) 16%,transparent)"/>
+    <rect x="370" y="20" width="140" height="50" rx="12" style="fill:color-mix(in srgb,var(--ds-s2) 30%,transparent)"/>
     <text x="440" y="50" text-anchor="middle" style="fill:var(--ds-fg);font:600 14px var(--ds-sans)">Kitchen</text>
   </svg>
   <figcaption>The queue is where orders wait.</figcaption>

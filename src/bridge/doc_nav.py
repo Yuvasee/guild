@@ -41,6 +41,7 @@ _PARTS = {
     "highlighter": "the code highlighter",
     "behind": "the behind-the-PR line",
     "pinpoint": "the pinpoint widget",
+    "zoom": "the diagram maximizer",
 }
 """What each value of the mark names."""
 _LEGACY_IDS = {NAV_ID: "bar", VIEW_ID: "viewer", DOC_STYLE_ID: "style", "ds-theme": "switch", "bdv-pop": "popover"}
@@ -641,6 +642,19 @@ def build_doc_style() -> str:
     css = web.joinpath("doc-style.css").read_text(encoding="utf-8")
     script = web.joinpath("doc-style.js").read_text(encoding="utf-8")
     return f'<style id="{DOC_STYLE_ID}" {ADDED}="style">{css}</style><script {ADDED}="style">{script}</script>'
+
+
+@cache
+def _build_diagram_zoom() -> bytes:
+    script = files("bridge").joinpath("web/diagram-zoom.js").read_text(encoding="utf-8")
+    return f'<script {ADDED}="zoom">{script}</script>'.encode()
+
+
+def convert_page_to_zoomable(page: bytes) -> bytes:
+    """The page with the diagram maximizer just before its last </body>, or at the end. Inline, so a <base> cannot send
+    it elsewhere and a sandboxed review doc runs it as it runs its own scripts."""
+    at = page.lower().rfind(b"</body>")
+    return page + _build_diagram_zoom() if at < 0 else page[:at] + _build_diagram_zoom() + page[at:]
 
 
 def _pick_anchor(label: str, taken: set[str]) -> str:
