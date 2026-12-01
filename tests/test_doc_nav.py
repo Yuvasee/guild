@@ -173,6 +173,6 @@ def test_the_created_and_updated_line_goes_after_the_real_body_tag_and_is_remove
     text = convert_page_to_timed(quoted, created, now, now).decode()
     assert text.startswith('<html><body data-x="a>b"><div data-bridge-added')
 
-    bare = convert_page_to_timed(b"<!doctype html><h1>T</h1>", created, now, now).decode()
-    assert bare.startswith("<!doctype html><div data-bridge-added") and bare.endswith("<h1>T</h1>")
+    no_body = b"<!doctype html><title>T</title><script>document.head.id = 'h'</script><h1>T</h1>"
+    assert convert_page_to_timed(no_body, created, now, now) == no_body
     assert convert_page_to_timed(b"\xff\xfe", created, now, now) == b"\xff\xfe"

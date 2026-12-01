@@ -590,15 +590,15 @@ def convert_doc_to_viewable(doc: bytes) -> bytes:
 
 
 def find_insert_point_after_body(text: str) -> int | None:
-    """Where a part goes at the top of the page's content: after its <body> tag, else its head or doctype, else the
-    start; None when the text cannot be read as HTML. Script text and quoted attributes are not mistaken for tags."""
+    """Just after the page's own <body> tag; None without one, or when the text cannot be read as HTML. A part put
+    elsewhere could close the implicit head. Script text and quoted attributes are not mistaken for tags."""
     scanner = _DocScanner(text)
     try:
         scanner.feed(text)
         scanner.close()
     except (AssertionError, ValueError):
         return None
-    return next((at for at in (scanner.after_body, scanner.after_head, scanner.after_doctype) if at is not None), 0)
+    return scanner.after_body
 
 
 def convert_page_to_styled(text: str) -> str | None:
