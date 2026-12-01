@@ -149,3 +149,11 @@ def test_concurrent_edits_all_land_and_leave_a_valid_file(config_file: Path) -> 
     assert 1 <= load_config().batch_count <= 8
     assert config_file.read_text().count("batch_count") == 1
     assert [p.name for p in config_file.parent.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_page_data_follows_serve_reload_of_batching(config_file: Path) -> None:
+    state = DashboardState(load_config())
+    assert state.guild_snapshot()["batching"] == {"on": True, "count": 10, "minutes": 5}
+    run_guild_batch("off")
+    state._reload_batch_settings()  # pyright: ignore[reportPrivateUsage]
+    assert state.guild_snapshot()["batching"] == {"on": False, "count": 10, "minutes": 5}

@@ -20,9 +20,17 @@ def describe_batching(config: Config) -> str:
     return f"batching on: {_when_on(config)}"
 
 
+def map_config_to_batching(config: Config) -> dict[str, bool | int | float]:
+    """What the dashboard header shows; off still carries the values `guild batch on` would bring back."""
+    return {"on": bool(config.batch_age_min), "count": config.batch_count, "minutes": _minutes_when_on(config)}
+
+
 def _when_on(config: Config) -> str:
-    minutes = config.batch_age_min or config.batch_on_age_min or Config().batch_age_min
-    return f"{config.batch_count} messages or {minutes:g} min"
+    return f"{config.batch_count} messages or {_minutes_when_on(config):g} min"
+
+
+def _minutes_when_on(config: Config) -> float:
+    return config.batch_age_min or config.batch_on_age_min or Config().batch_age_min
 
 
 def map_command_to_values(

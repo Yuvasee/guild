@@ -37,6 +37,7 @@ from bridge.asks import (
 )
 from bridge.attention import load_projects, map_page_to_ranked_page
 from bridge.auto_merge import run_auto_merge
+from bridge.batch_setting import map_config_to_batching
 from bridge.board import (
     HINT_SENT,
     SYSTEM_CONVERSATION,
@@ -510,6 +511,7 @@ class DashboardState:
                 "slack": map_db_to_slack_freshness(conn, self.config),
             }
             guild["watchers"] = read_watchers(self.config.watchers, now_ms())
+            guild["batching"] = map_config_to_batching(self.config)
             guild["page_version"] = GUILD_PAGE_VERSION
             guild["disk"] = map_reading_to_dict(self._disk) if self._disk else None
             guild["spend"] = map_file_to_spend(self.config.spend_file, now_ms())

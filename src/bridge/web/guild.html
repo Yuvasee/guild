@@ -39,6 +39,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #brand { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 21px; font-weight: 700; letter-spacing: .01em; color: var(--ink); }
 #brand .pulse { width: 9px; height: 9px; border-radius: 50%; background: #9a9a94; }
 #brand .logo { width: 30px; height: 30px; flex: none; }
+#top .batching { font-size: 12px; color: var(--soft); }
+#top .batching.off { font-size: 13px; font-weight: 600; color: var(--stuck); }
 #top .warn { font-size: 13px; font-weight: 600; color: var(--stuck); }
 #top .end { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px 10px; min-width: 0; }
 #fresh { font-size: 12px; color: var(--faint); }
@@ -441,7 +443,7 @@ details td.what { color: var(--faint); font-weight: 400; }
 </head>
 <body>
 <main>
-  <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="watchers"></span><span id="pages"><a href="/pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a><details id="links" class="pop" hidden><summary>Links ▾</summary><div class="panel"></div></details></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
+  <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="pages"><a href="/pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a><details id="links" class="pop" hidden><summary>Links ▾</summary><div class="panel"></div></details></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
   <nav id="sections" aria-label="Sections"></nav>
 
   <!--
@@ -2750,6 +2752,20 @@ function renderWatchers() {
   });
 }
 
+function mapBatchingToText(batching) {
+  if (!batching) return "";
+  if (!batching.on) return "Batching: off";
+  return "Batching: on · " + batching.count + " msgs / " + batching.minutes + " min";
+}
+
+function renderBatching() {
+  const badge = document.getElementById("batching");
+  const text = mapBatchingToText(state.batching);
+  if (badge.textContent !== text) badge.textContent = text;
+  badge.className = "batching" + (state.batching && !state.batching.on ? " off" : "");
+  badge.title = "Whether messages to a tab wait and arrive together, read from the live settings; change with: guild batch";
+}
+
 // Links to other sites, in config order.
 function renderLinks() {
   const links = state.links || [];
@@ -2921,7 +2937,7 @@ function renderColleagueComments() {
   box.replaceChildren(...nodes);
 }
 
-const RENDERERS = [renderNeeds, renderAnswers, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderLinks, renderLaptop, renderVerdict, renderSectionNav];
+const RENDERERS = [renderNeeds, renderAnswers, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderBatching, renderLinks, renderLaptop, renderVerdict, renderSectionNav];
 
 let refreshing = false;
 async function refresh() {
