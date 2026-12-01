@@ -172,7 +172,7 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
                 continue
             for handle in sorted({k.split(" ", 1)[1] for k in told}):
                 text = f"{name} watch is back to ok (not ok since {_clock(int(row[0]))})."
-                sent += send_from_bridge(conn, config, handle, text, now)
+                sent += send_from_bridge(conn, config, handle, text, now, wakes=False)
             # Only a told outage silences its flaps: one nobody heard must be told when it fails again.
             kept = f"{spell}\n{known[0]}" if known and told else ""
             conn.execute("DELETE FROM signal_posts WHERE (key = ? OR substr(key, 1, ?) = ?) AND key != ?",

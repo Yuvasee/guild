@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from conftest import BridgeEnv, SpawnProcess, http_request
+from conftest import BridgeEnv, SpawnProcess, assert_given_at_next_turn, http_request
 from test_leads import Team
 
 from bridge.asks import (
@@ -546,12 +546,14 @@ def test_cli_drop_closes_and_show_says_so(bridge_env: BridgeEnv, spawn_process: 
     assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
     dropped = team.guild("ask", "drop", "1", "the export was removed from the product", pid=team.a)
     assert dropped.returncode == 0, dropped.stderr
-    assert dropped.stdout.strip() == "#1 closed as dropped; old-b is told"
-    told = bridge_env.connect().execute("SELECT body, post_type FROM messages WHERE from_handle = 'bridge'").fetchone()
+    assert dropped.stdout.strip() == "#1 closed as dropped; old-b is told at its next turn"
+    told = bridge_env.connect().execute("SELECT body FROM messages WHERE from_handle = 'bridge'").fetchone()
     assert told[0].startswith(
         'alex dropped ask #1 as obsolete (the export was removed from the product): "Fix the export"'
     )
-    assert "`guild ask reopen 1 --why '…'`" in told[0] and told[1] == "to-assistant"
+    assert "`guild ask reopen 1 --why '…'`" in told[0]
+    with bridge_env.connect() as conn:
+        assert_given_at_next_turn(conn, "conv-b", "alex dropped ask #1 as obsolete")
     shown = team.guild("ask", "show", "1").stdout
     assert "closed: dropped by its owner session" in shown
     assert "alex closed: dropped: the export was removed from the product" in shown

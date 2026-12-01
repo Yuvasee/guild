@@ -361,9 +361,8 @@ def cmd_ask_drop(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
     with transaction(conn):
         ask = drop_ask(conn, int(args.id), actor, str(args.why), now_ms())
         told = [] if actor.role == "assistant" else tell_assistant_of_drop(conn, config, ask, str(args.why), now_ms())
-    for message_id, recipient in told:
-        spawn_typed_delivery(message_id, [recipient])
-    print(f"#{ask.id} closed as dropped" + (f"; {config.assistant_handle} is told" if told else ""))
+    nudge_recipients([recipient for _, recipient in told])
+    print(f"#{ask.id} closed as dropped" + (f"; {config.assistant_handle} is told at its next turn" if told else ""))
     return 0
 
 

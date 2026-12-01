@@ -21,7 +21,7 @@ from bridge.db import transaction
 from bridge.domains import find_domain_owner, refresh_issue_projects, store_issue_projects
 from bridge.enrich import read_linear_key
 from bridge.errlog import log_error
-from bridge.feed import resolve_tab
+from bridge.feed import NEXT_TURN, resolve_tab
 from bridge.refs import map_prefixes_to_key_re
 from bridge.review_github import GitHubError, run_gh
 from bridge.review_owner import Owner, find_issue_lead
@@ -857,6 +857,8 @@ def tell_leads_of_moves(
         except MessageStateError as exc:
             log_error("issue sync", f"telling {handle} of moved issues failed: {exc}")
             continue
+        if not ready:
+            conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (NEXT_TURN, result.message_id))
         sent.append((result.message_id, recipient))
     return sent
 

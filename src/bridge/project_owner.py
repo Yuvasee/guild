@@ -11,7 +11,6 @@ from bridge.db import now_ms, transaction
 from bridge.domains import find_domain_owner, find_issue_keys, map_name_to_slug, refresh_issue_projects
 from bridge.enrich import read_linear_key
 from bridge.errlog import log_error
-from bridge.feed import spawn_typed_delivery
 from bridge.identity import ensure_current_instance
 from bridge.issue_sync import LinearApi, LinearError
 from bridge.leads import Lead, find_lead_of, find_lead_on_surface, list_leads
@@ -84,17 +83,15 @@ def _warn_on_taken_issues(
             if recorded.rowcount == 0:
                 continue
             to_owner = f"{taker.display_name} took {key} from your project {project}."
-            told_owner = send_from_bridge(conn, config, found.lead.name, to_owner, at)
+            told_owner = send_from_bridge(conn, config, found.lead.name, to_owner, at, wakes=False)
             missed = "" if told_owner else f" {owner} was not told: no live session."
             to_assistant = f"{taker.display_name} took {key} from {owner}'s project {project}.{missed}"
-            told_assistant = send_from_bridge(conn, config, config.assistant_handle, to_assistant, at)
+            told_assistant = send_from_bridge(conn, config, config.assistant_handle, to_assistant, at, wakes=False)
             if not told_owner and not told_assistant:
                 # Only the taker heard of it: the next command naming the issue tries again.
                 conn.execute("DELETE FROM issue_takes WHERE issue = ? AND taker = ?", (key, taker.name))
             sent += [*told_owner, *told_assistant]
-    for message_id, recipient in sent:
-        nudge_recipients([recipient])
-        spawn_typed_delivery(message_id, [recipient])
+    nudge_recipients([recipient for _, recipient in sent])
 
 
 def refresh_open_pr_projects(conn: sqlite3.Connection, config: Config, now: int) -> None:

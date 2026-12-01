@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from conftest import BridgeEnv, SpawnProcess
+from conftest import BridgeEnv, SpawnProcess, assert_given_at_next_turn
 from test_leads import Team
 
 from bridge.compaction import (
@@ -297,6 +297,8 @@ def test_a_tab_past_85_percent_over_a_grey_suggestion_is_compacted_whatever_its_
     assert drives == ["conv-b"]
     assert len(bodies) == 1 and 'Tab "Old B" (TAB-B) is at 86% of its window' in bodies[0]
     assert again == (["conv-b"], []), "the assistant hears of it once per cycle"
+    with bridge_env.connect() as conn:
+        assert_given_at_next_turn(conn, "conv-a", 'Tab "Old B" (TAB-B) is at 86% of its window')
 
 
 def test_a_host_tab_whose_drive_waited_in_vain_is_asked_again_after_the_pause(

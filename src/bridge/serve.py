@@ -92,6 +92,7 @@ from bridge.errlog import StampedLines, log_error
 from bridge.errors import UsageError
 from bridge.feed import (
     AGTERM_SILENT,
+    NEXT_TURN,
     SCREEN_UNREAD,
     TAB_NOT_FOUND,
     StuckDelivery,
@@ -589,7 +590,7 @@ class DashboardState:
             for loop, minutes in back:
                 text = LOOP_BACK.format(loop=loop, minutes=minutes)
                 print(text, flush=True)
-                if self._tell_of_failure(text, to):
+                if self._tell_of_failure(text, to, wakes=False):
                     self._loops.mark_back(loop)
         finally:
             self._loops_lock.release()
@@ -766,6 +767,7 @@ class DashboardState:
                 if started is None:
                     return
             if started:
+                # A typer for a notice marked for the next turn leaves it at once.
                 spawn_typed_delivery(started.message_id, started.recipients)
 
     def _start_queued_launch(
@@ -794,6 +796,7 @@ class DashboardState:
         starting = path.with_suffix(".starting")
         path.replace(starting)
         session_id = None
+        failed = False
         if reopens and (
             find_conversation_runs(conn, str(reopens))
             or any(map_tree_to_tab(tree, tab) for tab in find_reopened_tabs(conn, str(reopens)))
@@ -809,6 +812,7 @@ class DashboardState:
                 starting.replace(path)
                 if "failed" in launch:
                     return False
+                failed = True
                 text = f"Your queued worker {launch['name']!r} could not start ({exc}): it stays queued."
             else:
                 text = f"Your queued worker {launch['name']!r} has started (tab {session_id}): a laptop slot freed."
@@ -823,6 +827,9 @@ class DashboardState:
                 text,
                 now_ms(),
             )
+            if not failed:
+                # A lead may wait on the worker, so only its failure to start is typed.
+                conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (NEXT_TURN, sent.message_id))
         starting.unlink(missing_ok=True)
         return sent
 
@@ -1070,7 +1077,7 @@ class DashboardState:
                 spell.told = self._tell_of_failure(failing.format(minutes=minutes, error=error))
             return
         minutes = spell.recovered(now_ms())
-        if minutes is None or self._tell_of_failure(back.format(minutes=minutes)):
+        if minutes is None or self._tell_of_failure(back.format(minutes=minutes), wakes=False):
             spell.reset()
 
     def _tell_of_stalls_alone(self) -> None:
@@ -1101,9 +1108,9 @@ class DashboardState:
             if not isinstance(exc, LinearError):
                 log_error("issue projects", traceback.format_exc())
 
-    def _tell_of_failure(self, text: str, to: tuple[str, ...] = ()) -> bool:
+    def _tell_of_failure(self, text: str, to: tuple[str, ...] = (), wakes: bool = True) -> bool:
         """to, or else the assistant and whoever hears bridge's failures (auto_merge_failures_to); whether anyone was
-        told."""
+        told. wakes=False, for news that something works again: the next hook gives it."""
         wanted = to or (self.config.assistant_handle, self.config.auto_merge_failures_to)
         handles = list(dict.fromkeys(h for h in wanted if h))
         told = False
@@ -1111,6 +1118,8 @@ class DashboardState:
             try:
                 with self._connection() as conn, transaction(conn):
                     message_id, recipient = send_to_handle(conn, handle, text, now_ms())
+                    if not wakes:
+                        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (NEXT_TURN, message_id))
             except (sqlite3.Error, AddressError, MessageStateError) as exc:
                 print(f"telling {handle} of a bridge failure failed: {exc}", flush=True)
                 continue
@@ -1118,7 +1127,8 @@ class DashboardState:
             try:
                 if recipient.pid:
                     write_hint(recipient.pid, HINT_SENT)
-                spawn_typed_delivery(message_id, [recipient])
+                if wakes:
+                    spawn_typed_delivery(message_id, [recipient])
             except OSError as exc:
                 print(f"delivering the bridge-failure notice to {handle} failed: {exc}", flush=True)
         return told

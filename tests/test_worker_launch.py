@@ -8,7 +8,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from conftest import VENV_BIN, BridgeEnv, SpawnProcess
+from conftest import VENV_BIN, BridgeEnv, SpawnProcess, assert_given_at_next_turn
 from test_leads import Team
 
 from bridge import cli_guild
@@ -385,6 +385,7 @@ def test_the_refusal_says_each_workers_age_and_last_state_and_the_cap_comes_from
 
 def _queue_a_worker(bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch) -> None:
     team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0, "a lead queues it, as bridge would type a lead's mail"
     for key, value in bridge_env.env.items():
         monkeypatch.setenv(key, value)
     config_path = Path(bridge_env.env["BRIDGE_CONFIG"])
@@ -423,6 +424,7 @@ def test_laptop_cap_queues_a_worker_and_serve_starts_it_when_a_slot_frees(
     assert list((bridge_env.state_dir / "worker-queue").glob("*.json")) == []
     with bridge_env.connect() as conn:
         text = conn.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
+        assert_given_at_next_turn(conn, "conv-a", "Your queued worker 'O Task' has started")
     assert "Your queued worker 'O Task' has started" in text
 
 

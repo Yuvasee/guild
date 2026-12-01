@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import assert_given_at_next_turn
 from test_capacity import add_session
 
 from bridge import status_watchers
@@ -414,6 +415,8 @@ def test_leaving_ok_tells_once_then_the_assistant_once_then_both_hear_it_is_back
     back = _told(conn)[-2:]
     assert sorted(h for h, _ in back) == ["aide", "tooling"]
     assert all(re.fullmatch(r"nightly sync watch is back to ok \(not ok since [\d-]+ [\d:]+\)\.", b) for _, b in back)
+    assert_given_at_next_turn(conn, "conv-tooling", "nightly sync watch is back to ok")
+    assert_given_at_next_turn(conn, "conv-aide", "nightly sync watch is back to ok")
     assert alert_watchers(conn, _job(tmp_path, "ok", NOW + 202 * MIN), NOW + 202 * MIN) == []
     assert conn.execute("SELECT count(*) FROM signal_posts").fetchone()[0] == 0
 

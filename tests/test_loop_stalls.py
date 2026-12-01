@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from conftest import assert_given_at_next_turn
 from test_reviews import add_session, setup_pr
 from test_stall_guard import FAILURES, GUARDED
 
@@ -140,6 +141,8 @@ def test_replay_a_hung_transcript_scan_is_told_by_another_loop_with_its_stack(
     )
     release.set()
     scan.join(5)
+    with connect(tmp_path / "t.db") as conn:
+        assert_given_at_next_turn(conn, "ops-c", "scan_transcripts_forever finishes rounds again")
 
 
 def test_a_stall_nobody_could_be_told_of_logs_its_stack_again_when_it_comes_back(

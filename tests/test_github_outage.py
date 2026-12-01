@@ -4,6 +4,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+from conftest import assert_given_at_next_turn
 from test_reviews import add_session, setup_pr
 from test_stall_guard import FAILURES, GUARDED
 
@@ -92,6 +93,8 @@ def test_github_failing_ten_minutes_is_told_once_as_github_with_its_error_and_on
     assert told[0].startswith(f"GitHub is failing: the review poll has not read it for {failing} min")
     assert f"Last error: {GITHUB_DOWN}." in told[0]
     assert told[1] == f"GitHub answers the review poll again after {failing + 3} min."
+    with connect(tmp_path / "t.db") as conn:
+        assert_given_at_next_turn(conn, "aide-c", "GitHub answers the review poll again")
     assert not any("review-queue poll" in body for body in told), "not a bridge failure"
 
 
@@ -105,6 +108,8 @@ def test_bridge_failing_still_counts_as_a_bridge_failure_and_never_as_github(
     assert told[0].startswith(f"bridge: the review-queue poll has failed for {failing} min")
     assert "database is locked" in told[0]
     assert told[1] == f"bridge: the review-queue poll works again after {failing + 2} min."
+    with connect(tmp_path / "t.db") as conn:
+        assert_given_at_next_turn(conn, "aide-c", "the review-queue poll works again")
 
 
 def test_a_short_github_hiccup_is_told_to_no_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -19,7 +19,7 @@ from bridge.board import (
     send_message,
 )
 from bridge.config import Config
-from bridge.feed import TO_ASSISTANT
+from bridge.feed import NEXT_TURN, TO_ASSISTANT
 from bridge.leads import find_lead_of, is_conversation_locked, is_surface_locked
 from bridge.pages import find_unready_citations
 
@@ -497,7 +497,7 @@ def tell_assistant_of_drop(
         f'"{_cut(map_words_to_sendable(conn, ask.words), 600)}". If {config.owner_name} still wants it: '
         f"`guild ask reopen {ask.id} --why '…'`."
     )
-    return send_from_bridge(conn, config, config.assistant_handle, text, now)
+    return send_from_bridge(conn, config, config.assistant_handle, text, now, wakes=False)
 
 
 def reopen_ask(conn: sqlite3.Connection, ask_id: int, by: str, why: str, at_ms: int) -> Ask:
@@ -1398,10 +1398,11 @@ def is_owner_locked(conn: sqlite3.Connection, config: Config, owner: str) -> boo
 
 
 def send_from_bridge(
-    conn: sqlite3.Connection, config: Config, to: str, text: str, now: int
+    conn: sqlite3.Connection, config: Config, to: str, text: str, now: int, wakes: bool = True
 ) -> list[tuple[int, Recipient]]:
     return [
-        (message_id, recipient) for _, message_id, recipient in send_bodies_from_bridge(conn, config, to, text, now)
+        (message_id, recipient)
+        for _, message_id, recipient in send_bodies_from_bridge(conn, config, to, text, now, wakes=wakes)
     ]
 
 
@@ -1413,10 +1414,12 @@ def send_bodies_from_bridge(
     now: int,
     refused_raises: bool = False,
     pages_to_make: frozenset[str] = frozenset(),
+    wakes: bool = True,
 ) -> list[tuple[str, int, Recipient]]:
     """Split to fit a message; a message to the assistant is marked so that it is typed into its tab. An unknown
     recipient or a refused body is skipped, or with refused_raises raised. pages_to_make: /p/ slugs the text may cite
-    before they open, as it asks for them to be made."""
+    before they open, as it asks for them to be made. wakes=False, for a notice that asks nothing: no tab is typed
+    into or woken, and the recipient's next hook gives it."""
     try:
         recipient = resolve_handle(conn, to)
     except AddressError:
@@ -1433,8 +1436,9 @@ def send_bodies_from_bridge(
             if refused_raises:
                 raise
             continue
-        if to == config.assistant_handle:
-            conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (TO_ASSISTANT, result.message_id))
+        mark = NEXT_TURN if not wakes else TO_ASSISTANT if to == config.assistant_handle else None
+        if mark:
+            conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (mark, result.message_id))
         sent.append((body, result.message_id, recipient))
     return sent
 

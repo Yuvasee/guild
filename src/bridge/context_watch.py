@@ -40,7 +40,7 @@ from bridge.compaction import (
     take_told_once,
 )
 from bridge.config import Config
-from bridge.feed import BLOCKED_TAB
+from bridge.feed import BLOCKED_TAB, NEXT_TURN
 from bridge.host_workers import HOST_KIND_PREFIX
 from bridge.leads import is_conversation_locked
 from bridge.registry import format_age
@@ -349,7 +349,7 @@ def _tell_forced(
         "by hand."
     )
     result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), recipients, "info", body, at_ms)
-    conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (BLOCKED_TAB, result.message_id))
+    conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (NEXT_TURN, result.message_id))
     actions.messages.extend((result.message_id, r) for r in recipients)
 
 

@@ -18,9 +18,13 @@ from typing import Protocol, cast
 
 import pytest
 
-from bridge.db import connect
+from bridge.board import USER_CONVERSATION, Party, send_message, take_delivery
+from bridge.config import Config
+from bridge.db import connect, now_ms
+from bridge.feed import deliver_typed, resolve_tab, take_ripe_batches
 from bridge.procinfo import process_start_ms
 from bridge.review_github import GitHubError
+from bridge.rewake import _has_wakeful_mail  # pyright: ignore[reportPrivateUsage]
 
 VENV_BIN = Path(sys.executable).parent
 
@@ -478,3 +482,42 @@ def _is_gh_signed_in() -> bool:
 
 
 requires_github = pytest.mark.skipif(not _is_gh_signed_in(), reason="calls live GitHub: needs a signed-in gh")
+
+
+def assert_given_at_next_turn(conn: sqlite3.Connection, conversation_id: str, fragment: str) -> None:
+    """bridge's newest message to the tab holding fragment: no typer or rewake takes it, and the tab's next hook gives
+    it. The tab's other waiting mail is marked offered first, so only this message is judged; the user's message sent
+    after it, then removed, is taken: the tab is one bridge would type into."""
+    config = Config(batch_age_min=0)
+    found = conn.execute(
+        """
+        SELECT r.handle, i.instance_id, m.id FROM messages m JOIN message_recipients r ON r.message_id = m.id
+        JOIN instances i ON i.conversation_id = r.conversation_id AND i.ended_at IS NULL
+        WHERE r.conversation_id = ? AND m.from_handle = 'bridge' AND instr(m.body, ?) ORDER BY m.id DESC LIMIT 1
+        """,
+        (conversation_id, fragment),
+    ).fetchone()
+    assert found is not None, f"no message from bridge to {conversation_id} holds {fragment!r}"
+    conn.execute(
+        "UPDATE message_recipients SET offered_at = ?1, acked_at = ?1 WHERE conversation_id = ?2 AND message_id != ?3"
+        " AND offered_at IS NULL AND acked_at IS NULL",
+        (now_ms(), conversation_id, found[2]),
+    )
+
+    def is_typed_or_woken() -> bool:
+        ripe = {tab.conversation_id for _, tab in take_ripe_batches(conn, config, now_ms(), {})}
+        return conversation_id in ripe or _has_wakeful_mail(conn, config, conversation_id, found[1], now_ms())
+
+    assert not is_typed_or_woken()
+    assert deliver_typed(conn, config, found[2], conversation_id) is None, "a typer started for it leaves it"
+    wanted = conn.execute(
+        "SELECT typing_wanted_at FROM message_recipients WHERE message_id = ? AND conversation_id = ?",
+        (found[2], conversation_id),
+    ).fetchone()[0]
+    assert wanted is None, "the undelivered alert does not count it"
+    assert fragment in (take_delivery(conn, conversation_id, now_ms(), False).context or "")
+    recipient = resolve_tab(conn, conversation_id, str(found[0]))
+    control = send_message(conn, Party(USER_CONVERSATION, "owner"), [recipient], "info", "control", now_ms())
+    assert is_typed_or_woken()
+    conn.execute("DELETE FROM message_recipients WHERE message_id = ?", (control.message_id,))
+    conn.execute("DELETE FROM messages WHERE id = ?", (control.message_id,))

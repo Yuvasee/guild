@@ -77,11 +77,13 @@ TYPER_LOCK_KEPT_S = 86_400
 LOCKED_RETRY_DELAYS_S = (0.5, 1.0, 2.0, 4.0)
 # Outside the pane lock a long wait costs only the typer's own process, and giving up there loses the delivery.
 LOCKED_PATIENT_DELAYS_S = (1.0, 2.0, 4.0, 8.0, 15.0, 30.0, *(60.0,) * 8)
-TYPED_MESSAGE_SQL = """(m.from_conversation = 'user'
+NEXT_TURN = "next-turn"
+"""bridge's notice that asks nothing of its reader: its next hook gives it, and it never types into or wakes a tab."""
+TYPED_MESSAGE_SQL = f"""(m.post_type IS NOT '{NEXT_TURN}' AND (m.from_conversation = 'user'
                OR m.post_type IN ('blocked-tab', 'lead-to-worker', 'to-assistant', 'review-queue', 'turn-cut')
-               OR i.surface IN (SELECT surface FROM leads WHERE retired_at IS NULL))"""
+               OR i.surface IN (SELECT surface FROM leads WHERE retired_at IS NULL)))"""
 """Messages m that reach i's tab at once, typed or by a rewake: the user's reach any session; a peer's only a team
-lead, that lead's worker or the assistant."""
+lead, that lead's worker or the assistant; bridge's own notice that asks nothing none."""
 TAB_NOT_FOUND = "Its tab was not found"
 AGTERM_SILENT = "agterm is not answering"
 SCREEN_UNREAD = "agterm shows its tab but does not return its screen"
@@ -91,7 +93,7 @@ WORKER_REPORT = "worker-report"
 LEAD_TO_WORKER = "lead-to-worker"
 TO_ASSISTANT = "to-assistant"
 TO_LEAD = "to-lead"
-DELIVERY_MARKS = frozenset({WORKER_REPORT, LEAD_TO_WORKER, TO_ASSISTANT, TO_LEAD})
+DELIVERY_MARKS = frozenset({WORKER_REPORT, LEAD_TO_WORKER, TO_ASSISTANT, TO_LEAD, NEXT_TURN})
 """Say how a message is delivered, not what kind of post it is, so the page does not read them."""
 BLOCKED_TAB = "blocked-tab"
 REVIEW_QUEUE = "review-queue"
@@ -853,11 +855,13 @@ def _find_typable_row(
     if not is_batch_ripe(conn, config, conversation_id, now_ms()):
         # Its wake waits for the batch: the send that fills it, or serve's maintenance once the oldest is old enough.
         return None
-    # Whoever spawned this decided it is typed; the undelivered alert counts only such rows.
+    # Whoever spawned this decided it is typed, unless bridge marked it for the next turn; the undelivered alert
+    # counts only such rows.
     conn.execute(
         "UPDATE message_recipients SET typing_wanted_at = coalesce(typing_wanted_at, ?)"
-        " WHERE message_id = ? AND conversation_id = ?",
-        (now_ms(), message_id, conversation_id),
+        " WHERE message_id = ? AND conversation_id = ?"
+        " AND NOT EXISTS (SELECT 1 FROM messages WHERE id = ? AND post_type IS ?)",
+        (now_ms(), message_id, conversation_id, message_id, NEXT_TURN),
     )
     row = conn.execute(
         f"""

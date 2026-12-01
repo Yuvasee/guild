@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from conftest import assert_given_at_next_turn
 
 import bridge.issue_sync as issue_sync
 from bridge.cli import main
@@ -352,6 +353,7 @@ def test_a_sweep_moves_logs_and_tells_the_owning_lead_once(conn: sqlite3.Connect
     bodies = [str(r[0]) for r in conn.execute("SELECT body FROM messages")]
     assert len(bodies) == 1 and "PROJ-1: Backlog → In Review" in bodies[0] and "PROJ-2: Todo → In Progress" in bodies[0]
     assert bodies[0].startswith(issue_sync.MOVES_HEAD + "\n"), "a move on work reads as before"
+    assert_given_at_next_turn(conn, "c-alex", "PROJ-1: Backlog → In Review")
     again = run_issue_sync(
         conn,
         CONFIG,

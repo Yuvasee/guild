@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from conftest import BridgeEnv, SpawnProcess
+from conftest import BridgeEnv, SpawnProcess, assert_given_at_next_turn
 from test_capacity import add_lead, add_session
 from test_leads import Team
 from test_reviews import CONFIG as REVIEW_CONFIG
@@ -54,7 +54,6 @@ def as_instance(instance_id: str) -> Callable[[sqlite3.Connection], str]:
 @pytest.fixture
 def conn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[sqlite3.Connection]:
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path))
-    monkeypatch.setattr(project_owner, "spawn_typed_delivery", ignore)
     monkeypatch.setattr(project_owner, "nudge_recipients", ignore)
     c = connect(tmp_path / "bridge.db")
     add_lead(c, "anna", ["billing"])
@@ -84,6 +83,8 @@ def test_a_lead_taking_another_leads_issue_is_warned_and_the_owner_and_assistant
     assert "warning: ACME-7 is in Billing, Anna's project: agree with them first" in err
     assert inbox(conn, "anna") == ["Bert took ACME-7 from your project Billing."]
     assert inbox(conn, "aide") == ["Bert took ACME-7 from Anna's project Billing."]
+    assert_given_at_next_turn(conn, "conv-anna", "Bert took ACME-7")
+    assert_given_at_next_turn(conn, "conv-aide", "Bert took ACME-7")
     assert linear.asked == [["ACME-7", "ACME-1", "ACME-2", "ACME-9"]]
     # Its worker's claim on the same issue counts as Bert's: nothing more, and Linear is not asked again.
     warn_on_taken_issues(conn, CONFIG, bert, ["issue:ACME-7"], linear)
