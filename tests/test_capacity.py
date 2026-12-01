@@ -11,6 +11,7 @@ from conftest import BridgeEnv, SpawnProcess
 from test_leads import Team
 
 from bridge.asks import add_ask
+from bridge.board import Party, resolve_handle, retarget_open_messages, send_message
 from bridge.capacity import (
     BUSY,
     FINISHED,
@@ -27,10 +28,12 @@ from bridge.capacity import (
     record_owner_on,
     send_capacity_signals,
     send_idle_work_nudges,
+    send_silent_worker_wakes,
     send_stale_focus_nudges,
 )
 from bridge.config import Config
 from bridge.db import connect
+from bridge.feed import LEAD_TO_WORKER
 from bridge.leads import LeadWork, lead_dir, set_lead_domains, write_notes
 from bridge.procinfo import ProcessRow
 from bridge.review_queue import PUBLISHED, WAITING_FOR_OWNER, WAITING_FOR_YOU
@@ -371,3 +374,170 @@ def test_the_owners_own_message_after_the_night_word_means_on(conn: sqlite3.Conn
     assert not presence.off and "after the night word" in presence.why
     record_owner_off(conn, "guild dream --wait-all", WORKDAY_NOON - HOUR // 2)
     assert read_owner_presence(conn, config, WORKDAY_NOON).off, "a night word after the message wins"
+
+
+def test_a_worker_idle_and_silent_30_minutes_after_its_leads_latest_message_wakes_the_lead_once(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bridge.capacity.read_process_table", lambda: list[ProcessRow]())
+    now = WORKDAY_NOON
+    minute = 60_000
+    add_lead(conn, "alex", [])
+    add_session(conn, "wren", "W-wren", "idle", now + 5 * minute, pid=300)
+    conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('W-wren', 'TAB-alex')")
+
+    def send(sender: str, to: str, at: int, post_type: str | None = None) -> int:
+        result = send_message(conn, Party(f"conv-{sender}", sender), [resolve_handle(conn, to)], "info", "words", at)
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (post_type, result.message_id))
+        return result.message_id
+
+    def wake(at: int) -> list[str]:
+        sent = send_silent_worker_wakes(conn, CONFIG, at)
+        return [str(conn.execute("SELECT body FROM messages WHERE id = ?", (mid,)).fetchone()[0]) for mid, _ in sent]
+
+    send(sender="alex", to="wren", at=now - minute, post_type=LEAD_TO_WORKER)
+    latest = send(sender="alex", to="wren", at=now, post_type=LEAD_TO_WORKER)
+    assert wake(now + 29 * minute) == [], "under 30 minutes"
+    conn.execute("UPDATE instances SET status = 'active' WHERE surface = 'wren'")
+    assert wake(now + 31 * minute) == [], "an active worker works on it"
+    conn.execute(
+        "UPDATE instances SET status = 'idle', last_activity_at = ? WHERE surface = 'wren'", (now + 25 * minute,)
+    )
+    assert wake(now + 31 * minute) == [], "idle under 10 minutes"
+    conn.execute("UPDATE instances SET last_activity_at = ? WHERE surface = 'wren'", (now + 5 * minute,))
+    assert wake(now + 31 * minute) == [
+        f"wren has not answered your message #{latest} for 31m (it has been idle for 26m). "
+        "If you told it to wait, this needs nothing."
+    ], "the lead's latest message only"
+    assert wake(now + 3 * HOUR) == [], "once per message"
+
+    send(sender="alex", to="wren", at=now + 4 * HOUR, post_type=LEAD_TO_WORKER)
+    send(sender="wren", to="alex", at=now + 5 * HOUR)
+    assert wake(now + 6 * HOUR) == [], "anything from the worker to the lead answers it"
+
+    send(sender="alex", to="wren", at=now + 7 * HOUR, post_type=LEAD_TO_WORKER)
+    conn.execute("DELETE FROM tab_parents WHERE agterm_session = 'W-wren'")
+    assert wake(now + 8 * HOUR) == [], "a closed worker left the lead's tree"
+    conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('W-wren', 'TAB-alex')")
+    conn.execute("UPDATE instances SET ended_at = ? WHERE surface = 'wren'", (now + 8 * HOUR,))
+    assert wake(now + 8 * HOUR) == [], "a worker with no live session left too"
+
+
+def test_a_silent_worker_wake_skips_a_locked_lead_a_settled_or_old_message_and_waits_for_an_absent_lead(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bridge.capacity.read_process_table", lambda: list[ProcessRow]())
+    now = WORKDAY_NOON
+    add_lead(conn, "alex", [])
+    add_session(conn, "wren", "W-wren", "idle", now - 26 * HOUR, pid=300)
+    conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('W-wren', 'TAB-alex')")
+
+    def send(at: int) -> int:
+        result = send_message(conn, Party("conv-alex", "alex"), [resolve_handle(conn, "wren")], "info", "words", at)
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (LEAD_TO_WORKER, result.message_id))
+        return result.message_id
+
+    def wake(at: int) -> list[str]:
+        sent = send_silent_worker_wakes(conn, CONFIG, at)
+        return [str(conn.execute("SELECT body FROM messages WHERE id = ?", (mid,)).fetchone()[0]) for mid, _ in sent]
+
+    send(now - 25 * HOUR)
+    assert wake(now) == [], "over 24 h old"
+
+    for column in ("done_at", "declined_at"):
+        message = send(now)
+        conn.execute(f"UPDATE message_recipients SET {column} = ? WHERE message_id = ?", (now, message))
+        assert wake(now + HOUR) == [], f"{column}: the worker settled it"
+        now += 2 * HOUR
+
+    message = send(now)
+    board = send_message(conn, Party("conv-wren", "wren"), [resolve_handle(conn, "alex")], "info", "all", now + 1)
+    conn.execute("UPDATE messages SET board = 1 WHERE id = ?", (board.message_id,))
+    conn.execute("UPDATE surfaces SET tab_name = 'alex 🔒' WHERE surface = 'alex'")
+    assert wake(now + HOUR) == [], "a locked lead tab"
+    conn.execute("UPDATE surfaces SET tab_name = 'alex' WHERE surface = 'alex'")
+    conn.execute("UPDATE instances SET ended_at = ? WHERE surface = 'alex'", (now,))
+    assert wake(now + HOUR) == [], "no lead session to tell"
+    assert conn.execute("SELECT count(*) FROM signal_posts").fetchone()[0] == 0, "nothing recorded while untold"
+    conn.execute("UPDATE instances SET ended_at = NULL WHERE surface = 'alex'")
+    assert wake(now + 2 * HOUR) == [  # a board post from the worker is no answer
+        f"wren has not answered your message #{message} for 2h00m (it has been idle for 32h00m). "
+        "If you told it to wait, this needs nothing."
+    ]
+    assert wake(now + 2 * HOUR + 5 * 60_000) == [], "told once the lead is back, then never again"
+
+
+def test_a_silent_worker_wake_follows_the_recipients_conversation_and_its_newest_session(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = WORKDAY_NOON
+    rows: list[ProcessRow] = []
+    monkeypatch.setattr("bridge.capacity.read_process_table", lambda: rows)
+    add_lead(conn, "alex", [])
+    add_session(conn, "wren", "W-wren", "idle", now - HOUR, pid=300)
+    conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('W-wren', 'TAB-alex')")
+
+    def send(sender: str, at: int, to: str = "wren", post_type: str | None = LEAD_TO_WORKER) -> int:
+        result = send_message(conn, Party(f"conv-{sender}", sender), [resolve_handle(conn, to)], "info", "words", at)
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (post_type, result.message_id))
+        return result.message_id
+
+    def wake(at: int) -> int:
+        return len(send_silent_worker_wakes(conn, CONFIG, at))
+
+    earlier = send("alex", now)
+    later = send("alex", now + 1)
+    conn.execute("UPDATE messages SET cancelled_at = ? WHERE id = ?", (now + 2, later))
+    rows[:] = [
+        ProcessRow(500, 300, "/bin/zsh -c source ~/.claude/shell-snapshots/snapshot-zsh-1.sh && pytest"),
+        ProcessRow(501, 500, "python -m pytest -q"),
+    ]
+    assert wake(now + HOUR) == 0, "idle on its own background run, such as a test suite"
+    rows.clear()
+    conn.execute("UPDATE surfaces SET tab_name = 'wren 🔒' WHERE surface = 'wren'")
+    assert wake(now + HOUR) == 0, "a locked worker tab"
+    conn.execute("UPDATE surfaces SET tab_name = 'wren' WHERE surface = 'wren'")
+    conn.execute(
+        "INSERT INTO instances (instance_id, pid, proc_start_ms, conversation_id, surface, status, first_seen_at, "
+        "last_observed_at) VALUES ('i-wren-2', 301, 5, 'conv-wren', 'wren', 'active', 0, 0)"
+    )
+    assert wake(now + HOUR) == 0, "its newest session is active"
+    conn.execute("UPDATE instances SET ended_at = ? WHERE instance_id = 'i-wren-2'", (now,))
+    assert wake(now + HOUR) == 1, f"a cancelled later message leaves #{earlier} to be told"
+
+    send("alex", now + 2 * HOUR)
+    conn.execute("UPDATE instances SET conversation_id = 'conv-wren-new' WHERE instance_id = 'i-wren'")
+    assert wake(now + 3 * HOUR) == 0, "the handle now names another conversation, not the one asked"
+
+
+def test_a_silent_worker_wake_survives_a_clear_and_ends_with_a_close(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = WORKDAY_NOON
+    monkeypatch.setattr("bridge.capacity.read_process_table", lambda: list[ProcessRow]())
+    add_lead(conn, "alex", [])
+    add_session(conn, "wren", "W-wren", "idle", now - HOUR, pid=300)
+    conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('W-wren', 'TAB-alex')")
+
+    def send(sender: str, to: str, at: int, post_type: str | None = LEAD_TO_WORKER) -> int:
+        result = send_message(conn, Party(f"conv-{sender}", sender), [resolve_handle(conn, to)], "info", "words", at)
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (post_type, result.message_id))
+        return result.message_id
+
+    send("alex", "wren", now)
+    send("wren", "alex", now + 1, post_type=None)
+    conn.execute("UPDATE instances SET conversation_id = 'conv-wren-2' WHERE instance_id = 'i-wren'")
+    retarget_open_messages(conn, "conv-wren", "conv-wren-2", "i-wren")
+    assert send_silent_worker_wakes(conn, CONFIG, now + HOUR) == [], "the answer from before the /clear still counts"
+
+    send("alex", "wren", now + 2 * HOUR)
+    conn.execute(
+        "INSERT INTO closed_workers (conversation_id, tab_name, parent_handle, resume_command, closed_at) "
+        "VALUES ('conv-wren-2', 'wren', 'alex', 'claude --resume conv-wren-2', ?)",
+        (now + 2 * HOUR + 10 * 60_000,),
+    )
+    assert send_silent_worker_wakes(conn, CONFIG, now + 3 * HOUR) == [], (
+        "closing settled it; a reopen does not revive it"
+    )

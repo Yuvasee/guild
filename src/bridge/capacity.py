@@ -12,6 +12,7 @@ from bridge.board import AddressError, Recipient, convert_text_to_preview, resol
 from bridge.compaction import read_context_full
 from bridge.config import Config
 from bridge.enrich import load_enrichment
+from bridge.feed import LEAD_TO_WORKER
 from bridge.guard import READY
 from bridge.leads import Lead, LeadWork, is_surface_locked, lead_dir, list_lead_work, list_leads, read_notes
 from bridge.procinfo import read_process_table
@@ -37,6 +38,9 @@ from bridge.workers import (
 
 IDLE_FOR_MS = 20 * 60_000
 FOCUS_STALE_MS = 6 * 3_600_000
+WORKER_SILENT_MS = 30 * 60_000
+WORKER_SILENT_LOOKBACK_MS = 24 * 3_600_000
+WORKER_IDLE_MIN_MS = 10 * 60_000
 PRESENCE_FRESH_MS = 24 * 3_600_000
 SIGNAL_REPEAT_MS = 2 * 3_600_000
 SUGGESTIONS_MAX = 3
@@ -601,6 +605,63 @@ def send_stale_focus_nudges(conn: sqlite3.Connection, config: Config, now: int) 
         delivered = send_from_bridge(conn, config, str(row["name"]), text, now)
         if delivered:
             record_signal_post(conn, key, delivered[0][0], now)
+            sent.extend(delivered)
+    return sent
+
+
+def send_silent_worker_wakes(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """A lead's latest message to its own worker, 30 minutes on with nothing back from the worker and the worker
+    idle 10 minutes: the lead hears it once. An active worker is not silent, it works, and neither is one idle on its
+    own background run; a closed one left the lead's tree, and closing settles what it was sent before. The worker is
+    the recipient's conversation, as a closed worker's handle can pass to a new tab; an answer is matched by handles,
+    as a /clear moves the open message to the new conversation and leaves the answer on the old one. With no live
+    lead session nothing is sent or recorded, so it is told once the lead is back."""
+    rows = conn.execute(
+        """
+        SELECT m.id, m.created_at, m.from_handle AS lead, r.handle AS worker, ls.surface AS lead_surface,
+               ws.surface AS worker_surface, coalesce(wi.last_activity_at, wi.first_seen_at) AS idle_since
+        FROM messages m
+        JOIN message_recipients r ON r.message_id = m.id AND r.done_at IS NULL AND r.declined_at IS NULL
+        JOIN instances wi ON wi.instance_id = (
+            SELECT instance_id FROM instances WHERE conversation_id = r.conversation_id AND ended_at IS NULL
+            ORDER BY proc_start_ms DESC LIMIT 1
+        )
+        JOIN surfaces ws ON ws.surface = wi.surface
+        JOIN tab_parents tp ON tp.agterm_session = ws.agterm_session
+        JOIN surfaces ls ON ls.agterm_session = tp.parent_session AND ls.handle = m.from_handle
+        WHERE m.post_type = ?1 AND m.cancelled_at IS NULL AND m.created_at BETWEEN ?2 AND ?3
+          AND wi.status = 'idle' AND coalesce(wi.last_activity_at, wi.first_seen_at) <= ?4
+          AND NOT EXISTS (
+              SELECT 1 FROM messages later JOIN message_recipients lr ON lr.message_id = later.id
+              WHERE later.id > m.id AND later.board = 0 AND later.cancelled_at IS NULL AND (
+                  (later.from_handle = m.from_handle AND lr.handle = r.handle)
+                  OR (later.from_handle = r.handle AND lr.handle = m.from_handle)
+              )
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM closed_workers cw
+              WHERE cw.conversation_id = r.conversation_id AND cw.closed_at > m.created_at
+          )
+          AND NOT EXISTS (SELECT 1 FROM signal_posts WHERE key = 'worker-silent:' || m.id || ':' || r.handle)
+        """,
+        (LEAD_TO_WORKER, now - WORKER_SILENT_LOOKBACK_MS, now - WORKER_SILENT_MS, now - WORKER_IDLE_MIN_MS),
+    ).fetchall()
+    sent: list[tuple[int, Recipient]] = []
+    for row in rows:
+        if is_surface_locked(conn, config, row["lead_surface"]) or is_surface_locked(
+            conn, config, row["worker_surface"]
+        ):
+            continue
+        if is_waiting_on_own_run(conn, row["worker_surface"]):
+            continue
+        text = (
+            f"{row['worker']} has not answered your message #{row['id']} for "
+            f"{_convert_ms_to_age(now - int(row['created_at']))} (it has been idle for "
+            f"{_convert_ms_to_age(now - int(row['idle_since']))}). If you told it to wait, this needs nothing."
+        )
+        delivered = send_from_bridge(conn, config, str(row["lead"]), text, now)
+        if delivered:
+            record_signal_post(conn, f"worker-silent:{row['id']}:{row['worker']}", delivered[0][0], now)
             sent.extend(delivered)
     return sent
 
