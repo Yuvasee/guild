@@ -81,9 +81,8 @@ ROLE_TEMPLATE = "\n".join(
         "never queued; inline/subagent only for a quick lookup{heavy_work}.",
         '- Team board: `bridge board "…" --type heads-up|question|report|handoff`, one line, what others must not '
         "collide with; @name only for a lead needed now.",
-        "- A lead's or {owner}'s `board post` gets one line: "
-        '`guild ack N "what it means for you"` or `"nothing for me"`; a question or @name, `bridge reply N`. Never '
-        "ack your own post or an ack.",
+        "- A board broadcast needs no reply; ack only a post to you (@name, handoff) or a claim conflict: "
+        '`guild ack N "your part"`; a question, `bridge reply N`. Never ack your own post or an ack.',
         "- Questions for {owner} go through {assistant}, only when nothing else settles it: `bridge post "
         "blocked|decision` with --body lines `What:`, `Why now:`, `<answer> cost:` reaches {assistant} as a draft, "
         "who posts the card. A result reaches {owner} only with `--ask N` or `--pin`. Done: a `--type report` post.",

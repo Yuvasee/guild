@@ -290,6 +290,8 @@ def test_role_comes_with_every_start_and_once_per_conversation(
 
     assert "You are Alex, a team lead" in running
     assert "Data readiness (Linear: P-PROJ-41)" in running
+    assert "A board broadcast needs no reply" in running
+    assert "nothing for me" not in running.lower()
     assert "[guild]" not in quiet
     for start in (running, compacted, resumed, cleared):
         assert "You are Alex, a team lead" in start
