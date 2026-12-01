@@ -172,6 +172,7 @@ from bridge.review_post import (
 )
 from bridge.review_queue import map_db_to_reviews
 from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc, warn_lost_fixes
+from bridge.sandbox_card import find_dead_sandbox_claims
 from bridge.start_context import CONSTITUTION_PATH
 from bridge.stats import convert_week_to_lines
 from bridge.status_watchers import read_watcher
@@ -1650,6 +1651,13 @@ def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: C
         raise UsageError(refusal)
     ref = map_arg_to_ref(conn, str(args.pr))
     refuse_stale_doc_head(conn, ref, source)
+    dead, probed, cited = find_dead_sandbox_claims(source.read_text(encoding="utf-8", errors="replace"), config)
+    if dead:
+        unchecked = f" (checked {probed} of {cited} cited sandboxes)" if probed < cited else ""
+        raise DocError(
+            f"{ref}: the doc cites a sandbox that does not answer: {', '.join(dead)}{unchecked}. "
+            "Remove the claim, or bring the sandbox back"
+        )
     with transaction(conn):
         page = register_doc(conn, config, ref, source, now_ms())
     print(f"{ref}: document registered")

@@ -3,6 +3,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 import traceback
 import urllib.error
 import urllib.request
@@ -13,10 +14,12 @@ from html import escape
 from html.parser import HTMLParser
 from itertools import groupby
 from typing import Any
+from urllib.parse import urlsplit
 
 from bridge.config import Config
 from bridge.db import now_ms, transaction
 from bridge.errlog import log_error
+from bridge.review_doc_check import find_sandbox_urls
 from bridge.review_github import GitHubError, run_gh
 
 GH_TIMEOUT_S = 15.0
@@ -300,6 +303,36 @@ def is_sandbox_alive(url: str) -> bool:
         return exc.code < 500 and exc.code != 404
     except (OSError, ValueError, http.client.HTTPException):
         return False
+
+
+DOC_PROBE_MAX_DEAD = 3
+DOC_PROBE_BUDGET_S = 15.0
+
+
+def find_dead_sandbox_claims(page: str, config: Config) -> tuple[list[str], int, int]:
+    """(dead app addresses, probed, cited) for the sandboxes the doc cites (host in the sandbox_app_url form), one
+    probe per PR number at its app address, as the PRs table does. Probing stops at DOC_PROBE_MAX_DEAD dead or
+    DOC_PROBE_BUDGET_S spent. Nothing is checked when the pattern is unset or its host has no {number}."""
+    host = urlsplit(config.sandbox_app_url).hostname or ""
+    if "{number}" not in host:
+        return [], 0, 0
+    host_form = re.escape(host).replace(r"\{number\}", r"(\d+)")
+    numbers: dict[str, None] = {}
+    for url in find_sandbox_urls(page):
+        match = re.fullmatch(host_form, (urlsplit(url.strip()).hostname or "").lower())
+        if match:
+            numbers[match.group(1)] = None
+    started = time.monotonic()
+    dead: list[str] = []
+    probed = 0
+    for number in numbers:
+        if len(dead) >= DOC_PROBE_MAX_DEAD or time.monotonic() - started >= DOC_PROBE_BUDGET_S:
+            break
+        address = config.sandbox_app_url.format(number=number)
+        probed += 1
+        if not is_sandbox_alive(address):
+            dead.append(address)
+    return dead, probed, len(numbers)
 
 
 _PROBE_ROUND = threading.Lock()
