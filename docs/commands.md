@@ -1195,10 +1195,10 @@ positional arguments:
     add                 record an ask in the owner's own words
     list                asks not closed, oldest first
     show                one ask with its history
-    start               open → in_progress
+    start               open → in_progress; on one in progress, ends its wait
     note                news on an ask not done yet or not verified yet; it counts as an update
-    wait                it cannot move: its reminders pause until its next start, note, done,
-                        verify or reopen, or until --until passes
+    wait                it cannot move: its reminders pause until its next start, done, verify
+                        or reopen (a note keeps it unless claimed), or until --until passes
     done                claim it done; bridge picks a live lead to verify it and sends it the ask:
                         the configured verifier lead, else the one with the fewest open
                         verifications, never the ask's owner, the claimer or the claimer's lead;
@@ -1267,7 +1267,7 @@ options:
 
 ### guild ask start
 
-open → in_progress
+open → in_progress; on one in progress, ends its wait
 
 ```text
 usage: guild ask start [-h] id
@@ -1296,7 +1296,7 @@ options:
 
 ### guild ask wait
 
-it cannot move: its reminders pause until its next start, note, done, verify or reopen, or until --until passes
+it cannot move: its reminders pause until its next start, done, verify or reopen (a note keeps it unless claimed), or until --until passes
 
 ```text
 usage: guild ask wait [-h] (--on owner|approval|release|verifier | --until YYYY-MM-DD[THH:MM])

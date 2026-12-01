@@ -69,7 +69,7 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
     p = ask_sub.add_parser("show", help="one ask with its history")
     p.add_argument("id", type=int)
     p.set_defaults(func=cmd_ask_show)
-    p = ask_sub.add_parser("start", help="open → in_progress")
+    p = ask_sub.add_parser("start", help="open → in_progress; on one in progress, ends its wait")
     p.add_argument("id", type=int)
     p.set_defaults(func=cmd_ask_start)
     p = ask_sub.add_parser(
@@ -84,8 +84,8 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
     p.set_defaults(func=cmd_ask_note)
     p = ask_sub.add_parser(
         "wait",
-        help="it cannot move: its reminders pause until its next start, note, done, verify or reopen, "
-        "or until --until passes",
+        help="it cannot move: its reminders pause until its next start, done, verify or reopen (a note keeps it "
+        "unless claimed), or until --until passes",
     )
     p.add_argument("id", type=int)
     owner_word = map_owner_name_to_wait_on(owner_name)

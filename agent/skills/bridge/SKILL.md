@@ -226,7 +226,7 @@ own words, and stays there until it is verified, so an ask outlives the session 
 
 ```bash
 guild ask add <lead or assistant> --words '<their words, verbatim>' [--ref URL] [--question]   # or --from N, or stdin
-guild ask start N                                    # open → in_progress
+guild ask start N                                    # open → in_progress; ends the wait of one in progress
 guild ask note N 'what changed'                      # news, done_claimed too; counts as an update
 guild ask wait N --on owner|approval|release|verifier 'who, for what'   # cannot move: no reminders until it does
 guild ask wait N --until YYYY-MM-DD[THH:MM] 'why'  # its owner pauses it (local time); --on <owner's name> is --on owner
@@ -252,9 +252,11 @@ guild ask list [--owner X] [--all] [--json]; guild ask show N    # show has the 
   No lead fits: the assistant verifies it, as below. Verify closes the ask at once; `guild ask reopen` brings it back.
 - Bridge nags: an open or in-progress ask with no update for 4 hours, or a claim with no verifier unverified for 1
   hour, types a message into its owner's tab. While nothing changes it comes again after 4, 8, 16, then every 24 hours; any start, note,
-  wait, claim or verify restarts that clock. An ask that waits (`guild ask wait --on`) gets none for 3 days; with no
-  update for 3 days, waiting or not, its owner is asked once a day whether it is still current (`guild ask note`, or
-  `wait` again), done (`guild ask done`) or obsolete (`guild ask drop N '<why>'` closes it as dropped, the reason in
+  wait, claim or verify restarts that clock. An ask that waits (`guild ask wait --on`) gets none for 3 days, and a
+  note keeps its wait (on a claim it ends it); then its owner gets it once every 3 days with the next check date, together with the owner's
+  other waiting asks due within a day; `guild ask start N` ends the wait. With no update for 3 days and no wait, its
+  owner is asked once a day whether it is still current (`guild ask note`, or `wait`), done (`guild ask done`) or
+  obsolete (`guild ask drop N '<why>'` closes it as dropped, the reason in
   its history, and tells the assistant). A verifier whose tab is locked, or gone for 10 minutes, is replaced by the
   same rule (not while the ask is paused). A claim unverified 24 hours after its verifier was picked reminds that
   verifier once; one no lead fits reaches the assistant once, under "To verify". The assistant gets an open ask under "Asks overdue" only once a reminder to its owner went

@@ -507,9 +507,9 @@ Full usage and flags: [docs/commands.md](docs/commands.md), or `<command> --help
 | [`guild ask add`](docs/commands.md#guild-ask-add) | record an ask in the owner's own words |
 | [`guild ask list`](docs/commands.md#guild-ask-list) | asks not closed, oldest first |
 | [`guild ask show`](docs/commands.md#guild-ask-show) | one ask with its history |
-| [`guild ask start`](docs/commands.md#guild-ask-start) | open → in_progress |
+| [`guild ask start`](docs/commands.md#guild-ask-start) | open → in_progress; on one in progress, ends its wait |
 | [`guild ask note`](docs/commands.md#guild-ask-note) | news on an ask not done yet or not verified yet; it counts as an update |
-| [`guild ask wait`](docs/commands.md#guild-ask-wait) | it cannot move: its reminders pause until its next start, note, done, verify or reopen, or until --until passes |
+| [`guild ask wait`](docs/commands.md#guild-ask-wait) | it cannot move: its reminders pause until its next start, done, verify or reopen (a note keeps it unless claimed), or until --until passes |
 | [`guild ask done`](docs/commands.md#guild-ask-done) | claim it done; bridge picks a live lead to verify it and sends it the ask |
 | [`guild ask assign-verifiers`](docs/commands.md#guild-ask-assign-verifiers) | pick a verifier for every claim that has none, one message per verifier |
 | [`guild ask verify`](docs/commands.md#guild-ask-verify) | done_claimed → closed, with evidence of what the owner would see |

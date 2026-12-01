@@ -37,8 +37,8 @@ ASK_VERIFY_HOURS = 1
 ASK_AUTOCLOSE_HOURS = 0
 """A verified ask from before verification closed it at once closes by itself this long after."""
 ASK_CHECK_DAYS = 3
-"""An open or in-progress ask with no update this long, waiting on someone or not, asks its owner once a day whether it
-is still current, done or obsolete."""
+"""An open or in-progress ask with no update this long asks its owner whether it is still current, done or obsolete:
+once a day, or, while it waits on someone, once each such period, its owner's due ones sent together."""
 ASK_TO_VERIFY_HOURS = 24
 """A claim unverified this long reminds its verifier once, or the assistant when no live lead can verify it."""
 TOLD_TO_VERIFY = "sent to the assistant to verify"
@@ -246,7 +246,9 @@ def _check_not_recorded(conn: sqlite3.Connection, source: str, words: str) -> No
 
 def start_ask(conn: sqlite3.Connection, ask_id: int, by: Actor, at_ms: int) -> Ask:
     ask = get_ask(conn, ask_id)
-    _require(ask, ("open",), "start", hint={"in_progress": "it is already in progress; `guild ask note` records news"})
+    waits = ask.wait_on is not None or ask.wait_until is not None
+    hint = {"in_progress": "it is already in progress; `guild ask note` records news"}
+    _require(ask, ("open", "in_progress") if waits else ("open",), "start", hint)
     conn.execute(
         f"UPDATE asks SET state = 'in_progress', started_at = ?, updated_at = ?, {_RESET_NAGS}, {_CLEAR_WAIT} "
         "WHERE id = ?",
@@ -261,7 +263,9 @@ def note_ask(conn: sqlite3.Connection, ask_id: int, by: Actor, text: str, at_ms:
     _require(ask, WAITABLE, "note")
     if len(text.strip()) < WHY_MIN_CHARS:
         raise AskError("a note says what changed")
-    conn.execute(f"UPDATE asks SET updated_at = ?, {_RESET_NAGS}, {_CLEAR_WAIT} WHERE id = ?", (at_ms, ask_id))
+    # News is not a move, so an unclaimed ask keeps its wait; a claim has no start to end one, so its note does.
+    clear = f", {_CLEAR_WAIT}" if ask.state == "done_claimed" else ""
+    conn.execute(f"UPDATE asks SET updated_at = ?, {_RESET_NAGS}{clear} WHERE id = ?", (at_ms, ask_id))
     _log(conn, ask_id, at_ms, by.handle, None, text.strip())
     return get_ask(conn, ask_id)
 
@@ -518,7 +522,8 @@ def reopen_ask(conn: sqlite3.Connection, ask_id: int, by: str, why: str, at_ms: 
 def wait_ask(
     conn: sqlite3.Connection, ask_id: int, by: Actor, on: str | None, why: str, at_ms: int, until: int | None = None
 ) -> Ask:
-    """Its reminders pause until the ask's next start, note, claim, verify, close or reopen, or until `until` passes."""
+    """Its reminders pause until the ask's next start, claim, verify, close or reopen, a note on its claim, or until
+    `until` passes."""
     if (on is None) == (until is None):
         raise AskError("an ask waits on someone (--on) or pauses until a time (--until)")
     if on is not None and on not in WAIT_ON:
@@ -610,20 +615,32 @@ class Nag:
 def find_overdue_asks(conn: sqlite3.Connection, now: int, stale_ms: int, verify_ms: int) -> list[Ask]:
     """Not paused; not waiting, and open or in progress with no update, or claimed, not verified and with no verifier
     picked; reminded again only when nothing changed for one stale period after the first reminder, two after the
-    second, and so on. An open or in-progress ask quiet for days, waiting or not, is due once a day."""
+    second, and so on. An open or in-progress ask quiet for days is due once a day; one that waits, once each
+    ASK_CHECK_DAYS, and with it each of its owner's waiting asks due within a day, so they come in one message."""
     rows = conn.execute(
         """
         SELECT * FROM asks
         WHERE (wait_until IS NULL OR wait_until <= ?3)
           AND ((wait_on IS NULL AND ((state IN ('open', 'in_progress') AND updated_at <= ?1)
                                      OR (state = 'done_claimed' AND verifier IS NULL AND updated_at <= ?2)))
-               OR (state IN ('open', 'in_progress') AND updated_at <= ?4))
+               OR (wait_on IS NOT NULL AND state IN ('open', 'in_progress')))
         ORDER BY owner, id
         """,
-        (now - stale_ms, now - verify_ms, now, now - ASK_CHECK_DAYS * DAY_MS),
+        (now - stale_ms, now - verify_ms, now),
     )
     asks = [_add_reopener(conn, map_row_to_ask(r)) for r in rows]
-    return [a for a in asks if a.last_nag_at is None or now - a.last_nag_at >= _compute_ask_nag_gap(a, now, stale_ms)]
+    checked = {a.owner for a in asks if a.wait_on is not None and now >= compute_next_wait_check(a)}
+
+    def is_due(a: Ask) -> bool:
+        if a.wait_on is not None:
+            return a.owner in checked and now >= compute_next_wait_check(a) - DAY_MS
+        return a.last_nag_at is None or now - a.last_nag_at >= _compute_ask_nag_gap(a, now, stale_ms)
+
+    return [a for a in asks if is_due(a)]
+
+
+def compute_next_wait_check(ask: Ask) -> int:
+    return max(ask.updated_at, ask.last_nag_at or 0) + ASK_CHECK_DAYS * DAY_MS
 
 
 def _add_reopener(conn: sqlite3.Connection, ask: Ask) -> Ask:
@@ -771,6 +788,13 @@ def convert_overdue_to_owner_line(ask: Ask, owner: str, owner_name: str, now: in
         state = f'reopened by {ask.reopened_by} {at}: "{_cut(ask.reopen_why or "", 120)}"'
     head = f'#{ask.id} {state}, {_convert_wait(ask, now)}: "{_cut(ask.words, 160)}"'
     on_owner = map_owner_name_to_wait_on(owner_name) or "owner"
+    if ask.wait_on is not None and ask.state != "done_claimed":
+        return (
+            f"{head} ({convert_wait_to_text(ask, owner_name, now)}: {_cut(ask.wait_why or '', 160)}) → still waiting: "
+            f"nothing to do, next check {convert_ms_to_day(now + ASK_CHECK_DAYS * DAY_MS)} if nothing changes (a note "
+            f"keeps the wait). Moving again: `guild ask start {ask.id}`; done: `guild ask done {ask.id} --claim "
+            f"'<what was done, where it shows>'`; obsolete: `guild ask drop {ask.id} '<why>'` closes it as dropped"
+        )
     if is_ask_due_check(ask, now):
         waits = convert_wait_to_text(ask, owner_name, now)
         waits = f" ({waits}: {_cut(ask.wait_why or '', 160)})" if waits else ""

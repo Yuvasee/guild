@@ -19,6 +19,7 @@ from bridge.asks import (
     claim_ask_done,
     close_ask,
     close_settled_asks,
+    convert_ms_to_day,
     drop_ask,
     find_asks_to_verify,
     find_overdue_asks,
@@ -443,25 +444,42 @@ def test_a_reopened_ask_is_not_closed_by_itself_and_no_decision_cites_none(conn:
 DAY = 24 * HOUR
 
 
-def test_an_ask_quiet_for_three_days_is_checked_daily_waiting_or_not(conn: sqlite3.Connection) -> None:
+def test_a_waiting_ask_is_checked_every_three_days_with_the_next_check_date(conn: sqlite3.Connection) -> None:
     waits = add_ask(conn, "alex", "aide", "Add the bot to the org", "tab", [], 0).id
     wait_ask(conn, waits, LEAD, "owner", WAIT_WHY, HOUR)
     paused = add_ask(conn, "alex", "aide", "Sweep the weekend", "tab", [], 0).id
-    wait_ask(conn, paused, LEAD, None, "Next sweep is on Sunday", HOUR, until=10 * DAY)
+    wait_ask(conn, paused, LEAD, None, "Next sweep is on Sunday", HOUR, until=20 * DAY)
     assert due_ids(conn, HOUR + 3 * DAY - 1) == []
-    remind_at(conn, waits, HOUR + 3 * DAY)
-    assert due_ids(conn, HOUR + 4 * DAY - 1) == []
-    remind_at(conn, waits, HOUR + 4 * DAY)
-    text = map_overdue_to_texts(conn, HOUR + 5 * DAY)["alex"]
-    assert f'#{waits} open, no update for 120h: "Add the bot to the org" (waiting on Theo: {WAIT_WHY})' in text
-    assert "no update for 3 days: is it still current, done or obsolete?" in text
-    for command in (f"guild ask note {waits} ", f"guild ask done {waits} --claim", f"guild ask drop {waits} '<why>'"):
+    text = map_overdue_to_texts(conn, HOUR + 3 * DAY)["alex"]
+    assert f'#{waits} open, no update for 72h: "Add the bot to the org" (waiting on Theo: {WAIT_WHY})' in text
+    assert f"still waiting: nothing to do, next check {convert_ms_to_day(HOUR + 6 * DAY)} if nothing changes" in text
+    for command in (f"guild ask start {waits}`", f"guild ask done {waits} --claim", f"guild ask drop {waits} '<why>'"):
         assert command in text
     assert f"#{paused} " not in text
-    assert "Asks overdue" not in map_overdue_to_texts(conn, HOUR + 5 * DAY).get("aide", "")
-    assert f"#{waits} alex open" in map_overdue_to_texts(conn, HOUR + 5 * DAY, ["alex"])["aide"]
-    wait_ask(conn, waits, LEAD, "owner", "Theo grants the org admin rights on Friday", HOUR + 5 * DAY)
-    assert due_ids(conn, HOUR + 8 * DAY - 1) == []
+    remind_at(conn, waits, HOUR + 3 * DAY)
+    assert due_ids(conn, HOUR + 6 * DAY - 1) == []
+    remind_at(conn, waits, HOUR + 6 * DAY)
+    assert "Asks overdue" not in map_overdue_to_texts(conn, HOUR + 9 * DAY).get("aide", "")
+    assert f"#{waits} alex open" in map_overdue_to_texts(conn, HOUR + 9 * DAY, ["alex"])["aide"]
+    wait_ask(conn, waits, LEAD, "owner", "Theo grants the org admin rights on Friday", HOUR + 7 * DAY)
+    assert due_ids(conn, HOUR + 10 * DAY - 1) == []
+
+
+def test_an_owners_waiting_asks_due_within_a_day_come_in_one_message(conn: sqlite3.Connection) -> None:
+    first = add_ask(conn, "alex", "aide", "Add the bot to the org", "tab", [], 0).id
+    wait_ask(conn, first, LEAD, "owner", WAIT_WHY, 0)
+    soon = add_ask(conn, "alex", "aide", "Rotate the deploy key", "tab", [], 0).id
+    wait_ask(conn, soon, LEAD, "colleague", "Boris reviews the key rotation PR", 20 * HOUR)
+    later = add_ask(conn, "alex", "aide", "Move the status page", "tab", [], 0).id
+    wait_ask(conn, later, LEAD, "release", "Ships with Thursday's release", 30 * HOUR)
+    other = add_ask(conn, "boris", "aide", "Renew the TLS cert", "tab", [], 0).id
+    wait_ask(conn, other, OTHER_LEAD, "approval", "Security approves the new issuer", 20 * HOUR)
+    assert due_ids(conn, 3 * DAY) == [first, soon]
+    mark_nagged(conn, [first, soon], 3 * DAY)
+    assert due_ids(conn, 3 * DAY + 20 * HOUR) == [other]
+    mark_nagged(conn, [other], 3 * DAY + 20 * HOUR)
+    assert due_ids(conn, 3 * DAY + 30 * HOUR - 1) == []
+    assert due_ids(conn, 3 * DAY + 30 * HOUR) == [later]
 
 
 def test_a_stale_ask_gets_the_check_once_it_is_quiet_for_three_days(conn: sqlite3.Connection) -> None:
@@ -721,7 +739,7 @@ def test_a_waiting_ask_is_not_nagged_until_it_moves(conn: sqlite3.Connection) ->
 
 Clear = Callable[[sqlite3.Connection, int], object]
 CLEARS: dict[str, Clear] = {
-    "note": lambda c, i: note_ask(c, i, LEAD, "news on it", 9),
+    "note on the claim": lambda c, i: note_ask(c, i, LEAD, "news on it", 9),
     "verify": lambda c, i: verify_ask(c, i, OTHER_LEAD, EVIDENCE, HOW, 9),
     "reopen": lambda c, i: reopen_ask(c, i, "aide", "still wrong", 9),
     "drop": lambda c, i: close_ask(c, i, "assistant", "aide", 9, dropped="let go of it"),
@@ -735,6 +753,25 @@ def test_any_later_step_ends_the_wait(conn: sqlite3.Connection, action: str) -> 
     CLEARS[action](conn, ask_id)
     ask = get_ask(conn, ask_id)
     assert (ask.wait_on, ask.wait_why, ask.wait_by, ask.wait_at) == (None, None, None, None)
+
+
+def test_a_note_keeps_the_wait_and_the_pause_and_start_ends_a_wait_in_progress(conn: sqlite3.Connection) -> None:
+    waits = add_ask(conn, "alex", "aide", "Add the bot to the org", "tab", [], 0).id
+    start_ask(conn, waits, LEAD, 0)
+    wait_ask(conn, waits, LEAD, "colleague", "Boris re-reviews the infra PR", HOUR)
+    paused = add_ask(conn, "alex", "aide", "Sweep the weekend", "tab", [], 0).id
+    wait_ask(conn, paused, LEAD, None, "Next sweep is on Sunday", HOUR, until=DAY)
+    note_ask(conn, waits, LEAD, "Theo published the stacked PR", 2 * HOUR)
+    note_ask(conn, paused, LEAD, "Stage one is live", 2 * HOUR)
+    assert (get_ask(conn, waits).wait_on, get_ask(conn, paused).wait_until) == ("colleague", DAY)
+    assert due_ids(conn, 20 * HOUR) == []
+    working = add_ask(conn, "alex", "aide", "Fix the export", "tab", [], 0).id
+    start_ask(conn, working, LEAD, 0)
+    with pytest.raises(AskError, match="already in progress"):
+        start_ask(conn, working, LEAD, 0)
+    resumed = start_ask(conn, waits, LEAD, 21 * HOUR)
+    assert (resumed.state, resumed.wait_on, resumed.wait_why) == ("in_progress", None, None)
+    assert waits in due_ids(conn, 25 * HOUR)
 
 
 def test_done_ends_the_wait(conn: sqlite3.Connection) -> None:
@@ -864,7 +901,7 @@ def test_a_pause_holds_reminders_until_its_time_and_stays_off_the_owner(conn: sq
     assert [a.id for a in find_overdue_asks(conn, 40 * HOUR, 4 * HOUR, HOUR)] == [ask_id]
     assert page_item(map_db_to_asks_page(conn, NAG_CONFIG, 40 * HOUR))["wait"] is None
     note_ask(conn, ask_id, LEAD, "Swept it on Sunday", 41 * HOUR)
-    assert get_ask(conn, ask_id).wait_until is None
+    assert page_item(map_db_to_asks_page(conn, NAG_CONFIG, 41 * HOUR))["wait"] is None
 
 
 def test_a_pause_is_an_update_so_a_short_one_ends_into_a_full_stale_period(conn: sqlite3.Connection) -> None:
