@@ -540,6 +540,33 @@ function dayName(ms) {
   return when.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 }
 
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Local time, 24-hour: "14:05" today, "Yesterday 14:05", "Sun 14:05" within the last week, else "28 Nov 14:05".
+function formatShortWhen(ms, nowMs = Date.now()) {
+  const when = new Date(ms);
+  const now = new Date(nowMs);
+  const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()) - new Date(when.getFullYear(), when.getMonth(), when.getDate())) / 86400000);
+  const time = clock(ms);
+  if (days <= 0) return time;
+  if (days === 1) return "Yesterday " + time;
+  if (days < 7) return WEEKDAYS[when.getDay()] + " " + time;
+  const year = when.getFullYear() === now.getFullYear() ? "" : " " + when.getFullYear();
+  return when.getDate() + " " + MONTHS[when.getMonth()] + year + " " + time;
+}
+
+function shortWhen(ms) {
+  const span = el("span", "short-when", formatShortWhen(ms));
+  span.dataset.at = String(ms);
+  return span;
+}
+
+// A label's words change at midnight, so they are rewritten by the clock, not only when the page data changes.
+function refreshShortWhens() {
+  for (const span of document.querySelectorAll(".short-when")) span.textContent = formatShortWhen(Number(span.dataset.at));
+}
+
 // Never throws: a refusal, a non-JSON answer and no answer at all each come back as {ok: false, detail}.
 async function post(path, body) {
   let response;
@@ -739,7 +766,7 @@ function renderDecisionCard(need, card, send) {
 
 function renderNeedFoot(need) {
   const foot = el("div", "foot");
-  const when = el("span", "", age(state.now - need.at) + " ago");
+  const when = shortWhen(need.at);
   when.title = "posted " + fullTime(need.at);
   foot.append(el("span", "chip", need.question_ref), el("span", "", "from " + need.from), el("span", "", need.kind), when);
   return foot;
@@ -1061,7 +1088,7 @@ function renderAnswerCard(answer) {
     actions.append(input, reply);
   }
   const foot = el("div", "foot");
-  const when = el("span", "", age(state.now - answer.at) + " ago");
+  const when = shortWhen(answer.at);
   when.title = "posted " + fullTime(answer.at);
   foot.append(el("span", "chip", answer.ref), el("span", "", "from " + answer.from), el("span", "", answer.kind), when);
   if (answer.links.length) card.append(renderPostLinks(answer.links));
@@ -2978,6 +3005,7 @@ renderSectionTabs();
 refresh();
 setInterval(refresh, POLL_MS);
 setInterval(renderVerdict, 1000);
+setInterval(refreshShortWhens, 30000);
 </script>
 </body>
 </html>
