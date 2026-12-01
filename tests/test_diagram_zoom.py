@@ -46,8 +46,12 @@ class El {
     return { add: (n) => { if (!names().includes(n)) el.className = [...names(), n].join(" "); },
       remove: (n) => { el.className = names().filter((m) => m !== n).join(" "); } };
   }
-  getBoundingClientRect() { return { left: 0, top: 0, right: this.size[0], bottom: this.size[1],
-    width: this.size[0], height: this.size[1] }; }
+  // A diagram sits where the test puts it; a button where its left and top put it.
+  getBoundingClientRect() {
+    const x = this.x ?? (parseFloat(this.style.left) || 0), y = this.y ?? (parseFloat(this.style.top) || 0);
+    const [w, h] = this.size;
+    return { left: x, top: y, right: x + w, bottom: y + h, width: w, height: h };
+  }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
   removeAttribute(k) { delete this.attrs[k]; }
@@ -71,7 +75,7 @@ class El {
   }
   cloneNode() {
     const copy = new El(this.tagName, this.size);
-    copy.fill = this.fill;
+    copy.computed = this.computed;
     for (const c of this.children) copy.appendChild(c.cloneNode());
     return copy;
   }
@@ -79,7 +83,7 @@ class El {
   setPointerCapture() {}
 }
 let focused = null;
-const head = new El("head"), body = new El("body"), root = new El("html");
+const head = new El("head"), body = new El("body", [2000, 5000]), root = new El("html");
 const all = () => { const out = []; const walk = (n) => { for (const c of n.children) { out.push(c); walk(c); } };
   walk(body); return out; };
 globalThis.window = globalThis;
@@ -87,7 +91,7 @@ globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
 globalThis.innerWidth = 1200; globalThis.innerHeight = 800;
 globalThis.getComputedStyle = (el) => ({ backgroundColor: "rgb(255, 255, 255)", color: "#1a1a1a", font: "16px serif",
-  getPropertyValue: (name) => name === "fill" ? el.fill || "" : "" });
+  getPropertyValue: (name) => (el.computed || {})[name] || "" });
 globalThis.MutationObserver = class { constructor(fn) { observed = fn; } observe() {} };
 let observed = null;
 globalThis.document = {
@@ -103,16 +107,19 @@ const overlay = () => all().find((n) => n.className.includes("bdz-overlay"));
 
 CHECKS = """
 const big = body.appendChild(new El("svg", [640, 320]));
+big.y = 100;
 const icon = body.appendChild(new El("svg", [24, 24]));
 const tall = body.appendChild(new El("img", [120, 300]));
 const nested = big.appendChild(new El("svg", [500, 300]));
-// A page rule such as ".figure rect" gives this part its colour; the full-window copy keeps it.
-nested.fill = "rgb(200, 30, 30)";
+// Rules such as ".figure rect" give this part its colour, arrowhead and alignment; the full-window copy keeps them.
+nested.computed = { fill: "rgb(200, 30, 30)", "marker-end": 'url("#arrow")', "text-anchor": "middle" };
 eval(SCRIPT);
 eval(SCRIPT);
 eq(buttons().length, 2);
 eq(buttons()[0].parentElement, body);
 eq(buttons()[0].getAttribute("aria-label"), "Maximize diagram");
+eq(buttons()[0].style.top, "108px");
+eq(buttons()[0].style.left, "632px");
 
 // Mermaid renders after load: the observer finds the new diagram.
 const late = body.appendChild(new El("svg", [800, 400]));
@@ -120,12 +127,21 @@ observed([{ target: body }]);
 await new Promise((done) => setTimeout(done, 200));
 eq(buttons().length, 3);
 
+// A fold opened above moves the diagram down; its button follows.
+big.y = 600;
+observed([{ target: body }]);
+await new Promise((done) => setTimeout(done, 200));
+eq(buttons()[0].style.top, "608px");
+
 const button = buttons()[0];
 button.fire("click");
 const shown = overlay();
 if (!shown) throw new Error("no overlay");
 eq(focused.getAttribute("aria-label"), "Close");
-eq(shown.children[0].children[0].children[0].style.fill, "rgb(200, 30, 30)");
+const part = shown.children[0].children[0].children[0];
+eq(part.style.fill, "rgb(200, 30, 30)");
+eq(part.style["marker-end"], 'url("#arrow")');
+eq(part.style["text-anchor"], "middle");
 // With pinpoint open over the view, its own Esc and Tab are left to it.
 globalThis.bridgePinpointOpen = true;
 for (const fn of docListeners.keydown) fn({ key: "Escape", preventDefault() {}, stopPropagation() {} });
@@ -144,6 +160,14 @@ late.remove();
 observed([{ target: body }]);
 await new Promise((done) => setTimeout(done, 200));
 eq(buttons().length, 2);
+
+// An image's copy cannot be dragged out by the browser, which would end the pan.
+const imageButton = buttons()[1]; // the 120x300 image's, found after the svg's
+imageButton.fire("click");
+eq(overlay().children[0].children[0].draggable, false);
+let cancelled = false;
+overlay().fire("dragstart", { preventDefault() { cancelled = true; } });
+eq(cancelled, true);
 """
 
 

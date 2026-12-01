@@ -36,18 +36,29 @@
     return r.width >= MIN_SIDE || r.height >= MIN_SIDE;
   }
 
-  function place(el, btn) {
-    btn.style.left = "0px";
-    btn.style.top = "0px";
+  // Measured for every button first, then written, so a pass costs one layout however many buttons there are.
+  function measure(el, btn) {
     var at = btn.getBoundingClientRect(), r = el.getBoundingClientRect();
+    var originLeft = at.left - parseFloat(btn.style.left), originTop = at.top - parseFloat(btn.style.top);
     // A diagram wider than its scroll box: the button stays at the box's visible edge.
     var right = Math.min(r.right, (el.parentElement || el).getBoundingClientRect().right);
-    btn.style.left = right - at.width - 8 - at.left + "px";
-    btn.style.top = r.top + 8 - at.top + "px";
+    return [btn, right - at.width - 8 - originLeft + "px", r.top + 8 - originTop + "px"];
+  }
+  function move(spot) {
+    spot[0].style.left = spot[1];
+    spot[0].style.top = spot[2];
+  }
+  function place(el, btn) { move(measure(el, btn)); }
+  function placeAll() {
+    var spots = [];
+    buttons.forEach(function (btn, el) { spots.push(measure(el, btn)); });
+    spots.forEach(move);
   }
 
   function addButton(el) {
     var btn = document.createElement("button");
+    btn.style.left = "0px";
+    btn.style.top = "0px";
     btn.type = "button";
     btn.className = "bdz-btn";
     btn.setAttribute(MARK, "zoom");
@@ -66,7 +77,6 @@
       openOverlay(el, btn);
     });
     el.insertAdjacentElement("afterend", btn);
-    place(el, btn);
     buttons.set(el, btn);
   }
 
@@ -82,6 +92,8 @@
       var el = found[i];
       if (!buttons.has(el) && isCandidate(el)) addButton(el);
     }
+    // Content above may have moved the diagrams: an opened fold, a loaded image.
+    placeAll();
   }
 
   var pending = 0;
@@ -100,7 +112,8 @@
   // The copy leaves the page's ancestors, so rules like ".figure rect" or a variable set on a container would no
   // longer reach it: each part keeps the look it has on the page.
   var KEPT = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-opacity", "opacity",
-    "color", "background-color", "font-family", "font-size", "font-weight", "font-style", "visibility"];
+    "color", "background-color", "font-family", "font-size", "font-weight", "font-style", "visibility",
+    "marker-start", "marker-mid", "marker-end", "text-anchor", "dominant-baseline", "transform"];
   function copyRenderedStyle(from, to) {
     var shown = getComputedStyle(from);
     for (var i = 0; i < KEPT.length; i++) to.style.setProperty(KEPT[i], shown.getPropertyValue(KEPT[i]));
@@ -114,6 +127,8 @@
     var w = (isImg && el.naturalWidth) || r.width, h = (isImg && el.naturalHeight) || r.height;
     var copy = el.cloneNode(true);
     if (!isImg) copyRenderedStyle(el, copy);
+    // A native image drag would cancel the pan.
+    else copy.draggable = false;
     copy.style.width = w + "px";
     copy.style.height = h + "px";
     var overlay = document.createElement("div");
@@ -204,6 +219,7 @@
       zoomAt(e.clientX, e.clientY, Math.exp(-dy * step));
     }, { passive: false });
     overlay.addEventListener("dblclick", fit);
+    overlay.addEventListener("dragstart", function (e) { e.preventDefault(); });
 
     function closeView() {
       document.removeEventListener("keydown", onKey, true);
@@ -244,10 +260,7 @@
       attributeFilter: ["open", "class", "style", "hidden"] });
     document.addEventListener("load", scanSoon, true);
     document.addEventListener("toggle", scanSoon, true);
-    window.addEventListener("resize", function () {
-      buttons.forEach(function (btn, el) { place(el, btn); });
-      scanSoon();
-    });
+    window.addEventListener("resize", scanSoon);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
