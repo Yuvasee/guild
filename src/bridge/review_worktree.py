@@ -1059,7 +1059,8 @@ def register_doc(
     conn.execute(
         """
         UPDATE review_prs SET doc_file = ?, doc_oid = ?, doc_at = ?, doc_head = ?, doc_reviews = ?,
-            doc_update_for = NULL, doc_update_first_at = NULL, doc_update_to = NULL, doc_escalated_at = NULL
+            doc_first_at = COALESCE(doc_first_at, ?), doc_update_for = NULL, doc_update_first_at = NULL,
+            doc_update_to = NULL, doc_escalated_at = NULL
         WHERE ref = ?
         """,
         (
@@ -1068,6 +1069,7 @@ def register_doc(
             now,
             read_doc_head(page),
             convert_reviews_to_text(map_html_to_reviews(page, config.review_names)),
+            now,
             ref,
         ),
     )

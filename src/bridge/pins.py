@@ -8,6 +8,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 
+from bridge.db import now_ms
 from bridge.errors import UsageError
 from bridge.pages import (
     ARTIFACT_SOURCE,
@@ -382,12 +383,7 @@ def map_pin_to_html(pin: Pin) -> str:
     published = pin.source == ARTIFACT_SOURCE
     meta = [] if published or not pin.source else [e(pin.source)]
     meta.append(f"{'published' if published else 'pinned'} by {e(pin.pinned_by)}")
-    moved = pin.shown_at > pin.created_at
-    meta.append(f"{'published ' if moved and not published else ''}{map_ms_to_clock_html(pin.shown_at)}")
-    if moved:
-        same_day = map_ms_to_day(pin.created_at) == map_ms_to_day(pin.shown_at)
-        first = map_ms_to_clock_html(pin.created_at) if same_day else map_ms_to_time_html(pin.created_at)
-        meta.append(f"{'first published' if published else 'pinned'} {first}")
+    meta.append(f"Created {map_ms_to_short_html(pin.created_at)} · Updated {map_ms_to_short_html(pin.shown_at)}")
     return (
         f'<article class="pin" id="pin-{pin.id}" data-day="{e(map_ms_to_day(pin.shown_at))}">'
         f"<h2>{e(pin.title)}</h2>{body}"
@@ -395,14 +391,25 @@ def map_pin_to_html(pin: Pin) -> str:
     )
 
 
-def map_ms_to_time_html(ms: int) -> str:
+def map_ms_to_short_html(ms: int) -> str:
     at = datetime.fromtimestamp(ms / 1000)
-    return f'<time datetime="{at.isoformat(timespec="seconds")}">{html.escape(at.strftime("%b %-d, %H:%M"))}</time>'
+    return f'<time datetime="{at.isoformat(timespec="seconds")}">{map_ms_to_short_when(ms, now_ms())}</time>'
 
 
-def map_ms_to_clock_html(ms: int) -> str:
-    at = datetime.fromtimestamp(ms / 1000)
-    return f'<time datetime="{at.isoformat(timespec="seconds")}">{at.strftime("%H:%M")}</time>'
+def map_ms_to_short_when(ms: int, now: int) -> str:
+    """The dashboard's rule in this machine's time zone: 14:05, Yesterday 14:05, Sun 14:05, 28 Nov 14:05."""
+    when = datetime.fromtimestamp(ms / 1000)
+    today = datetime.fromtimestamp(now / 1000)
+    days = (today.date() - when.date()).days
+    clock = when.strftime("%H:%M")
+    if days <= 0:
+        return clock
+    if days == 1:
+        return f"Yesterday {clock}"
+    if days < 7:
+        return f"{when.strftime('%a')} {clock}"
+    year = "" if when.year == today.year else f" {when.year}"
+    return f"{when.day} {when.strftime('%b')}{year} {clock}"
 
 
 def map_ms_to_day(ms: int) -> str:

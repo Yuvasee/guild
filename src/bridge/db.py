@@ -1026,6 +1026,13 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN sandbox_alive INTEGER;
     ALTER TABLE review_prs ADD COLUMN sandbox_checked_at INTEGER;
     """,
+    # When a page or review doc was first registered: what "Created" shows. Rows from before have only their last time.
+    """
+    ALTER TABLE pages ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+    UPDATE pages SET created_at = updated_at;
+    ALTER TABLE review_prs ADD COLUMN doc_first_at INTEGER;
+    UPDATE review_prs SET doc_first_at = doc_at WHERE doc_at IS NOT NULL;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

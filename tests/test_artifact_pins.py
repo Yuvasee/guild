@@ -127,7 +127,7 @@ def test_a_persons_pin_of_the_link_keeps_its_title_and_pin_time(conn: sqlite3.Co
         NOON,
         NOON + 60_000,
     )
-    assert "pinned by charlie · published <time" in map_pin_to_html(moved)
+    assert "pinned by charlie · Created <time" in map_pin_to_html(moved)
 
 
 def test_a_registered_page_shows_the_publish_instead_of_a_pin(conn: sqlite3.Connection, tmp_path: Path) -> None:
@@ -299,7 +299,7 @@ def test_pinned_lists_by_last_publish_with_the_day_on_each_item(conn: sqlite3.Co
     items = list_pinned_items(conn, PinnedRequest()).items
     assert [item.key for item in items][1] == f"pin-{older.id}"
     gate = items[0].html
-    assert 'data-day="' in gate and "published by xavi" in gate and "first published" in gate
+    assert 'data-day="' in gate and "published by xavi" in gate and "Created " in gate and "Updated " in gate
     assert '<a class="link" href="https://claude.ai/artifact/' in gate
     days = [item.html.split('data-day="', 1)[1].split('"', 1)[0] for item in items]
     assert days[0] != days[1]
