@@ -589,6 +589,18 @@ def convert_doc_to_viewable(doc: bytes) -> bytes:
     return text.encode("utf-8", "surrogateescape")
 
 
+def find_insert_point_after_body(text: str) -> int | None:
+    """Where a part goes at the top of the page's content: after its <body> tag, else its head or doctype, else the
+    start; None when the text cannot be read as HTML. Script text and quoted attributes are not mistaken for tags."""
+    scanner = _DocScanner(text)
+    try:
+        scanner.feed(text)
+        scanner.close()
+    except (AssertionError, ValueError):
+        return None
+    return next((at for at in (scanner.after_body, scanner.after_head, scanner.after_doctype) if at is not None), 0)
+
+
 def convert_page_to_styled(text: str) -> str | None:
     """The page with one copy of the current shared doc style, right after its <body> tag, and nothing else bridge adds
     when serving: a page saved from the browser carries those, and served again it would hold them twice. None when it

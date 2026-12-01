@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing
@@ -34,6 +35,7 @@ def source(tmp_path: Path) -> str:
     folder = tmp_path / "src"
     folder.mkdir()
     (folder / "index.html").write_text("<html></html>")
+    os.utime(folder / "index.html", (0, 0))
     return str(folder)
 
 
@@ -182,3 +184,20 @@ def test_a_page_in_pinned_shows_when_it_was_created_and_when_its_file_last_chang
     created = map_ms_to_short_when(1_000_000_000_000, int(datetime.now().timestamp() * 1000))
     assert f">{created}</time> · Updated " in html, "created is the registration time"
     assert html.count(created) == 1, "updated is the later file change, not the registration time"
+
+
+def test_a_page_whose_file_changed_after_it_was_registered_sorts_and_pages_by_that_change(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    for slug in ("edited", "newer"):
+        (tmp_path / slug).mkdir()
+        (tmp_path / slug / "index.html").write_text("<title>x</title>")
+    add_page(conn, "edited", "Edited", str(tmp_path / "edited"), None, False, "alex", 1_000_000_000_000)
+    add_page(conn, "newer", "Newer", str(tmp_path / "newer"), None, False, "alex", 1_100_000_000_000)
+    first = list_pinned_items(conn, PinnedRequest(kind="page", limit=1)).items
+    assert [item.key for item in first] in (["page-edited"], ["page-newer"])
+    both = [item.key for item in list_pinned_items(conn, PinnedRequest(kind="page")).items]
+    assert [first[0].key] == both[:1], "the first page of one is the first of all"
+    os.utime(tmp_path / "newer" / "index.html", (1_200_000_000, 1_200_000_000))
+    os.utime(tmp_path / "edited" / "index.html", (1_300_000_000, 1_300_000_000))
+    assert [i.key for i in list_pinned_items(conn, PinnedRequest(kind="page", limit=1)).items] == ["page-edited"]

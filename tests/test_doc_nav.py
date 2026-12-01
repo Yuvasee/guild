@@ -154,15 +154,25 @@ def test_non_utf8_bytes_survive_the_rewrite() -> None:
     assert b"<p>\xff\xfe</p>" in served
 
 
-def test_the_created_and_updated_line_goes_right_after_the_body_tag_and_is_removed_again() -> None:
-
+def test_the_created_and_updated_line_goes_after_the_real_body_tag_and_is_removed_again() -> None:
     now = 2_000_000_000_000
-    timed = convert_page_to_timed(b'<html><body class="x"><h1>T</h1></body></html>', now - 86_400_000 * 20, now, now)
-    text = timed.decode()
-    assert text.startswith('<html><body class="x"><div data-bridge-added="times"')
-    assert " · Updated " in text and text.endswith("<h1>T</h1></body></html>")
-    assert remove_injected_parts(text) == (
+    created = now - 86_400_000 * 20
+    timed = convert_page_to_timed(b'<html><body class="x"><h1>T</h1></body></html>', created, now, now).decode()
+    assert timed.startswith('<html><body class="x"><div data-bridge-added="times"')
+    assert " · Updated " in timed and timed.endswith("<h1>T</h1></body></html>")
+    assert remove_injected_parts(timed) == (
         '<html><body class="x"><h1>T</h1></body></html>',
         ["the created and updated line"],
     )
-    assert convert_page_to_timed(b"<h1>T</h1>", now, now, now).decode().endswith("</div><h1>T</h1>")
+
+    in_script = b'<html><head><script>var s = "<body>";</script></head><body><h1>T</h1></body></html>'
+    text = convert_page_to_timed(in_script, created, now, now).decode()
+    assert text.startswith('<html><head><script>var s = "<body>";</script></head><body><div data-bridge-added')
+
+    quoted = b'<html><body data-x="a>b"><h1>T</h1></body></html>'
+    text = convert_page_to_timed(quoted, created, now, now).decode()
+    assert text.startswith('<html><body data-x="a>b"><div data-bridge-added')
+
+    bare = convert_page_to_timed(b"<!doctype html><h1>T</h1>", created, now, now).decode()
+    assert bare.startswith("<!doctype html><div data-bridge-added") and bare.endswith("<h1>T</h1>")
+    assert convert_page_to_timed(b"\xff\xfe", created, now, now) == b"\xff\xfe"

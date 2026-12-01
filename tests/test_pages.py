@@ -1,4 +1,5 @@
 import http.client
+import re
 import sqlite3
 import urllib.parse
 from collections.abc import Generator
@@ -304,9 +305,9 @@ def test_routes_serve_the_local_page_and_its_folder_never_a_hosted_copy(
     assert request_without_redirect(dashboard + "/p/live") == (302, "/p/live/", "")
     served_page = "<!doctype html>" + build_doc_style() + "<title>x</title>"
     status, location, body = request_without_redirect(dashboard + "/p/live/")
-    times, _, rest = body.partition("</div>")
-    assert (status, location, rest) == (200, None, served_page)
-    assert 'data-bridge-added="times"' in times and "Created " in times and " · Updated " in times
+    times = re.search(r'<div data-bridge-added="times"[^>]*>([^<]*)</div>', body)
+    assert times and re.fullmatch(r"Created .+ · Updated .+", times.group(1))
+    assert (status, location, body.replace(times.group(0), "")) == (200, None, served_page)
     assert (source / "index.html").read_text() == "<!doctype html><title>x</title>", "the style is added as served"
     assert request_without_redirect(dashboard + "/p/live/img/a.svg") == (200, None, "<svg/>")
     for outside in ("/p/live/../secret.txt", "/p/live/%2e%2e/secret.txt", "/p/live/nope.png"):

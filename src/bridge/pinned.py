@@ -1,7 +1,7 @@
 import html
 import sqlite3
 import urllib.parse
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 
 from bridge.pages import Page, list_pages, read_page_updated_at
@@ -62,8 +62,8 @@ def _parse_count(name: str, text: str, low: int, high: int) -> int:
 
 
 def list_pinned_items(conn: sqlite3.Connection, request: PinnedRequest) -> PinnedSlice:
-    """Live pins by their last publish or pin time and live pages by their last update, newest first, matching the
-    query."""
+    """Live pins by their last publish or pin time and live pages by their last update (a later change of the page's
+    file counts), newest first, matching the query."""
     needle = request.query.casefold()
     entries: list[tuple[tuple[int, int, int, str], Pin | Page]] = []
     if request.kind != "page":
@@ -71,8 +71,9 @@ def list_pinned_items(conn: sqlite3.Connection, request: PinnedRequest) -> Pinne
             if needle in f"{pin.title}\n{pin.body}\n{pin.source or ''}".casefold():
                 entries.append(((-pin.shown_at, 0, -pin.id, ""), pin))
     if request.kind != "pin":
-        for page in list_pages(conn):
-            if needle in f"{page.slug}\n{page.title}".casefold():
+        for stored in list_pages(conn):
+            if needle in f"{stored.slug}\n{stored.title}".casefold():
+                page = replace(stored, updated_at=read_page_updated_at(stored))
                 entries.append(((-page.updated_at, 1, 0, page.slug), page))
     entries.sort(key=lambda entry: entry[0])
     chosen = entries[request.offset : request.offset + request.limit]
@@ -92,10 +93,9 @@ def map_page_to_html(page: Page) -> str:
         "shared" if page.shared else "private",
     ]
     meta.append(f"by {e(page.created_by)}")
-    updated_at = read_page_updated_at(page)
-    meta.append(f"Created {map_ms_to_short_html(page.created_at)} · Updated {map_ms_to_short_html(updated_at)}")
+    meta.append(f"Created {map_ms_to_short_html(page.created_at)} · Updated {map_ms_to_short_html(page.updated_at)}")
     return (
-        f'<article class="pin page" id="page-{e(page.slug)}" data-day="{e(map_ms_to_day(updated_at))}">'
+        f'<article class="pin page" id="page-{e(page.slug)}" data-day="{e(map_ms_to_day(page.updated_at))}">'
         '<h2><span class="badge">Page</span>'
         f'<a class="link" href="/p/{e(page.slug)}">{e(page.title)}</a></h2>'
         f'<div class="meta">{" · ".join(meta)}</div></article>'
