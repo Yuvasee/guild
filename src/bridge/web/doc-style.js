@@ -298,6 +298,9 @@
     decided: "decision", recommendation: "decision", "my pick": "decision", fixed: "ok", done: "ok" };
   function callouts() {
     [].forEach.call(document.querySelectorAll(".callout,.box"), function (el) {
+      if (el.closest("svg,.mermaid,figure,.flow")) return;
+      var cs = getComputedStyle(el);
+      if (!clear(cs.backgroundColor) || (cs.backgroundImage && cs.backgroundImage !== "none")) return;
       el.classList.add("ds-callout");
       ["risk", "decision", "ok", "warn", "info"].forEach(function (k) { if (el.classList.contains(k)) el.classList.add("ds-" + k); });
     });

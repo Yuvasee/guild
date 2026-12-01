@@ -517,3 +517,34 @@ def test_old_unmarked_scripts_are_known_by_what_they_hold_never_by_where_they_si
     bare, found = remove_injected_parts(saved)
     assert bare == "<!doctype html><html lang='en'><body>\n<p>x</p><script>author()</script>\n</body></html>"
     assert found == ["the marks on <html>", "the shared doc style", "the viewer"]
+
+
+CALLOUTS = """
+const added = [];
+const box = (name, bg, inDiagram) => ({ name, closest: () => inDiagram ? {} : null,
+  classList: { add: (c) => added.push(name + ":" + c), contains: () => false }, bg });
+const boxes = [box("solid", "rgb(21, 101, 192)", false), box("drawn", "rgba(0, 0, 0, 0)", true), box("plain", "rgba(0, 0, 0, 0)", false)];
+globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+globalThis.location = { href: "http://127.0.0.1/", host: "127.0.0.1" };
+globalThis.NodeFilter = { SHOW_TEXT: 4, FILTER_REJECT: 2, FILTER_ACCEPT: 1 };
+globalThis.getComputedStyle = (el) => ({ backgroundColor: el && el.bg || "rgb(255, 255, 255)", backgroundImage: "none", colorScheme: "normal" });
+globalThis.document = {
+  readyState: "complete",
+  documentElement: { hasAttribute: () => false, setAttribute: () => {}, getAttribute: () => null,
+    removeAttribute: () => {}, style: { setProperty: () => {} },
+    classList: { add: () => {}, remove: () => {}, toggle: () => {} } },
+  body: { getElementsByTagName: () => [], appendChild: () => {} },
+  styleSheets: [],
+  createElement: () => ({ setAttribute: () => {}, addEventListener: () => {}, appendChild: () => {} }),
+  querySelectorAll: (selector) => selector === ".callout,.box" ? boxes : [],
+  createTreeWalker: () => ({ nextNode: () => false }),
+  getElementById: () => null,
+};
+eval(SCRIPT);
+if (added.join() !== "plain:ds-callout") throw new Error("callout marks: " + added.join());
+"""
+
+
+def test_a_box_with_its_own_background_or_inside_a_drawing_is_not_made_a_callout(tmp_path: Path) -> None:
+    run_node(tmp_path, f"const SCRIPT = {json.dumps((WEB / 'doc-style.js').read_text())};\n{CALLOUTS}")
