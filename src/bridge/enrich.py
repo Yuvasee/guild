@@ -178,7 +178,14 @@ def collect_watched_refs(conn: sqlite3.Connection) -> list[str]:
         WHERE w.done_at IS NULL AND (r.value LIKE 'pr:%' OR r.value LIKE 'issue:%')
         """
     ).fetchall()
-    return sorted({str(r[0]) for r in rows})
+    # Only PRs are unified: the signal builder renames PR refs alone, so an issue spelled another way must stay fetched.
+    # Walking in reverse sort order lets the first sorted spelling overwrite the others, so each PR is fetched once.
+    by_pr = {
+        str(r[0]).casefold(): str(r[0])
+        for r in sorted(rows, key=lambda r: str(r[0]), reverse=True)
+        if str(r[0]).startswith("pr:")
+    }
+    return sorted({*by_pr.values(), *(str(r[0]) for r in rows if not str(r[0]).startswith("pr:"))})
 
 
 def fetch_prs(refs: list[str]) -> Results:

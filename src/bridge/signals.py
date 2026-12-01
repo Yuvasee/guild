@@ -122,6 +122,7 @@ def find_signals(
     stall_context is the commit status the bot's stall watch sets on a PR's head (review_stall_status). ci_blocked
     maps a lowercased PR ref to (head commit, why GitHub refused to run its CI there)."""
     signals: dict[str, Signal] = {}
+    sessions = _unify_pr_spelling(sessions, enrichment)
     pr_refs = sorted({r for s in sessions for r in s.refs if r.startswith("pr:")})
     for ref in pr_refs:
         data = enrichment.get(ref)
@@ -214,6 +215,33 @@ def pick_issue_owner(ref: str, sessions: list[SessionRefs]) -> SessionRefs | Non
     return next(
         (s for s in sessions if s.branch and re.search(rf"(?<![a-z0-9]){key}(?![0-9])", s.branch.lower())), None
     )
+
+
+def _unify_pr_spelling(sessions: list[SessionRefs], enrichment: dict[str, dict[str, object]]) -> list[SessionRefs]:
+    """One PR reaches sessions as Org/x#1 and org/x#1 while its GitHub data is stored under one spelling: every
+    session's refs name it by the spelling that has data (else the first in sort order), so it gets one signal."""
+    named = {r for s in sessions for r in s.refs if r.startswith("pr:")} | {
+        r for r in enrichment if r.startswith("pr:")
+    }
+    chosen: dict[str, str] = {}
+    for r in sorted(named):
+        kept = chosen.setdefault(r.casefold(), r)
+        if "state" not in (enrichment.get(kept) or {}) and "state" in (enrichment.get(r) or {}):
+            chosen[r.casefold()] = r
+
+    def spell(ref: str) -> str:
+        return chosen.get(ref.casefold(), ref) if ref.startswith("pr:") else ref
+
+    return [
+        replace(
+            s,
+            refs=list(dict.fromkeys(spell(r) for r in s.refs)),
+            first_seen={
+                spell(r): min(at for q, at in s.first_seen.items() if spell(q) == spell(r)) for r in s.first_seen
+            },
+        )
+        for s in sessions
+    ]
 
 
 def pick_owner(ref: str, data: dict[str, object], sessions: list[SessionRefs]) -> SessionRefs:

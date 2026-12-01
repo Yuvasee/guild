@@ -563,3 +563,20 @@ def test_a_lead_shows_its_computed_tab_name_and_agterms_tint(
     assert shown(team_with(name="Alex · Moved", tint="javascript:x")) == ("Alex · Data", None)
     conn.execute("UPDATE leads SET label = 'Label' WHERE name = 'alex'")
     assert shown(None) == ("Alex · Label", lead_row["tint"])
+
+
+def test_watched_refs_name_one_pr_once_whatever_its_spelling(bridge_env: Any) -> None:
+    with bridge_env.connect() as conn:
+        for resource in ("pr:Acme/web#7", "pr:acme/web#7"):
+            conn.execute(
+                "INSERT INTO claims (resource, alias, token, holder_conversation, holder_handle, reason, acquired_at,"
+                " renewed_at, expires_at) VALUES (?, ?, 't', 'c', 'h', 'r', 1, 1, 9)",
+                (resource, resource),
+            )
+        for resource in ("issue:Acme/x#1", "issue:acme/x#1"):
+            conn.execute(
+                "INSERT INTO claims (resource, alias, token, holder_conversation, holder_handle, reason, acquired_at,"
+                " renewed_at, expires_at) VALUES (?, ?, 't', 'c', 'h', 'r', 1, 1, 9)",
+                (resource, resource),
+            )
+        assert collect_watched_refs(conn) == ["issue:Acme/x#1", "issue:acme/x#1", "pr:Acme/web#7"]

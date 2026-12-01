@@ -420,3 +420,26 @@ def test_a_stall_on_a_pr_only_a_leads_work_names_goes_where_its_router_says() ->
 
     [signal] = find_signals(declared, {"pr:acme/web#7": stalled()}, route_pr=route, stall_context=STALL_CONTEXT)
     assert (signal.kind, signal.surface) == ("stall", "S-alex")
+
+
+def test_one_pr_seen_as_org_and_lower_case_gets_one_signal_under_the_spelling_with_data() -> None:
+    both = ["pr:Acme/web#7", "pr:acme/web#7"]
+    only_lower = {"pr:acme/web#7": pr(review="APPROVED")}
+    both_data = {"pr:Acme/web#7": pr(review="APPROVED"), "pr:acme/web#7": pr(review="APPROVED")}
+    lower_found = find_signals([SessionRefs("S", "s", "feat/x", both)], only_lower)
+    both_found = find_signals([SessionRefs("S", "s", "feat/x", both)], both_data)
+    assert [s.key.split(":ready:")[0] for s in lower_found] == ["pr:acme/web#7"]
+    assert [s.key.split(":ready:")[0] for s in both_found] == ["pr:Acme/web#7"]
+
+
+def test_a_session_holding_only_the_spelling_that_was_not_fetched_still_gets_the_signal() -> None:
+    sessions = [SessionRefs("S", "s", "feat/x", ["pr:acme/web#7"], {"pr:acme/web#7": 5})]
+    found = find_signals(sessions, {"pr:Acme/web#7": pr(review="APPROVED")})
+    assert [(s.key.split(":ready:")[0], s.handle) for s in found] == [("pr:Acme/web#7", "s")]
+
+
+def test_a_ci_blocked_entry_keyed_in_lower_case_is_found_for_a_pr_spelled_with_capitals() -> None:
+    sessions = [SessionRefs("S", "s", "feat/x", ["pr:acme/web#7"], {"pr:acme/web#7": 5})]
+    data = {"pr:Acme/web#7": pr(checks="FAILURE", head_oid="c1")}
+    found = find_signals(sessions, data, ci_blocked={"pr:acme/web#7": ("c1", "GitHub billing")})
+    assert [(s.kind, s.key) for s in found] == [("ci stopped", "pr:Acme/web#7:ci stopped:c1")]
