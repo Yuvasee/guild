@@ -7,7 +7,7 @@
   var MIN_SIDE = 300;
   var MARK = "data-bridge-added";
   var buttons = new Map();
-  var open = null;
+  var isOpen = false;
 
   var css = document.createElement("style");
   css.setAttribute(MARK, "zoom");
@@ -16,6 +16,7 @@
     "rgba(0,0,0,.25);border-radius:6px;background:rgba(255,255,255,.92);color:#1a1a1a;font:18px/1 system-ui,sans-serif;" +
     "cursor:zoom-in;opacity:0;transition:opacity .12s;box-shadow:0 1px 4px rgba(0,0,0,.2)}" +
     ".bdz-btn.bdz-show,.bdz-btn:hover,.bdz-btn:focus-visible{opacity:1}" +
+    "@media (hover:none){.bdz-btn{opacity:1}}" +
     ".bdz-btn:focus-visible{outline:2px solid #2563eb;outline-offset:2px}" +
     ".bdz-overlay{position:fixed;inset:0;z-index:2147483640;overflow:hidden;touch-action:none;cursor:grab}" +
     ".bdz-overlay.bdz-drag{cursor:grabbing}" +
@@ -79,13 +80,12 @@
     var found = document.querySelectorAll("svg,img");
     for (var i = 0; i < found.length; i++) {
       var el = found[i];
-      if (buttons.has(el)) place(el, buttons.get(el));
-      else if (isCandidate(el)) addButton(el);
+      if (!buttons.has(el) && isCandidate(el)) addButton(el);
     }
   }
 
   var pending = 0;
-  function later() {
+  function scanSoon() {
     if (!pending) pending = setTimeout(function () { pending = 0; scan(); }, 150);
   }
 
@@ -97,12 +97,23 @@
     return "Canvas";
   }
 
+  // The copy leaves the page's ancestors, so rules like ".figure rect" or a variable set on a container would no
+  // longer reach it: each part keeps the look it has on the page.
+  var KEPT = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-opacity", "opacity",
+    "color", "background-color", "font-family", "font-size", "font-weight", "font-style", "visibility"];
+  function copyRenderedStyle(from, to) {
+    var shown = getComputedStyle(from);
+    for (var i = 0; i < KEPT.length; i++) to.style.setProperty(KEPT[i], shown.getPropertyValue(KEPT[i]));
+    for (var c = 0; c < from.children.length; c++) copyRenderedStyle(from.children[c], to.children[c]);
+  }
+
   function openOverlay(el, btn) {
-    if (open) return;
+    if (isOpen) return;
     var r = el.getBoundingClientRect();
     var isImg = el.tagName.toLowerCase() === "img";
     var w = (isImg && el.naturalWidth) || r.width, h = (isImg && el.naturalHeight) || r.height;
     var copy = el.cloneNode(true);
+    if (!isImg) copyRenderedStyle(el, copy);
     copy.style.width = w + "px";
     copy.style.height = h + "px";
     var overlay = document.createElement("div");
@@ -119,16 +130,16 @@
     stage.style.color = parentStyle.color;
     stage.style.font = parentStyle.font;
     stage.appendChild(copy);
-    var close = document.createElement("button");
-    close.type = "button";
-    close.className = "bdz-close";
-    close.setAttribute("aria-label", "Close");
-    close.textContent = "×";
+    var closeButton = document.createElement("button");
+    closeButton.type = "button";
+    closeButton.className = "bdz-close";
+    closeButton.setAttribute("aria-label", "Close");
+    closeButton.textContent = "×";
     var hint = document.createElement("div");
     hint.className = "bdz-hint";
     hint.textContent = "Drag to pan · wheel or pinch to zoom · double-click to fit · Esc to close";
     overlay.appendChild(stage);
-    overlay.appendChild(close);
+    overlay.appendChild(closeButton);
     overlay.appendChild(hint);
 
     var view = { x: 0, y: 0, s: 1 };
@@ -151,15 +162,15 @@
     }
 
     var pointers = new Map(), pinch = 0;
-    function spread() {
+    function measurePinch() {
       var p = Array.from(pointers.values());
       return { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
     }
     overlay.addEventListener("pointerdown", function (e) {
-      if (e.target === close) return;
+      if (e.target === closeButton) return;
       overlay.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 2) pinch = spread().d;
+      if (pointers.size === 2) pinch = measurePinch().d;
       overlay.classList.add("bdz-drag");
     });
     overlay.addEventListener("pointermove", function (e) {
@@ -173,18 +184,18 @@
       last.x = e.clientX;
       last.y = e.clientY;
       if (pointers.size === 2) {
-        var now = spread();
+        var now = measurePinch();
         if (pinch) zoomAt(now.x, now.y, now.d / pinch);
         pinch = now.d;
       }
     });
-    function lift(e) {
+    function endPointer(e) {
       pointers.delete(e.pointerId);
       pinch = 0;
       if (!pointers.size) overlay.classList.remove("bdz-drag");
     }
-    overlay.addEventListener("pointerup", lift);
-    overlay.addEventListener("pointercancel", lift);
+    overlay.addEventListener("pointerup", endPointer);
+    overlay.addEventListener("pointercancel", endPointer);
     overlay.addEventListener("wheel", function (e) {
       e.preventDefault();
       // A trackpad pinch arrives as a wheel with ctrlKey and small steps.
@@ -194,33 +205,31 @@
     }, { passive: false });
     overlay.addEventListener("dblclick", fit);
 
-    var root = document.documentElement, rootOverflow = root.style.overflow;
-    function shut() {
+    function closeView() {
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", fit);
       overlay.remove();
-      root.style.overflow = rootOverflow;
-      open = null;
+      isOpen = false;
       btn.focus();
     }
     function onKey(e) {
+      if (window.bridgePinpointOpen) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        shut();
+        closeView();
       } else if (e.key === "Tab") {
         e.preventDefault();
-        close.focus();
+        closeButton.focus();
       }
     }
-    close.addEventListener("click", shut);
+    closeButton.addEventListener("click", closeView);
     document.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", fit);
-    root.style.overflow = "hidden";
     document.body.appendChild(overlay);
-    open = shut;
+    isOpen = true;
     fit();
-    close.focus();
+    closeButton.focus();
   }
 
   function start() {
@@ -229,13 +238,16 @@
     new MutationObserver(function (records) {
       for (var i = 0; i < records.length; i++) {
         var t = records[i].target;
-        if (!(t.closest && t.closest("[" + MARK + "]"))) return later();
+        if (!(t.closest && t.closest("[" + MARK + "]"))) return scanSoon();
       }
     }).observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ["open", "class", "style", "hidden"] });
-    document.addEventListener("load", later, true);
-    document.addEventListener("toggle", later, true);
-    window.addEventListener("resize", later);
+    document.addEventListener("load", scanSoon, true);
+    document.addEventListener("toggle", scanSoon, true);
+    window.addEventListener("resize", function () {
+      buttons.forEach(function (btn, el) { place(el, btn); });
+      scanSoon();
+    });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();

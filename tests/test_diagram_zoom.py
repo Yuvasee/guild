@@ -10,21 +10,15 @@ PAGE = b"<!doctype html><html><head></head><body><h1>Plan</h1></body></html>"
 TAG = '<script data-bridge-added="zoom">'
 
 
-def test_the_maximizer_goes_in_once_before_the_last_body_end_and_inline() -> None:
+def test_the_zoom_goes_in_once_before_the_last_body_end_and_inline() -> None:
     served = convert_page_to_zoomable(PAGE).decode()
     assert served.count(TAG) == 1
     assert served.index(TAG) < served.rindex("</body>")
-    assert "src=" not in served.split(TAG)[0][-40:], "inline: no address a <base> could send elsewhere"
     assert "</script" not in (WEB / "diagram-zoom.js").read_text().lower()
     assert convert_page_to_zoomable(b"<p>no body tag</p>").decode().startswith("<p>no body tag</p>" + TAG)
 
 
-def test_a_doc_with_a_base_keeps_the_maximizer() -> None:
-    based = b'<html><head><base href="https://cdn.example/r/"></head><body><svg></svg></body></html>'
-    assert TAG in convert_page_to_zoomable(based).decode()
-
-
-def test_a_copy_saved_from_the_browser_loses_the_maximizer_and_its_buttons() -> None:
+def test_a_copy_saved_from_the_browser_loses_the_zoom_and_its_buttons() -> None:
     live = (
         convert_page_to_zoomable(PAGE)
         .decode()
@@ -35,7 +29,7 @@ def test_a_copy_saved_from_the_browser_loses_the_maximizer_and_its_buttons() -> 
     )
     bare, found = remove_injected_parts(live)
     assert bare == PAGE.decode().replace("<h1>Plan</h1>", '<h1>Plan</h1><svg width="400"></svg>')
-    assert found == ["the diagram maximizer"]
+    assert found == ["the diagram zoom"]
 
 
 DOM = """
@@ -43,7 +37,8 @@ const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " 
 const docListeners = {};
 class El {
   constructor(tag, size) {
-    this.tagName = tag.toUpperCase(); this.size = size || [0, 0]; this.attrs = {}; this.style = {};
+    this.tagName = tag.toUpperCase(); this.size = size || [0, 0]; this.attrs = {};
+    this.style = { setProperty(k, v) { this[k] = v; } };
     this.listeners = {}; this.children = []; this.parentElement = null; this.isConnected = true; this.className = "";
   }
   get classList() {
@@ -74,20 +69,25 @@ class El {
     if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
     this.isConnected = false;
   }
-  cloneNode() { return new El(this.tagName, this.size); }
+  cloneNode() {
+    const copy = new El(this.tagName, this.size);
+    copy.fill = this.fill;
+    for (const c of this.children) copy.appendChild(c.cloneNode());
+    return copy;
+  }
   focus() { focused = this; }
   setPointerCapture() {}
 }
 let focused = null;
 const head = new El("head"), body = new El("body"), root = new El("html");
-root.style.overflow = "";
 const all = () => { const out = []; const walk = (n) => { for (const c of n.children) { out.push(c); walk(c); } };
   walk(body); return out; };
 globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
 globalThis.innerWidth = 1200; globalThis.innerHeight = 800;
-globalThis.getComputedStyle = () => ({ backgroundColor: "rgb(255, 255, 255)", color: "#1a1a1a", font: "16px serif" });
+globalThis.getComputedStyle = (el) => ({ backgroundColor: "rgb(255, 255, 255)", color: "#1a1a1a", font: "16px serif",
+  getPropertyValue: (name) => name === "fill" ? el.fill || "" : "" });
 globalThis.MutationObserver = class { constructor(fn) { observed = fn; } observe() {} };
 let observed = null;
 globalThis.document = {
@@ -106,6 +106,8 @@ const big = body.appendChild(new El("svg", [640, 320]));
 const icon = body.appendChild(new El("svg", [24, 24]));
 const tall = body.appendChild(new El("img", [120, 300]));
 const nested = big.appendChild(new El("svg", [500, 300]));
+// A page rule such as ".figure rect" gives this part its colour; the full-window copy keeps it.
+nested.fill = "rgb(200, 30, 30)";
 eval(SCRIPT);
 eval(SCRIPT);
 eq(buttons().length, 2);
@@ -122,12 +124,16 @@ const button = buttons()[0];
 button.fire("click");
 const shown = overlay();
 if (!shown) throw new Error("no overlay");
-eq(root.style.overflow, "hidden");
 eq(focused.getAttribute("aria-label"), "Close");
+eq(shown.children[0].children[0].children[0].style.fill, "rgb(200, 30, 30)");
+// With pinpoint open over the view, its own Esc and Tab are left to it.
+globalThis.bridgePinpointOpen = true;
+for (const fn of docListeners.keydown) fn({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+if (!overlay()) throw new Error("Esc for pinpoint closed the view");
+globalThis.bridgePinpointOpen = false;
 for (const fn of docListeners.keydown) fn({ key: "Escape", preventDefault() {}, stopPropagation() {} });
 eq(overlay(), undefined);
 eq(focused, button);
-eq(root.style.overflow, "");
 eq(docListeners.keydown.length, 0);
 
 // The close button closes too, and a diagram that left the page takes its button with it.

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import cast
 
 from bridge.config import Config, state_dir
-from bridge.doc_nav import ADDED
+from bridge.doc_nav import ADDED, add_before_body_end
 from bridge.host_workers import HOST_KIND_PREFIX
 from bridge.pages import find_page, map_request_path_to_slug
 from bridge.review_owner import find_owner_of_ref
@@ -54,9 +54,7 @@ def convert_page_to_pinpointed(page: bytes, attrs: str = "") -> bytes:
     """The page with the widget's loader just before its last </body>, or at the end, when the bundle is installed."""
     if not bundle_file().is_file():
         return page
-    tag = f'<script {ADDED}="pinpoint" src="/pinpoint.js"{attrs}></script>'.encode()
-    at = page.lower().rfind(b"</body>")
-    return page + tag if at < 0 else page[:at] + tag + page[at:]
+    return add_before_body_end(page, f'<script {ADDED}="pinpoint" src="/pinpoint.js"{attrs}></script>'.encode())
 
 
 def build_doc_key(secret: str, repo: str, number: int) -> str:

@@ -41,7 +41,7 @@ _PARTS = {
     "highlighter": "the code highlighter",
     "behind": "the behind-the-PR line",
     "pinpoint": "the pinpoint widget",
-    "zoom": "the diagram maximizer",
+    "zoom": "the diagram zoom",
 }
 """What each value of the mark names."""
 _LEGACY_IDS = {NAV_ID: "bar", VIEW_ID: "viewer", DOC_STYLE_ID: "style", "ds-theme": "switch", "bdv-pop": "popover"}
@@ -650,11 +650,16 @@ def _build_diagram_zoom() -> bytes:
     return f'<script {ADDED}="zoom">{script}</script>'.encode()
 
 
-def convert_page_to_zoomable(page: bytes) -> bytes:
-    """The page with the diagram maximizer just before its last </body>, or at the end. Inline, so a <base> cannot send
-    it elsewhere and a sandboxed review doc runs it as it runs its own scripts."""
+def add_before_body_end(page: bytes, part: bytes) -> bytes:
+    """The page with the part just before its last </body>, or at the end."""
     at = page.lower().rfind(b"</body>")
-    return page + _build_diagram_zoom() if at < 0 else page[:at] + _build_diagram_zoom() + page[at:]
+    return page + part if at < 0 else page[:at] + part + page[at:]
+
+
+def convert_page_to_zoomable(page: bytes) -> bytes:
+    """The page with the diagram zoom. Inline, so a <base> cannot send it elsewhere and a sandboxed review doc runs it
+    as it runs its own scripts."""
+    return add_before_body_end(page, _build_diagram_zoom())
 
 
 def _pick_anchor(label: str, taken: set[str]) -> str:

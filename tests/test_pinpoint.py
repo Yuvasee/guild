@@ -301,11 +301,6 @@ def test_the_widget_is_on_the_dashboard_pages_and_review_docs_only_when_the_bund
 
     assert not any('data-bridge-added="pinpoint"' in page for page in surfaces())
     assert "pinpoint" not in server.request("GET", path="/reviews/Org/app/7/doc")[2]
-    zoom = '<script data-bridge-added="zoom">'
-    dashboard, *pages = surfaces()
-    assert zoom not in dashboard, "the dashboard draws its own charts"
-    for page in [*pages, server.request("GET", path="/reviews/Org/app/7/doc")[2]]:
-        assert page.count(zoom) == 1 and page.index(zoom) < page.rindex("</body>"), "zoom needs no pinpoint bundle"
     assert server.request("GET", path="/pinpoint/lib.js")[0] == 404
 
     bundle = tmp_path / "pinpoint.iife.js"
@@ -320,7 +315,34 @@ def test_the_widget_is_on_the_dashboard_pages_and_review_docs_only_when_the_bund
     assert doc_tag in server.request("GET", path="/reviews/Org/app/7/doc")[2]
     assert server.request("GET", path="/pinpoint/lib.js")[2] == "var Pinpoint = {};"
     assert "Pinpoint.createPinpoint" in server.request("GET", path="/pinpoint.js")[2]
-    assert all(page.count(zoom) == 1 for page in surfaces()[1:])
+
+
+@pytest.mark.parametrize("with_bundle", [False, True])
+def test_every_page_and_review_doc_gets_the_diagram_zoom_and_the_dashboard_does_not(
+    bridge_env: BridgeEnv, server: Server, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, with_bundle: bool
+) -> None:
+    source = tmp_path / "plan"
+    source.mkdir()
+    (source / "index.html").write_text("<html><body><h1>Plan</h1></body></html>")
+    with transaction(conn := bridge_env.connect()):
+        add_page(conn, "plan", "Plan", str(source), None, False, "a", 1000)
+    if with_bundle:
+        bundle = tmp_path / "pinpoint.iife.js"
+        bundle.write_text("var Pinpoint = {};")
+        monkeypatch.setattr(pinpoint, "bundle_file", lambda: bundle)
+        monkeypatch.setattr(serve, "bundle_file", lambda: bundle)
+    based = b'<html><head><base href="https://cdn.example/r/"></head><body><h1>Doc</h1></body></html>'
+
+    def serve_based_doc(*_: object) -> bytes:
+        return based
+
+    monkeypatch.setattr(serve, "map_doc_to_served", serve_based_doc)
+    zoom = '<script data-bridge-added="zoom">'
+    assert zoom not in server.request("GET", path="/")[2]
+    for path in ("/p/plan/", "/p/plan/index.html", "/reviews/Org/app/7/doc"):
+        page = server.request("GET", path=path)[2]
+        assert page.count(zoom) == 1 and page.index(zoom) < page.rindex("</body>"), path
+    assert "pinpoint" not in server.request("GET", path="/reviews/Org/app/7/doc")[2], "a <base> doc gets no pinpoint"
 
 
 def test_a_sandbox_card_never_gets_the_widget(
