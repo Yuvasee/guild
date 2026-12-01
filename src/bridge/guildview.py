@@ -68,6 +68,7 @@ REMOTE_LINK_MS = 7 * 24 * 3_600_000
 REMOTE_LINK_BEFORE_START_MS = 10 * 60_000
 RED_CI_ESCALATE_MS = 2 * 3_600_000
 BILLING_KEY = "billing:"
+_BILLING_PRS_NAMED_MAX = 20
 WORKER_HOLDS_KINDS = ("pr", "gh-issue", "issue")
 _MESSAGE_POST_TYPES = (None, "report", "question", "handoff")
 _SIGNATURE_RE = re.compile(r"\s*([^:()\n]{1,60}?)\s*(?:\(([^:()\n]{1,60})\))?\s*:\s*")
@@ -528,17 +529,18 @@ def post_signals_to_leads(
     """Each signal once, by its key, which stays the same while the underlying state does; a stalled review bot also
     once to the assistant, and red CI on a PR in the owner's queue once more to the assistant when it is still red
     two hours after its lead was told. One that fails is logged and undone alone, so it never holds back the rest."""
-    posted: list[Recipient] = []
     signals = _drop_billing_stops_that_ended(conn, signals)
-    _forget_billing_stops_that_ended(conn, signals)
+    posted = _forget_billing_stops_that_ended(conn, config, signals, now)
+    billed = _list_billing_stops_by_org(signals)
     for signal in signals:
         conn.execute("SAVEPOINT signal_post")
         try:
-            recipients = [_post_signal_to_lead(conn, config, signal, now)]
+            recipients = [_post_signal_to_lead(conn, config, signal, billed, now)]
             if signal.get("kind") == STALL:
                 recipients.append(_post_signal_to_assistant(conn, config, signal, now))
             elif (org := _find_billing_org(signal)) is not None:
-                recipients.append(_post_signal_to_assistant(conn, config, _map_signal_to_org_billing(signal, org), now))
+                org_signal = _map_signal_to_org_billing(signal, org, billed[org])
+                recipients.append(_post_signal_to_assistant(conn, config, org_signal, now))
             elif is_red_ci_still_unfixed(conn, signal, now):
                 hours = RED_CI_ESCALATE_MS // 3_600_000
                 late = {**signal, "text": f"{signal['text']}: CI still red {hours} h after its lead was told"}
@@ -559,10 +561,22 @@ def _find_billing_org(signal: dict[str, object]) -> str | None:
     return _find_org_of_ref(str(signal["key"]).partition(f":{CI_STOPPED}:")[0])
 
 
-def _map_signal_to_org_billing(signal: dict[str, object], org: str) -> dict[str, object]:
+def _list_billing_stops_by_org(signals: list[dict[str, object]]) -> dict[str, list[str]]:
+    stopped: dict[str, dict[str, str]] = {}
+    for signal in signals:
+        if (org := _find_billing_org(signal)) is not None:
+            ref = str(signal["key"]).partition(f":{CI_STOPPED}:")[0]
+            stopped.setdefault(org, {}).setdefault(ref.lower(), map_ref_to_label(ref))
+    return {org: list(labels.values()) for org, labels in stopped.items()}
+
+
+def _map_signal_to_org_billing(signal: dict[str, object], org: str, labels: list[str]) -> dict[str, object]:
+    named = ", ".join(labels[:_BILLING_PRS_NAMED_MAX])
+    if len(labels) > _BILLING_PRS_NAMED_MAX:
+        named += f" and {len(labels) - _BILLING_PRS_NAMED_MAX} more"
     text = (
-        f"GitHub Actions is blocked for {org}: {CI_BLOCKED_BY_BILLING}, not a code failure. No PR there is told of it "
-        "again until Actions runs a job; then rerun the failed jobs."
+        f"GitHub Actions is blocked for {org}: {CI_BLOCKED_BY_BILLING}, not a code failure. Stopped now: {named}. "
+        "No PR there is told of it again until Actions runs a job; you then hear that it is over."
     )
     return {**signal, "key": f"{BILLING_KEY}{org}", "text": text}
 
@@ -572,16 +586,7 @@ def _drop_billing_stops_that_ended(
 ) -> list[dict[str, object]]:
     """A PR's red CI keeps its billing reason after the account is paid up and nobody reruns it. An org's stop is live
     only while one of its blocked heads is newer than the newest head of the org that CI really ran on."""
-    ran: dict[str, int] = {}
-    for row in conn.execute(
-        """
-        SELECT p.ref, h.committed_at FROM review_prs p JOIN review_heads h ON h.ref = p.ref AND h.oid = p.head_oid
-        WHERE p.checks = 'SUCCESS' OR (p.checks = 'FAILURE' 
-          AND p.ci_blocked_for = p.head_oid AND p.ci_blocked_by IS NULL)
-        """
-    ):
-        org = _find_org_of_ref(str(row["ref"]))
-        ran[org] = max(ran.get(org, 0), int(row["committed_at"]))
+    ran = _map_db_to_newest_ran_head_by_org(conn)
 
     def is_live(signal: dict[str, object], org: str) -> bool:
         ref, _, oid = str(signal["key"]).partition(f":{CI_STOPPED}:")
@@ -594,16 +599,67 @@ def _drop_billing_stops_that_ended(
     return [s for s in signals if (org := _find_billing_org(s)) is None or org in live]
 
 
+def _map_db_to_newest_ran_head_by_org(conn: sqlite3.Connection) -> dict[str, int]:
+    ran: dict[str, int] = {}
+    for row in conn.execute(
+        """
+        SELECT p.ref, h.committed_at FROM review_prs p JOIN review_heads h ON h.ref = p.ref AND h.oid = p.head_oid
+        WHERE p.checks = 'SUCCESS' OR (p.checks = 'FAILURE' 
+          AND p.ci_blocked_for = p.head_oid AND p.ci_blocked_by IS NULL)
+        """
+    ):
+        org = _find_org_of_ref(str(row["ref"]))
+        ran[org] = max(ran.get(org, 0), int(row["committed_at"]))
+    return ran
+
+
 def _find_org_of_ref(ref: str) -> str:
     return ref.partition(":")[2].partition("/")[0].lower()
 
 
-def _forget_billing_stops_that_ended(conn: sqlite3.Connection, signals: list[dict[str, object]]) -> None:
-    """Billing stays reported while any PR of the org is still stopped by it; once none is, a new stop is news."""
+def _forget_billing_stops_that_ended(
+    conn: sqlite3.Connection, config: Config, signals: list[dict[str, object]], now: int
+) -> list[Recipient]:
+    """A billing stop is over once no PR of the org is stopped by it and CI ran on a head of the org committed after
+    the stop was told: a stop signal also goes away while its PR is pushed or rerun into the same stop. Each handle
+    told of the stop then hears that it is over, and a new stop is news again."""
     still = {org for s in signals if (org := _find_billing_org(s)) is not None}
-    for row in conn.execute("SELECT key FROM signal_posts WHERE key LIKE ?", (f"{BILLING_KEY}%",)).fetchall():
-        if str(row["key"]).removeprefix(BILLING_KEY).partition(":")[0] not in still:
-            conn.execute("DELETE FROM signal_posts WHERE key = ?", (row["key"],))
+    ran = _map_db_to_newest_ran_head_by_org(conn)
+    told: list[Recipient] = []
+    rows = conn.execute("SELECT key, posted_at FROM signal_posts WHERE key LIKE ?", (f"{BILLING_KEY}%",)).fetchall()
+    for row in rows:
+        key = str(row["key"])
+        org, _, handle = key.removeprefix(BILLING_KEY).partition(":")
+        if org in still or ran.get(org, 0) <= int(row["posted_at"]):
+            continue
+        conn.execute("SAVEPOINT billing_over")
+        try:
+            recipient = _tell_billing_over(conn, config, key, org, handle, now)
+        except Exception:
+            conn.execute("ROLLBACK TO billing_over")
+            conn.execute("RELEASE billing_over")
+            log_error("signal post", f"{key}\n{traceback.format_exc()}")
+            continue
+        conn.execute("RELEASE billing_over")
+        if recipient is not None:
+            told.append(recipient)
+    return told
+
+
+def _tell_billing_over(
+    conn: sqlite3.Connection, config: Config, key: str, org: str, handle: str, now: int
+) -> Recipient | None:
+    """A handle with no live session or a locked conversation keeps its key, so it hears at a later poll."""
+    try:
+        recipient = resolve_handle(conn, handle)
+    except AddressError:
+        return None
+    if is_conversation_locked(conn, config, recipient.conversation_id):
+        return None
+    text = f"GitHub Actions runs jobs again for {org}: the billing stop is over. Rerun the failed jobs it left."
+    _send_report(conn, recipient, text, None, now)
+    conn.execute("DELETE FROM signal_posts WHERE key = ?", (key,))
+    return recipient
 
 
 def is_red_ci_still_unfixed(conn: sqlite3.Connection, signal: dict[str, object], now: int) -> bool:
@@ -611,7 +667,7 @@ def is_red_ci_still_unfixed(conn: sqlite3.Connection, signal: dict[str, object],
     key = str(signal["key"])
     if signal.get("kind") != "ci" or signal.get("severity") == "info":
         return False
-    told = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (key,)).fetchone()
+    told = conn.execute("SELECT posted_at FROM signal_posts WHERE lower(key) = lower(?)", (key,)).fetchone()
     if told is None or now - int(told["posted_at"]) < RED_CI_ESCALATE_MS:
         return False
     ref, head = key.rsplit(":ci:", 1)
@@ -627,7 +683,7 @@ def is_red_ci_still_unfixed(conn: sqlite3.Connection, signal: dict[str, object],
 
 
 def _post_signal_to_lead(
-    conn: sqlite3.Connection, config: Config, signal: dict[str, object], now: int
+    conn: sqlite3.Connection, config: Config, signal: dict[str, object], billed: dict[str, list[str]], now: int
 ) -> Recipient | None:
     key = str(signal["key"])
     surface = signal.get("surface")
@@ -636,8 +692,8 @@ def _post_signal_to_lead(
     if lead is None or _is_signal_posted(conn, key):
         return None
     if (org := _find_billing_org(signal)) is not None:
-        conn.execute("DELETE FROM signal_posts WHERE key = ?", (key.replace(f":{CI_STOPPED}:", ":ci:", 1),))
-        signal = _map_signal_to_org_billing(signal, org)
+        _forget_signal(conn, key.replace(f":{CI_STOPPED}:", ":ci:", 1))
+        signal = _map_signal_to_org_billing(signal, org, billed[org])
         key = f"{signal['key']}:{lead.name}"
         if _is_signal_posted(conn, key):
             return None
@@ -666,8 +722,13 @@ def _post_signal_to_assistant(
     return _send_signal(conn, signal, key, recipient, now)
 
 
+# A PR's ref comes spelled as each session wrote it (Acme/Web, acme/web); its signal is told once whatever the case.
 def _is_signal_posted(conn: sqlite3.Connection, key: str) -> bool:
-    return conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone() is not None
+    return conn.execute("SELECT 1 FROM signal_posts WHERE lower(key) = lower(?)", (key,)).fetchone() is not None
+
+
+def _forget_signal(conn: sqlite3.Connection, key: str) -> None:
+    conn.execute("DELETE FROM signal_posts WHERE lower(key) = lower(?)", (key,))
 
 
 def _send_signal(
@@ -675,21 +736,21 @@ def _send_signal(
 ) -> Recipient:
     # A stall's or a CI stop's text says what it is; every other kind is named after its PR.
     text = str(signal["text"]) if signal.get("kind") in (STALL, CI_STOPPED) else f"{signal['text']} ({signal['kind']})"
-    result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", text, now)
-    # Not on the board: routine CI and review are for the lead, and the user must not see them.
-    conn.execute(
-        "UPDATE messages SET post_type = 'report', link = ? WHERE id = ?",
-        (signal.get("url") or None, result.message_id),
-    )
-    conn.execute(
-        "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, ?, ?)", (key, result.message_id, now)
-    )
+    message_id = _send_report(conn, recipient, text, str(signal.get("url") or "") or None, now)
+    conn.execute("INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, ?, ?)", (key, message_id, now))
     # A head can flip between a real failure and a GitHub stop as jobs are rerun; each flip is news again.
     kind = str(signal.get("kind"))
     other = {"ci": CI_STOPPED, CI_STOPPED: "ci"}.get(kind)
     if other and not key.startswith(BILLING_KEY):
-        conn.execute("DELETE FROM signal_posts WHERE key = ?", (key.replace(f":{kind}:", f":{other}:", 1),))
+        _forget_signal(conn, key.replace(f":{kind}:", f":{other}:", 1))
     return recipient
+
+
+def _send_report(conn: sqlite3.Connection, recipient: Recipient, text: str, link: str | None, now: int) -> int:
+    result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", text, now)
+    # Not on the board: routine CI and review are for the lead, and the user must not see them.
+    conn.execute("UPDATE messages SET post_type = 'report', link = ? WHERE id = ?", (link, result.message_id))
+    return result.message_id
 
 
 def _tab_names(conn: sqlite3.Connection, surface: str) -> tuple[str | None, str | None]:

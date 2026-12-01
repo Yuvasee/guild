@@ -2691,6 +2691,28 @@ def test_red_ci_on_a_queued_pr_reaches_the_assistant_once_two_hours_after_its_le
     assert body == "app#7 T (ci)"
 
 
+def test_red_ci_on_one_pr_under_two_spellings_of_its_ref_reaches_its_lead_and_the_assistant_once_each(
+    tmp_path: Path,
+) -> None:
+    conn = setup_shared_issue_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "aide-c", CONFIG.assistant_handle)
+        conn.execute("UPDATE review_prs SET checks = 'FAILURE'")
+    signal: dict[str, object] = {
+        "key": f"{REF}:ci:a1", "kind": "ci", "severity": "action", "text": "app#7 T", "url": "https://x/7",
+        "surface": "s-worker",
+    }  # fmt: skip
+    lower = {**signal, "key": f"{REF.lower()}:ci:a1"}
+
+    def post(at: int, *signals: dict[str, object]) -> list[str]:
+        with transaction(conn):
+            return [r.handle for r in post_signals_to_leads(conn, CONFIG, list(signals), at)]
+
+    assert post(1000, signal, lower) == ["alex"]
+    assert post(1000 + 2 * HOUR_MS, signal, lower) == ["aide"]
+    assert post(1000 + 9 * HOUR_MS, lower) == [], "a later poll that sees only the other spelling is no news either"
+
+
 def test_a_ci_stop_by_github_reaches_the_lead_in_its_own_words_and_each_flip_at_one_head_is_news(
     tmp_path: Path,
 ) -> None:
@@ -3762,14 +3784,67 @@ def test_a_github_billing_stop_reaches_each_lead_and_the_assistant_once_for_the_
         with transaction(conn):
             return [r.handle for r in post_signals_to_leads(conn, CONFIG, list(signals), at)]
 
-    first = post(1000, stopped(7))
-    other_pr = post(2000, stopped(7), stopped(8))
+    red: dict[str, object] = {
+        "key": "pr:Acme/Web#8:ci:b2", "kind": "ci", "text": "web#8 T", "url": "https://x/8", "surface": "s-worker",
+    }  # fmt: skip
+    first = post(1000, stopped(7), stopped(8))
+    other_pr = post(2000, stopped(7), stopped(8), stopped(9))
+    code_failure = post(2500, stopped(7), stopped(9), red)
+    gone = post(2700)
+    with transaction(conn):
+        conn.execute(
+            """
+            INSERT INTO review_prs (ref, repo, number, title, url, draft, head, head_oid, base, loc, checks, updated_at,
+                                    first_seen_at, fetched_at, ci_blocked_for)
+            VALUES ('pr:Acme/Web#11', 'Acme/Web', 11, 'T', 'u', 0, 'h', 'c3', 'main', 1, 'SUCCESS', '', 0, 0, 'c3')
+            """
+        )
+        conn.execute("INSERT INTO review_heads VALUES ('pr:Acme/Web#11', 'c3', 2800)")
     over = post(3000)
-    again = post(4000, stopped(9))
+    quiet = post(3500)
+    again = post(4000, stopped(10))
     bodies = [r[0] for r in conn.execute("SELECT body FROM messages ORDER BY id")]
-    assert sorted(first) == ["aide", "alex"] and other_pr == [] and over == []
+    assert sorted(first) == ["aide", "alex"] and other_pr == [] and quiet == []
+    assert gone == [], "stop signals gone with no job run since the stop prove nothing: a push or rerun hides them too"
+    assert code_failure == ["alex"], "a code failure during the stop is still told"
+    assert sorted(over) == ["aide", "alex"], "each handle told of the stop hears that it is over"
     assert sorted(again) == ["aide", "alex"], "once Actions ran a job again, a new stop is news"
-    assert len(bodies) == 4 and all(b.startswith("GitHub Actions is blocked for acme") for b in bodies)
+    stops = [b for b in bodies if b.startswith("GitHub Actions is blocked for acme")]
+    ends = [b for b in bodies if b.startswith("GitHub Actions runs jobs again for acme: the billing stop is over")]
+    assert len(bodies) == 7 and len(stops) == 4 and len(ends) == 2 and "web#8 T (ci)" in bodies
+    assert "Stopped now: web#7, web#8." in stops[0] and "Stopped now: web#10." in stops[-1]
+
+
+def test_a_handle_with_no_live_session_when_a_billing_stop_ends_hears_it_is_over_once_back(tmp_path: Path) -> None:
+    conn = setup_shared_issue_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "aide-c", CONFIG.assistant_handle)
+    stopped: dict[str, object] = {
+        "key": "pr:Acme/Web#7:ci stopped:a1", "kind": "ci stopped", "url": "u", "surface": "s-worker",
+        "text": f"web#7 T: {CI_BLOCKED_BY_BILLING}, not a code failure: rerun the failed jobs.",
+    }  # fmt: skip
+
+    def post(at: int, *signals: dict[str, object]) -> list[str]:
+        with transaction(conn):
+            return [r.handle for r in post_signals_to_leads(conn, CONFIG, list(signals), at)]
+
+    told = post(1000, stopped)
+    with transaction(conn):
+        conn.execute("UPDATE instances SET ended_at = 1500 WHERE conversation_id = 'aide-c'")
+        conn.execute(
+            """
+            INSERT INTO review_prs (ref, repo, number, title, url, draft, head, head_oid, base, loc, checks, updated_at,
+                                    first_seen_at, fetched_at, ci_blocked_for)
+            VALUES ('pr:Acme/Web#8', 'Acme/Web', 8, 'T', 'u', 0, 'h', 'c3', 'main', 1, 'SUCCESS', '', 0, 0, 'c3')
+            """
+        )
+        conn.execute("INSERT INTO review_heads VALUES ('pr:Acme/Web#8', 'c3', 1800)")
+    away = post(2000)
+    with transaction(conn):
+        add_session(conn, "aide-c2", CONFIG.assistant_handle)
+    back, after = post(3000), post(4000)
+    assert sorted(told) == ["aide", "alex"] and away == ["alex"]
+    assert back == ["aide"] and after == [], "the key waited for the handle's next live session, then was told once"
 
 
 def test_a_billing_failure_older_than_the_orgs_newest_job_that_ran_is_no_stop_and_a_newer_one_is(
