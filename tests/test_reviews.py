@@ -1368,6 +1368,68 @@ def test_the_review_bots_change_request_wakes_the_owner_and_an_agents_reply_does
     assert verdicts == {"r1": REVIEWER, "p2": AGENT}
 
 
+def test_a_review_bots_notice_has_each_finding_with_priority_version_and_link_and_no_recap(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    recap = "<!-- zbot:pr-summary sha=abc1234def -->\n\n## PR Summary\nA table of changes"
+    machine = '<!-- zbot:sha=abc1234def -->\n<!-- zbot:data={"schema_version":1} -->'
+    finding = "⚠️ **IMPORTANT: Limits skip the check**\n\n**Problem**\nLong text"
+    store(
+        conn,
+        comment("r1", at=1000, author="bot", body=recap, commit="abc1234def"),
+        comment("r2", at=1001, author="bot", body=machine),
+        comment("r3", at=1002, author="bot", body=finding, commit="abc1234def"),
+        comment("c1", at=1003, author="mira", body="Please rename\nthe helper\n\nand its test"),
+    )
+    assert len(wake(conn)) == 1
+    body = conn.execute("SELECT body FROM messages").fetchone()[0]
+    assert "bot (review bot): https://x/r3 (version abc1234)\n⚠️ **IMPORTANT: Limits skip the check**" in body
+    assert "Long text" not in body and "PR Summary" not in body and "schema_version" not in body
+    assert "https://x/r1" not in body and "https://x/r2" not in body
+    assert "mira: https://x/c1\nPlease rename\nthe helper\n\nand its test" in body
+
+
+def test_a_review_bots_changes_requested_with_no_text_still_wakes_the_owner(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    store(conn, comment("r1", author="bot", body="<!-- zbot:sha=abc1234 -->", state="CHANGES_REQUESTED"))
+    assert len(wake(conn)) == 1
+    body = conn.execute("SELECT body FROM messages").fetchone()[0]
+    assert "bot (review bot) requested changes" in body and "bot (review bot): https://x/r1 (version abc1234)" in body
+
+
+def test_a_review_bots_summary_comment_shows_its_findings_or_its_first_line_that_is_not_a_heading(
+    tmp_path: Path,
+) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    two = "⚠\ufe0f **IMPORTANT: First**\n\ntext\n\n💡 **Nice-to-have: Second**\n\nmore text"
+    store(
+        conn,
+        comment("r1", at=1000, author="bot", body=two),
+        comment("r2", at=1001, author="bot", body="### Potential damage\n\n**6/9 · Human review required**\n\nlong"),
+        comment("r3", at=1002, author="bot", body="x\n<!-- zbot:data=sha=deadbeef1 -->", commit="cafe123456"),
+    )
+    assert len(wake(conn)) == 1
+    body = conn.execute("SELECT body FROM messages").fetchone()[0]
+    assert "IMPORTANT: First**\n💡 **Nice-to-have: Second**" in body and "more text" not in body
+    assert "https://x/r2 (version" not in body and "https://x/r2\n**6/9 · Human review required**" in body
+    assert "(version cafe123)" in body and "deadbeef" not in body
+
+
+def test_a_review_bots_recap_alone_sends_no_notice_and_is_not_told_again(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    store(conn, comment("r1", author="bot", body="<!-- zbot:pr-summary sha=abc1234 -->\n## PR Summary"))
+    assert wake(conn) == []
+    assert conn.execute("SELECT count(*) FROM messages").fetchone()[0] == 0
+    assert conn.execute("SELECT told_at FROM review_comments").fetchone()[0] is not None
+
+
 def test_a_colleagues_approval_wakes_with_the_merge_rule_once_per_head(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, approved_by=("mira",))
     with transaction(conn):

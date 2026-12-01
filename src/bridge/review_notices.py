@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass
@@ -58,6 +59,14 @@ class WakeItem:
     state: str | None
     url: str
     body: str
+    version: str | None = None
+
+
+_HTML_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+_SUMMARY_MARKER = re.compile(r"<!--\s*\w+:pr-summary")
+_FINDING = re.compile(r"(?:💡|⚠\ufe0f?|🚫)\s*\*\*")
+_MARKER_SHA = re.compile(r"\bsha=([0-9a-f]{7,40})")
+VERSION_CHARS = 7
 
 
 def take_comment_wakes(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
@@ -88,7 +97,7 @@ def take_comment_wakes(conn: sqlite3.Connection, config: Config, now: int) -> li
             continue
         rows = conn.execute(
             f"""
-            SELECT comment_id, verdict, author, state, body, url FROM review_comments
+            SELECT comment_id, verdict, author, state, body, url, commit_id FROM review_comments
             WHERE ref = ? AND verdict IN ({marks}) AND told_at IS NULL ORDER BY created_at
             """,
             (ref, *_WAKING),
@@ -109,9 +118,13 @@ def take_comment_wakes(conn: sqlite3.Connection, config: Config, now: int) -> li
         rows = [r for r in rows if r not in silent]
         if not rows:
             continue
-        items = [
-            WakeItem(str(r["verdict"]), str(r["author"] or ""), r["state"], str(r["url"]), str(r["body"])) for r in rows
-        ]
+        items = [i for r in rows if (i := map_row_to_item(r)) is not None]
+        if not items:
+            conn.executemany(
+                "UPDATE review_comments SET told_at = ? WHERE ref = ? AND comment_id = ?",
+                [(now, ref, r["comment_id"]) for r in rows],
+            )
+            continue
         wake = map_items_to_wake(str(pr["url"]), str(pr["title"]), items, config)
         sent.append(tell_owner(conn, owner, wake, now))
         if (lead := find_lead_above(conn, config, owner)) is not None:
@@ -130,6 +143,25 @@ def take_comment_wakes(conn: sqlite3.Connection, config: Config, now: int) -> li
             [(now, ref, r["comment_id"]) for r in rows],
         )
     return [*sent, *ask_owners_about_unplaced(conn, config, now)]
+
+
+def map_row_to_item(row: sqlite3.Row) -> WakeItem | None:
+    """A review bot's comment keeps its finding lines (priority and title), or else its first line that is not a
+    heading, with the version it reviewed; its PR recap and markers are cut. A comment left with nothing gives None,
+    except changes requested, which still wakes the owner. Others' words stay whole."""
+    body, verdict, state = str(row["body"]), str(row["verdict"]), row["state"]
+    item = WakeItem(verdict, str(row["author"] or ""), state, str(row["url"]), body)
+    if verdict != REVIEWER:
+        return item
+    markers = " ".join(_HTML_COMMENT.findall(body))
+    sha = row["commit_id"] or (m.group(1) if (m := _MARKER_SHA.search(markers)) else None)
+    lines = [line.strip() for line in _HTML_COMMENT.sub("", body).splitlines() if line.strip()]
+    shown: list[str] = []
+    if not _SUMMARY_MARKER.search(body):
+        shown = [x for x in lines if _FINDING.match(x)] or [x for x in lines if not x.startswith("#")][:1]
+    if not shown and state != CHANGES_REQUESTED:
+        return None
+    return WakeItem(verdict, item.author, state, item.url, "\n".join(shown), sha[:VERSION_CHARS] if sha else None)
 
 
 def count_recent_wakes(conn: sqlite3.Connection, ref: str, now: int) -> int:
@@ -241,6 +273,8 @@ def map_items_to_text(head: str, url: str, items: list[WakeItem]) -> str:
     shown: list[tuple[str, WakeItem]] = []
     for item in items:
         label = item.url if item.verdict == HIS else f"{_map_item_to_name(item)}: {item.url}"
+        if item.version:
+            label += f" (version {item.version})"
         if sum(len(lbl) + 7 for lbl, _ in shown) + len(label) + 7 > budget:
             break
         shown.append((label, item))
