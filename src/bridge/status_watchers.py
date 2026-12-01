@@ -59,7 +59,12 @@ def read_watcher(watcher: Watcher, now: int) -> dict[str, object]:
 def find_owner_needs(watchers: tuple[Watcher, ...], now: int) -> list[dict[str, object]]:
     """A failed watcher whose job says only the owner's hands can fix it is a Needs-you card while it reads so."""
     return [
-        {"type": "watcher", "path": shown["path"], "text": f"{shown['name']}: {shown['summary'] or 'failed'}"}
+        {
+            "type": "watcher",
+            "path": shown["path"],
+            "text": f"{shown['name']}: {shown['summary'] or 'failed'}",
+            "at": shown["last_run_at"],
+        }
         for shown in read_watchers(watchers, now)
         if shown["state"] == "failed" and shown.get("needs_owner")
     ]

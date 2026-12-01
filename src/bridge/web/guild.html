@@ -799,7 +799,9 @@ function isWaitingOnYou(need) {
 function renderDeliveringCard(need) {
   const card = el("div", "card delivering");
   card.append(el("div", "title", need.text));
-  card.append(el("div", "meta", need.question_ref + " · " + need.from + " · " + need.kind));
+  const meta = el("div", "meta");
+  meta.append(need.question_ref + " · " + need.from + " · " + need.kind + " · ", shortWhen(need.at));
+  card.append(meta);
   const part = el("div", "part");
   part.append(el("span", "label", "Your answer"), renderText(need.answer));
   card.append(part);
@@ -828,6 +830,11 @@ function renderNeedCard(need) {
     const card = el("div", "card" + (need.type === "lead-down" ? " stuck" : ""));
     card.append(el("div", "title", need.text));
     if (need.body) card.append(el("div", "body", need.body));
+    if (need.at) {
+      const meta = el("div", "meta");
+      meta.append(need.type === "watcher" ? "failed " : "last active ", shortWhen(need.at));
+      card.append(meta);
+    }
     if (need.type === "watcher") return card;
     const actions = el("div", "actions");
     const go = el("button", "", "Go to tab");
@@ -932,7 +939,7 @@ function renderColleagueDraftCard(need) {
   title.append(el("span", "attention-slot"), need.text);
   card.append(title);
   const meta = el("div", "meta");
-  meta.append(need.question_ref + " · " + need.from + " drafted this " + age(state.now - need.at) + " ago · reply and push wait for your choice · ");
+  meta.append(need.question_ref + " · " + need.from + " drafted this ", shortWhen(need.at), " · reply and push wait for your choice · ");
   meta.append(linkTo(c.url, "open on GitHub"));
   meta.title = "drafted " + fullTime(need.at);
   card.append(meta);
