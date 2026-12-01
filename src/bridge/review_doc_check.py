@@ -5,6 +5,7 @@ import argparse
 import fnmatch
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -12,6 +13,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urlsplit
 
 IN_SHORT = "In short"
@@ -1835,6 +1837,78 @@ def list_files_at(repo: str, commit: str) -> frozenset[str] | None:
     return frozenset(name for name in listed.stdout.decode("utf-8", "replace").split("\0") if name)
 
 
+DOC_IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+SECRET_SCAN_LIMIT = 2000
+_SECRET_SCAN_SKIPPED_DIRS = {".git", "node_modules", ".venv"}
+
+
+def _is_secret_dir_name(name: str) -> bool:
+    name = name.casefold().removeprefix(".")
+    return name in ("secret", "secrets") or name.startswith("credentials")
+
+
+class SecretScanError(Exception):
+    pass
+
+
+def _is_secret_file_name(name: str) -> bool:
+    name = name.casefold()
+    return (
+        name.endswith(".env")
+        or name.startswith(".env.")
+        or fnmatch.fnmatch(name, "*login*.json")
+        or (name.startswith("credentials") and Path(name).suffix not in DOC_IMAGE_TYPES)
+    )
+
+
+def find_secret_files(folder: str) -> list[str]:
+    """Names only, case-insensitive; raises SecretScanError when it cannot read a folder or the folder is too big."""
+    found: list[str] = []
+    seen = 0
+    pending = [(folder, _is_secret_dir_name(Path(folder).resolve().name))]
+    while pending:
+        top, under_secret = pending.pop()
+        try:
+            with os.scandir(top) as entries:
+                for entry in entries:
+                    seen += 1
+                    if seen > SECRET_SCAN_LIMIT:
+                        raise SecretScanError(
+                            f"the doc's folder is too big to check for secrets (over {SECRET_SCAN_LIMIT} files): "
+                            "keep the doc and its images in a folder of their own"
+                        )
+                    is_dir = entry.is_dir(follow_symlinks=False)
+                    secret_dir = is_dir and _is_secret_dir_name(entry.name)
+                    if under_secret or secret_dir or (not is_dir and _is_secret_file_name(entry.name)):
+                        found.append(os.path.relpath(entry.path, folder))
+                    if is_dir and entry.name not in _SECRET_SCAN_SKIPPED_DIRS:
+                        pending.append((entry.path, under_secret or secret_dir))
+        except OSError as exc:
+            raise SecretScanError(f"cannot check {top} for secrets: {exc}") from exc
+    return sorted(found)
+
+
+def map_folder_to_secret_refusal(folder: str) -> str:
+    try:
+        found = find_secret_files(folder)
+    except SecretScanError as exc:
+        return str(exc)
+    if not found:
+        return ""
+    return (
+        "the doc's folder holds files that look like secrets: "
+        + ", ".join(found)
+        + "; move them out of it, nothing is registered"
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check a review doc as `guild review doc` does, with its default limits; exit 1 on any problem."
@@ -1881,6 +1955,10 @@ def main(argv: list[str] | None = None) -> int:
         record_reader_round(args.file, args.reader_round, args.term, args.explained)
         print(f"recorded round {args.reader_round}: {len(args.term)} flagged terms")
         return 0
+    refusal = map_folder_to_secret_refusal(str(Path(args.file).parent))
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 1
     try:
         with open(args.file, "rb") as f:
             page = f.read()

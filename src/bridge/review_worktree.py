@@ -20,6 +20,7 @@ from bridge.db import now_ms, transaction
 from bridge.doc_nav import ADDED, BEHIND_BANNER_STYLE, convert_doc_to_viewable, remove_injected_parts
 from bridge.leads import REVIEW_DOC_SPEC
 from bridge.review_doc_check import (
+    DOC_IMAGE_TYPES,
     RASTER_SUFFIXES,
     PlainLimits,
     find_doc_problems,
@@ -977,14 +978,6 @@ def review_docs_dir() -> Path:
     return state_dir() / "review-docs"
 
 
-DOC_IMAGE_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".svg": "image/svg+xml",
-}
 _DOC_IMAGE_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([\w][\w.-]*)["']""", re.I)
 
 

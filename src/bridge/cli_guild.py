@@ -156,6 +156,7 @@ from bridge.review_digest import build_digest
 from bridge.review_doc_check import (
     find_missing_how_to_test,
     find_unsourced_owner_words,
+    map_folder_to_secret_refusal,
     map_owner_words_to_refusal,
 )
 from bridge.review_merge import clear_approval_waiver, record_approval_waiver
@@ -1643,8 +1644,11 @@ def cmd_review_sentence(args: argparse.Namespace, conn: sqlite3.Connection, conf
 
 
 def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    ref = map_arg_to_ref(conn, str(args.pr))
     source = Path(str(args.file)).expanduser()
+    refusal = map_folder_to_secret_refusal(str(source.parent))
+    if refusal:
+        raise UsageError(refusal)
+    ref = map_arg_to_ref(conn, str(args.pr))
     refuse_stale_doc_head(conn, ref, source)
     with transaction(conn):
         page = register_doc(conn, config, ref, source, now_ms())
