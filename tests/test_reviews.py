@@ -3711,8 +3711,9 @@ def test_two_prs_changing_one_file_tell_each_owner_once(tmp_path: Path) -> None:
     assert len(conn.execute("SELECT 1 FROM signal_posts").fetchall()) == 2
     assert bodies == {
         "https://github.com/Org/app/pull/7 (T) and https://x/8 (U) change the same files (app/a.py, app/b.py, "
-        "app/c.py, +2 more): stack one on the other, or say why they are independent; each body needs a line "
-        "'Related: #N — stacked | independent because …'."
+        "app/c.py, +2 more): stack one on the other, or say why they are independent. "
+        "https://github.com/Org/app/pull/7 needs a line 'Related: #N — stacked | independent because …'. "
+        "https://x/8 needs a line 'Related: #N — stacked | independent because …'."
     }
 
 
@@ -3725,6 +3726,28 @@ def test_one_owner_of_both_overlapping_prs_gets_one_message(tmp_path: Path) -> N
         told = tell_overlaps(conn, CONFIG, 1000)
     assert [owner.handle if owner else None for owner in owners] == ["ana", "ana"]
     assert [recipient.handle for _, recipient in told] == ["ana"]
+
+
+def test_no_ask_for_a_related_line_when_both_prs_have_it_but_the_pair_is_still_told(tmp_path: Path) -> None:
+    conn = setup_overlap(
+        tmp_path,
+        {"files": ("app/a.py",), "related_prs": ("Org/app#8",)},
+        {"files": ("app/a.py",), "related_prs": ("Org/app#7",)},
+    )
+    with transaction(conn):
+        add_session(conn, "c1", "ana", branch="dev/a")
+        told = tell_overlaps(conn, CONFIG, 1000)
+    body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
+    assert len(told) == 1 and "needs a line" not in body and "change the same files" in body
+
+
+def test_the_ask_names_the_other_pr_when_only_it_lacks_the_line(tmp_path: Path) -> None:
+    conn = setup_overlap(tmp_path, {"files": ("app/a.py",), "related_prs": ("Org/app#8",)}, {"files": ("app/a.py",)})
+    with transaction(conn):
+        add_session(conn, "c1", "ana", branch="dev/a")
+        told = tell_overlaps(conn, CONFIG, 1000)
+    body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
+    assert len(told) == 1 and body.count("needs a line") == 1 and "https://x/8 needs a line" in body
 
 
 def test_a_pair_that_stops_overlapping_is_forgotten_and_told_again_if_it_overlaps_again(tmp_path: Path) -> None:
@@ -3787,7 +3810,7 @@ def test_no_overlap_inside_a_stack_whose_pr_was_retargeted_past_its_parent_or_lo
         for number in (1, 2, 3, 4, 9):
             add_session(conn, f"c{number}", f"s{number}", branch=f"dev/{number}")
         told = tell_overlaps(conn, CONFIG, 1000)
-    pairs = {tuple(re.findall(r"https://x/(\d+) ", str(r[0]))) for r in conn.execute("SELECT body FROM messages")}
+    pairs = {tuple(re.findall(r"https://x/(\d+) \(", str(r[0]))) for r in conn.execute("SELECT body FROM messages")}
     assert pairs == {(str(n), "9") for n in (1, 2, 3, 4)}, "only the PR outside the stack overlaps"
     assert len(told) == 8
 

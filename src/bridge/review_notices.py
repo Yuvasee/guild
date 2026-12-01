@@ -36,6 +36,7 @@ from bridge.review_queue import (
     find_bot_blocking_review_at,
     find_bot_wait_since,
     find_review_wait,
+    list_refs_lacking_related_line,
     map_row_to_bot_threads,
     map_rows_to_overlaps,
 )
@@ -445,8 +446,9 @@ def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tu
             due.setdefault((pair, owner.handle, owner.conversation_id), (owner, []))[1].append(key)
     sent: list[tuple[int, Recipient]] = []
     for (pair, _, _), (owner, pair_keys) in due.items():
+        asked = [str(r["url"]) for r in map(by_ref.get, pair) if r and list_refs_lacking_related_line(r, [pair])]
         message_id, recipient = tell_owner(
-            conn, owner, map_overlap_to_text(by_ref[pair[0]], by_ref[pair[1]], overlaps[pair]), now
+            conn, owner, map_overlap_to_text(by_ref[pair[0]], by_ref[pair[1]], overlaps[pair], asked), now
         )
         sent.append((message_id, recipient))
         for key in pair_keys:
@@ -454,14 +456,14 @@ def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tu
     return sent
 
 
-def map_overlap_to_text(a: sqlite3.Row, b: sqlite3.Row, paths: tuple[str, ...]) -> str:
+def map_overlap_to_text(a: sqlite3.Row, b: sqlite3.Row, paths: tuple[str, ...], asked: list[str]) -> str:
     shown = ", ".join(_cut_path(path) for path in paths[:OVERLAP_PATHS_SHOWN])
     more = f", +{len(paths) - OVERLAP_PATHS_SHOWN} more" if len(paths) > OVERLAP_PATHS_SHOWN else ""
     return (
         f"{a['url']} ({_cut_title(str(a['title']))}) and {b['url']} "
         f"({_cut_title(str(b['title']))}) change the same files ({shown}{more}): stack one on "
-        "the other, or say why they are independent; each body needs a line "
-        "'Related: #N — stacked | independent because …'."
+        "the other, or say why they are independent."
+        + "".join(f" {url} needs a line 'Related: #N — stacked | independent because …'." for url in asked)
     )
 
 

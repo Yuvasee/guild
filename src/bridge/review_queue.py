@@ -3,7 +3,7 @@ import json
 import re
 import sqlite3
 import urllib.parse
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -315,18 +315,23 @@ def map_row_to_usage_gap(row: sqlite3.Row) -> str | None:
     return None if row["draft"] or not row["usage_missing"] else USAGE_GAP
 
 
+def list_refs_lacking_related_line(row: sqlite3.Row, overlaps: Iterable[tuple[str, str]]) -> list[str]:
+    """The PRs this one overlaps whose ref its body's Related lines do not name."""
+    ref = str(row["ref"])
+    related = {r.casefold() for r in json.loads(str(row["related_prs"]))}
+    return [
+        b if a == ref else a
+        for a, b in overlaps
+        if ref in (a, b) and _map_ref_to_key(b if a == ref else a) not in related
+    ]
+
+
 def map_row_to_related_gap(row: sqlite3.Row, overlaps: Mapping[tuple[str, str], object]) -> str | None:
     """Why a PR changing the same files as another open PR is not ready for the owner: its body has no Related line
     naming that PR. A draft is not checked yet."""
     if row["draft"]:
         return None
-    ref = str(row["ref"])
-    related = {r.casefold() for r in json.loads(str(row["related_prs"]))}
-    missing = [
-        b if a == ref else a
-        for a, b in overlaps
-        if ref in (a, b) and _map_ref_to_key(b if a == ref else a) not in related
-    ]
+    missing = list_refs_lacking_related_line(row, overlaps)
     return f"no Related line for {', '.join('#' + m.rpartition('#')[2] for m in missing)}" if missing else None
 
 
