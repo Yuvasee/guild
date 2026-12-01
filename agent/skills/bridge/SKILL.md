@@ -59,6 +59,19 @@ path, moving an issue someone else owns — claim it:
 - `--force` is for the user only. Never use `--offline` to get around a failed GitHub lookup; retry
   or ask the user. Claims are advisory: they only help when every session claims first.
 
+## Waiting in the background
+
+Every background command that ends, every line a Monitor prints and every background agent that finishes wakes your
+session for a turn, and each turn rereads the whole conversation. So poll less, not more: start one wait that ends
+once, when the condition holds, instead of a short check you restart.
+
+- CI on a PR, with `run_in_background`: `gh pr checks 123 --watch --fail-fast --interval 60 >/dev/null; echo "checks exit $?"`.
+- One workflow run, also in the background: `gh run watch 4567 --exit-status --interval 60 >/dev/null; echo "run exit $?"`.
+- A file, a log line or a remote state: a loop that prints once, at the end:
+  `until grep -q "DONE" out.log; do sleep 30; done; tail -5 out.log`.
+- Monitor only when each line it prints needs your action, such as a stream of alerts. A Monitor that prints every
+  status wakes you every time; to wait for one condition, use a background command as above.
+
 ## Working as a team
 
 The sessions on this machine are a team; the user leads it. The user can read the **feed** (posts for
