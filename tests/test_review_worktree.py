@@ -14,7 +14,7 @@ from test_reviews import REF, add_session, make_pr, setup_pr
 from bridge.board import BODY_MAX_CHARS
 from bridge.config import Config
 from bridge.db import connect, transaction
-from bridge.doc_nav import convert_doc_to_viewable
+from bridge.doc_nav import convert_doc_to_viewable, convert_page_to_zoomable
 from bridge.review_github import DocDiff
 from bridge.review_post import ask_for_doc_updates, ask_for_docs
 from bridge.review_queue import map_db_to_reviews
@@ -908,7 +908,8 @@ def test_the_page_serves_registered_docs_only_and_sandboxed(
 
     with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/doc", timeout=5) as response:
         served = response.read()
-        assert served.endswith(b"<p>First reader: passed.</p>") and b'<style id="bridge-doc-view"' in served
+        assert served.endswith(b"<p>First reader: passed.</p>" + convert_page_to_zoomable(b""))
+        assert b'<style id="bridge-doc-view"' in served
         assert response.headers["Content-Security-Policy"] == "sandbox allow-scripts"
         assert response.headers["Cache-Control"] == "no-store"
         assert b"window.bridgeTheme=" not in served
