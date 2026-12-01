@@ -320,14 +320,16 @@ def test_nags_follow_the_clock_and_repeat_once_per_stale_period(conn: sqlite3.Co
     assert due(start + HOUR - 1) == []
     assert due(start + HOUR) == [claimed_id]
     mark_nagged(conn, [claimed_id], start + HOUR)
+    assert due(start + 4 * HOUR - 1) == []
     assert due(start + 4 * HOUR) == [own, stale]
-    mark_nagged(conn, [stale, own], start + 4 * HOUR)
-    assert due(start + 5 * HOUR - 1) == []
+    mark_nagged(conn, [own, stale], start + 4 * HOUR)
     assert due(start + 5 * HOUR) == [claimed_id]
     mark_nagged(conn, [claimed_id], start + 5 * HOUR)
     note_ask(conn, stale, LEAD, "Export fix in review", start + 5 * HOUR)
+    assert due(start + 8 * HOUR - 1) == []
     assert due(start + 8 * HOUR) == [own]
-    verify_ask(conn, claimed_id, LEAD, EVIDENCE, HOW, start + 8 * HOUR)
+    assert due(start + 9 * HOUR) == [own, stale]
+    verify_ask(conn, claimed_id, LEAD, EVIDENCE, HOW, start + 9 * HOUR)
     assert claimed_id not in due(start + 20 * HOUR)
 
 
@@ -463,6 +465,32 @@ def test_a_waiting_ask_is_checked_every_three_days_with_the_next_check_date(conn
     assert f"#{waits} alex open" in map_overdue_to_texts(conn, HOUR + 9 * DAY, ["alex"])["aide"]
     wait_ask(conn, waits, LEAD, "owner", "Theo grants the org admin rights on Friday", HOUR + 7 * DAY)
     assert due_ids(conn, HOUR + 10 * DAY - 1) == []
+
+
+def test_an_owners_plain_reminders_due_within_an_hour_come_in_one_message(conn: sqlite3.Connection) -> None:
+    first = add_ask(conn, "alex", "aide", "Fix the export", "tab", [], 0).id
+    soon = add_ask(conn, "alex", "aide", "Reload the status page copy", "tab", [], 30 * 60_000).id
+    later = add_ask(conn, "alex", "aide", "Rotate the deploy key", "tab", [], 90 * 60_000).id
+    other = add_ask(conn, "boris", "aide", "Renew the TLS cert", "tab", [], 30 * 60_000).id
+    assert due_ids(conn, 4 * HOUR - 1) == []
+    assert due_ids(conn, 4 * HOUR) == [first, soon]
+    mark_nagged(conn, [first, soon], 4 * HOUR)
+    assert due_ids(conn, 4 * HOUR + 30 * 60_000) == [other]
+    mark_nagged(conn, [other], 4 * HOUR + 30 * 60_000)
+    assert due_ids(conn, 5 * HOUR + 30 * 60_000 - 1) == []
+    assert due_ids(conn, 5 * HOUR + 30 * 60_000) == [later]
+    mark_nagged(conn, [later], 5 * HOUR + 30 * 60_000)
+    assert due_ids(conn, 8 * HOUR - 1) == []
+    assert due_ids(conn, 8 * HOUR) == [first, soon]
+
+
+def test_a_plain_reminder_pulls_in_neither_a_fresh_claim_nor_a_waiting_ask(conn: sqlite3.Connection) -> None:
+    plain = add_ask(conn, "alex", "aide", "Fix the export", "tab", [], 0).id
+    claimed_id = add_ask(conn, "alex", "aide", "Reload the status page copy", "tab", [], 3 * HOUR + 1).id
+    claim_ask_done(conn, claimed_id, WORKER, "Deployed the new copy to the status page", 3 * HOUR + 1)
+    waits = add_ask(conn, "alex", "aide", "Add the bot to the org", "tab", [], 0).id
+    wait_ask(conn, waits, LEAD, "owner", WAIT_WHY, 3 * HOUR)
+    assert due_ids(conn, 4 * HOUR) == [plain]
 
 
 def test_an_owners_waiting_asks_due_within_a_day_come_in_one_message(conn: sqlite3.Connection) -> None:
@@ -969,6 +997,7 @@ def test_a_wait_or_a_claim_stops_the_stale_reminder(conn: sqlite3.Connection) ->
     assert due_ids(conn, 6 * HOUR - 1) == []
     remind_at(conn, done, 6 * HOUR)
     assert get_ask(conn, done).state == "done_claimed"
+    verify_ask(conn, done, OTHER_LEAD, EVIDENCE, HOW, 7 * HOUR)
     remind_at(conn, waited, 5 * HOUR + 72 * HOUR)
 
 

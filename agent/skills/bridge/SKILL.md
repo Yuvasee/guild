@@ -251,7 +251,7 @@ guild ask list [--owner X] [--all] [--json]; guild ask show N    # show has the 
   check. The session that claimed done cannot verify it; workers do not verify; another lead or the assistant may.
   No lead fits: the assistant verifies it, as below. Verify closes the ask at once; `guild ask reopen` brings it back.
 - Bridge nags: an open or in-progress ask with no update for 4 hours, or a claim with no verifier unverified for 1
-  hour, types a message into its owner's tab. While nothing changes it comes again after 4, 8, 16, then every 24 hours; any start, note,
+  hour, types a message into its owner's tab, together with the owner's other asks due within an hour. While nothing changes it comes again after 4, 8, 16, then every 24 hours; any start, note,
   wait, claim or verify restarts that clock. An ask that waits (`guild ask wait --on`) gets none for 3 days, and a
   note keeps its wait (on a claim it ends it); then its owner gets it once every 3 days with the next check date, together with the owner's
   other waiting asks due within a day; `guild ask start N` ends the wait. With no update for 3 days and no wait, its

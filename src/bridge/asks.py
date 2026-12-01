@@ -39,6 +39,8 @@ ASK_AUTOCLOSE_HOURS = 0
 ASK_CHECK_DAYS = 3
 """An open or in-progress ask with no update this long asks its owner whether it is still current, done or obsolete:
 once a day, or, while it waits on someone, once each such period, its owner's due ones sent together."""
+ASK_BATCH_MS = 3_600_000
+"""When an owner has a reminder due, its other asks due within this long are sent with it."""
 ASK_TO_VERIFY_HOURS = 24
 """A claim unverified this long reminds its verifier once, or the assistant when no live lead can verify it."""
 TOLD_TO_VERIFY = "sent to the assistant to verify"
@@ -616,7 +618,8 @@ def find_overdue_asks(conn: sqlite3.Connection, now: int, stale_ms: int, verify_
     """Not paused; not waiting, and open or in progress with no update, or claimed, not verified and with no verifier
     picked; reminded again only when nothing changed for one stale period after the first reminder, two after the
     second, and so on. An open or in-progress ask quiet for days is due once a day; one that waits, once each
-    ASK_CHECK_DAYS, and with it each of its owner's waiting asks due within a day, so they come in one message."""
+    ASK_CHECK_DAYS. When one of an owner's asks is due, the owner's other asks of its kind due within ASK_BATCH_MS (a
+    day for waiting ones; none for claims) come with it, so they arrive in one message."""
     rows = conn.execute(
         """
         SELECT * FROM asks
@@ -626,17 +629,26 @@ def find_overdue_asks(conn: sqlite3.Connection, now: int, stale_ms: int, verify_
                OR (wait_on IS NOT NULL AND state IN ('open', 'in_progress')))
         ORDER BY owner, id
         """,
-        (now - stale_ms, now - verify_ms, now),
+        (now - stale_ms + ASK_BATCH_MS, now - verify_ms, now),
     )
     asks = [_add_reopener(conn, map_row_to_ask(r)) for r in rows]
-    checked = {a.owner for a in asks if a.wait_on is not None and now >= compute_next_wait_check(a)}
+    due_at = {a.id: _compute_next_reminder(a, now, stale_ms, verify_ms) for a in asks}
+    reminded = {(a.owner, a.wait_on is not None) for a in asks if due_at[a.id] <= now}
+    return [a for a in asks if (a.owner, a.wait_on is not None) in reminded and due_at[a.id] - _batch_window(a) <= now]
 
-    def is_due(a: Ask) -> bool:
-        if a.wait_on is not None:
-            return a.owner in checked and now >= compute_next_wait_check(a) - DAY_MS
-        return a.last_nag_at is None or now - a.last_nag_at >= _compute_ask_nag_gap(a, now, stale_ms)
 
-    return [a for a in asks if is_due(a)]
+def _batch_window(ask: Ask) -> int:
+    if ask.wait_on is not None:
+        return DAY_MS
+    return 0 if ask.state == "done_claimed" else ASK_BATCH_MS
+
+
+def _compute_next_reminder(ask: Ask, now: int, stale_ms: int, verify_ms: int) -> int:
+    if ask.wait_on is not None:
+        return compute_next_wait_check(ask)
+    if ask.last_nag_at is None:
+        return ask.updated_at + (verify_ms if ask.state == "done_claimed" else stale_ms)
+    return ask.last_nag_at + _compute_ask_nag_gap(ask, now, stale_ms)
 
 
 def compute_next_wait_check(ask: Ask) -> int:
