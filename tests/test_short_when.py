@@ -51,6 +51,7 @@ CARD_CHECKS = """
 const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
 const at = new Date(2026, 11, 2, 9, 30).getTime();
 state.now = at;
+Date.now = () => at;
 const labels = (card) => {
   const found = [];
   const walk = (node) => {
