@@ -37,7 +37,7 @@ const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " 
 const docListeners = {};
 class El {
   constructor(tag, size) {
-    this.tagName = tag.toUpperCase(); this.size = size || [0, 0]; this.attrs = {};
+    this.tagName = tag.toUpperCase(); this.nodeType = 1; this.size = size || [0, 0]; this.attrs = {};
     this.style = { setProperty(k, v) { this[k] = v; } };
     this.listeners = {}; this.children = []; this.parentElement = null; this.isConnected = true; this.className = "";
   }
@@ -90,8 +90,8 @@ globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
 globalThis.removeEventListener = () => {};
 globalThis.innerWidth = 1200; globalThis.innerHeight = 800;
-globalThis.getComputedStyle = (el) => ({ backgroundColor: "rgb(255, 255, 255)", color: "#1a1a1a", font: "16px serif",
-  getPropertyValue: (name) => (el.computed || {})[name] || "" });
+globalThis.getComputedStyle = (el) => ({ backgroundColor: el.bg || "rgb(255, 255, 255)", color: "#1a1a1a",
+  font: "16px serif", getPropertyValue: (name) => (el.computed || {})[name] || "" });
 globalThis.MutationObserver = class { constructor(fn) { observed = fn; } observe() {} };
 let observed = null;
 globalThis.document = {
@@ -113,6 +113,8 @@ const tall = body.appendChild(new El("img", [120, 300]));
 const nested = big.appendChild(new El("svg", [500, 300]));
 // Rules such as ".figure rect" give this part its colour, arrowhead and alignment; the full-window copy keeps them.
 nested.computed = { fill: "rgb(200, 30, 30)", "marker-end": 'url("#arrow")', "text-anchor": "middle" };
+const hiddenPart = nested.appendChild(new El("rect", [10, 10]));
+hiddenPart.computed = { display: "none" };
 eval(SCRIPT);
 eval(SCRIPT);
 eq(buttons().length, 2);
@@ -142,6 +144,7 @@ const part = shown.children[0].children[0].children[0];
 eq(part.style.fill, "rgb(200, 30, 30)");
 eq(part.style["marker-end"], 'url("#arrow")');
 eq(part.style["text-anchor"], "middle");
+eq(part.children[0].style.display, "none");
 // With pinpoint open over the view, its own Esc and Tab are left to it.
 globalThis.bridgePinpointOpen = true;
 for (const fn of docListeners.keydown) fn({ key: "Escape", preventDefault() {}, stopPropagation() {} });
@@ -168,6 +171,26 @@ eq(overlay().children[0].children[0].draggable, false);
 let cancelled = false;
 overlay().fire("dragstart", { preventDefault() { cancelled = true; } });
 eq(cancelled, true);
+overlay().children.find((n) => n.className === "bdz-close").fire("click");
+
+// In a figure with a light tint the view takes the page's opaque background, so the page does not show through.
+const figure = body.appendChild(new El("figure", [700, 400]));
+figure.bg = "rgba(110, 118, 129, 0.085)";
+const tinted = figure.appendChild(new El("svg", [640, 320]));
+observed([{ target: body }]);
+await new Promise((done) => setTimeout(done, 200));
+const tintedButton = buttons().find((b) => b.parentElement === figure);
+tintedButton.fire("click");
+eq(overlay().style.background, "rgb(255, 255, 255)");
+overlay().children.find((n) => n.className === "bdz-close").fire("click");
+
+// A diagram hidden after it got a button (a fold closed) loses it, and a stale button opens nothing.
+tinted.size = [0, 0];
+observed([{ target: body }]);
+await new Promise((done) => setTimeout(done, 200));
+eq(buttons().includes(tintedButton), false);
+tintedButton.fire("click");
+eq(overlay(), undefined);
 """
 
 

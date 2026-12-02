@@ -82,7 +82,9 @@
 
   function scan() {
     buttons.forEach(function (btn, el) {
-      if (!el.isConnected) {
+      var r = el.isConnected && el.getBoundingClientRect();
+      // Gone, or hidden (a closed fold): the button goes too, and comes back when the diagram shows again.
+      if (!r || (!r.width && !r.height)) {
         btn.remove();
         buttons.delete(el);
       }
@@ -104,7 +106,8 @@
   function backgroundOf(el) {
     for (var at = el; at && at.nodeType === 1; at = at.parentElement) {
       var bg = getComputedStyle(at).backgroundColor;
-      if (bg && bg !== "transparent" && !/rgba\(.*,\s*0\)$/.test(bg)) return bg;
+      // Only an opaque one: a figure's light tint would let the page show through the view.
+      if (/^rgb\(/.test(bg)) return bg;
     }
     return "Canvas";
   }
@@ -113,7 +116,7 @@
   // longer reach it: each part keeps the look it has on the page.
   var KEPT = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-dasharray", "stroke-opacity", "opacity",
     "color", "background-color", "font-family", "font-size", "font-weight", "font-style", "visibility",
-    "marker-start", "marker-mid", "marker-end", "text-anchor", "dominant-baseline", "transform"];
+    "marker-start", "marker-mid", "marker-end", "text-anchor", "dominant-baseline", "transform", "display"];
   function copyRenderedStyle(from, to) {
     var shown = getComputedStyle(from);
     for (var i = 0; i < KEPT.length; i++) to.style.setProperty(KEPT[i], shown.getPropertyValue(KEPT[i]));
@@ -125,8 +128,12 @@
     var r = el.getBoundingClientRect();
     var isImg = el.tagName.toLowerCase() === "img";
     var w = (isImg && el.naturalWidth) || r.width, h = (isImg && el.naturalHeight) || r.height;
+    if (!w || !h) return;
     var copy = el.cloneNode(true);
-    if (!isImg) copyRenderedStyle(el, copy);
+    if (!isImg) {
+      copyRenderedStyle(el, copy);
+      copy.style.display = "block";
+    }
     // A native image drag would cancel the pan.
     else copy.draggable = false;
     copy.style.width = w + "px";
