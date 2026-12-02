@@ -843,12 +843,14 @@ def map_compare_to_doc_diff(raw: Any, own_files: set[str] | None = None, own_com
     """From GitHub's compare of the doc's commit with the head. A file GitHub gives no patch for (binary, too large)
     counts in full and is never only comments; a file renamed from or to code is never only comments; a list GitHub
     cut short has no line count. With the PR's own files and its own commits since the doc, a merge of the base
-    counts for nothing: only what the PR itself changes is the doc's business."""
+    counts for nothing, even in a file the PR changes: only what the PR itself changes is the doc's business."""
     status = raw.get("status")
     if status == "identical":
         return DocDiff(0, 0, True)
     if status != "ahead":
         return UNKNOWN_DIFF
+    if own_commits == 0:
+        return DocDiff(0, 0, True)
     files: list[Any] = raw.get("files") or []
     lines = 0
     complete = len(files) < COMPARE_FILES_MAX
