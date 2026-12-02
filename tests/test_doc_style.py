@@ -231,6 +231,27 @@ renderDecisionCard({ card: { intro: null, facts: [], pick_why: "see [plan](https
   options: [{ label: "Ship", cost: "see https://github.com/acme/web/pull/5", pick: true }] } }, card, () => {});
 eq(find(card, (n) => n.tag === "a").length, 0);
 eq(texts(card).join(" ").includes("acme/web#5"), true);
+const words = (n) => texts(n).join("");
+const rows = (md) => find(md, (n) => n.tag === "tr").map((tr) => tr.children.map(words));
+const classes = (md) => find(md, (n) => n.tag === "tr")[1].children.map((c) => c.className);
+const sized = renderMarkdown("## Stack sizes\\nBefore:\\n" +
+  "| Stack | Size | Share | Note | Id |\\n|---|---|:-:|---|:--|\\n" +
+  "| `a|b` | 1.5 GB | 40% | <img onerror=alert(1)> | 7 |\\n" +
+  "| x \\\\| y | **200 MB** | - | 12 apples | 8 |\\n\\n- after\\n3. third");
+eq(sized.children.map((n) => n.className || n.tag), ["heading", "p", "table-scroll", "ul", "ol"]);
+eq(rows(sized), [["Stack", "Size", "Share", "Note", "Id"], ["a|b", "1.5 GB", "40%", "<img onerror=alert(1)>", "7"],
+  ["x | y", "200 MB", "-", "12 apples", "8"]]);
+eq(classes(sized), ["left", "right", "center", "left", "left"]);
+eq(find(sized, (n) => n.tag === "img").length, 0);
+eq(sized.children[4].start, 3);
+eq(rows(renderMarkdown("a | b\\n--|--:\\n1 | 2 | 3")), [["a", "b"], ["1", "2 | 3"]]);
+const code = renderMarkdown("run:\\n```sh\\n  ls **x**\\n\\n| a |\\n|---|\\n```\\ndone");
+eq(code.children.map((n) => n.tag), ["p", "pre", "p"]);
+eq(code.children[1].textContent, "  ls **x**\\n\\n| a |\\n|---|");
+eq(find(renderMarkdown("a | b\\nplain\\n---"), (n) => n.tag === "table").length, 0);
+const line = node("div");
+renderBody({ who: "alex", from: "alex", at: 0, body: "| n |\\n|---|\\n| 1 |" }, line);
+eq(find(line, (n) => n.tag === "td").map(words), ["1"]);
 """
 
 

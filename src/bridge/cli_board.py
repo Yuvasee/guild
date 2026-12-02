@@ -125,7 +125,7 @@ def add_board_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]
     )
     p.add_argument("kind", choices=[*sorted(FEED_KINDS), POST_RESOLVE])
     p.add_argument("title", help="one line; the dashboard shows it first (with resolve: the post's number)")
-    p.add_argument("--body", default="", help="details; '-' reads stdin")
+    p.add_argument("--body", default="", help="details, as Markdown (numbers in a table); '-' reads stdin")
     p.add_argument("--link", action="append", default=[], help="label=https://… (repeatable)")
     p.add_argument("--option", action="append", default=[], help="an answer button (repeatable; blocked/decision)")
     p.add_argument("--what", help="blocked/decision: what is being decided, in plain words; a line of the card")

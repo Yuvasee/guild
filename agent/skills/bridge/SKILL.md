@@ -106,8 +106,8 @@ bridge post decision "Ship the export worker behind a flag, or wait for the load
 - A question becomes a card: `--what` and `--why` as its facts, each `--option` a row with the `--cost` given right
   after it, `--pick N` marks the answer you recommend (1 = the first option) with `--pick-why` in one line, links as
   lines in the card. They are written into the body as labelled lines (What:, Why now:, "<answer> cost:", My pick:), so every
-  other reader sees plain text. `--body` adds free text above them. Text renders as safe Markdown: **bold**,
-  `code`, lists, links; PR, Q#N and A#N references become chips.
+  other reader sees plain text. `--body` adds free text above them. PR, Q#N and A#N references become chips.
+- Numbers and comparisons go in a Markdown table; the dashboard renders tables, lists, bold, code and links.
 - Title: one line under 140 chars that stands on its own. Details in `--body` (`-` reads stdin),
   links with `--link label=https://…`; each shows as its own line in the card, a page of ours under its title.
   A post that names a page carries its link: /p/<slug>, a registered page's title or slug, or the words page,

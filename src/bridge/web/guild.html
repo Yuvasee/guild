@@ -137,20 +137,30 @@ header .end { margin-left: auto; }
 .card .links { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 10px; }
 .card .links a { font-weight: 600; color: var(--you); overflow-wrap: anywhere; }
 .card .links a::before { content: "\2197\00a0"; }
-.card .md p { margin: 0 0 10px; }
-.card .pill { --c: #6e7781; display: inline-block; font: 650 10.5px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: .04em; padding: 0 7px; border-radius: 999px; color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); vertical-align: 1px; white-space: nowrap; }
-.card .pill-observed, .card .pill-risk { --c: #cf222e; }
-.card .pill-reproduced, .card .pill-verified { --c: #1a7f37; }
-.card .pill-from-code { --c: #0969da; }
-.card .pill-customer-visible { --c: #9a6700; }
-.card .pill-not-verified, .card .pill-unverified { font-style: italic; }
-.card .md > :last-child, .card .md li > :last-child { margin-bottom: 0; }
-.card .md ul, .card .md ol { margin: 2px 0 10px; padding-left: 1.3em; }
-.card .md li + li { margin-top: 2px; }
-.card .md code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 .38em; border-radius: 6px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.md p { margin: 0 0 10px; }
+.md p.heading { font-weight: 700; margin-bottom: 4px; }
+.md pre { margin: 2px 0 10px; padding: 8px 12px; border-radius: 10px; overflow-x: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.md .table-scroll { max-width: 100%; overflow-x: auto; margin: 2px 0 10px; }
+.md table { width: auto; table-layout: auto; font-size: 13px; color: inherit; font-variant-numeric: tabular-nums; }
+.md th, .md td { padding: 3px 14px 3px 0; text-align: left; vertical-align: top; overflow-wrap: normal; border-bottom: 1px solid var(--line); }
+.md th { font-weight: 600; color: var(--soft); }
+.md th:last-child, .md td:last-child { padding-right: 0; }
+.md tr:last-child td { border-bottom: 0; }
+.md .right { text-align: right; white-space: nowrap; }
+.md .center { text-align: center; }
+.card .pill, .md .pill { --c: #6e7781; display: inline-block; font: 650 10.5px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: .04em; padding: 0 7px; border-radius: 999px; color: var(--c); background: color-mix(in srgb, var(--c) 15%, transparent); vertical-align: 1px; white-space: nowrap; }
+.pill.pill-observed, .pill.pill-risk { --c: #cf222e; }
+.pill.pill-reproduced, .pill.pill-verified { --c: #1a7f37; }
+.pill.pill-from-code { --c: #0969da; }
+.pill.pill-customer-visible { --c: #9a6700; }
+.pill.pill-not-verified, .pill.pill-unverified { font-style: italic; }
+.md > :last-child, .md li > :last-child { margin-bottom: 0; }
+.md ul, .md ol { margin: 2px 0 10px; padding-left: 1.3em; }
+.md li + li { margin-top: 2px; }
+.md code { font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 .38em; border-radius: 6px; background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .card .md a:not(.chip) { color: var(--you); text-decoration-color: color-mix(in srgb, var(--you) 40%, transparent); }
-.card .chip { font: 600 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 7px; border-radius: 999px; background: var(--raise); color: var(--ink); text-decoration: none; white-space: nowrap; }
-.card a.chip { color: var(--you); background: color-mix(in srgb, var(--you) 14%, var(--raise)); }
+.card .chip, .md .chip { font: 600 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 0 7px; border-radius: 999px; background: var(--raise); color: var(--ink); text-decoration: none; white-space: nowrap; }
+.card a.chip, .md a.chip { color: var(--you); background: color-mix(in srgb, var(--you) 14%, var(--raise)); }
 .card .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 10px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--raise); }
 .card .facts dt { font-size: 11px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); padding-top: 2px; }
 .card .facts dd { margin: 0; min-width: 0; }
@@ -350,8 +360,10 @@ table.pipeline { width: 100%; min-width: 1330px; table-layout: fixed; border-col
 .msg .reply { margin-left: auto; color: var(--soft); opacity: 0; }
 .msg:hover > .meta .reply, .msg .reply:focus { opacity: 1; }
 @media (hover: none) { .msg .reply { opacity: 1; } }
-.msg .text a { color: var(--soft); }
-.msg .text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 1px; }
+.msg .md a:not(.chip) { color: var(--soft); }
+.msg .md { overflow-wrap: anywhere; margin-top: 1px; }
+.msg .md p, .msg .md ul, .msg .md ol, .msg .md pre, .msg .md .table-scroll { margin-bottom: 6px; }
+.msg .md > :last-child { margin-bottom: 0; }
 .msg .link { font-size: 12px; color: var(--soft); overflow-wrap: anywhere; }
 .seen { font-size: 11px; color: var(--faint); }
 .ack { font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
@@ -719,25 +731,97 @@ function renderPostLinks(links) {
 
 function renderMarkdown(text, refs) {
   const box = el("div", "md");
-  for (const block of String(text).trim().split(/\n[ \t]*\n+/)) {
-    let list = null, listTag = "", para = null;
-    for (const line of block.split("\n")) {
-      const item = line.match(/^\s*(?:([-*\u2022])|\(?(\d{1,2})[.)])\s+(.*)$/);
-      if (item) {
-        const tag = item[1] ? "ul" : "ol";
-        if (!list || listTag !== tag) { list = el(tag); listTag = tag; box.append(list); }
-        const li = el("li");
-        li.append(...renderInline(item[3], false, refs));
-        list.append(li);
-        para = null;
-      } else if (line.trim()) {
-        if (!para) { para = el("p"); box.append(para); } else para.append(el("br"));
-        para.append(...renderInline(line.trim(), false, refs));
-        list = null;
+  const lines = String(text).trim().split("\n");
+  let list = null, listTag = "", para = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const fence = line.match(/^(\s*)```[^`]*$/);
+    const heading = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
+    const item = line.match(/^\s*(?:([-*•])|\(?(\d{1,2})[.)])\s+(.*)$/);
+    const aligns = line.includes("|") ? readTableAligns(line, lines[i + 1]) : null;
+    if (fence) {
+      const code = [];
+      while (++i < lines.length && !/^\s*```\s*$/.test(lines[i]))
+        code.push(lines[i].startsWith(fence[1]) ? lines[i].slice(fence[1].length) : lines[i]);
+      box.append(el("pre", "", code.join("\n")));
+      list = para = null;
+    } else if (aligns) {
+      const rows = [splitTableRow(line)];
+      for (i += 2; i < lines.length && lines[i].includes("|"); i++) rows.push(splitTableRow(lines[i]));
+      i--;
+      box.append(renderTable(rows, aligns, refs));
+      list = para = null;
+    } else if (heading) {
+      const title = el("p", "heading");
+      title.append(...renderInline(heading[1], false, refs));
+      box.append(title);
+      list = para = null;
+    } else if (item) {
+      const tag = item[1] ? "ul" : "ol";
+      if (!list || listTag !== tag) {
+        list = el(tag);
+        listTag = tag;
+        if (item[2] && Number(item[2]) !== 1) list.start = Number(item[2]);
+        box.append(list);
       }
-    }
+      const li = el("li");
+      li.append(...renderInline(item[3], false, refs));
+      list.append(li);
+      para = null;
+    } else if (line.trim()) {
+      if (!para) { para = el("p"); box.append(para); } else para.append(el("br"));
+      para.append(...renderInline(line.trim(), false, refs));
+      list = null;
+    } else list = para = null;
   }
   return box;
+}
+
+// A pipe inside `code` or written \| belongs to its cell.
+function splitTableRow(line) {
+  const cells = [""];
+  for (const part of line.trim().match(/`[^`]*`|\\\||\||[^|`\\]+|[`\\]/g) || []) {
+    if (part === "|") cells.push("");
+    else cells[cells.length - 1] += part;
+  }
+  if (cells.length > 1 && !cells[0]) cells.shift();
+  if (cells.length > 1 && !cells[cells.length - 1].trim()) cells.pop();
+  return cells.map((cell) => cell.trim().replace(/\\\|/g, "|"));
+}
+
+// Each column's alignment ("" where the separator names none), or null when these two lines do not open a table.
+function readTableAligns(header, separator) {
+  if (separator === undefined || !separator.includes("|")) return null;
+  const marks = splitTableRow(separator);
+  if (marks.length !== splitTableRow(header).length || !marks.every((mark) => /^:?-+:?$/.test(mark))) return null;
+  return marks.map((mark) => mark.endsWith(":") ? (mark.startsWith(":") ? "center" : "right") : mark.startsWith(":") ? "left" : "");
+}
+
+const NUMBER_CELL = /^[~≈<>≤≥+\-−]*\s*[$€£]?\d[\d.,]*\s*(?:%|[kKMGTB]|[KMGT]i?B|ms|s|min|h|d|x|×|k?LOC)?$/;
+const NO_VALUE_CELL = /^(?:|-|–|—|n\/a)$/i;
+
+function renderTable(rows, aligns, refs) {
+  const [header, ...body] = rows;
+  const columns = aligns.map((align, at) => {
+    const values = body.map((row) => (row[at] || "").replace(/\*\*|`/g, "")).filter((value) => !NO_VALUE_CELL.test(value));
+    return align || (values.length && values.every((value) => NUMBER_CELL.test(value)) ? "right" : "left");
+  });
+  const table = el("table");
+  for (const row of rows) {
+    // Cells past the header's count stay in the last column, so no value of the post is dropped.
+    const cells = row.length > columns.length
+      ? [...row.slice(0, columns.length - 1), row.slice(columns.length - 1).join(" | ")] : row;
+    const tr = el("tr");
+    columns.forEach((align, at) => {
+      const cell = el(row === header ? "th" : "td", align);
+      cell.append(...renderInline(cells[at] || "", false, refs));
+      tr.append(cell);
+    });
+    table.append(tr);
+  }
+  const scroll = el("div", "table-scroll");
+  scroll.append(table);
+  return scroll;
 }
 
 function renderDecisionCard(need, card, send) {
@@ -1467,7 +1551,7 @@ function renderBody(item, parent) {
     meta.append(thread);
   }
   parent.append(meta);
-  parent.append(renderText(item.body));
+  parent.append(renderMarkdown(item.body));
   if (item.link) {
     const link = linkTo(item.link, shortUrl(item.link), "link");
     link.title = item.link;
