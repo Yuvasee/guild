@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import BridgeEnv, http_request
 
-from bridge.db import connect
+from bridge.db import MIGRATIONS, connect
 from bridge.pages import add_page, archive_page, set_page_url
 from bridge.pinned import (
     PAGE_SIZE,
@@ -17,8 +17,9 @@ from bridge.pinned import (
     list_pinned_items,
     map_query_string_to_request,
     map_slice_to_page,
+    set_item_star,
 )
-from bridge.pins import add_pin, archive_pin, map_ms_to_short_when
+from bridge.pins import add_pin, archive_pin, map_ms_to_short_when, record_artifact_publish
 
 ARTIFACT = "https://claude.ai/artifact/Ex4mpleArtifactId00004"
 
@@ -102,6 +103,8 @@ def test_offset_and_limit_page_through_the_stream(conn: sqlite3.Connection, sour
         ("q=+Logs+&kind=page&offset=30&limit=60", PinnedRequest("Logs", "page", 30, 60)),
         ("kind=&q=", PinnedRequest()),
         ("kind=pin&kind=page", PinnedRequest(kind="page")),
+        ("starred=1", PinnedRequest(starred_only=True)),
+        ("starred=", PinnedRequest()),
     ],
 )
 def test_query_strings_map_to_requests(query_string: str, expected: PinnedRequest) -> None:
@@ -110,7 +113,7 @@ def test_query_strings_map_to_requests(query_string: str, expected: PinnedReques
 
 @pytest.mark.parametrize(
     "query_string",
-    ["kind=note", "offset=-1", "limit=0", "limit=1001", "offset=x", "limit=٣", "q=" + "x" * 201],
+    ["kind=note", "offset=-1", "limit=0", "limit=1001", "offset=x", "limit=٣", "starred=yes", "q=" + "x" * 201],
 )
 def test_bad_query_strings_are_refused(query_string: str) -> None:
     with pytest.raises(ValueError):
@@ -201,3 +204,93 @@ def test_a_page_whose_file_changed_after_it_was_registered_sorts_and_pages_by_th
     os.utime(tmp_path / "newer" / "index.html", (1_200_000_000, 1_200_000_000))
     os.utime(tmp_path / "edited" / "index.html", (1_300_000_000, 1_300_000_000))
     assert [i.key for i in list_pinned_items(conn, PinnedRequest(kind="page", limit=1)).items] == ["page-edited"]
+
+
+def test_a_star_is_set_and_cleared_and_stays_after_a_reconnect(tmp_path: Path, source: str) -> None:
+    with closing(connect(tmp_path / "star.db")) as db:
+        pin = add_pin(db, "Release", "note", "x", None, "alex", 1000)
+        add_page(db, "report", "Report", source, None, False, "alex", 2000)
+        assert set_item_star(db, f"pin-{pin.id}", True, 3000) and set_item_star(db, "page-report", True, 3000)
+    with closing(connect(tmp_path / "star.db")) as db:
+        assert keys(db, PinnedRequest(starred_only=True)) == ["page-report", f"pin-{pin.id}"]
+        cards = list_pinned_items(db, PinnedRequest()).items
+        assert all('aria-pressed="true" aria-label="Star" title="Unstar">★' in item.html for item in cards)
+        assert set_item_star(db, "page-report", False, 4000)
+        assert keys(db, PinnedRequest(starred_only=True)) == [f"pin-{pin.id}"]
+        assert (
+            'aria-pressed="false" aria-label="Star" title="Star">☆'
+            in list_pinned_items(db, PinnedRequest()).items[0].html
+        )
+
+
+def test_a_star_is_refused_for_a_missing_or_removed_item(conn: sqlite3.Connection, source: str) -> None:
+    pin = add_pin(conn, "Old", "note", "x", None, "alex", 1000)
+    archive_pin(conn, pin.id, "alex", 2000)
+    add_page(conn, "gone", "Gone", source, None, False, "alex", 1000)
+    archive_page(conn, "gone", 2000)
+
+    for key in (f"pin-{pin.id}", "pin-999", "page-gone", "page-never"):
+        assert not set_item_star(conn, key, True, 3000), key
+
+
+def test_the_starred_filter_pages_and_combines_with_search_and_kind(conn: sqlite3.Connection, source: str) -> None:
+    pins = [add_pin(conn, f"Pin {n}", "note", "x", None, "alex", 1000 + n) for n in range(6)]
+    add_page(conn, "report", "Report", source, None, False, "alex", 500)
+    for key in [f"pin-{pin.id}" for pin in pins[::2]] + ["page-report"]:
+        set_item_star(conn, key, True, 3000)
+
+    second = list_pinned_items(conn, PinnedRequest(offset=2, limit=2, starred_only=True))
+    assert second.total == 4 and [item.key for item in second.items] == [f"pin-{pins[0].id}", "page-report"]
+    assert keys(conn, PinnedRequest(kind="page", starred_only=True)) == ["page-report"]
+    assert keys(conn, PinnedRequest(query="pin 4", starred_only=True)) == [f"pin-{pins[4].id}"]
+    assert keys(conn, PinnedRequest(query="pin 5", starred_only=True)) == []
+
+
+def test_a_starred_published_pin_stays_starred_as_its_registered_page(conn: sqlite3.Connection, source: str) -> None:
+    pin = record_artifact_publish(conn, ARTIFACT, "Report", "alex", 1000)
+    assert pin is not None
+    set_item_star(conn, f"pin-{pin.id}", True, 2000)
+    add_page(conn, "report", "Report", source, ARTIFACT, False, "alex", 3000)
+
+    assert keys(conn, PinnedRequest(starred_only=True)) == ["page-report"]
+    archive_page(conn, "report", 4000)
+    add_page(conn, "report", "Another report", source, None, False, "alex", 5000)
+    assert keys(conn, PinnedRequest(starred_only=True)) == []
+
+
+def test_pins_and_pages_from_before_stars_read_as_unstarred(tmp_path: Path) -> None:
+    before = next(i for i, m in enumerate(MIGRATIONS) if "starred_at" in m)
+    with closing(sqlite3.connect(tmp_path / "old.db")) as raw:
+        for migration in MIGRATIONS[:before]:
+            raw.executescript(migration)
+        raw.execute(f"PRAGMA user_version = {before}")
+        raw.execute(
+            "INSERT INTO pins (title, kind, body, pinned_by, created_at) VALUES ('Old', 'note', 'x', 'alex', 1000)"
+        )
+        raw.execute(
+            "INSERT INTO pages (slug, title, source_dir, created_by, updated_at, created_at)"
+            " VALUES ('old', 'Old', '/nowhere', 'alex', 1000, 1000)"
+        )
+        raw.commit()
+
+    with closing(connect(tmp_path / "old.db")) as db:
+        assert len(keys(db, PinnedRequest())) == 2 and keys(db, PinnedRequest(starred_only=True)) == []
+        assert set_item_star(db, "page-old", True, 2000)
+        assert keys(db, PinnedRequest(starred_only=True)) == ["page-old"]
+
+
+def test_the_star_endpoint_saves_for_the_dashboard_only(bridge_env: BridgeEnv, dashboard: str) -> None:
+    with closing(bridge_env.connect()) as db:
+        pin = add_pin(db, "Release", "note", "x", None, "alex", 1000)
+    url = f"{dashboard}/api/pinned/pin-{pin.id}/star"
+
+    http_request(url, post=True, data={"starred": True}, headers={"Sec-Fetch-Site": "cross-site"}, expect=403)
+    http_request(url, post=True, data={"starred": "yes"}, expect=400)
+    http_request(f"{dashboard}/api/pinned/pin-999/star", post=True, data={"starred": True}, expect=409)
+    http_request(f"{dashboard}/api/pinned/surface-1/star", post=True, data={"starred": True}, expect=404)
+    assert json.loads(http_request(dashboard + "/api/pinned?starred=1"))["total"] == 0
+    http_request(url, post=True, data={"starred": True})
+    assert json.loads(http_request(dashboard + "/api/pinned?starred=1"))["total"] == 1
+    assert 'id="starred" class="chip" aria-pressed="true"' in http_request(dashboard + "/pinned?starred=1")
+    http_request(url, post=True, data={"starred": False})
+    assert "Nothing starred yet." in http_request(dashboard + "/pinned?starred=1")

@@ -10,13 +10,13 @@
   color-scheme: light dark;
   --bg: #fbfbf9; --raise: #ffffff; --ink: #1c1c1a; --soft: #6e6e68; --faint: #a6a69f; --line: #ecebe6;
   --code: #f3f2ed; --link: #2456d6; --ok: #3f9a6b;
-  --accent: #7a4fd0; --page: #fcfbff; --page-line: #e8e3f4; --badge: #efe9fb;
+  --accent: #7a4fd0; --page: #fcfbff; --page-line: #e8e3f4; --badge: #efe9fb; --star: #c98a00;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #141413; --raise: #1b1b1a; --ink: #ecece8; --soft: #9d9d97; --faint: #65655f; --line: #282826;
     --code: #232321; --link: #86a8ff; --ok: #55b482;
-    --accent: #b49cf0; --page: #1d1b22; --page-line: #2e2a38; --badge: #2c2640;
+    --accent: #b49cf0; --page: #1d1b22; --page-line: #2e2a38; --badge: #2c2640; --star: #f0b429;
   }
 }
 * { box-sizing: border-box; }
@@ -55,6 +55,9 @@ a.link { color: var(--link); overflow-wrap: anywhere; }
 .pin.page h2 a.link:hover { text-decoration: underline; text-underline-offset: 2px; }
 .badge { display: inline-block; margin-right: 8px; padding: 1px 7px; border-radius: 4px; font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; vertical-align: 1px; color: var(--accent); background: var(--badge); }
 #more { height: 1px; }
+.star { float: right; margin: -3px -6px 0 8px; padding: 0 6px; font: 18px/24px -apple-system, BlinkMacSystemFont, sans-serif; color: var(--faint); background: transparent; border: 0; border-radius: 6px; cursor: pointer; }
+.star:hover { color: var(--ink); }
+.star[aria-pressed="true"] { color: var(--star); }
 /* A day's heading rides on its first item, so the list stays one node per item for paging and keyed updates. */
 .pin.day-start { position: relative; margin-top: 30px; }
 .pin.day-start::before { content: attr(data-day); position: absolute; left: -1px; top: -28px; font-size: 13px; font-weight: 650; color: var(--soft); }
@@ -72,6 +75,7 @@ a.link { color: var(--link); overflow-wrap: anywhere; }
       <button type="button" class="chip" data-kind="pin" aria-pressed="false">Pins</button>
       <button type="button" class="chip" data-kind="page" aria-pressed="false">Pages</button>
     </div>
+    <button type="button" id="starred" class="chip" aria-pressed="<!--STARRED-->">Starred only</button>
     <span id="count"></span>
   </div>
   <div id="pins" data-total="<!--TOTAL-->">
@@ -90,11 +94,13 @@ const empty = document.getElementById("empty");
 const search = document.getElementById("search");
 const count = document.getElementById("count");
 const more = document.getElementById("more");
-const chips = [...document.querySelectorAll(".chip")];
+const chips = [...document.querySelectorAll(".chip[data-kind]")];
+const starredChip = document.getElementById("starred");
 const params = new URLSearchParams(location.search);
 // The last value of a repeated parameter wins, as on the server.
 let query = (params.getAll("q").at(-1) || "").trim();
 let kind = params.getAll("kind").at(-1) || "";
+let starredOnly = params.getAll("starred").at(-1) === "1";
 let total = Number(list.dataset.total) || 0;
 // queryTurn changes with the search or the filter; listTurn with every change to the shown list.
 // A response started before either changed is dropped, so a slow one never overwrites a newer one.
@@ -124,6 +130,47 @@ list.addEventListener("click", async (event) => {
     button.textContent = "Selected";
   }
   setTimeout(() => { button.textContent = "Copy"; button.classList.remove("done"); }, 1500);
+});
+
+function showStar(button, starred) {
+  button.setAttribute("aria-pressed", String(starred));
+  button.title = starred ? "Unstar" : "Star";
+  button.textContent = starred ? "★" : "☆";
+}
+
+list.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-star]");
+  if (!button) return;
+  const node = button.closest("article");
+  const starred = button.getAttribute("aria-pressed") !== "true";
+  try {
+    const response = await fetch(`/api/pinned/${node.id}/star`, {
+      method: "POST",
+      headers: { "X-Bridge": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ starred }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  } catch (error) {
+    count.textContent = "The star was not saved";
+    return;
+  }
+  listTurn++;
+  if (!node.isConnected) return;
+  if (starredOnly && !starred) {
+    const neighbour = node.nextElementSibling || node.previousElementSibling;
+    node.remove();
+    shown.delete(node.id);
+    total--;
+    (neighbour ? neighbour.querySelector("[data-star]") : starredChip).focus();
+    showState();
+    return;
+  }
+  showStar(button, starred);
+  // The stored server HTML changes with the button, so the next poll keeps this node and its focus.
+  const stored = document.createElement("template");
+  stored.innerHTML = shown.get(node.id);
+  showStar(stored.content.querySelector("[data-star]"), starred);
+  shown.set(node.id, stored.content.firstElementChild.outerHTML);
 });
 
 function mapItemToNode(item) {
@@ -186,7 +233,8 @@ function showState() {
   markDays();
   for (const chip of chips) chip.setAttribute("aria-pressed", String(chip.dataset.kind === kind));
   empty.hidden = list.children.length > 0;
-  empty.textContent = query ? "Nothing matches." : kind === "page" ? "No pages yet." : "Nothing pinned yet.";
+  starredChip.setAttribute("aria-pressed", String(starredOnly));
+  empty.textContent = query ? "Nothing matches." : starredOnly ? "Nothing starred yet." : kind === "page" ? "No pages yet." : "Nothing pinned yet.";
   count.textContent = total === 1 ? "1 item" : `${total} items`;
   if (list.children.length < total && !stalled) {
     // Observing again reports the sentinel at once, so a short list keeps filling while it stays in view.
@@ -199,6 +247,7 @@ async function fetchItems(offset, limit) {
   const asked = new URLSearchParams({ offset: String(offset), limit: String(limit) });
   if (query) asked.set("q", query);
   if (kind) asked.set("kind", kind);
+  if (starredOnly) asked.set("starred", "1");
   const response = await fetch("/api/pinned?" + asked, { cache: "no-store" });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return response.json();
@@ -225,6 +274,7 @@ async function reload() {
   const address = new URLSearchParams();
   if (query) address.set("q", query);
   if (kind) address.set("kind", kind);
+  if (starredOnly) address.set("starred", "1");
   history.replaceState(null, "", address.toString() ? "/pinned?" + address : "/pinned");
   try {
     const fresh = await fetchItems(0, PAGE_SIZE);
@@ -315,6 +365,12 @@ for (const chip of chips) {
     reload();
   });
 }
+
+starredChip.addEventListener("click", () => {
+  starredOnly = !starredOnly;
+  showState();
+  reload();
+});
 
 search.value = query;
 showState();

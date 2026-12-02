@@ -145,11 +145,13 @@ from bridge.pages import (
     read_page_updated_at,
 )
 from bridge.pinned import (
+    ITEM_KEY_PATTERN,
     PinnedRequest,
     list_pinned_items,
     map_query_string_to_request,
     map_slice_to_json,
     map_slice_to_page,
+    set_item_star,
 )
 from bridge.pinpoint import (
     MAX_PINPOINT_BYTES,
@@ -438,6 +440,10 @@ class DashboardState:
     def pinned_items(self, request: PinnedRequest) -> dict[str, object]:
         with self._connection() as conn:
             return map_slice_to_json(list_pinned_items(conn, request))
+
+    def set_pinned_star(self, key: str, starred: bool) -> bool:
+        with self._connection() as conn, transaction(conn):
+            return set_item_star(conn, key, starred, now_ms())
 
     def dreams_page(self) -> str:
         with self._connection() as conn:
@@ -1987,6 +1993,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             else:
                 ok, detail = self.state.reopen_ask_by_owner(int(match.group(1)), why)
             self._json(200 if ok else 409, {"ok": ok, "detail": detail})
+        elif match := re.fullmatch(rf"/api/pinned/({ITEM_KEY_PATTERN})/star", self.path):
+            starred = (self._read_json() or {}).get("starred")
+            if not isinstance(starred, bool):
+                self._json(400, {"ok": False, "detail": "expected {starred: bool}"})
+                return
+            ok = self.state.set_pinned_star(match.group(1), starred)
+            self._json(200 if ok else 409, {"ok": ok})
         elif match := re.fullmatch(r"/api/sessions/([\w-]+)/jump", self.path):
             ok, detail = self.state.jump(match.group(1))
             self._json(200 if ok else 409, {"ok": ok, "detail": detail})

@@ -41,6 +41,7 @@ class Page:
     archived_at: int | None
     created_at: int
     created_known: bool
+    starred_at: int | None
 
 
 @dataclass(frozen=True)
@@ -141,7 +142,8 @@ def add_page(
         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
         ON CONFLICT (slug) DO UPDATE SET title = excluded.title, source_dir = excluded.source_dir,
           artifact_url = excluded.artifact_url, shared = excluded.shared, created_by = excluded.created_by,
-          updated_at = excluded.updated_at, archived_at = NULL, created_at = excluded.created_at, created_known = 1
+          updated_at = excluded.updated_at, archived_at = NULL, created_at = excluded.created_at, created_known = 1,
+          starred_at = NULL
         """,
         (slug, title, str(source_dir), url, int(shared), by, now, now),
     )
@@ -191,6 +193,11 @@ def set_page_url(conn: sqlite3.Connection, slug: str, artifact_url: str, now: in
 
 def _archive_published_pin(conn: sqlite3.Connection, url: str | None, slug: str, now: int) -> None:
     """The publish hook pins an artifact before its page is registered; from now on /pinned shows it as the page."""
+    conn.execute(
+        "UPDATE pages SET starred_at = coalesce(starred_at, (SELECT max(starred_at) FROM pins WHERE kind = 'link' "
+        "AND body = ? AND source = ? AND archived_at IS NULL)) WHERE slug = ?",
+        (url, ARTIFACT_SOURCE, slug),
+    )
     conn.execute(
         "UPDATE pins SET archived_at = ?, archived_by = ? WHERE kind = 'link' AND body = ? AND source = ? "
         "AND archived_at IS NULL",
@@ -366,6 +373,7 @@ def _map_row_to_page(row: sqlite3.Row) -> Page:
         archived_at=row["archived_at"],
         created_at=int(row["created_at"]),
         created_known=bool(row["created_known"]),
+        starred_at=row["starred_at"],
     )
 
 

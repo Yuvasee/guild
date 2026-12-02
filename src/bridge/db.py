@@ -1045,6 +1045,10 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE user_items ADD COLUMN thread_id INTEGER;
     CREATE INDEX user_items_thread ON user_items (thread_id) WHERE thread_id IS NOT NULL;
     """,
+    """
+    ALTER TABLE pins ADD COLUMN starred_at INTEGER;
+    ALTER TABLE pages ADD COLUMN starred_at INTEGER;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

@@ -114,6 +114,7 @@ class Pin:
     archived_at: int | None
     archived_by: str | None
     updated_at: int | None = None
+    starred_at: int | None = None
 
     @property
     def shown_at(self) -> int:
@@ -363,6 +364,7 @@ def _map_row_to_pin(row: sqlite3.Row) -> Pin:
         archived_at=row["archived_at"],
         archived_by=row["archived_by"],
         updated_at=row["updated_at"],
+        starred_at=row["starred_at"],
     )
 
 
@@ -386,8 +388,16 @@ def map_pin_to_html(pin: Pin) -> str:
     meta.append(f"Created {map_ms_to_short_html(pin.created_at)} · Updated {map_ms_to_short_html(pin.shown_at)}")
     return (
         f'<article class="pin" id="pin-{pin.id}" data-day="{e(map_ms_to_day(pin.shown_at))}">'
-        f"<h2>{e(pin.title)}</h2>{body}"
+        f"<h2>{map_star_to_html(pin.starred_at is not None)}{e(pin.title)}</h2>{body}"
         f'<div class="meta"><span class="id">#{pin.id}</span> · {" · ".join(meta)}</div></article>'
+    )
+
+
+def map_star_to_html(starred: bool) -> str:
+    title, mark = ("Unstar", "★") if starred else ("Star", "☆")
+    return (
+        f'<button type="button" class="star" data-star aria-pressed="{str(starred).lower()}" aria-label="Star" '
+        f'title="{title}">{mark}</button>'
     )
 
 
