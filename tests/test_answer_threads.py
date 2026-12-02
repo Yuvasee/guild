@@ -4,6 +4,7 @@ import shutil
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -27,6 +28,7 @@ from bridge.feed import (
     resolve_tab,
 )
 from bridge.guildview import map_db_to_guild
+from bridge.leads import is_conversation_locked
 
 PAGE = Path(__file__).parent.parent / "src/bridge/web/guild.html"
 AIDE = Party("conv-aide", "aide")
@@ -117,6 +119,18 @@ def test_a_reply_on_an_answers_card_joins_it_and_the_follow_up_goes_to_the_last_
     assert reply_to == answer
     [card] = answer_cards(conn)
     assert card["id"] == item and [who for who, _ in thread_of(card)] == [OWNER, "alex", OWNER]
+
+
+def test_a_follow_up_goes_to_the_assistant_when_the_last_writers_tab_is_locked(conn: sqlite3.Connection) -> None:
+    item = add_post(conn, AIDE, "done", "Export fixed", "", [], [], 1000)
+    question = reply_on_answer(conn, item, "Is the weekly one fixed too?", OWNER, "aide", 2000)
+    reply(conn, ALEX, question.message_id, "Not yet; tomorrow.", 3000)
+    conn.execute("UPDATE surfaces SET tab_name = '🔒 private' WHERE handle = 'alex'")
+    is_locked = partial(is_conversation_locked, conn, Config())
+
+    follow_up = reply_on_answer(conn, item, "Tell me when it is.", OWNER, "aide", 4000, is_locked)
+
+    assert [r.handle for r in follow_up.recipients] == ["aide"]
 
 
 def test_a_follow_up_goes_to_the_assistant_once_the_last_writers_tab_is_closed(conn: sqlite3.Connection) -> None:

@@ -385,7 +385,7 @@ def reply_on_answer(
 ) -> SendResult:
     """The owner's reply on an Answers item reaches the assistant, tied to the item and naming its author: a worker
     may be closed, and the assistant routes it on; the post stays until the owner's OK. Once the item has a thread,
-    the reply goes into it, to the session that wrote there last while its tab is open."""
+    the reply goes into it, to the session that wrote there last while its tab is open and not locked."""
     text = check_user_words(text)
     row = conn.execute(
         "SELECT kind, text, from_handle, thread_id FROM user_items WHERE id = ? AND source = 'agent'", (item_id,)
@@ -397,7 +397,7 @@ def reply_on_answer(
     thread_id = int(row["thread_id"]) if row["thread_id"] is not None else None
     last = find_last_session_message(conn, thread_id) if thread_id is not None else None
     to = resolve_tab(conn, str(last["from_conversation"]), str(last["from_handle"])) if last is not None else None
-    if to is None or not to.pid:
+    if to is None or not to.pid or (locked is not None and locked(to.conversation_id)):
         to = resolve_handle(conn, assistant)
     if locked is not None and locked(to.conversation_id):
         raise MessageStateError(f"{to.handle}'s tab is locked, so nobody would read the reply; keep it and send later")
