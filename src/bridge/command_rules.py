@@ -1,6 +1,7 @@
 """The short rule list of command_rules.toml, which the shell guard checks after its own rules, and the log of the
 confirms agents give for its rules."""
 
+import fcntl
 import json
 import re
 import time
@@ -111,3 +112,20 @@ def append_confirm(entry: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
         log.write(json.dumps({"at": time.time_ns() // 1_000_000, **entry}) + "\n")
+
+
+def take_tool_confirm(session: str, rule_id: str, tool: str) -> bool:
+    """Whether the session's last line for this rule is a confirm under TOOL_CONFIRM_MS old, and if so spends it; under
+    a lock, as parallel tool calls of one session would each find it unspent."""
+    path = state_dir() / CONFIRMS_LOG
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as log:
+        fcntl.flock(log, fcntl.LOCK_EX)
+        entries = [e for e in read_confirms(session) if e.get("id") == rule_id]
+        last = entries[-1] if entries else {}
+        at = last.get("at")
+        now = time.time_ns() // 1_000_000
+        if "reason" not in last or not isinstance(at, int) or now - at > TOOL_CONFIRM_MS:
+            return False
+        log.write(json.dumps({"at": now, "session": session, "id": rule_id, "used_by": tool}) + "\n")
+        return True

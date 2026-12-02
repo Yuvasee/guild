@@ -43,6 +43,7 @@ from bridge.command_rules import (
     append_confirm,
     load_command_rules,
     read_confirms,
+    take_tool_confirm,
 )
 from bridge.compaction import (
     COMPACT_AT_WINDOW_SHARE,
@@ -869,10 +870,7 @@ def check_command_rules(payload: dict[str, object], config: Config) -> RuleCheck
             continue
         if rule.action == "refuse":
             return RuleCheck(refusal=_RULE_REFUSED.format(id=rule.id, says=rule.says))
-        entries = [e for e in read_confirms(session) if e.get("id") == rule.id]
-        last = entries[-1] if entries else {}
-        if "reason" in last and time.time_ns() // 1_000_000 - cast(int, last.get("at", 0)) <= TOOL_CONFIRM_MS:
-            append_confirm({"session": session, "id": rule.id, "used_by": tool})
+        if take_tool_confirm(session, rule.id, tool):
             return RuleCheck()
         return RuleCheck(refusal=_TOOL_RULE_CONFIRM.format(id=rule.id, says=rule.says))
     return RuleCheck()
@@ -880,33 +878,51 @@ def check_command_rules(payload: dict[str, object], config: Config) -> RuleCheck
 
 def _check_command(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> RuleCheck:
     lines = [words for line, _ in _list_command_lines(command) for words, _ in line if words]
-    fired = next((r for r in rules if r.match and any(_matches_rule(r, words, config) for words in lines)), None)
-    note = None
-    if fired is None and config.shadow_filter_key_file:
-        prefiltered = [r for r in rules if r.ask and any(_matches_glob(words, r.prefilter) for words in lines)]
-        if prefiltered:
-            fired, note = _ask_rule_questions(command, prefiltered, config)
     confirm = _read_confirm(command)
-    if fired is None and confirm is not None:
+    fired = [r for r in rules if r.match and any(_matches_rule(r, words, config) for words in lines)]
+    note = None
+    # A pattern hit with no confirm is refused anyway; with one, the rest of the command still meets every other rule.
+    if config.shadow_filter_key_file and (not fired or confirm is not None):
+        text = command.casefold()
+        prefiltered = [
+            r for r in rules if r.ask and any(fnmatch.fnmatchcase(text, f"*{g.casefold()}*") for g in r.prefilter)
+        ]
+        if prefiltered:
+            answered_yes, note = _ask_rule_questions(command, prefiltered, config)
+            fired += answered_yes
+    if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
-        fired = next((r for r in rules if r.tool and r.action == "confirm" and r.id == confirm[0]), None)
-    if fired is None:
+        fired = [r for r in rules if r.tool and r.action == "confirm" and r.id == confirm[0]]
+    if not fired:
         return RuleCheck(note=note)
-    if fired.action == "refuse":
-        return RuleCheck(refusal=_RULE_REFUSED.format(id=fired.id, says=fired.says))
-    request = (_TOOL_RULE_CONFIRM if fired.tool else _RULE_CONFIRM).format(id=fired.id, says=fired.says)
+    if refused := next((r for r in fired if r.action == "refuse"), None):
+        return RuleCheck(refusal=_RULE_REFUSED.format(id=refused.id, says=refused.says))
+    rule = next((r for r in fired if confirm is None or r.id != confirm[0]), fired[0])
+    request = (_TOOL_RULE_CONFIRM if rule.tool else _RULE_CONFIRM).format(id=rule.id, says=rule.says)
+    if len(fired) > 1:
+        ids = " and ".join(r.id for r in fired)
+        return RuleCheck(refusal=f"bridge: this command meets rules {ids}, and a command carries one confirm: run its "
+                         f"parts as separate commands.\n{request}")  # fmt: skip
     if confirm is None:
         return RuleCheck(refusal=request)
-    if problem := _find_confirm_problem(fired, *confirm, session):
+    if problem := _find_confirm_problem(rule, *confirm, session):
         return RuleCheck(refusal=f"{problem}\n{request}")
-    from bridge.classifier import scrub  # loads urllib, which few hooks need
-
-    append_confirm({"session": session, "id": fired.id, "command": scrub(command), "reason": confirm[1]})
+    append_confirm({"session": session, "id": rule.id, "command": _mask_command_secrets(command), "reason": confirm[1]})
     return RuleCheck(note=note)
 
 
 def _matches_rule(rule: CommandRule, words: list[str], config: Config) -> bool:
-    if not _matches_glob(words, rule.match):
+    """A pattern's first word is the program; each later word matches a later word of the command, in order, so global
+    options between them (helm --kube-context x upgrade, git -C dir commit) do not hide it."""
+    program = os.path.basename(words[0]).casefold()
+    for pattern in rule.match:
+        wanted = pattern.casefold().split()
+        rest = iter(word.casefold() for word in words[1:])
+        if fnmatch.fnmatchcase(program, wanted[0]) and all(
+            any(fnmatch.fnmatchcase(word, want) for word in rest) for want in wanted[1:]
+        ):
+            break
+    else:
         return False
     if rule.context != "prod":
         return True
@@ -914,16 +930,26 @@ def _matches_rule(rule: CommandRule, words: list[str], config: Config) -> bool:
     return any(fnmatch.fnmatchcase(context, pattern) for pattern in config.prod_kube_contexts)
 
 
-def _matches_glob(words: list[str], globs: tuple[str, ...]) -> bool:
-    text = " ".join(words).casefold()
-    return any(fnmatch.fnmatchcase(text, glob.casefold()) for glob in globs)
+_SECRET_OPTION_RE = re.compile(
+    r"(?i)(--?[\w-]*(?:secret|password|passwd|token|key|value|credential|string)[\w-]*)(=|\s+)('[^']*'|\"[^\"]*\"|[^\s;&|]+)"
+)
+_SECRET_ASSIGNMENT_RE = re.compile(
+    r"(?i)\b([\w-]*(?:secret|password|passwd|token|key|credential)[\w-]*)=('[^']*'|\"[^\"]*\"|[^\s;&|]+)"
+)
 
 
-def _ask_rule_questions(
-    command: str, asked: list[CommandRule], config: Config
-) -> tuple[CommandRule | None, str | None]:
-    """One classifier call for every rule asked; the first rule answered yes, or a note on each rule left unchecked."""
-    from bridge.classifier import call_model, quotes_customer, read_noul, scrub
+def _mask_command_secrets(command: str) -> str:
+    """The shared scrub, and the value of an option or variable whose name says it holds a secret or a value (aws ssm
+    put-parameter --value x, --secret-string x, API_TOKEN=x), which the shared scrub does not know."""
+    from bridge.classifier import scrub  # loads urllib, which few hooks need
+
+    masked = _SECRET_OPTION_RE.sub(r"\1\2[secret]", command)
+    return scrub(_SECRET_ASSIGNMENT_RE.sub(r"\1=[secret]", masked))
+
+
+def _ask_rule_questions(command: str, asked: list[CommandRule], config: Config) -> tuple[list[CommandRule], str | None]:
+    """One classifier call for every rule asked: the rules answered yes, or a note on each rule left unchecked."""
+    from bridge.classifier import call_model, quotes_customer, read_noul
 
     why = "it quotes a customer's words, which are never sent out" if quotes_customer(command) else None
     if why is None:
@@ -935,17 +961,17 @@ def _ask_rule_questions(
             }
             for r in asked
         }
+        state = {"command": _mask_command_secrets(command)}
         reply = call_model(
-            config.shadow_filter_url, config.shadow_filter_key_file, {"command": scrub(command)}, questions,
-            _RULE_QUESTION_TIMEOUT_S,
-        )  # fmt: skip
+            config.shadow_filter_url, config.shadow_filter_key_file, state, questions, _RULE_QUESTION_TIMEOUT_S
+        )
         answers = reply.answers or {}
         values = {r.id: read_noul(answers, r.id) for r in asked}
         if reply.error is None and all(v is not None for v in values.values()):
-            return next((r for r in asked if (values[r.id] or 0) >= _RULE_QUESTION_THRESHOLD), None), None
+            return [r for r in asked if (values[r.id] or 0) >= _RULE_QUESTION_THRESHOLD], None
         why = reply.error or "no answer to " + ", ".join(i for i, v in values.items() if v is None)
         log_error("hook PreToolUse", f"command rules {', '.join(r.id for r in asked)} not checked: {why}")
-    return None, "\n".join(_RULE_UNCHECKED.format(id=r.id, why=why, says=r.says) for r in asked)
+    return [], "\n".join(_RULE_UNCHECKED.format(id=r.id, why=why, says=r.says) for r in asked)
 
 
 def _read_confirm(command: str) -> tuple[str, str] | None:

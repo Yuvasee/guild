@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -8,7 +9,7 @@ from unittest import mock
 import pytest
 
 from bridge.classifier import ModelAnswer
-from bridge.command_rules import CONFIRMS_LOG, TOOL_CONFIRM_MS, load_command_rules
+from bridge.command_rules import CONFIRMS_LOG, TOOL_CONFIRM_MS, load_command_rules, take_tool_confirm
 from bridge.config import Config
 from bridge.db import connect
 from bridge.gbridge import may_need_guard
@@ -164,7 +165,74 @@ def test_a_rule_the_classifier_answers_yes_to_is_applied(command: str, rule: str
         assert decide(command)[0].startswith(refusal)
 
     [(_, key_file, state, questions, timeout)] = [c.args for c in call.call_args_list]
-    assert (key_file, state, list(questions), timeout) == ("/keys/model", {"command": command}, [rule], 1.0)
+    assert (key_file, list(questions), timeout) == ("/keys/model", [rule], 1.0)
+    assert state == {"command": command.replace("--value x", "--value [secret]")}
+
+
+@pytest.mark.parametrize(
+    ("command", "secret"),
+    [
+        ("aws secretsmanager put-secret-value --secret-id prod/db --secret-string 'Q7d-k2'", "Q7d-k2"),
+        ('aws ssm put-parameter --name /prod/db --value "Q7d k2" --type SecureString', "Q7d k2"),
+        ("API_TOKEN=Q7dk2 curl -s localhost:8080/health; printenv", "Q7dk2"),
+        ("deploy --api-key=Q7dk2 && echo $API_KEY", "Q7dk2"),
+    ],
+)
+def test_a_secret_in_an_option_or_variable_is_masked_before_the_classifier(command: str, secret: str) -> None:
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.1, R4j=0.1)) as call:
+        decide(command)
+
+    [sent] = [c.args[2]["command"] for c in call.call_args_list]
+    assert secret not in sent and "[secret]" in sent
+
+
+def test_a_confirm_for_one_rule_leaves_the_rest_of_the_command_to_the_others() -> None:
+    reason = "R25: The owner asked for a CI re-run on this branch today"
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.95)):
+        refusal, _ = decide(f"BRIDGE_CONFIRM='{reason}' git commit --allow-empty -m x; cat .env")
+
+    assert refusal.startswith("bridge rule R1j: ") and confirms() == []
+
+
+def test_a_command_meeting_two_confirm_rules_is_told_to_split() -> None:
+    reason = "R25: The owner asked for a CI re-run on this branch today"
+    refusal, _ = decide(
+        f"BRIDGE_CONFIRM='{reason}' git commit --allow-empty -m x && agtermctl session restart --target 3"
+    )
+
+    assert "meets rules R25 and R33" in refusal and "run its parts as separate commands" in refusal
+    assert "BRIDGE_CONFIRM='R33:" in refusal and confirms() == []
+
+
+@pytest.mark.parametrize(
+    ("command", "rule"),
+    [
+        ("helm --kube-context acme-prod -n shop upgrade web ./chart", "R24"),
+        ("git -C /w commit --allow-empty -m x", "R25"),
+        ("git commit -m 'Use --allow-empty to re-run'", None),
+        ("git commit --allow-empty-message -m ''", None),
+    ],
+)
+def test_options_between_the_patterns_words_neither_hide_nor_fake_a_hit(command: str, rule: str | None) -> None:
+    refusal, _ = decide(command)
+
+    assert refusal.startswith(f"bridge rule {rule} ") if rule else refusal == ""
+
+
+@pytest.mark.parametrize("command", ["cat < .env", "echo $API_KEY"])
+def test_the_prefilter_reads_the_whole_command_text(command: str) -> None:
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.95)):
+        assert decide(command)[0].startswith("bridge rule R1j: ")
+
+
+def test_parallel_calls_spend_a_tool_confirm_once() -> None:
+    assert decide("BRIDGE_CONFIRM='R36: Kim asked for it in the planning thread today' true") == ("", "")
+
+    with ThreadPoolExecutor(4) as pool:
+        calls = [pool.submit(take_tool_confirm, "conv-a", "R36", SAVE_ISSUE) for _ in range(4)]
+        taken = [call.result() for call in calls]
+
+    assert sorted(taken) == [False, False, False, True]
 
 
 def test_a_rule_the_classifier_answers_no_to_passes_and_no_prefilter_match_asks_nothing() -> None:
