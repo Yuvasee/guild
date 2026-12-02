@@ -42,6 +42,7 @@ from bridge.command_rules import (
     CommandRule,
     append_confirm,
     load_command_rules,
+    map_command_to_sent_text,
     read_confirms,
     take_tool_confirm,
 )
@@ -851,61 +852,107 @@ _HELM_VALUE_OPTIONS = _CLUSTER_VALUE_OPTIONS | {
 _RULE_VALUE_OPTIONS = {"git": _GIT_VALUE_OPTIONS, "helm": _HELM_VALUE_OPTIONS, "agtermctl": _AGTERM_VALUE_OPTIONS}
 
 
-def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str | None:
-    """The rule list of command_rules.toml, checked after the rules in code: a refusal, or a request for a confirm."""
+_RULE_UNCHECKED = "bridge: rule {id} was not checked ({why}); the rule: {says}"
+_RULE_QUESTION_TIMEOUT_S = 1.0
+_RULE_QUESTION_THRESHOLD = 0.7
+
+
+@dataclass(frozen=True)
+class RuleCheck:
+    refusal: str | None = None
+    note: str | None = None
+
+
+def check_command_rules(payload: dict[str, object], config: Config) -> RuleCheck:
+    """The rule list of command_rules.toml, after the rules in code: a refusal, a request for a confirm, or a note on
+    a rule the classifier did not answer, as such a rule lets the command run."""
     try:
         rules = load_command_rules()
     except (OSError, ValueError):
         log_error("hook PreToolUse", f"command rules not read: {traceback.format_exc(limit=1)}")
-        return None
+        return RuleCheck()
     session = _str(payload, "session_id") or ""
     tool = _str(payload, "tool_name") or ""
     raw_input = payload.get("tool_input")
     tool_input = cast(dict[str, object], raw_input) if isinstance(raw_input, dict) else {}
     command = tool_input.get("command")
     if tool == "Bash" and isinstance(command, str):
-        return _find_command_refusal(command, rules, config, session)
+        return _check_command(command, rules, config, session)
     for rule in rules:
         value = tool_input.get(rule.field) if rule.tool == tool else None
         if not value or str(value).casefold() in (u.casefold() for u in rule.unless):
             continue
         if rule.action == "refuse":
-            return _RULE_REFUSED.format(id=rule.id, says=rule.says)
+            return RuleCheck(refusal=_RULE_REFUSED.format(id=rule.id, says=rule.says))
         if not take_tool_confirm(session, rule.id, tool):
-            return _TOOL_RULE_CONFIRM.format(id=rule.id, says=rule.says)
-    return None
+            return RuleCheck(refusal=_TOOL_RULE_CONFIRM.format(id=rule.id, says=rule.says))
+    return RuleCheck()
 
 
-def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> str | None:
+def _check_command(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> RuleCheck:
     lines = [words for line, _ in _list_command_lines(command) for words, _ in line if words]
     confirm = _read_confirm(command)
     fired = [r for r in rules if r.match and any(_find_matched_pattern(r, words, config) for words in lines)]
+    text = command.casefold()
+    asked = [r for r in rules if r.ask and any(fnmatch.fnmatchcase(text, f"*{g.casefold()}*") for g in r.prefilter)]
+    note = None
+    # A pattern hit with no confirm is refused anyway; with one, the rest of the command still meets every other rule.
+    if asked and config.shadow_filter_key_file and (not fired or confirm is not None):
+        answered_yes, note = _ask_rule_questions(command, asked, config)
+        fired += answered_yes
     if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
         fired = [r for r in rules if r.tool and r.action == "confirm" and r.id == confirm[0]]
     if not fired:
-        return None
+        return RuleCheck(note=note)
     if refused := next((r for r in fired if r.action == "refuse"), None):
-        return _RULE_REFUSED.format(id=refused.id, says=refused.says)
+        return RuleCheck(refusal=_RULE_REFUSED.format(id=refused.id, says=refused.says))
     rule = next((r for r in fired if confirm is None or r.id != confirm[0]), fired[0])
     request = (_TOOL_RULE_CONFIRM if rule.tool else _RULE_CONFIRM).format(id=rule.id, says=rule.says)
     if len(fired) > 1:
         ids = " and ".join(r.id for r in fired)
-        return (
-            f"bridge: this command meets rules {ids}, and a command carries one confirm: run its parts as separate "
-            f"commands.\n{request}"
-        )
+        return RuleCheck(refusal=f"bridge: this command meets rules {ids}, and a command carries one confirm: run its "
+                         f"parts as separate commands.\n{request}")  # fmt: skip
     if confirm is None:
-        return request
+        return RuleCheck(refusal=request)
     from bridge.classifier import scrub  # loads urllib, which few hooks need
 
     reason = scrub(confirm[1])
     if problem := _find_confirm_problem(rule, confirm[0], reason, session):
-        return f"{problem}\n{request}"
+        return RuleCheck(refusal=f"{problem}\n{request}")
     # The command itself is not logged: its credentials (helm --kube-token x) pass the scrub.
-    matched = next((p for words in lines if (p := _find_matched_pattern(rule, words, config))), rule.tool)
+    matched = next((p for words in lines if (p := _find_matched_pattern(rule, words, config))), rule.tool or "ask")
     append_confirm({"session": session, "id": rule.id, "match": matched, "reason": reason})
-    return None
+    return RuleCheck(note=note)
+
+
+def _ask_rule_questions(command: str, asked: list[CommandRule], config: Config) -> tuple[list[CommandRule], str | None]:
+    """One classifier call for every rule asked, on the masked command: the rules answered yes, or a note on each rule
+    left unchecked."""
+    from bridge.classifier import call_model, quotes_customer, read_noul
+
+    sent = map_command_to_sent_text(command)
+    if sent is None or quotes_customer(command):
+        why = "the command may hold a secret or a customer's words, which are never sent out"
+    else:
+        questions: dict[str, object] = {
+            r.id: {
+                "type": "noul",
+                "instructions": {"question": r.ask, "examples_true": r.yes_examples, "examples_false": r.no_examples},
+                "criteria": {"true": "Yes.", "false": "No."},
+            }
+            for r in asked
+        }
+        reply = call_model(
+            config.shadow_filter_url, config.shadow_filter_key_file, {"command": sent}, questions,
+            _RULE_QUESTION_TIMEOUT_S,
+        )  # fmt: skip
+        values = {r.id: read_noul(reply.answers or {}, r.id) for r in asked}
+        if reply.error is None and None not in values.values():
+            return [r for r in asked if (values[r.id] or 0) >= _RULE_QUESTION_THRESHOLD], None
+        why = reply.error or "no answer to " + ", ".join(i for i, v in values.items() if v is None)
+        log_error("hook PreToolUse", f"command rules {', '.join(r.id for r in asked)} not checked: {why}")
+    return [], "\n".join(_RULE_UNCHECKED.format(id=r.id, why=why, says=r.says) for r in asked)
 
 
 def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config) -> str | None:
@@ -1511,16 +1558,19 @@ def handle_pre_tool_use(
     command = cast(dict[str, object], raw_input).get("command") if isinstance(raw_input, dict) else None
     bash = payload.get("tool_name") == "Bash" and isinstance(command, str)
     # A rule in code speaks first, and its card waiver is the owner's word on that exact command.
-    if not (bash and find_rule_refusal(cast(str, command), config)) and (
-        listed := find_command_rule_refusal(payload, config)
-    ):
-        return _deny(listed)
+    rules = (
+        RuleCheck() if bash and find_rule_refusal(cast(str, command), config) else check_command_rules(payload, config)
+    )
+    if rules.refusal:
+        return _deny(rules.refusal)
     decision = _check_pre_tool_use(conn, payload, config, host_checkout, env)
-    if decision or not bash or not isinstance(command, str):
+    if _is_denial(decision) or (decision and not rules.note):
         return decision
-    notes = [find_hidden_exit_code_note(command)]
-    if host_checkout is None and config.heavy_job_load_per_core and (job := find_heavy_job(command)):
-        notes.append(find_load_note(conn, config, job, _str(payload, "session_id")))
+    notes = [json.loads(decision)["hookSpecificOutput"]["additionalContext"] if decision else "", rules.note]
+    if not decision and bash and isinstance(command, str):
+        notes.append(find_hidden_exit_code_note(command))
+        if host_checkout is None and config.heavy_job_load_per_core and (job := find_heavy_job(command)):
+            notes.append(find_load_note(conn, config, job, _str(payload, "session_id")))
     text = "\n".join(n for n in notes if n)
     return _note(text) if text else ""
 

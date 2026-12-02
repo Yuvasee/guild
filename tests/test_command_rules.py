@@ -4,10 +4,18 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
-from bridge.command_rules import CONFIRMS_LOG, TOOL_CONFIRM_MS, load_command_rules, take_tool_confirm
+from bridge.classifier import ModelAnswer
+from bridge.command_rules import (
+    CONFIRMS_LOG,
+    TOOL_CONFIRM_MS,
+    load_command_rules,
+    map_command_to_sent_text,
+    take_tool_confirm,
+)
 from bridge.config import Config
 from bridge.db import connect
 from bridge.gbridge import may_need_guard
@@ -18,6 +26,12 @@ CONFIG = Config(prod_kube_contexts=("acme-prod",), prod_kube_writable_namespaces
 SAVE_ISSUE = "mcp__claude_ai_Linear__save_issue"
 REASON = "helm list -n shop shows 1.10.3 running, this installs 1.10.4"
 HELM_PROD = "helm upgrade web ./chart --kube-context acme-prod -n shop"
+ASKING = replace(CONFIG, shadow_filter_key_file="/keys/model")
+"""A config with a classifier key: the ask rules are asked."""
+
+
+def answer(**noul: float) -> ModelAnswer:
+    return ModelAnswer(answers={k: {"noul": v} for k, v in noul.items()}, error=None, latency_ms=200)
 
 
 def decide(command: str, config: Config = CONFIG, session: str = "conv-a") -> tuple[str, str]:
@@ -199,7 +213,7 @@ def test_a_rule_in_code_speaks_before_the_list() -> None:
 
 
 def test_the_shipped_rules_load_and_a_bad_rule_is_refused(tmp_path: Path) -> None:
-    assert [r.id for r in load_command_rules()] == ["R24", "R25", "R33", "R36"]
+    assert [r.id for r in load_command_rules()] == ["R24", "R25", "R33", "R36", "R1j", "R4j"]
     bad = tmp_path / "rules.toml"
     bad.write_text('[[rule]]\nid = "X"\nmatch = ["git *"]\naction = "confirm"\nsays = "s"\n')
     with pytest.raises(ValueError, match="patterns may only use"):
@@ -234,3 +248,95 @@ def test_both_gates_send_the_rules_commands_to_the_hook(tmp_path: Path, command:
 
     assert done.stdout.strip() == "started"
     assert may_need_guard(list_guard_globs(), command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "aws secretsmanager create-secret --secret-string DEMO_SECRET_123 --name demo",
+        "aws secretsmanager update-secret --secret-string Q7d-DEMO --secret-id prod/db",
+        "aws secretsmanager update-secret --secret-string=DEMO --secret-id prod/db",
+        'aws secretsmanager create-secret --secret-string "a\\"DEMO b" --name d',
+        "aws secretsmanager create-secret --secret-string a\\ DEMO --name d",
+        "aws ssm put-parameter --name /prod/db --value 'DEMO k2' --type SecureString",
+        f"BRIDGE_CONFIRM='R24: {REASON}' {HELM_PROD} --kube-token DEMO",
+        f"BRIDGE_CONFIRM='R24: {REASON} today' {HELM_PROD} --password DEMO",
+        "API_TOKEN=DEMO curl -s localhost:8080/health; printenv",
+        "env API_TOKEN=DEMO printenv",
+        "deploy --api-key=DEMO && echo $API_KEY",
+        "echo ghp_DEMO1234567890abcd | gh auth login --with-token",
+        "curl -H 'Authorization: Bearer DEMO' https://example.com/token",
+        """curl -d '{"password": "DEMO"}' https://example.com""",
+        "cat <<EOF > .env\nTOKEN=DEMO\nEOF",
+        "echo 'token DEMO",
+    ],
+)
+def test_no_secret_value_found_in_three_review_rounds_leaves_the_machine(command: str) -> None:
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.1, R4j=0.1)) as call:
+        decide(command, ASKING)
+
+    sent = [c.args[2]["command"] for c in call.call_args_list]
+    assert not any("DEMO" in text for text in sent)
+    assert sent or "was not checked (the command may hold a secret" in decide(command, ASKING)[1]
+
+
+def test_the_sent_command_keeps_its_steps_and_names() -> None:
+    command = "aws ssm put-parameter --name /prod/x --value DEMO --overwrite && cat < .env | grep -c KEY"
+
+    assert map_command_to_sent_text(command) == (
+        "aws ssm put-parameter --name /prod/x --value '[value]' --overwrite && cat '<' .env | grep -c KEY"
+    )
+
+
+@pytest.mark.parametrize(
+    ("command", "rule", "noul", "refusal"),
+    [
+        ("cat .env", "R1j", 0.97, "bridge rule R1j: Never read secret values, even filtered. Key names only. (Refused. "
+         "To change the rule, ask your lead.)"),
+        ("printenv GITHUB_TOKEN", "R1j", 0.95, "bridge rule R1j: "),
+        ("aws ssm put-parameter --name /prod/db --value x; aws ecs update-service --cluster prod", "R4j", 0.9,
+         "bridge rule R4j needs confirmation: "),
+    ],
+)  # fmt: skip
+def test_a_rule_the_classifier_answers_yes_to_is_applied(command: str, rule: str, noul: float, refusal: str) -> None:
+    with mock.patch("bridge.classifier.call_model", return_value=answer(**{rule: noul})) as call:
+        assert decide(command, ASKING)[0].startswith(refusal)
+
+    [(_, key_file, _, questions, timeout)] = [c.args for c in call.call_args_list]
+    assert (key_file, list(questions), timeout) == ("/keys/model", [rule], 1.0)
+
+
+def test_a_confirm_for_one_rule_leaves_the_rest_of_the_command_to_the_classifier() -> None:
+    reason = "R25: The owner asked for a CI re-run on this branch today"
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.95)):
+        refusal, _ = decide(f"BRIDGE_CONFIRM='{reason}' git commit --allow-empty -m x; cat .env", ASKING)
+
+    assert refusal.startswith("bridge rule R1j: ") and confirms() == []
+
+
+def test_a_no_passes_and_a_pattern_hit_or_no_prefilter_match_or_no_key_asks_nothing() -> None:
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.1)) as call:
+        assert decide("kubectl --context test-cluster describe secret web", ASKING) == ("", "")
+        assert decide("ls -la", ASKING) == ("", "")
+        assert decide("git commit --allow-empty -m token", ASKING)[0].startswith("bridge rule R25 ")
+        assert decide("cat .env") == ("", "")
+    assert call.call_count == 1
+
+
+def test_a_rule_the_classifier_cannot_answer_lets_the_command_run_with_a_note() -> None:
+    failed = ModelAnswer(answers=None, error="timeout", latency_ms=1000)
+    with mock.patch("bridge.classifier.call_model", return_value=failed):
+        refusal, note = decide("printenv GITHUB_TOKEN", ASKING)
+
+    assert refusal == ""
+    assert note == (
+        "bridge: rule R1j was not checked (timeout); the rule: Never read secret values, even filtered. Key names only."
+    )
+    assert "R1j not checked: timeout" in (Path(os.environ["BRIDGE_STATE_DIR"]) / "errors.log").read_text()
+
+
+def test_a_command_quoting_a_customer_is_not_sent() -> None:
+    with mock.patch("bridge.classifier.call_model") as call:
+        _, note = decide("echo 'customer said: my token expired' | grep token", ASKING)
+
+    assert call.call_count == 0 and "R1j was not checked" in note
