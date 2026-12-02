@@ -192,7 +192,6 @@
     // A changed text colour decides again whether the page takes the dark canvas.
     applyTheme(chosen);
   }
-  // Also run when the page opens: a copy saved from the browser while dark holds turned shapes.
   function giveShapesBack() {
     [].forEach.call(document.querySelectorAll("[data-ds-turned]"), function (el) {
       el.setAttribute("style", el.getAttribute("data-ds-turned"));
@@ -630,9 +629,11 @@
   }
 
   function start() {
+    // A copy saved from the browser while dark holds its turned shapes and mark, and also the mark that ends start.
+    giveShapesBack();
+    root.classList.remove("ds-turned");
     if (root.hasAttribute("data-ds-done")) return;
     root.setAttribute("data-ds-done", "");
-    giveShapesBack();
     applyTheme(chosen);
     centre(); theme(); borders(); ownNumbers(); links(); inlineCode(); codeBreaks(); chips(); callouts(); blocks(); stickyTop();
     wideTables(); themeSwitch(); fields();

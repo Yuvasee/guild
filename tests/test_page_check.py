@@ -707,11 +707,16 @@ def test_a_page_with_only_light_colours_of_its_own_turns_dark_when_dark_is_chose
 
 
 def test_a_diagram_saved_while_dark_opens_in_its_own_colours_when_light(browser: str) -> None:
-    saved = page('<svg><rect class="box" data-ds-turned="fill:#f6eefa" style="fill: hsl(280 64% 10%);"/></svg>')
+    served = convert_page_to_themed(convert_served_page_to_styled(page('<svg><rect class="box"/></svg>')), "light")
+    # As the browser saves it: with the marks the live page carried, opened from the file, not served again.
+    saved = served.replace(b"<html>", b'<html class="ds-turned ds-dark" data-ds-done="">').replace(
+        b'<rect class="box"/>', b'<rect class="box" data-ds-turned="fill:#f6eefa" style="fill: hsl(280 64% 10%);"/>'
+    )
     read_box = """window.addEventListener("load", function () {
       var box = document.querySelector(".box"), out = document.createElement("script");
       out.type = "application/json"; out.id = "bridge-probe-out";
-      out.textContent = JSON.stringify({ fill: getComputedStyle(box).fill, mark: box.hasAttribute("data-ds-turned") });
+      out.textContent = JSON.stringify({ fill: getComputedStyle(box).fill, mark: box.hasAttribute("data-ds-turned"),
+        root: document.documentElement.className });
       document.body.appendChild(out); });"""
-    got = render_reading(convert_page_to_themed(convert_served_page_to_styled(saved), "light"), None, browser, read_box)
-    assert got == {"fill": "rgb(246, 238, 250)", "mark": False}, got
+    got = render_reading(saved, None, browser, read_box)
+    assert got["fill"] == "rgb(246, 238, 250)" and not got["mark"] and "ds-turned" not in got["root"], got
