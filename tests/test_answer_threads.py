@@ -120,6 +120,43 @@ def test_a_reply_on_an_answers_card_joins_it_and_the_follow_up_goes_to_the_last_
     assert card["id"] == item and [who for who, _ in thread_of(card)] == [OWNER, "alex", OWNER]
 
 
+def test_a_follow_up_goes_to_the_assistant_once_the_last_writers_tab_is_closed(conn: sqlite3.Connection) -> None:
+    item = add_post(conn, AIDE, "done", "Export fixed", "", [], [], 1000)
+    question = reply_on_answer(conn, item, "Is the weekly one fixed too?", OWNER, "aide", 2000)
+    answer = reply(conn, ALEX, question.message_id, "Not yet; tomorrow.", 3000)
+    conn.execute("UPDATE instances SET ended_at = 3500 WHERE conversation_id = ?", (ALEX.conversation_id,))
+
+    follow_up = reply_on_answer(conn, item, "Who takes it over?", OWNER, "aide", 4000)
+
+    assert [r.handle for r in follow_up.recipients] == ["aide"]
+    reply_to = conn.execute("SELECT reply_to FROM messages WHERE id = ?", (follow_up.message_id,)).fetchone()[0]
+    assert reply_to == answer, "it stays in the card's thread"
+
+
+def test_an_answer_to_a_reply_sent_before_cards_kept_threads_joins_that_card(conn: sqlite3.Connection) -> None:
+    item = add_post(conn, AIDE, "done", "Export fixed", "", [], [], 1000)
+    aide = resolve_tab(conn, AIDE.conversation_id, AIDE.handle)
+    body = f'Reply on aide\'s done post A#{item} "Export fixed": Is the weekly one fixed too?'
+    earlier = send_message(conn, Party(USER_CONVERSATION, OWNER), [aide], "info", body, 2000)
+    conn.execute("UPDATE messages SET board = 1 WHERE id = ?", (earlier.message_id,))
+
+    reply(conn, AIDE, earlier.message_id, "Yes, both.", 3000)
+
+    [card] = answer_cards(conn)
+    assert card["id"] == item and thread_of(card) == [(OWNER, body), ("aide", "Yes, both.")]
+
+
+def test_a_card_with_a_new_reply_moves_to_the_top(conn: sqlite3.Connection) -> None:
+    room, _ = post_from_user_to_room(conn, Config(), OWNER, "Why is the export slow?", 1000, None)
+    first = reply(conn, AIDE, room.message_id, "It reads every row.", 2000)
+    add_post(conn, AIDE, "done", "Export fixed", "", [], [], 3000)
+    assert [c["text"] for c in answer_cards(conn)] == ["Export fixed", "Why is the export slow?"]
+
+    reply(conn, ALEX, first, "An index fixes it.", 4000)
+
+    assert [c["text"] for c in answer_cards(conn)] == ["Why is the export slow?", "Export fixed"]
+
+
 def test_the_cards_thread_leaves_out_acks_and_locked_tabs(conn: sqlite3.Connection) -> None:
     room, _ = post_from_user_to_room(conn, Config(), OWNER, "Who owns the export?", 1000, None)
     reply(conn, AIDE, room.message_id, "Alex does.", 2000)

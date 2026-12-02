@@ -136,7 +136,7 @@ state.now = 5000;
 const answer = { id: 1, ref: "A#1", at: 1000, kind: "done", from: "alex", unread: false, ask: null, can_reply: false,
   text: "ABC-12 shipped, ABC-19 not, notes at https://docs.example/report?issue=ABC-12&view=full",
   body: "acme/web#3, acme/2fa-tools#42 and /p/lambda-jobs (/p/lambda-jobs#runs); /p/nope, XYZ-9 and <b>x</b> stay text",
-  links, refs };
+  links, refs, thread: [] };
 const card = renderAnswerCard(answer);
 const body = card.children.find((k) => k.className === "links");
 eq(anchors(body), [["Lambda jobs run log", "http://127.0.0.1:8765/p/lambda-jobs"],

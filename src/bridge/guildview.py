@@ -912,8 +912,8 @@ def _map_open_posts_to_needs(
 
 
 def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[str], str]) -> list[dict[str, object]]:
-    """Done and insight posts the owner has not OK'd yet, newest first, however old; past ANSWERS_MAX, the page
-    says how many more wait."""
+    """Done and insight posts the owner has not OK'd yet, newest first by their own time or their thread's last
+    message, however old; past ANSWERS_MAX, the page says how many more wait."""
     marks = ",".join("?" * len(ANSWER_KINDS))
     titles = {page.slug: page.title for page in list_pages(conn)}
     answers: list[dict[str, object]] = []
@@ -923,7 +923,9 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                u.ask_id, a.words AS ask_words, u.thread_id
         FROM user_items u LEFT JOIN asks a ON a.id = u.ask_id
         WHERE u.source = 'agent' AND u.kind IN ({marks}) AND u.resolved_at IS NULL
-        ORDER BY u.created_at DESC, u.id DESC
+        ORDER BY max(u.created_at,
+                     coalesce((SELECT max(m.created_at) FROM messages m WHERE m.thread_id = u.thread_id), 0)) DESC,
+                 u.id DESC
         """,
         sorted(ANSWER_KINDS),
     ):

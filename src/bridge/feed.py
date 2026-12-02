@@ -385,7 +385,7 @@ def reply_on_answer(
 ) -> SendResult:
     """The owner's reply on an Answers item reaches the assistant, tied to the item and naming its author: a worker
     may be closed, and the assistant routes it on; the post stays until the owner's OK. Once the item has a thread,
-    the reply goes into it, to the session that wrote there last."""
+    the reply goes into it, to the session that wrote there last while its tab is open."""
     text = check_user_words(text)
     row = conn.execute(
         "SELECT kind, text, from_handle, thread_id FROM user_items WHERE id = ? AND source = 'agent'", (item_id,)
@@ -396,10 +396,9 @@ def reply_on_answer(
     body = f'Reply on {row["from_handle"]}\'s {row["kind"]} post {ref} "{row["text"]}": {text}'
     thread_id = int(row["thread_id"]) if row["thread_id"] is not None else None
     last = find_last_session_message(conn, thread_id) if thread_id is not None else None
-    if last is None:
+    to = resolve_tab(conn, str(last["from_conversation"]), str(last["from_handle"])) if last is not None else None
+    if to is None or not to.pid:
         to = resolve_handle(conn, assistant)
-    else:
-        to = resolve_tab(conn, str(last["from_conversation"]), str(last["from_handle"]))
     if locked is not None and locked(to.conversation_id):
         raise MessageStateError(f"{to.handle}'s tab is locked, so nobody would read the reply; keep it and send later")
     sent = send_message(
@@ -428,6 +427,8 @@ _QUESTION_ON_CARD_RE = re.compile(
     r'Question on your (\w+) (Q#\d+) "(.*)", which stays open until .+? chooses: (.*)', re.S
 )
 """The message reply_on_card writes for the owner's question on a card."""
+_REPLY_ON_ANSWER_RE = re.compile(r"Reply on .+?'s \w+ post A#(\d+) \"")
+"""The message reply_on_answer writes for the owner's reply on an Answers card."""
 
 
 def add_reply_to_answer_card(conn: sqlite3.Connection, message_id: int, at_ms: int) -> int | None:
@@ -447,6 +448,18 @@ def add_reply_to_answer_card(conn: sqlite3.Connection, message_id: int, at_ms: i
     root = conn.execute("SELECT from_conversation, board, body FROM messages WHERE id = ?", (thread_id,)).fetchone()
     if root is None or root["from_conversation"] != USER_CONVERSATION or not root["board"]:
         return None
+    if (earlier := _REPLY_ON_ANSWER_RE.match(str(root["body"]))) is not None:
+        # The owner replied on this Answers card before cards kept their thread: the answer joins that card.
+        marks = ",".join("?" * len(ANSWER_KINDS))
+        linked = conn.execute(
+            f"""
+            UPDATE user_items SET thread_id = coalesce(thread_id, ?), opened_at = NULL, resolved_at = NULL
+            WHERE id = ? AND source = 'agent' AND kind IN ({marks})
+            """,
+            (thread_id, int(earlier[1]), *sorted(ANSWER_KINDS)),
+        )
+        if linked.rowcount:
+            return int(earlier[1])
     title, body = convert_owner_question_to_card_text(str(root["body"]))
     cursor = conn.execute(
         """
