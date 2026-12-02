@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 from bridge.agent_typing import record_own_typing
 from bridge.board import (
+    ACK_POST,
     BODY_MAX_CHARS,
     SYSTEM_CONVERSATION,
     USER_CONVERSATION,
@@ -59,8 +60,8 @@ from bridge.tabinput import (
 FEED_KINDS = {"blocked": "blocker", "decision": "action", "done": "info", "insight": "info"}
 OPEN_KINDS = frozenset({"blocked", "decision"})
 """Kinds that wait for the user's answer; the others are news."""
-ANSWER_KINDS = frozenset({"done", "insight"})
-"""News for the owner: the dashboard's Answers column."""
+ANSWER_KINDS = frozenset({"done", "insight", "answer"})
+"""News for the owner: the dashboard's Answers column. An answer card is made by bridge from a thread, never posted."""
 OPTIONS_MAX = 6
 OPTION_MAX_CHARS = 60
 LINKS_MAX = 8
@@ -383,22 +384,87 @@ def reply_on_answer(
     locked: Callable[[str], bool] | None = None,
 ) -> SendResult:
     """The owner's reply on an Answers item reaches the assistant, tied to the item and naming its author: a worker
-    may be closed, and the assistant routes it on; the post stays until the owner's OK."""
+    may be closed, and the assistant routes it on; the post stays until the owner's OK. Once the item has a thread,
+    the reply goes into it, to the session that wrote there last."""
     text = check_user_words(text)
     row = conn.execute(
-        "SELECT kind, text, from_handle FROM user_items WHERE id = ? AND source = 'agent'", (item_id,)
+        "SELECT kind, text, from_handle, thread_id FROM user_items WHERE id = ? AND source = 'agent'", (item_id,)
     ).fetchone()
     ref = convert_item_id_to_answer_ref(item_id)
     if row is None or row["kind"] not in ANSWER_KINDS:
         raise MessageStateError(f"no done or insight post {ref}")
     body = f'Reply on {row["from_handle"]}\'s {row["kind"]} post {ref} "{row["text"]}": {text}'
-    to = resolve_handle(conn, assistant)
+    thread_id = int(row["thread_id"]) if row["thread_id"] is not None else None
+    last = find_last_session_message(conn, thread_id) if thread_id is not None else None
+    if last is None:
+        to = resolve_handle(conn, assistant)
+    else:
+        to = resolve_tab(conn, str(last["from_conversation"]), str(last["from_handle"]))
     if locked is not None and locked(to.conversation_id):
-        raise MessageStateError(f"{assistant}'s tab is locked, so nobody would read the reply; keep it and send later")
-    sent = send_message(conn, Party(USER_CONVERSATION, user), [to], "info", body, at_ms)
+        raise MessageStateError(f"{to.handle}'s tab is locked, so nobody would read the reply; keep it and send later")
+    sent = send_message(
+        conn, Party(USER_CONVERSATION, user), [to], "info", body, at_ms,
+        reply_to=int(last["id"]) if last is not None else None, thread_id=thread_id,
+    )  # fmt: skip
     conn.execute("UPDATE messages SET board = 1 WHERE id = ?", (sent.message_id,))
+    if thread_id is None:
+        conn.execute("UPDATE user_items SET thread_id = ? WHERE id = ?", (sent.message_id, item_id))
     mark_answer_opened(conn, item_id, at_ms)
     return sent
+
+
+def find_last_session_message(conn: sqlite3.Connection, thread_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT id, from_conversation, from_handle FROM messages
+        WHERE thread_id = ? AND from_conversation NOT IN (?, ?) AND post_type IS NOT ? AND cancelled_at IS NULL
+        ORDER BY id DESC LIMIT 1
+        """,
+        (thread_id, USER_CONVERSATION, SYSTEM_CONVERSATION, ACK_POST),
+    ).fetchone()
+
+
+_QUESTION_ON_CARD_RE = re.compile(
+    r'Question on your (\w+) (Q#\d+) "(.*)", which stays open until .+? chooses: (.*)', re.S
+)
+"""The message reply_on_card writes for the owner's question on a card."""
+
+
+def add_reply_to_answer_card(conn: sqlite3.Connection, message_id: int, at_ms: int) -> int | None:
+    """A session's reply in a thread the owner started on the board (a question on a card, a reply on an Answers card,
+    a team-chat post) puts that thread on one Answers card, and each later reply marks it new again. The owner's answer
+    on a question card is not on the board, so the replies to it ("Relayed.") make no card."""
+    reply = conn.execute(
+        "SELECT thread_id, from_conversation, from_handle FROM messages WHERE id = ?", (message_id,)
+    ).fetchone()
+    thread_id = int(reply["thread_id"])
+    card = conn.execute(
+        "SELECT id FROM user_items WHERE thread_id = ? AND source = 'agent' ORDER BY id LIMIT 1", (thread_id,)
+    ).fetchone()
+    if card is not None:
+        conn.execute("UPDATE user_items SET opened_at = NULL, resolved_at = NULL WHERE id = ?", (card["id"],))
+        return int(card["id"])
+    root = conn.execute("SELECT from_conversation, board, body FROM messages WHERE id = ?", (thread_id,)).fetchone()
+    if root is None or root["from_conversation"] != USER_CONVERSATION or not root["board"]:
+        return None
+    title, body = convert_owner_question_to_card_text(str(root["body"]))
+    cursor = conn.execute(
+        """
+        INSERT INTO user_items (created_at, from_conversation, from_handle, severity, text, source, kind, body,
+                                thread_id)
+        VALUES (?, ?, ?, 'info', ?, 'agent', 'answer', ?, ?)
+        """,
+        (at_ms, reply["from_conversation"], reply["from_handle"], title, body, thread_id),
+    )
+    return int(cursor.lastrowid or 0)
+
+
+def convert_owner_question_to_card_text(question: str) -> tuple[str, str | None]:
+    """(title, body): the owner's own words as the title; for a question on a card, the card it was asked on."""
+    if match := _QUESTION_ON_CARD_RE.fullmatch(question):
+        kind, ref, card_title, words = match.groups()
+        return convert_text_to_preview(words, USER_ITEM_MAX_CHARS), f'On your {kind} {ref} "{card_title}"'
+    return convert_text_to_preview(question, USER_ITEM_MAX_CHARS), None
 
 
 def mark_answer_opened(conn: sqlite3.Connection, item_id: int, at_ms: int) -> bool:

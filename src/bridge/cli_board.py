@@ -42,6 +42,7 @@ from bridge.feed import (
     TO_LEAD,
     WORKER_REPORT,
     add_post,
+    add_reply_to_answer_card,
     batch_grace_ms,
     build_decision_body,
     convert_command_to_waiver_text,
@@ -288,6 +289,7 @@ def cmd_reply(args: argparse.Namespace, conn: sqlite3.Connection, config: Config
                 goes_now=bool(args.now),
                 prod_alarm=prod_alarm,
             )
+            add_reply_to_answer_card(conn, result.message_id, at)
     except MessageStateError as exc:
         raise UsageError(str(exc)) from exc
     nudge_recipients([original_sender])

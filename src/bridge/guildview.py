@@ -920,7 +920,7 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
     for row in conn.execute(
         f"""
         SELECT u.id, u.created_at, u.from_conversation, u.from_handle, u.kind, u.text, u.body, u.links, u.opened_at,
-               u.ask_id, a.words AS ask_words
+               u.ask_id, a.words AS ask_words, u.thread_id
         FROM user_items u LEFT JOIN asks a ON a.id = u.ask_id
         WHERE u.source = 'agent' AND u.kind IN ({marks}) AND u.resolved_at IS NULL
         ORDER BY u.created_at DESC, u.id DESC
@@ -943,9 +943,26 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 "unread": row["opened_at"] is None,
                 "ask": {"id": row["ask_id"], "words": row["ask_words"]} if row["ask_id"] is not None else None,
                 "can_reply": True,
+                "thread": _load_answer_thread(conn, config, row["thread_id"]),
             }
         )
     return answers
+
+
+def _load_answer_thread(conn: sqlite3.Connection, config: Config, thread_id: int | None) -> list[dict[str, object]]:
+    if thread_id is None:
+        return []
+    return [
+        {"id": row["id"], "at": row["created_at"], "who": row["from_handle"], "body": row["body"]}
+        for row in conn.execute(
+            """
+            SELECT id, created_at, from_conversation, from_handle, body FROM messages
+            WHERE thread_id = ? AND post_type IS NOT ? AND cancelled_at IS NULL ORDER BY id
+            """,
+            (thread_id, ACK_POST),
+        )
+        if not is_conversation_locked(conn, config, str(row["from_conversation"]))
+    ]
 
 
 def map_stored_links_to_card_links(stored: str | None, titles: dict[str, str]) -> list[dict[str, str]]:

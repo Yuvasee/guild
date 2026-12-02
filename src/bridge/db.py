@@ -1040,6 +1040,11 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN doc_first_known INTEGER NOT NULL DEFAULT 1;
     UPDATE review_prs SET doc_first_known = 0 WHERE doc_at IS NOT NULL;
     """,
+    # The messages thread an Answers card shows under it: the owner's question and the replies to it.
+    """
+    ALTER TABLE user_items ADD COLUMN thread_id INTEGER;
+    CREATE INDEX user_items_thread ON user_items (thread_id) WHERE thread_id IS NOT NULL;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200
