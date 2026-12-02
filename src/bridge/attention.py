@@ -321,7 +321,6 @@ def map_page_to_ranked_page(
     )
     place = {item.key: index for index, item in enumerate(ranking)}
     position = _map_projects_to_positions(projects, short_names)
-    unranked = _list_unranked_priority_prs(queued, projects, position, set(place))
     leads = [
         _map_lead_to_ranked_holds(lead, place, position, queued)
         for lead in cast(list[dict[str, object]], guild.get("leads", []))
@@ -344,7 +343,6 @@ def map_page_to_ranked_page(
                     projects, _map_projects_to_labels(projects, position, queued, short_names), strict=True
                 )
             ],
-            "unranked": unranked,
             "estimate_rule": ESTIMATE_RULE,
         },
     }
@@ -388,28 +386,6 @@ def _move_children_of_held_prs_to_drafts(prs: list[dict[str, object]]) -> list[d
     return [
         {**pr, "group": DRAFTS, "group_why": moved[str(pr["ref"])]} if str(pr["ref"]) in moved else pr for pr in prs
     ]
-
-
-def _list_unranked_priority_prs(
-    queued: list[QueuedPr], projects: list[Project], position: _Positions, ranked: set[str]
-) -> list[dict[str, str]]:
-    """Every PR of a priority project waiting for the owner that has no place in the ranking, with its reason; one that
-    has not passed its gates sits with the drafts in progress instead."""
-    parents = map_prs_to_parents(queued)
-    by_ref = {pr.ref: pr for pr in queued}
-    listed: list[dict[str, str]] = []
-    for pr in queued:
-        index = _find_project_position(pr, position)
-        if index == _NO_PROJECT or pr.group != WAITING_FOR_YOU or pr.ref in ranked:
-            continue
-        parent = by_ref.get(parents.get(pr.ref, ""))
-        why = (
-            f"follows {parent.label}, which is not ranked"
-            if parent and parent.ref not in ranked
-            else f"waits on the lead that owns it ({pr.state})"
-        )
-        listed.append({"ref": pr.ref, "label": pr.label, "project": projects[index].name, "why": str(why)})
-    return listed
 
 
 def _map_lead_to_ranked_holds(

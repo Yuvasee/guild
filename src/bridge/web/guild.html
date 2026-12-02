@@ -2676,13 +2676,10 @@ function renderQueue() {
   if (on) renderQueueFreshness(queue);
   const attention = state.attention;
   renderPriority(attention.priority);
-  if (!on || !changed("queue", { prs: queue.prs, error: queue.error, dry_run: queue.dry_run, ranking: attention.ranking, unranked: attention.unranked, sort: queueSort, form: queueForm })) return;
+  if (!on || !changed("queue", { prs: queue.prs, error: queue.error, dry_run: queue.dry_run, ranking: attention.ranking, sort: queueSort, form: queueForm })) return;
   const previous = box.querySelector(".tablewrap");
   const scrolled = previous ? previous.scrollLeft : 0;
   box.replaceChildren();
-  for (const item of attention.unranked || []) {
-    box.append(el("div", "quiet", "Not ranked: " + item.label + " (" + item.project + "): " + item.why));
-  }
   if (queue.prs.length) {
     const table = el("table", "pipeline");
     const head = el("tr");

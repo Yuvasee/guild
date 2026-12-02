@@ -312,26 +312,21 @@ def test_the_page_puts_an_unranked_pr_right_after_its_parent_within_its_group() 
     assert [item["key"] for item in attention["ranking"]] == ["parent", "other"]
 
 
-def test_a_priority_project_pr_left_out_of_the_ranking_is_listed_with_its_reason() -> None:
+def test_the_page_keeps_a_pr_with_the_owner_s_comments_open_in_its_group_below_the_numbered_ones() -> None:
     def review(ref: str, **extra: Any) -> dict[str, Any]:
-        return {**asdict(queued(ref, issue_keys=("PROJ-39",))), "issue_keys": ["PROJ-39"], **extra}
+        return {**asdict(queued(ref)), "issue_keys": ["PROJ-39"], **extra}
 
-    prs: list[dict[str, Any]] = [
-        review("parent", state="comments open"),
-        review("child", stack_parent="parent"),
-        review("ranked", loc=1),
-        {**review("elsewhere"), "issue_keys": []},
-    ]
+    prs = [review("commented", state=COMMENTS_OPEN), review("big", loc=900), review("small", loc=1)]
 
     page = map_page_to_ranked_page({"needs": []}, {"prs": prs}, [ONBOARDING])
 
-    attention: Any = page["attention"]
-    assert [item["key"] for item in attention["ranking"]] == ["ranked", "elsewhere"]
-    assert attention["unranked"] == [
-        {"ref": "parent", "label": "parent", "project": "onboarding",
-         "why": "waits on the lead that owns it (comments open)"},
-        {"ref": "child", "label": "child", "project": "onboarding", "why": "follows parent, which is not ranked"},
+    shown: Any = page["reviews"]
+    assert [(pr["ref"], pr["group"]) for pr in shown["prs"]] == [
+        ("small", "waiting"), ("big", "waiting"), ("commented", "waiting"),
     ]  # fmt: skip
+    attention: Any = page["attention"]
+    assert [item["key"] for item in attention["ranking"]] == ["small", "big"]
+    assert "unranked" not in attention
 
 
 def test_estimates_are_rough_and_size_only_and_a_fix_has_none_since_its_size_is_unknown() -> None:
@@ -962,7 +957,6 @@ def test_a_stack_child_of_a_pr_held_by_its_gates_sits_with_the_drafts_in_progres
         "drafts", "drafts", "drafts", "waiting"
     ]  # fmt: skip
     assert shown["child"]["group_why"] == "in progress: follows parent, which has not passed its gates"
-    assert cast(Any, page["attention"])["unranked"] == []
 
 
 def test_lead_role_says_who_verifies_an_ask_by_the_verify_key() -> None:
