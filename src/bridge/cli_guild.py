@@ -483,6 +483,7 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = sub.add_parser("notes", help="a lead's or the assistant's notes that outlive conversations")
     p.add_argument("lead", nargs="?", help="default: your own")
     p.add_argument("--write", action="store_true", help="replace your notes from stdin")
+    p.add_argument("--append", action="store_true", help="add stdin to the end of your notes, keeping the rest")
     p.add_argument("--handovers", action="store_true", help="show handovers from other tabs")
     p.set_defaults(func=cmd_notes)
 
@@ -1809,7 +1810,7 @@ def cmd_dream(args: argparse.Namespace, conn: sqlite3.Connection, config: Config
 
 def cmd_notes(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     if args.lead:
-        if args.write:
+        if args.write or args.append:
             raise UsageError("a lead writes only its own notes")
         lead = get_lead(conn, str(args.lead))
         directory, owner = lead_dir(lead.name), lead.display_name
@@ -1818,8 +1819,16 @@ def cmd_notes(args: argparse.Namespace, conn: sqlite3.Connection, config: Config
     else:
         lead = _my_lead(conn, config)
         directory, owner = lead_dir(lead.name), lead.display_name
-    if args.write:
+    if args.write and args.append:
+        raise UsageError("--write replaces the notes and --append adds to them: give one")
+    if args.write or args.append:
         text = sys.stdin.read()
+        if args.append:
+            if not text.strip():
+                raise UsageError("nothing to append: pipe the line in on stdin")
+            # A one-line --write replaced whole notes more than once; this keeps them.
+            kept = read_notes(directory).rstrip()
+            text = (kept + "\n" if kept else "") + text.strip() + "\n"
         write_notes(directory, text)
         print(f"notes saved for {owner}")
         if (size := measure_chars(text.strip())) > NOTES_INJECT_MAX_CHARS:

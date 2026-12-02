@@ -329,6 +329,20 @@ def test_notes_outlive_the_conversation_and_are_cut_to_budget(
     assert measure_chars(long_start) <= INJECT_MAX_CHARS
 
 
+def test_append_adds_a_line_and_keeps_the_notes(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
+    team = Team(bridge_env, spawn_process)
+    team.enroll()
+    team.start(team.a, "conv-a")
+    team.guild("notes", "--write", pid=team.a, stdin="Owns PROJ-33.\nReviews before merge.\n")
+    added = team.guild("notes", "--append", pid=team.a, stdin="PROJ-34 waits on a reply.\n")
+    both = team.guild("notes", "--write", "--append", pid=team.a, stdin="x")
+
+    assert added.returncode == 0, added.stderr
+    notes = (bridge_env.state_dir / "leads" / "alex" / "notes.md").read_text()
+    assert notes == "Owns PROJ-33.\nReviews before merge.\nPROJ-34 waits on a reply.\n"
+    assert both.returncode == 2
+
+
 def test_notes_over_the_limit_reach_the_lead_from_their_newest_end(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
