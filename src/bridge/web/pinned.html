@@ -132,6 +132,8 @@ list.addEventListener("click", async (event) => {
   setTimeout(() => { button.textContent = "Copy"; button.classList.remove("done"); }, 1500);
 });
 
+const savingStars = new Set();
+
 function showStar(button, starred) {
   button.setAttribute("aria-pressed", String(starred));
   button.title = starred ? "Unstar" : "Star";
@@ -142,6 +144,9 @@ list.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-star]");
   if (!button) return;
   const node = button.closest("article");
+  // Two saves of one item can reach the server out of order, so a click waits for the one before it.
+  if (savingStars.has(node.id)) return;
+  savingStars.add(node.id);
   const starred = button.getAttribute("aria-pressed") !== "true";
   try {
     const response = await fetch(`/api/pinned/${node.id}/star`, {
@@ -153,6 +158,8 @@ list.addEventListener("click", async (event) => {
   } catch (error) {
     count.textContent = "The star was not saved";
     return;
+  } finally {
+    savingStars.delete(node.id);
   }
   listTurn++;
   if (!node.isConnected) return;
