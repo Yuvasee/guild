@@ -185,6 +185,38 @@ def test_migration_63_creates_pages_and_survives_reconnect(tmp_path: Path) -> No
     assert "CREATE TABLE pages" in MIGRATIONS[62]
 
 
+def test_rows_from_before_creation_times_were_kept_read_as_created_before(tmp_path: Path) -> None:
+    source = make_source(tmp_path, "src", "index.html")
+    before = next(i for i, m in enumerate(MIGRATIONS) if "created_known" in m)
+    with closing(sqlite3.connect(tmp_path / "old.db")) as raw:
+        for migration in MIGRATIONS[:before]:
+            raw.executescript(migration)
+        raw.execute(f"PRAGMA user_version = {before}")
+        for slug, archived_at in (("old", None), ("again", 2000)):
+            raw.execute(
+                "INSERT INTO pages (slug, title, source_dir, shared, created_by, updated_at, archived_at, created_at)"
+                " VALUES (?, ?, ?, 0, 'alex', 1000, ?, 1000)",
+                (slug, slug, str(source), archived_at),
+            )
+        for number, doc_at in ((1, 1000), (2, None)):
+            raw.execute(
+                "INSERT INTO review_prs (repo, number, title, url, draft, head, head_oid, base, loc, updated_at,"
+                " first_seen_at, fetched_at, doc_at) VALUES ('o/r', ?, 't', 'u', 0, 'h', 'o', 'main', 1, '', 1, 1, ?)",
+                (number, doc_at),
+            )
+        raw.commit()
+
+    with closing(connect(tmp_path / "old.db")) as db:
+        docs = db.execute("SELECT number, doc_first_known FROM review_prs ORDER BY number").fetchall()
+        assert [tuple(row) for row in docs] == [(1, 0), (2, 1)]
+        add_page(db, "again", "Again", str(source), None, False, "alex", 3000)
+        add_page(db, "new", "New", str(source), None, False, "alex", 3000)
+        cards = {item.key: item.html for item in list_pinned_items(db, PinnedRequest()).items}
+    assert "Created before <time" in cards["page-old"]
+    for key in ("page-again", "page-new"):
+        assert "Created <time" in cards[key] and "Created before" not in cards[key]
+
+
 @pytest.mark.parametrize(
     ("path", "slug"),
     [
@@ -293,6 +325,7 @@ def test_routes_serve_the_local_page_and_its_folder_never_a_hosted_copy(
     (source / "img").mkdir()
     (source / "img" / "a.svg").write_text("<svg/>")
     (tmp_path / "secret.txt").write_text("outside")
+    (source / "other.html").write_text("<body><p>other</p></body>")
     empty = make_source(tmp_path, "empty", "index.html")
     with closing(bridge_env.connect()) as db:
         add_page(db, "live", "Live <i>page</i>", str(source), ARTIFACT, True, "alex", 1000)
@@ -303,9 +336,16 @@ def test_routes_serve_the_local_page_and_its_folder_never_a_hosted_copy(
     (empty / "index.html").unlink()
 
     assert request_without_redirect(dashboard + "/p/live") == (302, "/p/live/", "")
-    served_page = convert_page_to_zoomable(f"<!doctype html>{build_doc_style()}<title>x</title>".encode()).decode()
-    assert request_without_redirect(dashboard + "/p/live/") == (200, None, served_page), "no body tag, no times line"
+    served_page = "<!doctype html>" + build_doc_style() + "<title>x</title>"
+    status, location, live = request_without_redirect(dashboard + "/p/live/")
+    assert (status, location) == (200, None)
+    assert live.startswith(served_page + '<div data-bridge-added="times"'), "no body tag: the times line is at the end"
+    assert live.endswith("</div>" + convert_page_to_zoomable(b"").decode())
     assert (source / "index.html").read_text() == "<!doctype html><title>x</title>", "the style is added as served"
+    other = http_request(dashboard + "/p/live/other.html")
+    assert other.startswith('<body><div data-bridge-added="times"') and " &middot; Updated " in other
+    (source / "other.html").write_text(other)
+    assert http_request(dashboard + "/p/live/other.html").count('data-bridge-added="times"') == 1, "saved and served"
     assert request_without_redirect(dashboard + "/p/live/img/a.svg") == (200, None, "<svg/>")
     for outside in ("/p/live/../secret.txt", "/p/live/%2e%2e/secret.txt", "/p/live/nope.png"):
         status, location, body = request_without_redirect(dashboard + outside)
@@ -382,5 +422,5 @@ def test_a_served_page_with_a_body_tag_carries_its_created_and_updated_line(
         add_page(db, "live", "Live", str(source), None, False, "alex", 1000)
     status, _, body = request_without_redirect(dashboard + "/p/live/")
     times = re.search(r'<div data-bridge-added="times"[^>]*>([^<]*)</div>', body)
-    assert status == 200 and times and re.fullmatch(r"Created .+ · Updated .+", times.group(1))
+    assert status == 200 and times and re.fullmatch(r"Created .+ &middot; Updated .+", times.group(1))
     assert body.index(times.group(0)) < body.index("<h1>x</h1>")

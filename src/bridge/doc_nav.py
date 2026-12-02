@@ -591,8 +591,8 @@ def convert_doc_to_viewable(doc: bytes) -> bytes:
 
 
 def find_insert_point_after_body(text: str) -> int | None:
-    """Just after the page's own <body> tag; None without one, or when the text cannot be read as HTML. A part put
-    elsewhere could close the implicit head. Script text and quoted attributes are not mistaken for tags."""
+    """Just after the page's own <body> tag; None without one, or when the text cannot be read as HTML. Script text
+    and quoted attributes are not mistaken for tags."""
     scanner = _DocScanner(text)
     try:
         scanner.feed(text)

@@ -908,11 +908,17 @@ def test_the_page_serves_registered_docs_only_and_sandboxed(
 
     with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/doc", timeout=5) as response:
         served = response.read()
-        assert served.endswith(b"<p>First reader: passed.</p>" + convert_page_to_zoomable(b""))
+        zoomed = b"<p>First reader: passed.</p>" + convert_page_to_zoomable(b"")
+        assert zoomed + b'<div data-bridge-added="times"' in served
         assert b'<style id="bridge-doc-view"' in served
         assert response.headers["Content-Security-Policy"] == "sandbox allow-scripts"
         assert response.headers["Cache-Control"] == "no-store"
         assert b"window.bridgeTheme=" not in served
+    assert b">Created " in served
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET doc_first_known = 0")
+    with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/doc", timeout=5) as response:
+        assert b">Created before " in response.read()
     (Path(env["BRIDGE_STATE_DIR"]) / "theme").write_text("light\n")
     with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/doc", timeout=5) as response:
         assert b'window.bridgeTheme="light";</script><style id="bridge-doc-style"' in response.read()

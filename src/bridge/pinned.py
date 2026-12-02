@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from importlib.resources import files
 
 from bridge.pages import Page, list_pages, read_page_updated_at
-from bridge.pins import Pin, list_pins, map_ms_to_day, map_ms_to_short_html, map_pin_to_html
+from bridge.pins import Pin, list_pins, map_known_to_created_word, map_ms_to_day, map_ms_to_short_html, map_pin_to_html
 
 PAGE_SIZE = 30
 MAX_LIMIT = 1000
@@ -93,7 +93,8 @@ def map_page_to_html(page: Page) -> str:
         "shared" if page.shared else "private",
     ]
     meta.append(f"by {e(page.created_by)}")
-    meta.append(f"Created {map_ms_to_short_html(page.created_at)} · Updated {map_ms_to_short_html(page.updated_at)}")
+    created = f"{map_known_to_created_word(page.created_known)} {map_ms_to_short_html(page.created_at)}"
+    meta.append(f"{created} · Updated {map_ms_to_short_html(page.updated_at)}")
     return (
         f'<article class="pin page" id="page-{e(page.slug)}" data-day="{e(map_ms_to_day(page.updated_at))}">'
         '<h2><span class="badge">Page</span>'

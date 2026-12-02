@@ -391,6 +391,11 @@ def map_pin_to_html(pin: Pin) -> str:
     )
 
 
+def map_known_to_created_word(created_known: bool) -> str:
+    """When the creation time was not kept, the stored time is only known to be no earlier than it."""
+    return "Created" if created_known else "Created before"
+
+
 def map_ms_to_short_html(ms: int) -> str:
     at = datetime.fromtimestamp(ms / 1000)
     return f'<time datetime="{at.isoformat(timespec="seconds")}">{map_ms_to_short_when(ms, now_ms())}</time>'

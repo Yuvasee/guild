@@ -1033,6 +1033,13 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN doc_first_at INTEGER;
     UPDATE review_prs SET doc_first_at = doc_at WHERE doc_at IS NOT NULL;
     """,
+    # The times filled in above are not creation times: 0 marks them, and they show as "Created before".
+    """
+    ALTER TABLE pages ADD COLUMN created_known INTEGER NOT NULL DEFAULT 1;
+    UPDATE pages SET created_known = 0;
+    ALTER TABLE review_prs ADD COLUMN doc_first_known INTEGER NOT NULL DEFAULT 1;
+    UPDATE review_prs SET doc_first_known = 0 WHERE doc_at IS NOT NULL;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

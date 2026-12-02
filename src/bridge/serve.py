@@ -380,6 +380,10 @@ LOOP_LOOK_EVERY_MS = 60_000
 LOOP_BACK = "bridge: serve's loop {loop} finishes rounds again, after {minutes} min without one."
 
 
+def _convert_html_to_timed(html: bytes, page: Page) -> bytes:
+    return convert_page_to_timed(html, page.created_at, page.created_known, read_page_updated_at(page), now_ms())
+
+
 class DashboardState:
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -464,12 +468,9 @@ class DashboardState:
                 return 404, None, _HTML, map_missing_page_to_html(name, False).encode()
             kind = mimetypes.guess_type(found.name)[0] or "application/octet-stream"
             body = found.read_bytes()
-            return (
-                200,
-                None,
-                kind,
-                convert_page_to_pinpointed(convert_page_to_zoomable(body)) if kind == "text/html" else body,
-            )
+            if kind == "text/html":
+                body = convert_page_to_pinpointed(convert_page_to_zoomable(_convert_html_to_timed(body, page)))
+            return 200, None, kind, body
         if not urllib.parse.urlsplit(path).path.endswith("/"):
             query = urllib.parse.urlsplit(path).query
             return 302, f"/p/{page.slug}/" + (f"?{query}" if query else ""), "", b""
@@ -483,13 +484,11 @@ class DashboardState:
             _HTML,
             convert_page_to_pinpointed(
                 convert_page_to_zoomable(
-                    convert_page_to_timed(
+                    _convert_html_to_timed(
                         convert_page_to_themed(
                             convert_served_page_to_styled(html_file.read_bytes()), self.read_theme()
                         ),
-                        page.created_at,
-                        read_page_updated_at(page),
-                        now_ms(),
+                        page,
                     )
                 )
             ),
@@ -1201,11 +1200,13 @@ class DashboardState:
     def _add_doc_times(self, doc: bytes, repo: str, number: int) -> bytes:
         with self._connection() as conn:
             row = conn.execute(
-                "SELECT doc_first_at, doc_at FROM review_prs WHERE repo = ? AND number = ?", (repo, number)
+                "SELECT doc_first_at, doc_first_known, doc_at FROM review_prs WHERE repo = ? AND number = ?",
+                (repo, number),
             ).fetchone()
         if row is None or row["doc_at"] is None:
             return doc
-        return convert_page_to_timed(doc, row["doc_first_at"] or row["doc_at"], row["doc_at"], now_ms())
+        first_at = row["doc_first_at"] or row["doc_at"]
+        return convert_page_to_timed(doc, first_at, bool(row["doc_first_known"]), row["doc_at"], now_ms())
 
     def is_doc_key(self, key: str | None, repo: str, number: int) -> bool:
         # Bytes: a header may carry any character, and compare_digest refuses non-ASCII text.

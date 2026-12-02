@@ -40,6 +40,7 @@ class Page:
     updated_at: int
     archived_at: int | None
     created_at: int
+    created_known: bool
 
 
 @dataclass(frozen=True)
@@ -140,7 +141,7 @@ def add_page(
         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
         ON CONFLICT (slug) DO UPDATE SET title = excluded.title, source_dir = excluded.source_dir,
           artifact_url = excluded.artifact_url, shared = excluded.shared, created_by = excluded.created_by,
-          updated_at = excluded.updated_at, archived_at = NULL, created_at = excluded.created_at
+          updated_at = excluded.updated_at, archived_at = NULL, created_at = excluded.created_at, created_known = 1
         """,
         (slug, title, str(source_dir), url, int(shared), by, now, now),
     )
@@ -364,6 +365,7 @@ def _map_row_to_page(row: sqlite3.Row) -> Page:
         updated_at=int(row["updated_at"]),
         archived_at=row["archived_at"],
         created_at=int(row["created_at"]),
+        created_known=bool(row["created_known"]),
     )
 
 
