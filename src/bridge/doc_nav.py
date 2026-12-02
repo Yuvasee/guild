@@ -43,6 +43,7 @@ _PARTS = {
     "pinpoint": "the pinpoint widget",
     "zoom": "the diagram zoom",
     "times": "the created and updated line",
+    "download": "the download link",
 }
 """What each value of the mark names."""
 _LEGACY_IDS = {NAV_ID: "bar", VIEW_ID: "viewer", DOC_STYLE_ID: "style", "ds-theme": "switch", "bdv-pop": "popover"}
@@ -311,7 +312,7 @@ class _DocScanner(HTMLParser):
             self.after_doctype = self.text.index(">", self.position()) + 1
 
 
-def _build_tag(tag: str, attrs: list[tuple[str, str | None]]) -> str:
+def build_tag(tag: str, attrs: list[tuple[str, str | None]]) -> str:
     return f"<{tag}" + "".join(f" {k}" if v is None else f' {k}="{html.escape(v)}"' for k, v in attrs) + ">"
 
 
@@ -410,7 +411,7 @@ class _AddedScanner(HTMLParser):
             self._unwrap[-1] = (tag, self._unwrap[-1][1] + 1)
         classes = (named.get("class") or "").split()
         if tag == "code" and "ds-long" in classes and not closed:
-            rebuilt = _build_tag(tag, _drop_classes(attrs, lambda c: c == "ds-long"))
+            rebuilt = build_tag(tag, _drop_classes(attrs, lambda c: c == "ds-long"))
             self._code = (at, rebuilt, [], 0)
             self._note("the code line breaks")
             return
@@ -423,7 +424,7 @@ class _AddedScanner(HTMLParser):
             new = _drop_classes(new, lambda c: c in _SCRIPT_CLASSES)
             self._note("the layout classes")
         if new is not attrs:
-            self.edits.append((at, end, _build_tag(tag, new)))
+            self.edits.append((at, end, build_tag(tag, new)))
 
     def _edit_root(self, attrs: list[tuple[str, str | None]], at: int, end: int) -> None:
         named = dict(attrs)
@@ -457,7 +458,7 @@ class _AddedScanner(HTMLParser):
         piece = (
             _ATTR_RE.sub(lambda m: "" if m.group(1).lower() in dropped else m.group(0), tag_text)
             if kept_as_is
-            else (_build_tag("html", new))
+            else (build_tag("html", new))
         )
         self.edits.append((at, end, piece))
         self.found.insert(0, "the marks on <html>")

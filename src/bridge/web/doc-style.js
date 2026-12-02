@@ -99,6 +99,16 @@
       });
       bar.appendChild(b);
     });
+    // Bridge says where the page's one-file copy is; the copy itself carries no such line, so no link.
+    if (window.bridgeDownload) {
+      var save = document.createElement("a");
+      save.href = window.bridgeDownload;
+      save.setAttribute("download", "");
+      save.textContent = "\u2913 HTML";
+      save.title = "Download HTML: this page as one file to send";
+      bar.setAttribute("aria-label", "Theme and download");
+      bar.appendChild(save);
+    }
     document.body.appendChild(bar);
     pressed(chosen);
   }

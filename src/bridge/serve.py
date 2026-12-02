@@ -76,7 +76,13 @@ from bridge.config import Config, config_path, db_path, load_config, state_dir
 from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_screen, record_context_screens
 from bridge.db import connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
-from bridge.doc_nav import THEMES, convert_page_to_themed, convert_page_to_zoomable, convert_served_page_to_styled
+from bridge.doc_nav import (
+    THEMES,
+    convert_doc_to_viewable,
+    convert_page_to_themed,
+    convert_page_to_zoomable,
+    convert_served_page_to_styled,
+)
 from bridge.doc_times import convert_page_to_timed
 from bridge.dream import (
     ALL,
@@ -126,6 +132,7 @@ from bridge.leads import is_conversation_locked
 from bridge.notify import release_urgent_notice, show_notification, take_next_urgent_notice
 from bridge.outage import FailureSpell, LoopStalls, OutageNotices
 from bridge.owner_stats import PR_CACHE_FILE, PromptReader, PrStore, map_db_to_stats
+from bridge.page_download import convert_page_to_download, convert_page_to_downloadable
 from bridge.pages import (
     Page,
     find_html_file,
@@ -486,13 +493,35 @@ class DashboardState:
                 convert_page_to_zoomable(
                     _convert_html_to_timed(
                         convert_page_to_themed(
-                            convert_served_page_to_styled(html_file.read_bytes()), self.read_theme()
+                            convert_page_to_downloadable(
+                                convert_served_page_to_styled(html_file.read_bytes()), f"/p/{page.slug}/download"
+                            ),
+                            self.read_theme(),
                         ),
                         page,
                     )
                 )
             ),
         )
+
+    def page_download(self, slug: str) -> tuple[str, bytes] | None:
+        """The page as one file to send by hand, and its file name; None when there is no such live page to show."""
+        with self._connection() as conn:
+            page = find_page(conn, slug)
+        if page is None or page.archived_at is not None:
+            return None
+        html_file = find_html_file(Path(page.source_dir).expanduser())
+        if html_file is None:
+            return None
+
+        def read_asset(name: str) -> tuple[str, bytes] | None:
+            found = find_page_file(page, name)
+            if found is None:
+                return None
+            return mimetypes.guess_type(found.name)[0] or "application/octet-stream", found.read_bytes()
+
+        served = convert_page_to_zoomable(convert_served_page_to_styled(html_file.read_bytes()))
+        return f"{page.slug}.html", convert_page_to_download(served, read_asset)
 
     def _tell_owner_of_sourceless_page(self, page: Page) -> None:
         """Whoever opened it saw nothing, so its owner hears so, once per page per half hour."""
@@ -1194,8 +1223,20 @@ class DashboardState:
         if doc is None:
             return None
         key = build_doc_key(self.pinpoint_secret, repo, number)
-        themed = convert_page_to_zoomable(convert_page_to_themed(doc, self.read_theme()))
+        downloadable = convert_page_to_downloadable(doc, f"/reviews/{repo}/{number}/doc/download")
+        themed = convert_page_to_zoomable(convert_page_to_themed(downloadable, self.read_theme()))
         return convert_doc_to_pinpointed(self._add_doc_times(themed, repo, number), repo, number, key)
+
+    def review_doc_download(self, repo: str, number: int) -> tuple[str, bytes] | None:
+        """The review doc as one file to send by hand, and its file name: without the line on top that says it is
+        behind the PR, which only this dashboard keeps current."""
+        with self._connection() as conn:
+            doc = read_registered_doc(conn, repo, number)
+        if doc is None:
+            return None
+        viewable = convert_page_to_zoomable(convert_doc_to_viewable(doc))
+        one_file = convert_page_to_download(viewable, lambda name: self.read_review_image(repo, number, name))
+        return f"{repo.replace('/', '-')}-{number}.html", one_file
 
     def _add_doc_times(self, doc: bytes, repo: str, number: int) -> bytes:
         with self._connection() as conn:
@@ -1775,6 +1816,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(200, "text/javascript; charset=utf-8", script.read_bytes())
             else:
                 self._send(404, "text/plain", b"pinpoint is not installed")
+        elif match := re.fullmatch(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/doc/download", self.path):
+            self._send_download(self.state.review_doc_download(match.group(1), int(match.group(2))))
+        elif match := re.fullmatch(r"/p/([a-z0-9-]{1,80})/download", self.path):
+            self._send_download(self.state.page_download(match.group(1)))
         elif match := re.fullmatch(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/doc", self.path):
             doc = self.state.read_review_doc(match.group(1), int(match.group(2)))
             if doc is None:
@@ -2034,11 +2079,18 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # An opaque origin: its scripts can draw diagrams but cannot call this server's API.
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Content-Security-Policy", "sandbox allow-scripts")
+        self.send_header("Content-Security-Policy", "sandbox allow-scripts allow-downloads")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_download(self, found: tuple[str, bytes] | None) -> None:
+        if found is None:
+            self._send(404, "text/plain", b"nothing to download here")
+            return
+        name, body = found
+        self._send(200, "text/html; charset=utf-8", body, (("Content-Disposition", f'attachment; filename="{name}"'),))
 
     def _send_card(self, body: str) -> None:
         # Holds passwords: never cached, and its inline script is the only code it may run.

@@ -911,7 +911,7 @@ def test_the_page_serves_registered_docs_only_and_sandboxed(
         zoomed = b"<p>First reader: passed.</p>" + convert_page_to_zoomable(b"")
         assert zoomed + b'<div data-bridge-added="times"' in served
         assert b'<style id="bridge-doc-view"' in served
-        assert response.headers["Content-Security-Policy"] == "sandbox allow-scripts"
+        assert response.headers["Content-Security-Policy"] == "sandbox allow-scripts allow-downloads"
         assert response.headers["Cache-Control"] == "no-store"
         assert b"window.bridgeTheme=" not in served
     assert b">Created " in served

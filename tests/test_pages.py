@@ -336,7 +336,8 @@ def test_routes_serve_the_local_page_and_its_folder_never_a_hosted_copy(
     (empty / "index.html").unlink()
 
     assert request_without_redirect(dashboard + "/p/live") == (302, "/p/live/", "")
-    served_page = "<!doctype html>" + build_doc_style() + "<title>x</title>"
+    download = '<script data-bridge-added="download">window.bridgeDownload="/p/live/download";</script>'
+    served_page = "<!doctype html>" + download + build_doc_style() + "<title>x</title>"
     status, location, live = request_without_redirect(dashboard + "/p/live/")
     assert (status, location) == (200, None)
     assert live.startswith(served_page + '<div data-bridge-added="times"'), "no body tag: the times line is at the end"
