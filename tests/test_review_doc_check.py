@@ -529,6 +529,12 @@ def test_the_visible_layer_has_a_word_budget_that_leaves_fields_out() -> None:
     )
     field = FIELD.format("new").replace("Why the order was refunded.", words(20))
     assert problems(make_doc(last=CARDS.format(field * 60))) == [], "Fields is reference, uncounted"
+    near_limit = "<details open><summary>More</summary>" + ("<p>" + words(20) + "</p>") * 39 + "</details>"
+    short_footer = "<footer><p>" + " ".join([words(10)] * 4) + "</p></footer>"
+    assert problems(make_doc(where=near_limit + WHERE, last=short_footer)) == [], "a 40-word footer is uncounted"
+    long_footer = short_footer.replace("</p>", " " + words(10) + "</p>")
+    (refused,) = problems(make_doc(where=near_limit + WHERE, last=long_footer))
+    assert "words before anything is opened" in refused, "a longer footer counts like any text"
 
 
 def test_a_folds_summary_starts_with_the_point_not_an_id() -> None:

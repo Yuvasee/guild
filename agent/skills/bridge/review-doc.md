@@ -70,7 +70,7 @@ short.
 - **The visible layer** is the verdict strip, headings, one-line summaries, short bullets, tables and diagrams. Outside
   **Fields** it holds at most 900 words (the install's `doc_visible_max_words`), about four minutes of reading: fold
   summary lines count, fold bodies, diagrams and code blocks do not. **Fields** is reference the owner reads whole,
-  so it is not counted.
+  so it is not counted, nor is a `<footer>` line of PR numbers of 40 words or fewer (a longer footer counts).
 - **No walls of text.** A visible paragraph runs to three lines at most. Anything longer becomes bullets or goes into
   a `<details>` under the line it supports.
 - **Short sentences.** No sentence in the visible part of **In short**, **User story** (if any) and **What changes and

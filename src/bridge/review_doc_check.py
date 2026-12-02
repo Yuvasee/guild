@@ -456,6 +456,10 @@ def find_other_pr_problems(page: str, number: int, repo: str = "") -> list[str]:
     ]
 
 
+FOOTER_MAX_WORDS = 40
+"""A footer this short (the line of other PRs' numbers) is left out of the visible words; a longer one counts."""
+
+
 @dataclass
 class DocBody:
     """What the doc shows before anything is opened, and the text of each h2 section, folds included."""
@@ -463,7 +467,7 @@ class DocBody:
     strip: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     """The verdict strip before the first h2: each label (dt) and its line (dd)."""
     visible_words: int = 0
-    """Words outside closed folds (fold summaries count), diagrams, code blocks and Fields."""
+    """Words outside closed folds (fold summaries count), diagrams, code blocks, Fields and a short footer."""
     sections: dict[str, str] = field(default_factory=dict[str, str])
     summaries: list[str] = field(default_factory=list[str])
 
@@ -478,7 +482,9 @@ class _BodyReader(HTMLParser):
         self._section: list[str] | None = None
         self._section_name = ""
         self._in_fields = False
+        self._footer = 0
         self._visible: list[str] = []
+        self._footer_text: list[str] = []
         self._summary: list[str] | None = None
         self._strip = 0
         self._label: list[str] | None = None
@@ -496,6 +502,8 @@ class _BodyReader(HTMLParser):
             return
         if tag not in _INLINE_TAGS:
             self._space()
+        if tag == "footer":
+            self._footer += 1
         if tag == "h2" and not self._folded():
             self._end_heading()
             self._end_section()
@@ -524,6 +532,8 @@ class _BodyReader(HTMLParser):
             return
         if tag not in _INLINE_TAGS:
             self._space()
+        if tag == "footer":
+            self._footer = max(0, self._footer - 1)
         if tag == "h2":
             self._end_heading()
         elif tag == "dd" and self._strip == 1:
@@ -551,14 +561,17 @@ class _BodyReader(HTMLParser):
             if part is not None:
                 part.append(data)
         if not self._folded() and not self._in_fields:
-            self._visible.append(data)
+            (self._footer_text if self._footer else self._visible).append(data)
 
     def close(self) -> None:
         super().close()
         self._end_heading()
         self._end_section()
         self._end_strip_line()
-        self.body.visible_words = count_words("".join(self._visible))
+        footer_words = count_words("".join(self._footer_text))
+        self.body.visible_words = count_words("".join(self._visible)) + (
+            footer_words if footer_words > FOOTER_MAX_WORDS else 0
+        )
 
     def _space(self) -> None:
         self.handle_data(" ")
