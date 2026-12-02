@@ -44,6 +44,8 @@
    color-scheme; the script sets ds-cs only then. */
 :where(:root.ds-cs){color-scheme:light dark}
 :root.ds-cs[data-theme="dark"]{color-scheme:dark!important}:root.ds-cs[data-theme="light"]{color-scheme:light!important}
+/* A light page the script turned dark: text it left uncoloured and form controls take the dark scheme. */
+:root.ds-turned{color-scheme:dark!important}
 
 /* Theme switch: light / dark / auto, top right. */
 #ds-theme{position:fixed;top:8px;right:8px;z-index:2147483100;display:flex;gap:2px;padding:3px;border-radius:999px;

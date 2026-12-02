@@ -620,3 +620,68 @@ def test_an_interrupted_page_check_stops_its_browser_and_helpers(bridge_env: Bri
         if check.poll() is None:
             check.kill()
     assert is_gone(int(helper.read_text()))
+
+
+LIGHT_ONLY_PAGE = page(
+    '<main><p class="hero">Decided</p><div class="card"><p class="lead">Refunds</p><span class="chip">db</span></div>'
+    '<svg width="300" height="100"><style>.node{fill:#ececff}.edge{stroke:#333333}.label{fill:#333333}'
+    ".dark-node{fill:#1f3b63}</style>"
+    '<rect class="node" width="100" height="40"/><rect class="dark-node" x="150" width="100" height="40"/>'
+    '<path class="edge" d="M0 80h300"/><text class="label" y="60">step</text>'
+    '<rect class="own" style="fill:#f6eefa" y="60" width="9" height="9"/></svg></main>'
+    # A diagram drawn after load, as Mermaid draws one, with a stylesheet of its own.
+    "<script>addEventListener('load', () => setTimeout(() => document.querySelector('main').insertAdjacentHTML("
+    "'beforeend', '<svg><style>.late{fill:#f0f0f0}</style><rect class=late width=9 height=9 /></svg>'), 50));"
+    "</script>",
+    "<style>:root{--ink:#16181d}body{background:#f4f5f7;color:var(--ink)}.card{background:#fff}"
+    ".chip{background:#1f3b63;color:#fff}.hero{background:linear-gradient(135deg,#e8eefc,rgb(227,244,241))}</style>",
+)
+READ_COLOURS = """
+window.addEventListener("load", function () { setTimeout(function () {
+  function read() {
+    var q = function (s, p) { return getComputedStyle(document.querySelector(s))[p]; };
+    return { root: document.documentElement.className, body: q("body", "backgroundColor"), ink: q(".lead", "color"),
+      card: q(".card", "backgroundColor"), chip: q(".chip", "backgroundColor"), chipInk: q(".chip", "color"),
+      node: q(".node", "fill"), darkNode: q(".dark-node", "fill"), edge: q(".edge", "stroke"),
+      label: q(".label", "fill"), late: q(".late", "fill"), own: q(".own", "fill"),
+      hero: q(".hero", "backgroundImage") };
+  }
+  var first = read(), other = document.querySelector('#ds-theme [data-theme-choice="' +
+    (first.root.indexOf("ds-dark") >= 0 ? "light" : "dark") + '"]');
+  other.click();
+  var out = document.createElement("script"); out.type = "application/json"; out.id = "bridge-probe-out";
+  out.textContent = JSON.stringify({ first: first, switched: read() });
+  document.body.appendChild(out);
+}, 300); });
+"""
+
+
+def luma(colour: str) -> float:
+    r, g, b = (float(x) for x in colour[colour.index("(") + 1 : colour.index(")")].split(",")[:3])
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def test_a_page_with_only_light_colours_of_its_own_turns_dark_when_dark_is_chosen_and_back(browser: str) -> None:
+    served = convert_served_page_to_styled(LIGHT_ONLY_PAGE)
+    as_written = {
+        "body": "rgb(244, 245, 247)", "ink": "rgb(22, 24, 29)", "card": "rgb(255, 255, 255)",
+        "chip": "rgb(31, 59, 99)", "chipInk": "rgb(255, 255, 255)", "node": "rgb(236, 236, 255)",
+        "darkNode": "rgb(31, 59, 99)", "edge": "rgb(51, 51, 51)", "label": "rgb(51, 51, 51)",
+        "late": "rgb(240, 240, 240)", "own": "rgb(246, 238, 250)",
+        "hero": "linear-gradient(135deg, rgb(232, 238, 252), rgb(227, 244, 241))",
+    }  # fmt: skip
+    dark_first = render_reading(convert_page_to_themed(served, "dark"), None, browser, READ_COLOURS)
+    light_first = render_reading(convert_page_to_themed(served, "light"), None, browser, READ_COLOURS)
+    for dark, light in ((dark_first["first"], dark_first["switched"]), (light_first["switched"], light_first["first"])):
+        assert "ds-dark" in dark["root"] and "ds-turned" in dark["root"], dark
+        for surface in ("body", "card", "node", "late", "own"):
+            assert luma(dark[surface]) < 40, (surface, dark)
+        stops = dark["hero"].split("rgb")[1:]
+        assert len(stops) == 2 and all(luma("rgb" + stop) < 40 for stop in stops), dark["hero"]
+        for ink in ("ink", "edge", "label"):
+            assert luma(dark[ink]) > 180, (ink, dark)
+        assert {k: dark[k] for k in ("chip", "chipInk", "darkNode")} == {
+            k: as_written[k] for k in ("chip", "chipInk", "darkNode")
+        }, "a dark shape with light text of its own stays as written"
+        assert "ds-light" in light["root"] and "ds-turned" not in light["root"], light
+        assert {k: v for k, v in light.items() if k != "root"} == as_written, light

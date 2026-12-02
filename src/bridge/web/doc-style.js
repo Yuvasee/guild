@@ -130,20 +130,122 @@
   }
 
   function clear(c) { return !c || c === "transparent" || /rgba\(.*,\s*0\)$/.test(c); }
-  function theme() {
+  function pageIsDark() {
     var bg = getComputedStyle(document.body).backgroundColor;
     if (clear(bg)) bg = getComputedStyle(root).backgroundColor;
-    var dark;
-    if (clear(bg)) {
-      // No background of its own: the canvas is white unless the page opted into a dark colour scheme.
-      var scheme = getComputedStyle(root).colorScheme || "";
-      dark = /dark/.test(scheme) && (!/light/.test(scheme) || !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches));
-    } else {
-      var m = bg.match(/[\d.]+/g);
-      dark = 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2] < 128;
-    }
+    if (!clear(bg)) return luma(bg) < 128;
+    // No background of its own: the canvas is white unless the page opted into a dark colour scheme.
+    var scheme = getComputedStyle(root).colorScheme || "";
+    return /dark/.test(scheme) && (!/light/.test(scheme) || systemDark());
+  }
+  function systemDark() { return !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches); }
+  function theme() {
+    var wantDark = chosen === "dark" || (chosen === "auto" && systemDark());
+    if (turned && !wantDark) turnColours(false);
+    if (turned) turnColours(true);
+    else if (wantDark && !pageIsDark()) turnColours(true);
+    var dark = pageIsDark();
     root.classList.toggle("ds-dark", dark);
     root.classList.toggle("ds-light", !dark);
+  }
+
+  // Dark chosen on a page whose own colours stay light: the colours in its stylesheets are turned in place, a light
+  // background dark and dark text light, each keeping its hue; light gives them back. Inline styles outside a diagram,
+  // SVG attributes and images keep theirs. Bridge's own sheets already have a dark palette.
+  var TURNED_PROPS = ["background-color", "color", "fill", "stroke"];
+  var GRADIENT_STOP = /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/gi;
+  var turned = false, turnedRules = new Map(), colourProbe = null;
+  function turnColours(on) {
+    if (!on) {
+      turnedRules.forEach(function (own, style) {
+        Object.keys(own).forEach(function (prop) { style.setProperty(prop, own[prop][0], own[prop][1]); });
+      });
+      turnedRules.clear();
+    } else {
+      colourProbe = document.createElement("i");
+      colourProbe.hidden = true;
+      colourProbe.style.color = "transparent";
+      document.body.appendChild(colourProbe);
+      var writes = [];
+      [].forEach.call(document.styleSheets || [], function (sheet) {
+        var owner = sheet.ownerNode;
+        if (owner && owner.closest && owner.closest("[data-bridge-added]")) return;
+        try { turnRules(sheet.cssRules, writes); } catch (e) { /* another origin */ }
+      });
+      // Mermaid writes a diagram's own style lines (style X fill:…) onto its shapes.
+      [].forEach.call(document.querySelectorAll("svg [style]"), function (el) {
+        if (!turnedRules.has(el.style)) turnStyle(el.style, writes);
+      });
+      colourProbe.remove();
+      // Read first, then write: a write between two reads would make the browser restyle the whole page each time.
+      writes.forEach(function (w) { w[0].setProperty(w[1], w[2], w[3]); });
+    }
+    turned = on;
+    root.classList.toggle("ds-turned", on);
+    // A changed text colour decides again whether the page takes the dark canvas.
+    applyTheme(chosen);
+  }
+  function turnRules(rules, writes) {
+    for (var i = 0; i < rules.length; i++) {
+      var rule = rules[i];
+      if (rule.style && !turnedRules.has(rule.style)) turnStyle(rule.style, writes);
+      if (rule.cssRules) turnRules(rule.cssRules, writes);
+      else if (rule.styleSheet) try { turnRules(rule.styleSheet.cssRules, writes); } catch (e) { /* another origin */ }
+    }
+  }
+  function turnStyle(style, writes) {
+    var own = {};
+    TURNED_PROPS.forEach(function (prop) {
+      var written = prop, value = style.getPropertyValue(prop);
+      // A shorthand that names a variable leaves its longhands empty until the page is drawn.
+      if (!value && prop === "background-color") value = style.getPropertyValue(written = "background");
+      var rgb = value && colourOf(value);
+      if (!rgb) return;
+      var light = luma("rgb(" + rgb + ")"), to = null;
+      var grey = Math.max.apply(null, rgb) - Math.min.apply(null, rgb) < 52;
+      if ((prop === "background-color" || prop === "fill") && light >= 160) to = turnLightness(rgb, true);
+      // A dark shape in a diagram that is not grey carries light text of its own and stays.
+      else if (light < 128 && (prop === "color" || (prop !== "background-color" && grey))) {
+        to = turnLightness(rgb, false);
+      }
+      if (!to) return;
+      own[written] = [value, style.getPropertyPriority(written)];
+      writes.push([style, prop, to, own[written][1]]);
+    });
+    // A light gradient behind turned text would leave that text light on light.
+    var image = style.getPropertyValue("background-image"), lightStop = false;
+    var turnedImage = /gradient\(/.test(image) && image.replace(GRADIENT_STOP, function (stop) {
+      var rgb = colourOf(stop);
+      if (!rgb || luma("rgb(" + rgb + ")") < 160) return stop;
+      lightStop = true;
+      return turnLightness(rgb, true);
+    });
+    if (lightStop) {
+      own["background-image"] = [image, style.getPropertyPriority("background-image")];
+      writes.push([style, "background-image", turnedImage, own["background-image"][1]]);
+    }
+    turnedRules.set(style, own);
+  }
+  // [r, g, b] of a colour value as the page resolves it (its own variables included); none for one see-through.
+  function colourOf(value) {
+    if (/currentcolor|inherit|initial|unset|revert/i.test(value)) return null;
+    // A background is not inherited: a variable that holds no colour leaves it see-through, never the parent's.
+    colourProbe.style.backgroundColor = "";
+    colourProbe.style.backgroundColor = value;
+    var m = getComputedStyle(colourProbe).backgroundColor.match(/[\d.]+/g);
+    if (!m || (m.length > 3 && +m[3] < 0.5)) return null;
+    return [+m[0], +m[1], +m[2]];
+  }
+  // Lightness turned over, hue and saturation kept: a background to a dark one, text to a light one.
+  function turnLightness(rgb, background) {
+    var r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, d = max - min, h = 0, s = 0;
+    if (d) {
+      s = d / (1 - Math.abs(2 * l - 1));
+      h = max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    }
+    var to = background ? 0.07 + (1 - l) * 0.6 : 1 - l * 0.85;
+    return "hsl(" + Math.round(h * 60) + " " + Math.round(s * 100) + "% " + Math.round(to * 100) + "%)";
   }
 
   function links() {
@@ -490,6 +592,13 @@
   window.addEventListener("resize", function () { stickyTop(); wideTables(); });
   // A table in a closed fold has no width until the fold opens.
   window.addEventListener("toggle", function () { wideTables(); }, true);
+  // A diagram drawn after load (Mermaid) brings a stylesheet of its own, which a turned page turns too.
+  function bringsStyle(node) {
+    return node.nodeName.toLowerCase() === "style" || !!(node.querySelector && node.querySelector("style"));
+  }
+  if (window.MutationObserver) new MutationObserver(function (changes) {
+    if (turned && changes.some(function (c) { return [].some.call(c.addedNodes, bringsStyle); })) turnColours(true);
+  }).observe(root, { childList: true, subtree: true });
   window.addEventListener("storage", function (e) {
     if (e.key === THEME_KEY) switchTheme(knownTheme(e.newValue));
   });
