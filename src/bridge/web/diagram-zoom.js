@@ -51,7 +51,7 @@
   function place(el, btn) { move(measure(el, btn)); }
   function placeAll() {
     var spots = [];
-    buttons.forEach(function (btn, el) { spots.push(measure(el, btn)); });
+    buttons.forEach(function (btn, el) { if (!btn.hidden) spots.push(measure(el, btn)); });
     spots.forEach(move);
   }
 
@@ -82,12 +82,14 @@
 
   function scan() {
     buttons.forEach(function (btn, el) {
-      var r = el.isConnected && el.getBoundingClientRect();
-      // Gone, or hidden (a closed fold): the button goes too, and comes back when the diagram shows again.
-      if (!r || (!r.width && !r.height)) {
+      if (!el.isConnected) {
         btn.remove();
         buttons.delete(el);
+        return;
       }
+      // A hidden diagram (a closed fold) keeps its button, hidden so Tab skips it, until it shows again.
+      var r = el.getBoundingClientRect();
+      btn.hidden = !r.width && !r.height;
     });
     var found = document.querySelectorAll("svg,img");
     for (var i = 0; i < found.length; i++) {
@@ -175,15 +177,16 @@
       view.y = (H - h * view.s) / 2;
       draw();
     }
-    function zoomAt(px, py, factor) {
+    // The point under (fromX, fromY) ends under (toX, toY): the same point for a wheel, the moving midpoint for a pinch.
+    function zoomMove(fromX, fromY, toX, toY, factor) {
       var s = Math.min(Math.max(view.s * factor, 0.05), 40);
-      view.x = px - (px - view.x) * (s / view.s);
-      view.y = py - (py - view.y) * (s / view.s);
+      view.x = toX - (fromX - view.x) * (s / view.s);
+      view.y = toY - (fromY - view.y) * (s / view.s);
       view.s = s;
       draw();
     }
 
-    var pointers = new Map(), pinch = 0;
+    var pointers = new Map(), pinch = null;
     function measurePinch() {
       var p = Array.from(pointers.values());
       return { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
@@ -192,7 +195,7 @@
       if (e.target === closeButton) return;
       overlay.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pointers.size === 2) pinch = measurePinch().d;
+      if (pointers.size === 2) pinch = measurePinch();
       overlay.classList.add("bdz-drag");
     });
     overlay.addEventListener("pointermove", function (e) {
@@ -207,13 +210,13 @@
       last.y = e.clientY;
       if (pointers.size === 2) {
         var now = measurePinch();
-        if (pinch) zoomAt(now.x, now.y, now.d / pinch);
-        pinch = now.d;
+        if (pinch) zoomMove(pinch.x, pinch.y, now.x, now.y, now.d / pinch.d);
+        pinch = now;
       }
     });
     function endPointer(e) {
       pointers.delete(e.pointerId);
-      pinch = 0;
+      pinch = null;
       if (!pointers.size) overlay.classList.remove("bdz-drag");
     }
     overlay.addEventListener("pointerup", endPointer);
@@ -223,7 +226,7 @@
       // A trackpad pinch arrives as a wheel with ctrlKey and small steps.
       var step = e.ctrlKey ? 0.01 : 0.0015;
       var dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-      zoomAt(e.clientX, e.clientY, Math.exp(-dy * step));
+      zoomMove(e.clientX, e.clientY, e.clientX, e.clientY, Math.exp(-dy * step));
     }, { passive: false });
     overlay.addEventListener("dblclick", fit);
     overlay.addEventListener("dragstart", function (e) { e.preventDefault(); });
@@ -268,6 +271,8 @@
     document.addEventListener("load", scanSoon, true);
     document.addEventListener("toggle", scanSoon, true);
     window.addEventListener("resize", scanSoon);
+    // A box scrolled sideways moves its diagrams but changes nothing the observer sees.
+    document.addEventListener("scroll", function (e) { if (e.target !== document) scanSoon(); }, true);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();

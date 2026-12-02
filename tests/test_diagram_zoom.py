@@ -184,13 +184,48 @@ tintedButton.fire("click");
 eq(overlay().style.background, "rgb(255, 255, 255)");
 overlay().children.find((n) => n.className === "bdz-close").fire("click");
 
-// A diagram hidden after it got a button (a fold closed) loses it, and a stale button opens nothing.
-tinted.size = [0, 0];
-observed([{ target: body }]);
+const rescan = async () => {
+  observed([{ target: body }]);
+  await new Promise((done) => setTimeout(done, 200));
+};
+
+// Scrolling the figure sideways moves its diagram; the button follows to the figure's visible edge.
+eq(tintedButton.style.left, "632px");
+tinted.x = -200;
+for (const fn of docListeners.scroll) fn({ target: figure });
 await new Promise((done) => setTimeout(done, 200));
-eq(buttons().includes(tintedButton), false);
+eq(tintedButton.style.left, "432px");
+tinted.x = 0;
+
+// A diagram hidden after it got a button (a fold closed) keeps that one button, hidden, and it opens nothing.
+for (let i = 0; i < 3; i++) {
+  tinted.size = [0, 0];
+  await rescan();
+  eq(tintedButton.hidden, true);
+  tintedButton.fire("click");
+  eq(overlay(), undefined);
+  tinted.size = [640, 320];
+  await rescan();
+  eq(tintedButton.hidden, false);
+}
+eq(buttons().filter((b) => b.parentElement === figure).length, 1);
+eq(tinted.listeners.pointerenter.length, 1);
+
+// Two fingers moving 100 px right together, apart by the same distance, move the diagram 100 px right.
 tintedButton.fire("click");
-eq(overlay(), undefined);
+const view = overlay(), stage = view.children[0];
+const at = () => stage.style.transform.replace(/[^0-9.,-]+/g, " ").trim().split(/[ ,]+/).map(Number);
+const [x0, , s0] = at();
+const finger = (type, pointerId, clientX) => view.fire(type, { pointerId, clientX, clientY: 300, target: view });
+finger("pointerdown", 1, 400);
+finger("pointerdown", 2, 500);
+for (let step = 1; step <= 10; step++) {
+  finger("pointermove", 2, 500 + step * 10);
+  finger("pointermove", 1, 400 + step * 10);
+}
+const [x1, , s1] = at();
+eq(Math.round(x1 - x0), 100);
+eq(Math.round(s1 * 1000), Math.round(s0 * 1000));
 """
 
 
