@@ -1125,6 +1125,22 @@ function openAnswer(answer, card) {
   post("/api/items/" + answer.id + "/open");
 }
 
+const FOLDED_TABLE_ROWS = 15;
+
+// A table that starts in the folded lines shows whole, up to FOLDED_TABLE_ROWS, and the fold begins after it. What is
+// left out is hidden rather than cut by height, so rows that wrap on a narrower window are not clipped.
+function foldAfterTable(body) {
+  const foldEnd = body.getBoundingClientRect().top + body.clientHeight;
+  const blocks = [...body.children];
+  const at = blocks.findLastIndex((block) => block.className === "table-scroll" && block.getBoundingClientRect().top < foldEnd);
+  if (at < 0) return null;
+  const rows = [...blocks[at].children[0].children];
+  const heldBack = [...rows.slice(1 + FOLDED_TABLE_ROWS), ...blocks.slice(at + 1)];
+  for (const node of heldBack) node.hidden = true;
+  body.classList.remove("folded");
+  return heldBack;
+}
+
 function renderAnswerCard(answer) {
   const card = el("div", "card answer" + (answer.unread ? " unread" : ""));
   const title = el("div", "title");
@@ -1148,15 +1164,20 @@ function renderAnswerCard(answer) {
       body.classList.add("folded");
       const more = el("button", "more", "Show all");
       more.hidden = true;
+      let heldBack = [];
       more.onclick = () => {
         answersOpen.add(answer.id);
         body.classList.remove("folded");
+        for (const node of heldBack) node.hidden = false;
         more.remove();
       };
       card.append(more);
-      // Fits in six lines: no fold, so its last line is not faded.
       requestAnimationFrame(() => {
-        if (body.scrollHeight > body.clientHeight + 2) more.hidden = false;
+        const cut = body.scrollHeight > body.clientHeight + 2;
+        const afterTable = cut ? foldAfterTable(body) : null;
+        if (afterTable) heldBack = afterTable;
+        if (afterTable ? afterTable.length : cut) more.hidden = false;
+        // Nothing is left out: no fold, so the last line is not faded.
         else { body.classList.remove("folded"); more.remove(); }
       });
     }

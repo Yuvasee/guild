@@ -253,6 +253,18 @@ eq(find(renderMarkdown("a | b\\nplain\\n---"), (n) => n.tag === "table").length,
 const after = renderMarkdown("| s |\\n|---|\\n| 1 |\\n- Run `a | b`\\n## Next | back");
 eq(after.children.map((n) => n.className || n.tag), ["table-scroll", "ul", "heading"]);
 eq(renderMarkdown("```\\nx\\n````\\ny").children.map((n) => n.tag), ["pre", "p"]);
+const long = renderMarkdown("Sizes:\\n| n |\\n|---|\\n" + "| 1 |\\n".repeat(20) + "\\nafter");
+const place = (md, tops) => {
+  Object.assign(md, { clientHeight: 100, classList: { remove() {} }, getBoundingClientRect: () => ({ top: 0 }) });
+  md.children.forEach((block, at) => { block.getBoundingClientRect = () => ({ top: tops[at] }); });
+  return md;
+};
+const held = foldAfterTable(place(long, [0, 30, 600]));
+eq(held.map((n) => n.tag), ["tr", "tr", "tr", "tr", "tr", "p"]);
+eq(held.every((n) => n.hidden) && !long.children[1].hidden, true);
+eq(find(long, (n) => n.tag === "tr" && !n.hidden).length, 16);
+eq(foldAfterTable(place(renderMarkdown("a\\n\\n| n |\\n|---|\\n| 1 |"), [0, 30])), []);
+eq(foldAfterTable(place(renderMarkdown("a\\n\\n| n |\\n|---|\\n| 1 |"), [0, 300])), null);
 const line = node("div");
 renderBody({ who: "alex", from: "alex", at: 0, body: "| n |\\n|---|\\n| 1 |" }, line);
 eq(find(line, (n) => n.tag === "td").map(words), ["1"]);
