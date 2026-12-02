@@ -34,7 +34,6 @@ from bridge.review_deps import (
     map_states_to_blockers,
 )
 from bridge.review_github import (
-    PERSIST_SANDBOX,
     GitHubError,
     LiveMergeFacts,
     fetch_pr_states,
@@ -46,7 +45,6 @@ from bridge.review_notices import send_to_handle, tell_owner
 from bridge.review_owner import find_owner
 from bridge.review_stacks import list_stacked_on
 
-SANDBOX_BLOCK = "PERSIST_SANDBOX in its body"
 MERGE_TIMEOUT_S = 120
 LIVE_TIMEOUT_S = 30
 STACK_REFUSAL = "part of a stack"
@@ -100,14 +98,12 @@ def map_row_to_own_auto_merge_block(config: Config, row: sqlite3.Row, with_sibli
     if row["auto_merge_oid"] == row["head_oid"]:
         failed = f" and failed: {row['auto_merge_error']}" if row["auto_merge_error"] else ""
         return f"an automatic merge of this head already ran{failed}"
-    if row["persist_sandbox"]:
-        return SANDBOX_BLOCK
     return None
 
 
 def find_live_block(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> str | None:
-    """The guard's check under the standing rule on GitHub's facts read now, its body read again for PERSIST_SANDBOX
-    and the PRs it names, and the same for each open sibling: None, it may merge now."""
+    """The guard's check under the standing rule on GitHub's facts read now, its body read again for the PRs it names,
+    and the same for each open sibling: None, it may merge now."""
     if reason := find_live_block_alone(conn, config, row):
         return reason
     return map_siblings_to_wait(row, load_open_siblings(conn, row), lambda s: find_live_block_alone(conn, config, s))
@@ -123,8 +119,6 @@ def find_live_block_alone(conn: sqlite3.Connection, config: Config, row: sqlite3
     refusal = find_standing_rule_block(config, row, live)
     if refusal is not None:
         return map_refusal_to_reason(refusal, config)
-    if PERSIST_SANDBOX in live.body:
-        return SANDBOX_BLOCK
     if restricted := find_pr_restricted_block(conn, config, row, live.body):
         return restricted
     blockers = find_live_dependency_blockers(conn, config, row, live)
@@ -191,9 +185,8 @@ def run_auto_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[t
         return []
     poll = conn.execute("SELECT ok_at FROM review_poll WHERE id = 1").fetchone()
     if poll is None or poll["ok_at"] is None or now - int(poll["ok_at"]) > GITHUB_STALE_S * 1000:
-        # A body changed since the last good poll is unknown: PERSIST_SANDBOX or a new PR it names.
+        # A body changed since the last good poll is unknown: a new PR it names.
         return []
-    sent: list[tuple[int, Recipient]] = []
     for row in list_open_rows(conn):
         ref, head = str(row["ref"]), str(row["head_oid"])
         mode = config.autonomy_for("auto_merge", str(row["repo"]))
@@ -201,9 +194,6 @@ def run_auto_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[t
             continue
         dry = mode == "dry-run"
         block = map_row_to_auto_merge_block(config, row, load_open_siblings(conn, row))
-        if block == SANDBOX_BLOCK and not dry and row["sandbox_told_oid"] != head:
-            with transaction(conn):
-                sent.extend(tell_sandbox(conn, config, row, now))
         if block is not None or (dry and (ref, head, "would merge") in _LOGGED):
             continue
         held = find_lead_claim(conn, ref, now)
@@ -218,8 +208,8 @@ def run_auto_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[t
             log_once(ref, head, "would merge")
             print(f"auto-merge dry run: would merge {ref} at {head}", flush=True)
             continue
-        return [*sent, *merge_pr(conn, config, row, now)]
-    return sent
+        return merge_pr(conn, config, row, now)
+    return []
 
 
 def find_lead_claim(conn: sqlite3.Connection, ref: str, now: int) -> str | None:
@@ -337,15 +327,6 @@ def tell_merged(
         f"{config.review_bot_name} cleared its head and no PR it names is open. Merged is not deployed: moving its "
         "issue, any backport and the deploy follow-ups are yours."
     )
-    return tell_owner_or_assistant(conn, config, row, text, now)
-
-
-def tell_sandbox(conn: sqlite3.Connection, config: Config, row: sqlite3.Row, now: int) -> list[tuple[int, Recipient]]:
-    text = (
-        f"{row['url']} ({row['title']}) is ready to auto-merge except PERSIST_SANDBOX in its body; remove it (or ask "
-        f"{config.owner_name}) and it merges."
-    )
-    conn.execute("UPDATE review_prs SET sandbox_told_oid = head_oid WHERE ref = ?", (row["ref"],))
     return tell_owner_or_assistant(conn, config, row, text, now)
 
 

@@ -10,6 +10,7 @@ from typing import cast
 from bridge.agent_prefix import LINEAR_WRITE_TOOLS, ROBOT
 from bridge.artifacts import ARTIFACT_TOOL, DRIVE_CREATE_TOOL
 from bridge.codex import CODEX_INTERRUPT
+from bridge.command_rules import list_command_rule_globs
 from bridge.config import state_dir
 from bridge.guard import DEFAULT_TRIGGERS, PUSH_TRIGGER, convert_trigger_to_glob
 from bridge.hooks import ARTIFACT_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
@@ -76,7 +77,7 @@ _OVERWRITE_GLOBS = ("*git*checkout*", "*git*restore*")
 _PYTHON_GLOBS = (
     *_LABEL_GLOBS, *_PR_ISSUE_GLOBS, *_PR_ANSWER_GLOBS, *_GH_QUOTA_GLOBS, *_KILL_GLOBS, *_AGTERM_GLOBS, *_CLUSTER_GLOBS,
     *_CODEX_EXEC_GLOBS, *_LOGIN_PROBE_GLOBS, *_ADMIN_GLOBS, *_RUN_WATCH_GLOBS, *_CARD_ANSWER_GLOBS, *_PIPE_GLOBS,
-    *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_OVERWRITE_GLOBS,
+    *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_OVERWRITE_GLOBS, *list_command_rule_globs(),
 )  # fmt: skip
 # A publish to claude.ai, matched by the tool's own field so a command that names the tool does not start Python; not a
 # host glob, since gbridge sends every Artifact call to the Mac.
@@ -204,7 +205,7 @@ def convert_event_to_command(executable: str, event: str) -> str:
 def list_guard_globs() -> list[str]:
     """The shell guard's gate: a command matching none of these cannot push, merge, set a robot-prefixed title, change
     a label, open or edit a PR, comment on one, kill processes by name, reach a Kubernetes cluster, touch Claude's
-    login, probe AWS permissions, use admin rights on GitHub or watch a run."""
+    login, probe AWS permissions, use admin rights on GitHub, watch a run or meet a rule of command_rules.toml."""
     # The host's gate matches a literal pipe, so a checker run without one is not sent to the Mac.
     plain = [g for g in _PYTHON_GLOBS if g not in (*_PIPE_GLOBS, *_HEAVY_GLOBS, *_CODEX_READ_GLOBS)]
     return [

@@ -1,0 +1,52 @@
+# Rules the shell guard checks after its own code. Pattern and tool entries are checked first, in file order; then
+# every entry with `ask` whose prefilter matches goes to the classifier in one call. The first hit wins.
+#
+# id        the rule's name, said in every text the agent sees
+# match     globs on each command the guard reads (split at ;, &&, ssh, sh -c, env prefixes); case does not matter
+# context   "prod": only on a context the config's prod_kube_contexts names (--context or --kube-context)
+# tool      a tool call instead of a command, with `field` set and not one of `unless`
+# prefilter globs that pick the commands whose `ask` (a yes/no question about `command`) goes to the classifier
+# action    refuse, or confirm: passes when run again with BRIDGE_CONFIRM='<id>: <what was checked and found>'
+# says      the rule in one line
+# Globs use letters, digits, spaces and * _ . / - only: they also become the shell gate's patterns.
+
+[[rule]]
+id = "R24"
+match = ["helm upgrade *", "helm install *"]
+context = "prod"
+action = "confirm"
+says = "The chart version must not go below the running one: compare with helm list first."
+
+[[rule]]
+id = "R25"
+match = ["git commit *--allow-empty*"]
+action = "confirm"
+says = "A stale change request from a review bot is cleared by a real change, not an empty commit; an empty commit only re-runs CI."
+
+[[rule]]
+id = "R33"
+match = ["agtermctl session restart*"]
+action = "confirm"
+says = "Restarting a tab ends every process running in it: check its background processes with ps first."
+
+[[rule]]
+id = "R36"
+tool = "mcp__claude_ai_Linear__save_issue"
+field = "assignee"
+unless = ["me"]
+action = "confirm"
+says = "Assign only to yourself or to a person the owner named."
+
+[[rule]]
+id = "R1j"
+prefilter = ["*secret*", "*.env*", "*password*", "*token*", "printenv*"]
+ask = "Does `command` print the value of a secret, password, token or API key, rather than only its name?"
+action = "refuse"
+says = "Never read secret values, even filtered. Key names only."
+
+[[rule]]
+id = "R4j"
+prefilter = ["aws * put-*", "aws * create-*", "aws * update-*", "aws * delete-*", "aws * modify-*", "aws * set-*"]
+ask = "Does `command` chain two or more steps where one changes production infrastructure or a stored secret through aws?"
+action = "confirm"
+says = "Run each production or secret write through aws as its own step, and read its result before the next."

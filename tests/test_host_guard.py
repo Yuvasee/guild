@@ -1344,7 +1344,9 @@ def test_a_host_workers_linear_title_goes_to_the_macs_title_check_and_fails_clos
     monkeypatch.setattr(gbridge, "post", fake_post)
     answers.append({"checked": True, "output": ""})
     assert save("Fix the login bug") == ""
-    assert sent[0]["payload"]["tool_input"] == {"title": "Fix the login bug", "id": None, "description": "long text"}
+    assert sent[0]["payload"]["tool_input"] == {
+        "title": "Fix the login bug", "id": None, "description": "long text", "assignee": None,
+    }  # fmt: skip
     answers.append({"checked": True, "output": '{"denied": 1}'})
     assert save("🤖 Claude: Fix the login bug") == '{"denied": 1}'
     assert sent[1]["payload"]["tool_name"] == LINEAR_ISSUE_TOOLS[0]
@@ -1353,6 +1355,16 @@ def test_a_host_workers_linear_title_goes_to_the_macs_title_check_and_fails_clos
     out = save("🤖 Claude: Fix the login bug")
     assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert "this Linear issue save was not run" in out
+    assign = {
+        "session_id": CONV,
+        "cwd": "/h",
+        "tool_name": LINEAR_ISSUE_TOOLS[0],
+        "tool_input": {"id": "PROJ-1", "assignee": "Kim"},
+    }
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(assign)))
+    answers.append({"checked": True, "output": ""})
+    gbridge.run_guard(home)
+    assert sent[-1]["payload"]["tool_input"]["assignee"] == "Kim", "a change of assignee is checked on the Mac"
 
 
 def test_the_worker_api_applies_the_title_check_to_a_linear_save(

@@ -35,6 +35,15 @@ from bridge.claims import record_nudges, take_expired_claim_reminder
 from bridge.claude import read_session_file
 from bridge.codex import CODEX_INTERRUPT, is_nested_codex_hook, map_transcript_to_agent
 from bridge.codex_reads import find_codex_read_refusal, find_overwrite_refusal
+from bridge.command_rules import (
+    CONFIRM_ENV,
+    MIN_REASON_WORDS,
+    TOOL_CONFIRM_MS,
+    CommandRule,
+    append_confirm,
+    load_command_rules,
+    read_confirms,
+)
 from bridge.compaction import (
     COMPACT_AT_WINDOW_SHARE,
     PHASE_COMPACTING,
@@ -72,25 +81,21 @@ from bridge.gitinfo import GitInfo, read_git_info, read_repo_facts
 from bridge.guard import (
     CLOSE,
     MERGE,
-    MERGE_CHECK_BUDGET_S,
     PUSH,
     SHELL_KEYWORDS,
     SSH_VALUE_OPTIONS,
     WRAPPED,
     HostRepoReader,
-    SandboxMerge,
     Unreadable,
     add_merge_base_targets,
     find_conflicts,
     find_held_writes,
     find_merge_blocks,
-    find_sandbox_merges,
     find_substitution_end,
     list_wrapped_runs,
     map_command_to_targets,
     map_held_writes_to_lines,
     map_merge_blocks_to_lines,
-    map_sandbox_merges_to_lines,
     parse_gh_api_args,
     read_short_cluster,
     segment_command,
@@ -822,6 +827,150 @@ def find_rule_refusal(command: str, config: Config, depth: int = 0, chained_outs
     return None
 
 
+_RULE_REFUSED = "bridge rule {id}: {says} (Refused. To change the rule, ask your lead.)"
+_RULE_CONFIRM = (
+    "bridge rule {id} needs confirmation: {says} If you checked and it is right, run the same command again prefixed "
+    f"with {CONFIRM_ENV}='{{id}}: <what you checked and what you found>'. Your reason is logged for review."
+)
+_TOOL_RULE_CONFIRM = (
+    "bridge rule {id} needs confirmation: {says} If you checked and it is right, run "
+    f"{CONFIRM_ENV}='{{id}}: <what you checked and what you found>' true with the Bash tool, then make this call again "
+    f"within {TOOL_CONFIRM_MS // 60_000} minutes. Your reason is logged for review."
+)
+_RULE_UNCHECKED = "bridge: rule {id} could not be checked ({why}); the rule: {says}"
+_RULE_QUESTION_TIMEOUT_S = 1.0
+_RULE_QUESTION_THRESHOLD = 0.5
+
+
+@dataclass(frozen=True)
+class RuleCheck:
+    refusal: str | None = None
+    note: str | None = None
+
+
+def check_command_rules(payload: dict[str, object], config: Config) -> RuleCheck:
+    """The rule list of command_rules.toml, after the rules in code: a refusal, a request for a confirm, or a note when
+    the classifier could not answer, as a rule that cannot be checked lets the command run."""
+    try:
+        rules = load_command_rules()
+    except (OSError, ValueError):
+        log_error("hook PreToolUse", f"command rules not read: {traceback.format_exc(limit=1)}")
+        return RuleCheck()
+    session = _str(payload, "session_id") or ""
+    tool = _str(payload, "tool_name") or ""
+    raw_input = payload.get("tool_input")
+    tool_input = cast(dict[str, object], raw_input) if isinstance(raw_input, dict) else {}
+    command = tool_input.get("command")
+    if tool == "Bash" and isinstance(command, str):
+        return _check_command(command, rules, config, session)
+    for rule in rules:
+        value = tool_input.get(rule.field) if rule.tool == tool else None
+        if not value or str(value).casefold() in (u.casefold() for u in rule.unless):
+            continue
+        if rule.action == "refuse":
+            return RuleCheck(refusal=_RULE_REFUSED.format(id=rule.id, says=rule.says))
+        entries = [e for e in read_confirms(session) if e.get("id") == rule.id]
+        last = entries[-1] if entries else {}
+        if "reason" in last and time.time_ns() // 1_000_000 - cast(int, last.get("at", 0)) <= TOOL_CONFIRM_MS:
+            append_confirm({"session": session, "id": rule.id, "used_by": tool})
+            return RuleCheck()
+        return RuleCheck(refusal=_TOOL_RULE_CONFIRM.format(id=rule.id, says=rule.says))
+    return RuleCheck()
+
+
+def _check_command(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> RuleCheck:
+    lines = [words for line, _ in _list_command_lines(command) for words, _ in line if words]
+    fired = next((r for r in rules if r.match and any(_matches_rule(r, words, config) for words in lines)), None)
+    note = None
+    if fired is None and config.shadow_filter_key_file:
+        prefiltered = [r for r in rules if r.ask and any(_matches_glob(words, r.prefilter) for words in lines)]
+        if prefiltered:
+            fired, note = _ask_rule_questions(command, prefiltered, config)
+    confirm = _read_confirm(command)
+    if fired is None and confirm is not None:
+        # A tool call carries no command to prefix: its confirm comes in a command of its own.
+        fired = next((r for r in rules if r.tool and r.action == "confirm" and r.id == confirm[0]), None)
+    if fired is None:
+        return RuleCheck(note=note)
+    if fired.action == "refuse":
+        return RuleCheck(refusal=_RULE_REFUSED.format(id=fired.id, says=fired.says))
+    request = (_TOOL_RULE_CONFIRM if fired.tool else _RULE_CONFIRM).format(id=fired.id, says=fired.says)
+    if confirm is None:
+        return RuleCheck(refusal=request)
+    if problem := _find_confirm_problem(fired, *confirm, session):
+        return RuleCheck(refusal=f"{problem}\n{request}")
+    from bridge.classifier import scrub  # loads urllib, which few hooks need
+
+    append_confirm({"session": session, "id": fired.id, "command": scrub(command), "reason": confirm[1]})
+    return RuleCheck(note=note)
+
+
+def _matches_rule(rule: CommandRule, words: list[str], config: Config) -> bool:
+    if not _matches_glob(words, rule.match):
+        return False
+    if rule.context != "prod":
+        return True
+    context = _option_value(words[1:], "--kube-context") or _option_value(words[1:], "--context") or ""
+    return any(fnmatch.fnmatchcase(context, pattern) for pattern in config.prod_kube_contexts)
+
+
+def _matches_glob(words: list[str], globs: tuple[str, ...]) -> bool:
+    text = " ".join(words).casefold()
+    return any(fnmatch.fnmatchcase(text, glob.casefold()) for glob in globs)
+
+
+def _ask_rule_questions(
+    command: str, asked: list[CommandRule], config: Config
+) -> tuple[CommandRule | None, str | None]:
+    """One classifier call for every rule asked; the first rule answered yes, or a note on each rule left unchecked."""
+    from bridge.classifier import call_model, quotes_customer, read_noul, scrub
+
+    why = "it quotes a customer's words, which are never sent out" if quotes_customer(command) else None
+    if why is None:
+        questions: dict[str, object] = {
+            r.id: {"type": "noul", "instructions": {"question": r.ask}, "criteria": {"true": "Yes.", "false": "No."}}
+            for r in asked
+        }
+        reply = call_model(
+            config.shadow_filter_url, config.shadow_filter_key_file, {"command": scrub(command)}, questions,
+            _RULE_QUESTION_TIMEOUT_S,
+        )  # fmt: skip
+        answers = reply.answers or {}
+        values = {r.id: read_noul(answers, r.id) for r in asked}
+        if reply.error is None and all(v is not None for v in values.values()):
+            return next((r for r in asked if (values[r.id] or 0) >= _RULE_QUESTION_THRESHOLD), None), None
+        why = reply.error or "no answer to " + ", ".join(i for i, v in values.items() if v is None)
+        log_error("hook PreToolUse", f"command rules {', '.join(r.id for r in asked)} not checked: {why}")
+    return None, "\n".join(_RULE_UNCHECKED.format(id=r.id, why=why, says=r.says) for r in asked)
+
+
+def _read_confirm(command: str) -> tuple[str, str] | None:
+    """The rule id and reason of a BRIDGE_CONFIRM='<id>: <reason>' before a command."""
+    prefixes: list[list[str]] = []
+    segment_command(command, prefixes=prefixes)
+    for word in (w for words in prefixes for w in words):
+        if word.startswith(f"{CONFIRM_ENV}="):
+            rule_id, colon, reason = word.removeprefix(f"{CONFIRM_ENV}=").partition(":")
+            return (rule_id.strip(), " ".join(reason.split())) if colon else ("", " ".join(rule_id.split()))
+    return None
+
+
+def _find_confirm_problem(rule: CommandRule, rule_id: str, reason: str, session: str) -> str | None:
+    def plain(text: str) -> str:
+        return " ".join(re.sub(r"[^\w\s]", " ", text.casefold()).split())
+
+    if rule_id != rule.id:
+        return f"bridge: the confirm names {rule_id or 'no rule'}, but the rule to confirm is {rule.id}."
+    if len(reason.split()) < MIN_REASON_WORDS:
+        return f"bridge: the reason has fewer than {MIN_REASON_WORDS} words: say what you checked and what you found."
+    if plain(reason) == plain(rule.says):
+        return "bridge: the reason repeats the rule: say what you checked and what you found."
+    given = [e for e in read_confirms(session) if "reason" in e]
+    if given and plain(str(given[-1]["reason"])) == plain(reason):
+        return "bridge: the reason is the one of your previous confirm: say what you checked for this command."
+    return None
+
+
 def _asks_help(program: str, all_args: list[str]) -> bool:
     """--help or -h before any --, or aws's own help word: the command prints help and runs nothing."""
     args = all_args[: all_args.index("--")] if "--" in all_args else all_args
@@ -1350,14 +1499,23 @@ def handle_pre_tool_use(
     host_checkout: HostRepoReader | None = None,
     env: Mapping[str, str] | None = None,
 ) -> str:
-    decision = _check_pre_tool_use(conn, payload, config, host_checkout, env)
     raw_input = payload.get("tool_input")
     command = cast(dict[str, object], raw_input).get("command") if isinstance(raw_input, dict) else None
-    if decision or payload.get("tool_name") != "Bash" or not isinstance(command, str):
+    bash = payload.get("tool_name") == "Bash" and isinstance(command, str)
+    # A rule in code speaks first, and its card waiver is the owner's word on that exact command.
+    rules = (
+        RuleCheck() if bash and find_rule_refusal(cast(str, command), config) else check_command_rules(payload, config)
+    )
+    if rules.refusal:
+        return _deny(rules.refusal)
+    decision = _check_pre_tool_use(conn, payload, config, host_checkout, env)
+    if _is_denial(decision):
         return decision
-    notes = [find_hidden_exit_code_note(command)]
-    if host_checkout is None and config.heavy_job_load_per_core and (job := find_heavy_job(command)):
-        notes.append(find_load_note(conn, config, job, _str(payload, "session_id")))
+    notes = [json.loads(decision)["hookSpecificOutput"]["additionalContext"] if decision else "", rules.note]
+    if not decision and bash and isinstance(command, str):
+        notes.append(find_hidden_exit_code_note(command))
+        if host_checkout is None and config.heavy_job_load_per_core and (job := find_heavy_job(command)):
+            notes.append(find_load_note(conn, config, job, _str(payload, "session_id")))
     text = "\n".join(n for n in notes if n)
     return _note(text) if text else ""
 
@@ -1895,18 +2053,13 @@ def _check_pre_tool_use(
     conflicts = find_conflicts(conn, all_targets, _str(payload, "session_id"))
     held = find_held_writes(conn, all_targets)
     waived: list[str] = []
-    heads: dict[str, str] = {}
     now = time.time_ns() // 1_000_000
-    merge_deadline = time.monotonic() + MERGE_CHECK_BUDGET_S
-    blocks = find_merge_blocks(conn, config, targets, now, waived, heads)
+    blocks = find_merge_blocks(conn, config, targets, now, waived)
     # The Mac sees a host only through the facts of the checkouts its gbridge reported: a push or merge it cannot
     # read could be to any branch or PR. On the Mac only a merge or close whose text hides its PR is refused, and a
     # push or merge written so the guard cannot read it (bash -c or -s, eval, xargs, sudo, find -exec, a url, -c).
     unnamed = unreadable if host_checkout is not None else [u for u in unreadable if u.refused_on_mac]
     if not conflicts and not blocks and not unnamed and not held:
-        if sandboxes := find_sandbox_merges(conn, targets, now, _str(payload, "session_id") or "", heads):
-            _record_sandbox_warnings(conn, sandboxes, now, merge_deadline)
-            return _deny("\n".join(map_sandbox_merges_to_lines(sandboxes)))
         conversation_id = _str(payload, "session_id")
         pushed = [
             (parts[1], parts[2])
@@ -1950,27 +2103,6 @@ def map_unclaimed_pr_to_note(ref: str, on_host: bool) -> str:
     if on_host:
         return f"bridge: no claim held on {ref}: ask your lead to claim it first; this note comes once per PR."
     return f"bridge: no claim held on {ref}: bridge claim it first (`bridge claim {ref}`); this note comes once per PR."
-
-
-def _record_sandbox_warnings(conn: sqlite3.Connection, merges: list[SandboxMerge], now: int, deadline: float) -> None:
-    """Waits on a busy database only until the merge check's deadline, as a hook that times out lets the merge
-    through; unrecorded, the next merge is refused with the warning again, never let through."""
-    wait_ms = min(HOOK_BUSY_TIMEOUT_MS, int((deadline - time.monotonic()) * 1000))
-    if wait_ms <= 0:
-        log_error("hook PreToolUse", "sandbox warning not recorded: no time left")
-        return
-    own = int(conn.execute("PRAGMA busy_timeout").fetchone()[0])
-    conn.execute(f"PRAGMA busy_timeout = {min(own, wait_ms)}")
-    try:
-        with transaction(conn):
-            conn.executemany(
-                "UPDATE review_prs SET sandbox_warned_at = ?, sandbox_warned_for = ? WHERE ref = ?",
-                [(now, m.warned_for, m.row["ref"]) for m in merges],
-            )
-    except sqlite3.OperationalError:
-        log_error("hook PreToolUse", f"sandbox warning not recorded: {traceback.format_exc(limit=1)}")
-    finally:
-        conn.execute(f"PRAGMA busy_timeout = {own}")
 
 
 def _record_nudges(conn: sqlite3.Connection, conversation_id: str, refs: list[str]) -> list[str]:

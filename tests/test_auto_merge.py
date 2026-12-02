@@ -7,7 +7,7 @@ from unittest import mock
 import pytest
 from test_reviews import CONFIG, REF, add_lead, add_session, make_pr, with_autonomy
 
-from bridge.auto_merge import SANDBOX_BLOCK, map_db_to_dry_run, map_row_to_auto_merge_block, run_auto_merge
+from bridge.auto_merge import map_db_to_dry_run, map_row_to_auto_merge_block, run_auto_merge
 from bridge.config import Config
 from bridge.db import connect, transaction
 from bridge.guard import NOT_OWNER_REVIEWED, find_standing_rule_block
@@ -80,7 +80,6 @@ def run(conn: Any, config: Any = ON, live: LiveMergeFacts = LIVE, gh: Gh | None 
         ({"merge_state": "UNSTABLE"}, None, "not CLEAN"),
         ({}, ("dep_blockers", '["waits for Org/lib#3 to merge"]'), "waits for Org/lib#3 to merge"),
         ({}, ("auto_merge_oid", "a1"), "already ran"),
-        ({"persist_sandbox": True}, None, SANDBOX_BLOCK),
     ],
 )
 def test_each_condition_of_the_standing_rule_blocks_alone(
@@ -212,9 +211,9 @@ def test_a_merge_precondition_written_since_the_poll_stops_the_merge_and_editing
     assert len(run(conn, live=replace(LIVE, body="Docs for the warp drive.")).merges) == 1
 
 
-def test_persist_sandbox_added_since_the_poll_stops_the_merge(tmp_path: Path) -> None:
-    conn = setup(tmp_path)
-    assert run(conn, live=replace(LIVE, body="<!-- PERSIST_SANDBOX -->")).merges == []
+def test_a_pr_that_keeps_its_sandbox_still_merges(tmp_path: Path) -> None:
+    conn = setup(tmp_path, make_pr(**CLEAN, persist_sandbox=True))
+    assert len(run(conn, live=replace(LIVE, body="<!-- PERSIST_SANDBOX -->")).merges) == 1
 
 
 def test_a_stale_queue_merges_nothing(tmp_path: Path) -> None:
@@ -239,20 +238,9 @@ def test_a_hold_placed_while_github_is_read_stops_the_merge(tmp_path: Path) -> N
     assert gh.merges == [] and row(conn)["auto_merge_oid"] is None
 
 
-def test_persist_sandbox_tells_the_lead_once_per_head_and_never_merges(tmp_path: Path) -> None:
-    conn = setup(tmp_path, make_pr(**CLEAN, persist_sandbox=True))
-    assert run(conn).merges == [] and run(conn).merges == []
-    bodies = [r[0] for r in conn.execute("SELECT body FROM messages")]
-    assert len(bodies) == 1 and "ready to auto-merge except PERSIST_SANDBOX in its body" in bodies[0]
-    with transaction(conn):
-        store_open_prs(conn, [make_pr(**CLEAN, persist_sandbox=True, head_oid="b2")], 900)
-    run(conn)
-    assert conn.execute("SELECT count(*) FROM messages").fetchone()[0] == 2
-
-
 @pytest.mark.parametrize("mode", ["off", "dry-run"])
 def test_off_and_dry_run_write_nothing_and_merge_nothing(tmp_path: Path, mode: str) -> None:
-    conn = setup(tmp_path, make_pr(**CLEAN), make_pr(**CLEAN, ref="pr:Org/app#8", number=8, persist_sandbox=True))
+    conn = setup(tmp_path, make_pr(**CLEAN), make_pr(**CLEAN, ref="pr:Org/app#8", number=8))
     before = conn.total_changes
     gh = run(conn, config=replace(ON, auto_merge=mode))
     assert gh.calls == [] and conn.total_changes == before

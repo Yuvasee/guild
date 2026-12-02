@@ -46,6 +46,8 @@ UNREACHABLE_EXIT = 75
 # Under the 120 s Claude's Bash tool gives a command by default, so the worker reads the final answer.
 WRITE_RETRY_FOR_S = 100
 WRITE_RETRY_DELAYS_S = (2, 4, 8, 15, 30)
+LINEAR_FIELDS = ("id", "description", "assignee")
+"""What the Mac's guard reads of a Linear issue save besides its title."""
 # Claude gives the hook 15 s and runs the command if it times out; the guard must answer, or refuse, before then.
 GUARD_TIMEOUT_S = 10
 GUARD_DEADLINE_S = 12
@@ -217,9 +219,10 @@ def run_guard(home: Path) -> None:
             if refusal:
                 write_denial(refusal)
                 return
-        # A Linear create is always checked on the Mac (it needs a basis), whatever its title matches.
+        # A Linear create is always checked on the Mac (it needs a basis), whatever its title matches; so is a change
+        # of assignee.
         linear = tool in LINEAR_ISSUE_TOOLS
-        creates = linear and not tool_input.get("id")
+        creates = linear and (not tool_input.get("id") or bool(tool_input.get("assignee")))
         globs = read_globs(home)
         if not publish and not creates and (not isinstance(text, str) or not may_need_guard(globs, text)):
             return
@@ -231,7 +234,7 @@ def run_guard(home: Path) -> None:
             "event": "PreToolUse",
             "payload": {
                 "session_id": payload.get("session_id"), "cwd": cwd, "tool_name": tool,
-                "tool_input": {field: text, **({k: tool_input.get(k) for k in ("id", "description")} if linear else {})}
+                "tool_input": {field: text, **({k: tool_input.get(k) for k in LINEAR_FIELDS} if linear else {})}
                 if field
                 else {},
             },
