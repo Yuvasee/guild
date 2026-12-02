@@ -203,7 +203,7 @@ class OpenPr:
     issue_missing: bool = False
     """Its branch, title and body name no issue of a configured team."""
     persist_sandbox: bool = False
-    """Its body asks to keep its sandbox (PERSIST_SANDBOX): it never merges by itself."""
+    """Its body asks to keep its sandbox (PERSIST_SANDBOX): the guard refuses to delete it while the PR is open."""
     labels: tuple[str, ...] = ()
     files: tuple[str, ...] = ()
     """The paths it changes."""

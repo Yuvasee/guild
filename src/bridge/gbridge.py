@@ -219,10 +219,10 @@ def run_guard(home: Path) -> None:
             if refusal:
                 write_denial(refusal)
                 return
-        # A Linear create is always checked on the Mac (it needs a basis), whatever its title matches; so is a change
-        # of assignee.
+        # A Linear create is always checked on the Mac (it needs a basis), whatever its title matches; so is an
+        # assignee other than the session's own user.
         linear = tool in LINEAR_ISSUE_TOOLS
-        creates = linear and (not tool_input.get("id") or bool(tool_input.get("assignee")))
+        creates = linear and (not tool_input.get("id") or tool_input.get("assignee") not in (None, "", "me"))
         globs = read_globs(home)
         if not publish and not creates and (not isinstance(text, str) or not may_need_guard(globs, text)):
             return

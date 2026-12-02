@@ -839,15 +839,16 @@ _TOOL_RULE_CONFIRM = (
     f"within {TOOL_CONFIRM_MS // 60_000} minutes. Your reason is logged for review."
 )
 _GIT_VALUE_OPTIONS = frozenset({
-    "-C", "-c", "--git-dir", "--work-tree", "--namespace", "-m", "--message", "-F", "--file", "--author", "--date",
-    "-t", "--template", "--cleanup", "--fixup", "--squash", "--reuse-message", "--reedit-message", "--trailer",
-    "--pathspec-from-file",
+    "-C", "-c", "--config-env", "--git-dir", "--work-tree", "--namespace", "-m", "--message", "-F", "--file",
+    "--author", "--date", "-t", "--template", "--cleanup", "--fixup", "--squash", "--reuse-message",
+    "--reedit-message", "--trailer", "--pathspec-from-file",
 })  # fmt: skip
 # Options whose next word is their value, so a word after one is never read as a subcommand or a flag.
-_RULE_VALUE_OPTIONS = {
-    "git": _GIT_VALUE_OPTIONS, "helm": _KUBECTL_DEPLOY_VALUE_OPTIONS, "kubectl": _KUBECTL_DEPLOY_VALUE_OPTIONS,
-    "agtermctl": _AGTERM_VALUE_OPTIONS,
+_HELM_VALUE_OPTIONS = _CLUSTER_VALUE_OPTIONS | {
+    "-f", "--values", "--version", "--description", "--set", "--set-string", "--set-file", "--set-json", "--timeout",
+    "--repo", "--post-renderer", "-o", "--output",
 }  # fmt: skip
+_RULE_VALUE_OPTIONS = {"git": _GIT_VALUE_OPTIONS, "helm": _HELM_VALUE_OPTIONS, "agtermctl": _AGTERM_VALUE_OPTIONS}
 
 
 def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str | None:
@@ -878,7 +879,7 @@ def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str
 def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> str | None:
     lines = [words for line, _ in _list_command_lines(command) for words, _ in line if words]
     confirm = _read_confirm(command)
-    fired = [r for r in rules if r.match and any(_matches_rule(r, words, config) for words in lines)]
+    fired = [r for r in rules if r.match and any(_find_matched_pattern(r, words, config) for words in lines)]
     if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
         fired = [r for r in rules if r.tool and r.action == "confirm" and r.id == confirm[0]]
@@ -901,17 +902,20 @@ def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: 
     reason = scrub(confirm[1])
     if problem := _find_confirm_problem(rule, confirm[0], reason, session):
         return f"{problem}\n{request}"
-    append_confirm({"session": session, "id": rule.id, "command": scrub(command), "reason": reason})
+    # The command itself is not logged: its credentials (helm --kube-token x) pass the scrub.
+    matched = next((p for words in lines if (p := _find_matched_pattern(rule, words, config))), rule.tool)
+    append_confirm({"session": session, "id": rule.id, "match": matched, "reason": reason})
     return None
 
 
-def _matches_rule(rule: CommandRule, words: list[str], config: Config) -> bool:
-    """A pattern is a program, its subcommand words and its flags: the subcommand words are the command's first
-    positional words and each flag is one of its own flags, not an option's value (git commit -m --allow-empty)."""
+def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config) -> str | None:
+    """The rule's pattern this command meets. A pattern is a program, its subcommand words and its flags: the
+    subcommand words are the command's first positional words and each flag is one of its own flags, not an option's
+    value (git commit -m --allow-empty)."""
     program = os.path.basename(words[0]).casefold()
-    if _asks_help(program, words[1:]):
-        return False
     positional, flags = _split_rule_args(words[1:], _RULE_VALUE_OPTIONS.get(program, frozenset()))
+    if flags & {"--help", "-h"}:
+        return None
     for pattern in rule.match:
         first, *rest = pattern.casefold().split()
         subcommand = [w for w in rest if not w.startswith("-")]
@@ -922,11 +926,11 @@ def _matches_rule(rule: CommandRule, words: list[str], config: Config) -> bool:
         ):
             break
     else:
-        return False
+        return None
     if rule.context != "prod":
-        return True
+        return pattern
     context = _option_value(words[1:], "--kube-context") or _option_value(words[1:], "--context") or ""
-    return any(fnmatch.fnmatchcase(context, pattern) for pattern in config.prod_kube_contexts)
+    return pattern if any(fnmatch.fnmatchcase(context, p) for p in config.prod_kube_contexts) else None
 
 
 def _split_rule_args(args: list[str], value_options: frozenset[str]) -> tuple[list[str], set[str]]:

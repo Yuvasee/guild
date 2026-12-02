@@ -1365,6 +1365,11 @@ def test_a_host_workers_linear_title_goes_to_the_macs_title_check_and_fails_clos
     answers.append({"checked": True, "output": ""})
     gbridge.run_guard(home)
     assert sent[-1]["payload"]["tool_input"]["assignee"] == "Kim", "a change of assignee is checked on the Mac"
+    calls = len(sent)
+    assign["tool_input"] = {"id": "PROJ-1", "assignee": "me"}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(assign)))
+    gbridge.run_guard(home)
+    assert len(sent) == calls, "assigning yourself needs no trip to the Mac"
 
 
 def test_the_worker_api_applies_the_title_check_to_a_linear_save(

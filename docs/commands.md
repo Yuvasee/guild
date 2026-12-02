@@ -654,7 +654,7 @@ is green or absent, the review bot's latest review is of the head and asks for n
 a draft, held or stacked (in a repo whose `[autonomy]` `merge` is `hold`, it also waits for the owner's review), none
 of the owner's comments is open, a backport's default-branch PRs and a PR its body
 says it merges after are merged (a PR the body only names is no wait), every PR a body says it goes with ("goes with
-#12", "merge together with #12") passes the same rule, and its body has no `PERSIST_SANDBOX`. It checks the PR live
+#12", "merge together with #12") passes the same rule. It checks the PR live
 first, merges with `gh pr merge --squash --match-head-commit`, posts one feed line and tells the PR's lead
 it is merged, not deployed. Each head is tried once; a failure goes once to `auto_merge_failures_to`. `dry-run` only
 logs what it would merge.

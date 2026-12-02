@@ -80,12 +80,11 @@ def test_a_prod_rule_needs_production_contexts_in_the_config() -> None:
 
 
 def test_a_confirm_with_a_reason_passes_and_is_logged() -> None:
-    command = f"BRIDGE_CONFIRM='R24: {REASON}' {HELM_PROD}"
-
-    assert decide(command) == ("", "")
+    assert decide(f"BRIDGE_CONFIRM='R24: {REASON}' {HELM_PROD} --kube-token Q7dk2") == ("", "")
     [entry] = confirms()
-    assert {k: entry[k] for k in ("session", "id", "command", "reason")} == {
-        "session": "conv-a", "id": "R24", "command": command, "reason": REASON,
+    assert entry.keys() == {"at", "session", "id", "match", "reason"}, "no command text, so no credential in it"
+    assert {k: entry[k] for k in ("session", "id", "match", "reason")} == {
+        "session": "conv-a", "id": "R24", "match": "helm upgrade", "reason": REASON,
     }  # fmt: skip
 
 
@@ -170,6 +169,10 @@ def test_a_command_meeting_two_confirm_rules_is_told_to_split() -> None:
         ("git commit -m --allow-empty", None),
         ("git commit --allow-empty-message -m ''", None),
         ("git commit --allow-empty --help", None),
+        ("git commit --allow-empty -m --help", "R25"),
+        ("git --config-env user.name=USER commit --allow-empty -m x", "R25"),
+        ("helm --version 1.2.3 upgrade web ./chart --kube-context acme-prod -n shop", "R24"),
+        ("helm upgrade web ./chart --description --help --kube-context acme-prod -n shop", "R24"),
         ("helm status upgrade --kube-context acme-prod -n shop", None),
     ],
 )
