@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import time
+import tomllib
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -1201,6 +1202,101 @@ def find_sandbox_urls(page: str) -> list[str]:
     return found
 
 
+DOC_MAX_BYTES = 20_000_000
+REVIEW_LOCKFILES = ("uv.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock")
+
+_DOC_IMAGE_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([\w][\w.-]*)["']""", re.I)
+
+
+def list_doc_images(text: str, source_dir: Path) -> list[str]:
+    """The image files the doc names by a bare file name that exist beside its source."""
+    found: list[str] = []
+    for name in dict.fromkeys(_DOC_IMAGE_SRC_RE.findall(text)):
+        origin = source_dir / name
+        listed = Path(name).suffix.lower() in DOC_IMAGE_TYPES and origin.is_file() and not origin.is_symlink()
+        if listed and 0 < origin.stat().st_size <= DOC_MAX_BYTES:
+            found.append(name)
+    return found
+
+
+def list_changed_files(worktree: Path, base: str, commit: str) -> list[str] | None:
+    """The files the PR changes against its base, from the review worktree's repo; None when they cannot be read."""
+    if not worktree.is_dir():
+        return None
+    for ref in (f"origin/{base}", base):
+        try:
+            listed = subprocess.run(
+                ["git", "-C", str(worktree), "diff", "--name-only", "-z", f"{ref}...{commit}"],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+                check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        return [name.decode("utf-8", "replace") for name in listed.split(b"\0") if name]
+    return None
+
+
+def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int] | None:
+    """Added + deleted lines per file the PR changes against its base; None when they cannot be read."""
+    if not worktree.is_dir():
+        return None
+    for ref in (f"origin/{base}", base):
+        try:
+            listed = subprocess.run(
+                ["git", "-C", str(worktree), "diff", "--numstat", "-z", f"{ref}...{commit}"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                stdin=subprocess.DEVNULL,
+                timeout=60,
+                check=True,
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        counts: dict[str, int] = {}
+        records = iter(listed.split("\0"))
+        for record in records:
+            added, deleted, path = record.split("\t", 2) if record else ("", "", "")
+            if not path and record:
+                next(records, "")
+                path = next(records, "")
+            if path:
+                counts[path] = (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 0
+        return counts
+    return None
+
+
+def find_change_problems(
+    page: str,
+    images: list[str],
+    worktree: Path | None,
+    base: str,
+    commit: str,
+    ui_paths: tuple[str, ...],
+    generated_files: tuple[str, ...],
+) -> list[str]:
+    """What registration checks against the PR's changed files in `worktree`: the screenshots and the sandbox link a
+    UI change needs. `images` are the doc's image files beside it (list_doc_images)."""
+    changed = list_changed_files(worktree, base, commit) if worktree else None
+    shots = [name for name in images if Path(name).suffix.lower() in RASTER_SUFFIXES]
+    problems = find_screenshot_problems(page, changed, ui_paths, shots)
+    counts = count_changed_lines(worktree, base, commit) if worktree and ui_paths else None
+    return problems + find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
+
+
+def read_install_ui_settings() -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+    """The install's review_ui_paths and review_generated_files, from the config file registration reads (its path as
+    bridge.config.config_path gives it); None when there is no config file here."""
+    path = Path(os.environ.get("BRIDGE_CONFIG") or Path.home() / ".config/bridge/config.toml")
+    if not path.is_file():
+        return None
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+    return tuple(raw.get("review_ui_paths", ())), tuple(raw.get("review_generated_files", ()))
+
+
 def find_sandbox_problems(
     page: str,
     line_counts: dict[str, int] | None,
@@ -2129,6 +2225,14 @@ def main(argv: list[str] | None = None) -> int:
         if not own_number.isdigit():
             parser.error("--pr takes OWNER/REPO#N or N")
         problems.extend(find_other_pr_problems(page.decode("utf-8", "replace"), int(own_number), own_repo))
+    not_run: list[str] = []
+    ui_settings = read_install_ui_settings()
+    if ui_settings is None:
+        not_run.append("the screenshot and sandbox checks of a UI change (no guild config file here)")
+    else:
+        text = page.decode("utf-8", "surrogateescape")
+        images = list_doc_images(text, Path(args.file).parent)
+        problems.extend(find_change_problems(text, images, Path(args.repo), args.base, commit, *ui_settings))
     for problem in problems:
         print(f"- {problem}")
     for lost in find_lost_fixes(page.decode("utf-8", "replace"), args.repo, commit):
@@ -2137,11 +2241,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"warning: {missing}")
     if args.pr is None:
         print("note: other PR numbers were not looked for; pass --pr N as registration does", file=sys.stderr)
+        not_run.append("other PR numbers (pass --pr)")
     if files is None:
         print(f"note: {args.repo} has no commit {commit}, so Where to look paths were not looked up", file=sys.stderr)
+        not_run.append("Where to look paths (no such commit in --repo)")
     if problems:
         return 1
-    print("passes the checks guild review doc runs")
+    if not_run:
+        print(f"passes the checks it ran; not run: {'; '.join(not_run)}")
+    else:
+        print("passes the checks guild review doc runs")
     return 0
 
 

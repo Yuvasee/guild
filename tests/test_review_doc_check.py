@@ -12,11 +12,16 @@ from test_reviews import REF, setup_pr
 from bridge import review_doc_check
 from bridge.config import Config, map_toml_to_config
 from bridge.db import transaction
-from bridge.review_doc_check import PlainLimits, find_doc_problems, read_reader_rounds, record_reader_round
+from bridge.review_doc_check import (
+    PlainLimits,
+    count_changed_lines,
+    find_doc_problems,
+    list_changed_files,
+    read_reader_rounds,
+    record_reader_round,
+)
 from bridge.review_worktree import (
     DocError,
-    count_changed_lines,
-    list_changed_files,
     read_registered_doc,
     register_doc,
     warn_lost_fixes,
@@ -707,7 +712,9 @@ def run_standalone(tmp_path: Path, page: bytes, *args: str) -> subprocess.Comple
     )  # fmt: skip
 
 
-def test_the_checks_run_as_a_lone_script_find_what_registration_finds(tmp_path: Path) -> None:
+def test_the_checks_run_as_a_lone_script_find_what_registration_finds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo, _ = make_worktree(tmp_path)
     git("checkout", "-q", "main", cwd=repo)
     bare = make_doc(WHERE.replace("src/app/run.py", "run.py"), first="Summary")
@@ -719,6 +726,38 @@ def test_the_checks_run_as_a_lone_script_find_what_registration_finds(tmp_path: 
     assert len(expected) == 2
     assert done.stdout.splitlines() == [f"- {problem}" for problem in expected]
     done = run_standalone(tmp_path, make_doc(), "--repo", str(repo))
+    assert (done.returncode, done.stdout.strip()) == (
+        0,
+        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change (no guild config file "
+        "here); other PR numbers (pass --pr)",
+    ), "a pass names each check it could not run"
+    config = tmp_path / "config.toml"
+    config.write_text("")
+    monkeypatch.setenv("BRIDGE_CONFIG", str(config))
+    done = run_standalone(tmp_path, make_doc(), "--repo", str(repo), "--pr", "7")
+    assert (done.returncode, done.stdout.strip()) == (0, "passes the checks guild review doc runs")
+
+
+def test_the_lone_script_refuses_a_ui_change_without_a_screenshot_as_registration_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, second = make_worktree(tmp_path)
+    git("checkout", "-q", "main", cwd=repo)
+    (repo / "src" / "app" / "run.py").write_text("x = 3\n")
+    git("commit", "-qam", "three", cwd=repo)
+    head = git("rev-parse", "HEAD", cwd=repo)
+    config = tmp_path / "config.toml"
+    config.write_text('review_ui_paths = ["src/app/*"]\n')
+    monkeypatch.setenv("BRIDGE_CONFIG", str(config))
+    page = make_doc().replace(b"<html>", f'<html><meta name="pr-head" content="{head}">'.encode())
+    args = ("--repo", str(repo), "--base", second, "--pr", "7")
+
+    done = run_standalone(tmp_path, page, *args)
+
+    assert done.returncode == 1
+    assert "changes UI code (src/app/run.py) but the doc has no screenshot" in done.stdout
+    (tmp_path / "shot.png").write_bytes(b"\x89PNG-bytes")
+    done = run_standalone(tmp_path, page.replace(b"</body>", SHOT.encode() + b"</body>"), *args)
     assert (done.returncode, done.stdout.strip()) == (0, "passes the checks guild review doc runs")
 
 

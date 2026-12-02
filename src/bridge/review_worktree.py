@@ -21,17 +21,17 @@ from bridge.doc_nav import ADDED, BEHIND_BANNER_STYLE, convert_doc_to_viewable, 
 from bridge.leads import REVIEW_DOC_SPEC
 from bridge.review_doc_check import (
     DOC_IMAGE_TYPES,
-    RASTER_SUFFIXES,
+    DOC_MAX_BYTES,
     PlainLimits,
+    find_change_problems,
     find_doc_problems,
     find_lost_fixes,
     find_other_pr_problems,
-    find_sandbox_problems,
-    find_screenshot_problems,
+    list_doc_images,
     read_doc_head,
     read_reader_rounds,
 )
-from bridge.review_github import GitHubError, fetch_doc_diff, list_loc_excluded
+from bridge.review_github import GitHubError, fetch_doc_diff
 from bridge.review_marks import convert_reviews_to_text, map_html_to_reviews
 
 FRESH_FOR_PREPARING_MS = 14 * 24 * 3_600_000
@@ -40,7 +40,6 @@ REVIEW_LARGE_LOC = 100
 FAILED_RETRY_MS = 3_600_000
 GIT_TIMEOUT_S = 600
 ENV_TIMEOUT_S = 1800
-DOC_MAX_BYTES = 20_000_000
 
 READY = "ready"
 PREPARING = "preparing"
@@ -979,22 +978,8 @@ def review_docs_dir() -> Path:
     return state_dir() / "review-docs"
 
 
-_DOC_IMAGE_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([\w][\w.-]*)["']""", re.I)
-
-
 def doc_images_dir(doc: Path) -> Path:
     return doc.with_suffix(".files")
-
-
-def list_doc_images(text: str, source_dir: Path) -> list[str]:
-    """The image files the doc names by a bare file name that exist beside its source."""
-    found: list[str] = []
-    for name in dict.fromkeys(_DOC_IMAGE_SRC_RE.findall(text)):
-        origin = source_dir / name
-        listed = Path(name).suffix.lower() in DOC_IMAGE_TYPES and origin.is_file() and not origin.is_symlink()
-        if listed and 0 < origin.stat().st_size <= DOC_MAX_BYTES:
-            found.append(name)
-    return found
 
 
 def store_doc_images(images: list[str], source_dir: Path, doc: Path) -> None:
@@ -1041,12 +1026,12 @@ def register_doc(
         read_reader_rounds(str(source)),
     )
     wt = Path(str(row["wt_path"])) if row["wt_path"] else None
-    changed = list_changed_files(wt, str(row["base"]), commit) if wt else None
     images = list_doc_images(text, source.parent)
-    shots = [name for name in images if Path(name).suffix.lower() in RASTER_SUFFIXES]
-    problems.extend(find_screenshot_problems(text, changed, config.review_ui_paths, shots))
-    counts = count_changed_lines(wt, str(row["base"]), commit) if wt and config.review_ui_paths else None
-    problems.extend(find_sandbox_problems(text, counts, config.review_ui_paths, list_loc_excluded(config)))
+    problems.extend(
+        find_change_problems(
+            text, images, wt, str(row["base"]), commit, config.review_ui_paths, config.review_generated_files
+        )
+    )
     own_repo, _, number = ref.removeprefix("pr:").rpartition("#")
     if number.isdigit():
         problems.extend(find_other_pr_problems(text, int(number), own_repo))
@@ -1130,55 +1115,6 @@ def list_files_at(worktree: Path, commit: str) -> frozenset[str] | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return frozenset(name.decode("utf-8", "replace") for name in listed.split(b"\0") if name)
-
-
-def list_changed_files(worktree: Path, base: str, commit: str) -> list[str] | None:
-    """The files the PR changes against its base, from the review worktree's repo; None when they cannot be read."""
-    if not worktree.is_dir():
-        return None
-    for ref in (f"origin/{base}", base):
-        try:
-            listed = subprocess.run(
-                ["git", "-C", str(worktree), "diff", "--name-only", "-z", f"{ref}...{commit}"],
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                timeout=60,
-                check=True,
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            continue
-        return [name.decode("utf-8", "replace") for name in listed.split(b"\0") if name]
-    return None
-
-
-def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int] | None:
-    """Added + deleted lines per file the PR changes against its base; None when they cannot be read."""
-    if not worktree.is_dir():
-        return None
-    for ref in (f"origin/{base}", base):
-        try:
-            listed = subprocess.run(
-                ["git", "-C", str(worktree), "diff", "--numstat", "-z", f"{ref}...{commit}"],
-                capture_output=True,
-                text=True,
-                errors="replace",
-                stdin=subprocess.DEVNULL,
-                timeout=60,
-                check=True,
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            continue
-        counts: dict[str, int] = {}
-        records = iter(listed.split("\0"))
-        for record in records:
-            added, deleted, path = record.split("\t", 2) if record else ("", "", "")
-            if not path and record:
-                next(records, "")
-                path = next(records, "")
-            if path:
-                counts[path] = (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 0
-        return counts
-    return None
 
 
 def fill_doc_heads(conn: sqlite3.Connection) -> None:

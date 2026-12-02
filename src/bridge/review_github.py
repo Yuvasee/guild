@@ -18,6 +18,7 @@ from bridge.review_deps import (
     map_markdown_to_preconditions,
     map_markdown_to_related_prs,
 )
+from bridge.review_doc_check import REVIEW_LOCKFILES
 from bridge.review_marks import find_missing_usage_section, map_markdown_to_reviews
 from bridge.transcript import map_iso_to_ms
 
@@ -93,7 +94,6 @@ CI_BLOCKED_BY_GITHUB = "CI didn't run: GitHub didn't start the jobs"
 _MERGE_FACTS_TIMEOUT_S = 3
 PENDING = "PENDING"
 _UNSENT = (PENDING, "DISMISSED")
-REVIEW_LOCKFILES = ("uv.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock")
 APPROVED_STATE = "APPROVED"
 PERSIST_SANDBOX = "PERSIST_SANDBOX"
 NO_SUCH_NUMBER = "NONE"
