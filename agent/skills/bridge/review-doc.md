@@ -112,6 +112,8 @@ sharp but has never seen this code.
   answers it: the other callers, readers and versions it touches (an older pod reading a new value mid-rollout, a
   client of the API, an export), each with what happens and its handling. A PR that adds a model, helper or concept
   also says which existing one looks most like it, and whether it was reused or why not.
+  A PR that changes a contract (an API, an event, a stored shape) covers both sides, a bullet each: what sends or
+  writes it, and what reads it, including installs still running an older version.
 - **Details folded**, as above: clarity is not length.
 - **A technical decision you made yourself is marked decided and technical.** An open question the lead settled is
   moved out of `needs-decision` before the doc is registered, so the owner never sees a question that has an answer.

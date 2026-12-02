@@ -231,6 +231,11 @@ A tab enrolled with `guild lead add` is a named team lead. Its role, scope and n
 - `guild lead label <name> "<label>"` changes a lead's specialization label and renames its tab; nothing else
   changes it, and a lead's tab renamed by hand is put back. Tab and workspace names are in English.
 - Capacity: `guild lead domains <lead> [<project>…]` (priority project names or Linear project refs; the assistant or the lead sets them). While the owner is on, bridge tells the assistant every 5 minutes about a lead under 4 workers that is idle 20+ minutes or whose open chunks all wait on others, with up to 3 unclaimed open issues of its domains; `guild capacity` is the dry run.
+- A run the owner approved for later (overnight, a set time): the lead that scheduled it, on the day of the approval,
+  reads its brief and checks that the timer that starts it exists on the host that runs it (`systemctl --user
+  list-timers` there, or the scheduler you used). An approved run that never starts fails without a word.
+- Before you switch on anything that acts by itself (an auto-merge, an auto-close, a cleanup job), read every item
+  of its dry run, not only the count.
 
 ## The owner's asks (`guild ask`)
 
