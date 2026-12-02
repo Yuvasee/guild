@@ -53,6 +53,41 @@ def test_the_one_file_copy_carries_its_own_files_and_no_link_back_to_this_machin
     assert '<textarea><img src="shot.png"></textarea>' in copy and "var s = '<a href=\"/p/x\">'" in copy
 
 
+CDN = "https://cdn.jsdelivr.net/npm/mermaid"
+MERMAID_PAGE = f"""<body><pre class="mermaid">graph LR; A-->B</pre>
+<script src="{CDN}@11/dist/mermaid.min.js" integrity="sha384-x" crossorigin="anonymous"></script>
+<script type="module">
+  import mermaid from '{CDN}@10.9.1/dist/mermaid.esm.min.mjs';
+  mermaid.initialize({{ startOnLoad: true }});
+</script><pre>import mermaid from "{CDN}@10.9.1/dist/mermaid.esm.min.mjs";</pre></body>"""
+
+
+def test_mermaid_from_the_cdn_is_written_in_so_diagrams_draw_offline() -> None:
+    asked: list[str] = []
+
+    def read_mermaid(version: str) -> bytes:
+        asked.append(version)
+        return f"window.mermaid={{v:'{version}'}};".encode()
+
+    copy = convert_page_to_download(MERMAID_PAGE.encode(), read_file, read_mermaid).decode()
+
+    def data(version: str) -> str:
+        return "data:text/javascript;base64," + base64.b64encode(f"window.mermaid={{v:'{version}'}};".encode()).decode()
+
+    assert asked == ["11", "10.9.1"]
+    assert f'<script src="{data("11")}"></script>' in copy, "integrity and crossorigin would refuse a data URL"
+    module = f'<script src="{data("10.9.1")}"></script><script type="module">\n  const mermaid = window.mermaid;\n'
+    assert module in copy, "the module build would load more files from the CDN"
+    assert f'<pre>import mermaid from "{CDN}@10.9.1/dist/mermaid.esm.min.mjs";</pre>' in copy, "text is left alone"
+
+
+def test_mermaid_stays_a_cdn_link_when_it_cannot_be_had() -> None:
+    def read_nothing(_: str) -> None:
+        return None
+
+    assert convert_page_to_download(MERMAID_PAGE.encode(), read_file, read_nothing) == MERMAID_PAGE.encode()
+
+
 def test_a_page_that_is_not_utf8_or_has_nothing_to_change_comes_back_as_it_was() -> None:
     latin = '<body><a href="/p/x">caf\xe9</a></body>'.encode("latin-1")
     assert convert_page_to_download(latin, read_file) == latin
@@ -121,9 +156,11 @@ def test_a_page_downloads_as_one_file_and_only_the_served_page_links_to_it(
     with transaction(conn := bridge_env.connect()):
         add_page(conn, "plan", "Plan", str(source), None, False, "a", 1000)
 
+    (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / "theme").write_text("dark\n")
     status, headers, body = server.get("/p/plan/download")
     assert (status, headers["Content-Disposition"]) == (200, 'attachment; filename="plan.html"')
     assert_one_file(body)
+    assert b'window.bridgeTheme="dark"' in body, "the copy opens in the theme the reader chose"
     mermaid = base64.b64encode(b"window.mermaid={run:function(){}};")
     assert b'<script src="data:text/javascript;base64,' + mermaid + b'">' in body, "a mermaid kept beside the page"
 

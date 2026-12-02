@@ -506,7 +506,8 @@ class DashboardState:
         )
 
     def page_download(self, slug: str) -> tuple[str, bytes] | None:
-        """The page as one file to send by hand, and its file name; None when there is no such live page to show."""
+        """The page as one file to send by hand, in the reader's theme, and its file name; None when there is no such
+        live page to show."""
         with self._connection() as conn:
             page = find_page(conn, slug)
         if page is None or page.archived_at is not None:
@@ -521,7 +522,8 @@ class DashboardState:
                 return None
             return mimetypes.guess_type(found.name)[0] or "application/octet-stream", found.read_bytes()
 
-        served = convert_page_to_zoomable(convert_served_page_to_styled(html_file.read_bytes()))
+        styled = convert_served_page_to_styled(html_file.read_bytes())
+        served = convert_page_to_zoomable(convert_page_to_themed(styled, self.read_theme()))
         return f"{page.slug}.html", convert_page_to_download(served, read_asset)
 
     def _tell_owner_of_sourceless_page(self, page: Page) -> None:
@@ -1229,8 +1231,8 @@ class DashboardState:
         return convert_doc_to_pinpointed(self._add_doc_times(themed, repo, number), repo, number, key)
 
     def review_doc_download(self, repo: str, number: int) -> tuple[str, bytes] | None:
-        """The review doc as one file to send by hand, and its file name: without the line on top that says it is
-        behind the PR, which only this dashboard keeps current."""
+        """The review doc as one file to send by hand, in the reader's theme, and its file name: without the line on top
+        that says it is behind the PR, which only this dashboard keeps current."""
         with self._connection() as conn:
             doc = read_registered_doc(conn, repo, number)
         if doc is None:
@@ -1240,7 +1242,7 @@ class DashboardState:
             # A bare name, as the image route takes: read_doc_image joins it to a folder, and '/x' would replace it.
             return self.read_review_image(repo, number, name) if re.fullmatch(_DOC_IMAGE_NAME, name) else None
 
-        viewable = convert_page_to_zoomable(convert_doc_to_viewable(doc))
+        viewable = convert_page_to_zoomable(convert_page_to_themed(convert_doc_to_viewable(doc), self.read_theme()))
         one_file = convert_page_to_download(viewable, read_asset)
         return f"{repo.replace('/', '-')}-{number}.html", one_file
 

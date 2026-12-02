@@ -1,6 +1,7 @@
 import base64
 import re
 import urllib.parse
+import urllib.request
 from collections.abc import Callable
 from html.parser import HTMLParser
 
@@ -12,8 +13,36 @@ _LINK_ATTRIBUTE = {"a": "href", "area": "href", "link": "href"} | dict.fromkeys(
     ("img", "script", "iframe", "source", "video", "audio", "embed"), "src"
 )
 
+MERMAID_MAX_BYTES = 8_000_000
+_MERMAID_SCRIPT = re.compile(r"https://cdn\.jsdelivr\.net/npm/mermaid@([\w.-]+)/dist/mermaid\.min\.js")
+_MERMAID_IMPORT = re.compile(
+    r"""import\s+mermaid\s+from\s*(["'])https://cdn\.jsdelivr\.net/npm/mermaid@([\w.-]+)/dist/mermaid\.esm\.min\.mjs\1\s*;?"""
+)
+_mermaid_builds: dict[str, bytes] = {}
+
 ReadAsset = Callable[[str], tuple[str, bytes] | None]
 """A file the page names by a relative path: its content type and bytes; None when there is no such file."""
+ReadMermaid = Callable[[str], bytes | None]
+"""Mermaid's one-file build of a version; None when it cannot be had."""
+
+
+def fetch_mermaid(version: str) -> bytes | None:
+    """Mermaid's one-file build of the version a page loads, from the CDN the page names, kept for the process."""
+    if version not in _mermaid_builds:
+        url = f"https://cdn.jsdelivr.net/npm/mermaid@{version}/dist/mermaid.min.js"
+        try:
+            with urllib.request.urlopen(url, timeout=20) as response:
+                build = response.read(MERMAID_MAX_BYTES + 1)
+        except (OSError, ValueError):
+            return None
+        if len(build) > MERMAID_MAX_BYTES:
+            return None
+        _mermaid_builds[version] = build
+    return _mermaid_builds[version]
+
+
+def _build_data_url(kind: str, data: bytes) -> str:
+    return f"data:{kind};base64,{base64.b64encode(data).decode()}"
 
 
 def _is_local(url: str) -> bool:
@@ -38,13 +67,16 @@ class _DownloadScanner(HTMLParser):
     """Tags to change for a one-file copy, as a browser would parse them: never inside a script, a style, a comment,
     a textarea or a template. Each edit is (start, end, replacement)."""
 
-    def __init__(self, text: str, read_asset: ReadAsset) -> None:
+    def __init__(self, text: str, read_asset: ReadAsset, read_mermaid: ReadMermaid) -> None:
         super().__init__(convert_charrefs=True)
         self.text = text
         self.read_asset = read_asset
+        self.read_mermaid = read_mermaid
         self.line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
         self.edits: list[tuple[int, int, str]] = []
         self.inert = 0
+        self._script: tuple[int, int] | None = None
+        """An inline module script being read: where its start tag starts and ends."""
 
     def _read(self, url: str | None) -> tuple[str, bytes] | None:
         name = _map_relative_url_to_name(url or "")
@@ -59,6 +91,18 @@ class _DownloadScanner(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in _INERT_TAGS and self.inert:
             self.inert -= 1
+        if tag == "script" and self._script is not None:
+            at, end = self._script
+            self._script = None
+            line, column = self.getpos()
+            close = self.line_starts[line - 1] + column
+            found = _MERMAID_IMPORT.search(self.text, end, close)
+            build = self.read_mermaid(found.group(2)) if found else None
+            if found and build is not None:
+                # The module build loads more files from the CDN; the one-file build sets the same object as a global.
+                classic = f'<script src="{_build_data_url("text/javascript", build)}"></script>'
+                self.edits.append((at, end, classic + self.text[at:end]))
+                self.edits.append((found.start(), found.end(), "const mermaid = window.mermaid;"))
 
     def _open(self, tag: str, attrs: list[tuple[str, str | None]], closed: bool) -> None:
         if tag in _INERT_TAGS and not closed:
@@ -69,6 +113,8 @@ class _DownloadScanner(HTMLParser):
         at = self.line_starts[line - 1] + column
         end = at + len(self.get_starttag_text() or "")
         named = dict(attrs)
+        if tag == "script" and not closed and "src" not in named and (named.get("type") or "").lower() == "module":
+            self._script = (at, end)
         piece = self._change(tag, attrs, named)
         if piece is not None:
             self.edits.append((at, end, piece))
@@ -78,9 +124,14 @@ class _DownloadScanner(HTMLParser):
         url = named.get(link) if link is not None else None
         if link is None or url is None:
             return None
-        if tag in ("img", "script") and (found := self._read(url)) is not None:
+        mermaid = _MERMAID_SCRIPT.fullmatch(url.strip()) if tag == "script" else None
+        build = self.read_mermaid(mermaid.group(1)) if mermaid else None
+        found = (
+            ("text/javascript", build) if build is not None else self._read(url) if tag in ("img", "script") else None
+        )
+        if found is not None:
             # A data URL, not inline text: an inline script ignores defer and async, so it would run at another time.
-            data = f"data:{found[0]};base64,{base64.b64encode(found[1]).decode()}"
+            data = _build_data_url(*found)
             dropped = ("srcset", "integrity", "crossorigin")
             return build_tag(tag, [(k, data if k == "src" else v) for k, v in attrs if k not in dropped])
         stylesheet = "stylesheet" in (named.get("rel") or "").lower().split()
@@ -93,15 +144,15 @@ class _DownloadScanner(HTMLParser):
         return None
 
 
-def convert_page_to_download(page: bytes, read_asset: ReadAsset) -> bytes:
-    """The page as one file to send to someone: its own images, scripts and stylesheets written into it, and links
-    that lead only to this machine (another page, this server, a file beside it) left as plain text. As is when not
-    UTF-8."""
+def convert_page_to_download(page: bytes, read_asset: ReadAsset, read_mermaid: ReadMermaid | None = None) -> bytes:
+    """The page as one file to send to someone: its own images, scripts and stylesheets and the Mermaid it loads from
+    the CDN written into it, so it reads offline, and links that lead only to this machine (another page, this server,
+    a file beside it) left as plain text. As is when not UTF-8."""
     try:
         text = page.decode("utf-8")
     except UnicodeDecodeError:
         return page
-    scanner = _DownloadScanner(text, read_asset)
+    scanner = _DownloadScanner(text, read_asset, read_mermaid or fetch_mermaid)
     try:
         scanner.feed(text)
         scanner.close()
