@@ -4,7 +4,6 @@ confirms agents give for its rules."""
 import fcntl
 import json
 import re
-import shlex
 import time
 import tomllib
 from dataclasses import dataclass
@@ -97,42 +96,59 @@ def list_command_rule_globs() -> list[str]:
     return [*dict.fromkeys(gate_globs), f"*{CONFIRM_ENV}=*"]
 
 
-_SECRET_NAME = r"secret|passw|token|key|credential|auth|bearer|cert|value|string"
-_SECRET_OPTION_RE = re.compile(rf"-.*(?:{_SECRET_NAME})", re.I)
-_ASSIGNMENT_RE = re.compile(r"(-*[\w.-]+)=.")
-_TOKEN_RE = re.compile(r"[\w+/.~=-]{12,}")
-_LETTER_AND_DIGIT_RE = re.compile(r"(?=.*\d)(?=.*[A-Za-z])")
-_NAMED_VALUE_RE = re.compile(rf"(?:{_SECRET_NAME})\w*\W*[\s:=]\W*\w", re.I)
+# Programs whose first positional words are subcommands (aws ecs update-service), sent as they are.
+_SUBCOMMAND_PROGRAMS = frozenset({"aws", "kubectl", "helm", "git", "gh", "docker", "gcloud", "az", "terraform"})
+_SUBCOMMAND_RE = re.compile(r"[a-z][a-z0-9-]*")
+_FLAG_RE = re.compile(r"--[a-z][a-z0-9-]*|-[A-Za-z]{1,3}")
+_PATH_RE = re.compile(r"(?:\.{0,2}/|~/|\.(?=[A-Za-z]))[\w./~-]*|\$\{?[A-Za-z_]\w*\}?")
+_LONG_RUN_RE = re.compile(r"[A-Za-z0-9]{16,}")
+_REDIRECTION_RE = re.compile(r"(\d*(?:<<-?|<<<|>>|>\||<>|[<>]&?|&>>?))(.*)")
+_SHELL_PROGRAMS = frozenset({"sh", "bash", "zsh", "dash"})
 SENT_MASK = "[value]"
 
 
 def map_command_to_sent_text(command: str) -> str | None:
-    """The command as it may leave this machine, rebuilt from the guard's lexer, never from the raw text: the value of
-    an option whose name says secret (--secret-string x, --kube-token x), of each NAME=value and of each word shaped
-    like a token becomes [value]. None, so nothing is sent, when the lexer reads no command or a word still sets a
-    secret by name (Authorization: Bearer x); heredoc bodies are left out."""
-    prefixes: list[list[str]] = []
+    """The command as it may leave this machine: its skeleton from the guard's lexer, never the raw text. Only the
+    program, subcommand words, flag names, operators, redirection signs, path-shaped words (./x, /x, ~/x, .env) and
+    $NAME references are sent; every other word becomes [value], or [prod value] when it names prod. None, so nothing
+    is sent, when the lexer reads no command or a heredoc feeds a shell, whose script would be hidden."""
     redirections: list[list[str]] = []
-    segments = segment_command(command, prefixes=prefixes, redirections=redirections)
+    segments = segment_command(command, redirections=redirections)
     if not any(words for words, _ in segments):
         return None
     parts: list[str] = []
-    for (words, joined_by), before, after in zip(segments, prefixes, redirections, strict=True):
+    for (words, joined_by), after in zip(segments, redirections, strict=True):
         if not words:
             continue
-        masked = [_mask_word(word, previous) for previous, word in pairwise(["", *before, *words, *after])]
-        if any(_NAMED_VALUE_RE.search(word.replace(SENT_MASK, "")) for word in masked):
+        program = words[0].rsplit("/", 1)[-1]
+        if program in _SHELL_PROGRAMS and any(w.startswith("<<") for w in words):
             return None
-        parts += [joined_by.strip() or ";", shlex.join(masked)] if parts else [shlex.join(masked)]
+        sent = [program if _SUBCOMMAND_RE.fullmatch(program) else _map_value(words[0])]
+        # Subcommand words run until the first other positional word; a word after a flag may be its value.
+        subcommands = program in _SUBCOMMAND_PROGRAMS
+        for previous, word in pairwise(words):
+            positional = not word.startswith("-") and not (previous.startswith("-") and "=" not in previous)
+            subcommands = subcommands and (not positional or bool(_SUBCOMMAND_RE.fullmatch(word)))
+            sent.append(word if subcommands and positional else _map_argument(word))
+        for word in after:
+            sign, target = cast(re.Match[str], _REDIRECTION_RE.match(word) or re.match(r"()(.*)", word)).groups()
+            sent += [w for w in (sign, target and _map_value(target)) if w]
+        parts += [joined_by.strip() or ";", " ".join(sent)] if parts else [" ".join(sent)]
     return " ".join(parts)
 
 
-def _mask_word(word: str, previous: str) -> str:
-    if _SECRET_OPTION_RE.match(previous) and "=" not in previous and not word.startswith("-"):
-        return SENT_MASK
-    if assignment := _ASSIGNMENT_RE.match(word):
-        return f"{assignment[1]}={SENT_MASK}"
-    return _TOKEN_RE.sub(lambda m: SENT_MASK if _LETTER_AND_DIGIT_RE.match(m[0]) else m[0], word)
+def _map_argument(word: str) -> str:
+    if not word.startswith("-") or word == "-":
+        return _map_value(word)
+    name, equals, value = word.partition("=")
+    sent_name = name if _FLAG_RE.fullmatch(name) else "-[value]"
+    return f"{sent_name}={_map_value(value)}" if equals else sent_name
+
+
+def _map_value(word: str) -> str:
+    if _PATH_RE.fullmatch(word) and not _LONG_RUN_RE.search(word):
+        return word
+    return "[prod value]" if "prod" in word.casefold() else SENT_MASK
 
 
 def read_confirms(session: str) -> list[dict[str, object]]:

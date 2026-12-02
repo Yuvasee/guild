@@ -890,15 +890,19 @@ def check_command_rules(payload: dict[str, object], config: Config) -> RuleCheck
 
 
 def _check_command(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> RuleCheck:
-    lines = [words for line, _ in _list_command_lines(command) for words, _ in line if words]
+    command_lines = list(_list_command_lines(command))
+    lines = [words for line, _ in command_lines for words, _ in line if words]
     confirm = _read_confirm(command)
     fired = [r for r in rules if r.match and any(_find_matched_pattern(r, words, config) for words in lines)]
-    text = command.casefold()
-    asked = [r for r in rules if r.ask and any(fnmatch.fnmatchcase(text, f"*{g.casefold()}*") for g in r.prefilter)]
+    # The raw text, and the lexer's words, which a line break or tab inside the command cannot split.
+    texts = [command.casefold(), " ".join(w for words in lines for w in words).casefold()]
+    asked = [r for r in rules if any(fnmatch.fnmatchcase(t, f"*{g.casefold()}*") for t in texts for g in r.prefilter)]
     note = None
     # A pattern hit with no confirm is refused anyway; with one, the rest of the command still meets every other rule.
     if asked and config.shadow_filter_key_file and (not fired or confirm is not None):
-        answered_yes, note = _ask_rule_questions(command, asked, config)
+        # A command it runs inside (sh -c, ssh, $( )) would be sent as one [value]: it is not sent at all.
+        sent = map_command_to_sent_text(command) if len(command_lines) == 1 else None
+        answered_yes, note = _ask_rule_questions(command, sent, asked, config)
         fired += answered_yes
     if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
@@ -926,14 +930,16 @@ def _check_command(command: str, rules: tuple[CommandRule, ...], config: Config,
     return RuleCheck(note=note)
 
 
-def _ask_rule_questions(command: str, asked: list[CommandRule], config: Config) -> tuple[list[CommandRule], str | None]:
-    """One classifier call for every rule asked, on the masked command: the rules answered yes, or a note on each rule
-    left unchecked."""
+def _ask_rule_questions(
+    command: str, sent: str | None, asked: list[CommandRule], config: Config
+) -> tuple[list[CommandRule], str | None]:
+    """One classifier call for every rule asked, on the command's skeleton: the rules answered yes, and a note on each
+    rule left unchecked."""
     from bridge.classifier import call_model, quotes_customer, read_noul
 
-    sent = map_command_to_sent_text(command)
     if sent is None or quotes_customer(command):
-        why = "the command may hold a secret or a customer's words, which are never sent out"
+        why = "its words could not be reduced to a skeleton safe to send"
+        values: dict[str, float | None] = {r.id: None for r in asked}
     else:
         questions: dict[str, object] = {
             r.id: {
@@ -947,12 +953,14 @@ def _ask_rule_questions(command: str, asked: list[CommandRule], config: Config) 
             config.shadow_filter_url, config.shadow_filter_key_file, {"command": sent}, questions,
             _RULE_QUESTION_TIMEOUT_S,
         )  # fmt: skip
-        values = {r.id: read_noul(reply.answers or {}, r.id) for r in asked}
-        if reply.error is None and None not in values.values():
-            return [r for r in asked if (values[r.id] or 0) >= _RULE_QUESTION_THRESHOLD], None
-        why = reply.error or "no answer to " + ", ".join(i for i, v in values.items() if v is None)
-        log_error("hook PreToolUse", f"command rules {', '.join(r.id for r in asked)} not checked: {why}")
-    return [], "\n".join(_RULE_UNCHECKED.format(id=r.id, why=why, says=r.says) for r in asked)
+        values = {r.id: None if reply.error else read_noul(reply.answers or {}, r.id) for r in asked}
+        why = reply.error or "no answer"
+        if None in values.values():
+            unanswered = ", ".join(i for i, v in values.items() if v is None)
+            log_error("hook PreToolUse", f"command rules {unanswered} not checked: {why}")
+    answered_yes = [r for r in asked if (values[r.id] or 0) >= _RULE_QUESTION_THRESHOLD]
+    unchecked = [_RULE_UNCHECKED.format(id=r.id, why=why, says=r.says) for r in asked if values[r.id] is None]
+    return answered_yes, "\n".join(unchecked) or None
 
 
 def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config) -> str | None:

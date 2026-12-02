@@ -6,10 +6,11 @@
 #           subcommand words (its first positional words) and flags it must carry anywhere; case does not matter
 # context   "prod": only on a context the config's prod_kube_contexts names (--context or --kube-context)
 # tool      a tool call instead of a command, with `field` set and not one of `unless`
-# prefilter globs found anywhere in the command's text: they pick the commands whose `ask`, a yes/no question about
-#           `command`, goes to the classifier in one call with yes_examples and no_examples. Only the command rebuilt
-#           from the guard's lexer with secret-shaped values masked leaves the machine; in doubt nothing is sent and
-#           the rule is a note. A failed or slow (1 s) call lets the command run with the rule as a note.
+# prefilter globs found in the command's text or its lexer words: they pick the commands whose `ask`, a yes/no
+#           question about `command`, goes to the classifier in one call with yes_examples and no_examples. Only the
+#           command's skeleton leaves the machine: program, subcommand words, flag names, operators, redirection
+#           signs, paths and $NAME, every other word [value] or [prod value]; when it cannot be built nothing is sent
+#           and the rule is a note, as when the call fails or takes over 1 s.
 # action    refuse, or confirm: passes when run again with BRIDGE_CONFIRM='<id>: <what was checked and found>'
 # says      the rule in one line
 # Patterns use letters, digits, spaces and _ . / - only, prefilters also *: they also become the shell gate's patterns.
@@ -43,25 +44,29 @@ says = "Assign only to yourself or to a person the owner named."
 
 [[rule]]
 id = "R1j"
-prefilter = ["secret", ".env", "password", "token", "api_key", "apikey", "api-key", "printenv", "with-decryption"]
-ask = "Does `command` print the value of a secret, password, token or API key, rather than only its name?"
-yes_examples = ["cat .env", "printenv GITHUB_TOKEN", "aws secretsmanager get-secret-value --secret-id x", "echo $API_KEY"]
-no_examples = ["kubectl describe secret web", "aws secretsmanager list-secrets", "grep -rn token src/", "env | cut -d= -f1"]
+prefilter = ["secret", ".env", "password", "token", "credentials", "api_key", "apikey", "api-key", "printenv", "with-decryption"]
+ask = "Does `command` print the value of a secret, password, token or API key, rather than only its name? Each [value] is a word hidden before sending."
+yes_examples = ["cat .env", "printenv", "aws secretsmanager get-secret-value --secret-id [value]", "echo $API_KEY", "cat ~/.aws/credentials"]
+no_examples = ["kubectl describe secret web", "aws secretsmanager list-secrets", "grep -rn [value] [value]", "env | cut -d [value] -f1"]
 action = "refuse"
 says = "Never read secret values, even filtered. Key names only."
 
 [[rule]]
 id = "R4j"
-prefilter = ["aws * put-", "aws * create-", "aws * update-", "aws * delete-", "aws * modify-", "aws * set-"]
-ask = "Does `command` chain two or more steps where one changes production infrastructure or a stored secret through aws?"
+prefilter = [
+    "aws * put-", "aws * create-", "aws * update-", "aws * delete-", "aws * modify-", "aws * set-", "aws * terminate-",
+    "aws * reboot-", "aws * stop-", "aws * invoke", "aws * rm *", "aws * cp *", "aws * mv *", "aws * sync *",
+]
+ask = "Does `command` chain two or more steps where one changes production infrastructure or a stored secret through aws? [prod value] is a hidden word that names prod; each [value] is another hidden word."
 yes_examples = [
-    "aws ssm put-parameter --name /prod/x --value [value] --overwrite ; aws ecs update-service --cluster prod --service web --force-new-deployment",
-    "aws secretsmanager update-secret --secret-id prod/db --secret-string [value] && aws rds reboot-db-instance --db-instance-identifier prod-db",
+    "aws ssm put-parameter --name /prod/x --value [value] --overwrite ; aws ecs update-service --cluster [prod value] --service [value] --force-new-deployment",
+    "aws secretsmanager update-secret --secret-id [prod value] --secret-string [value] && aws rds reboot-db-instance --db-instance-identifier [prod value]",
+    "aws s3 rm [prod value] && aws s3 rm [prod value]",
 ]
 no_examples = [
-    "aws ecs update-service --cluster prod --service web --force-new-deployment",
-    "aws s3 cp build.zip s3://dev-artifacts/ && aws lambda update-function-code --function-name dev-fn --s3-bucket dev-artifacts --s3-key build.zip",
-    "aws ecs describe-services --cluster prod --services web ; aws ecs list-tasks --cluster prod",
+    "aws ecs update-service --cluster [prod value] --service [value] --force-new-deployment",
+    "aws s3 cp [value] [value] && aws lambda update-function-code --function-name [value] --s3-bucket [value] --s3-key [value]",
+    "aws ecs describe-services --cluster [prod value] --services [value] ; aws ecs list-tasks --cluster [prod value]",
 ]
 action = "confirm"
 says = "Run each production or secret write through aws as its own step, and read its result before the next."

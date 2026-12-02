@@ -27,6 +27,8 @@ SAVE_ISSUE = "mcp__claude_ai_Linear__save_issue"
 REASON = "helm list -n shop shows 1.10.3 running, this installs 1.10.4"
 HELM_PROD = "helm upgrade web ./chart --kube-context acme-prod -n shop"
 ASKING = replace(CONFIG, shadow_filter_key_file="/keys/model")
+COLON = ":"
+"""Kept out of the user:password samples, which secret scanners take for real ones."""
 """A config with a classifier key: the ask rules are asked."""
 
 
@@ -269,23 +271,68 @@ def test_both_gates_send_the_rules_commands_to_the_hook(tmp_path: Path, command:
         """curl -d '{"password": "DEMO"}' https://example.com""",
         "cat <<EOF > .env\nTOKEN=DEMO\nEOF",
         "echo 'token DEMO",
+        f"curl -u admin{COLON}DEMO https://example.com/token",
+        f"curl --user admin{COLON}DEMO https://example.com/token",
+        "psql postgresql://admin:DEMO@db.example/app -c 'select 1' # token",
+        "echo ghp_abcdefghijklmnopqrstuvwxyzDEMO | gh auth login --with-token",
+        "mysql -u root -pDEMO -e 'show databases' # password",
+        "cat /K7MDENGbPxRfiCYEXAMPLEKEYDEMO # secret",
+        "gh secret set NAME --body DEMO",
+        "echo DEMO | aws secretsmanager put-secret-value --secret-id x --secret-string file:///dev/stdin",
     ],
 )
-def test_no_secret_value_found_in_three_review_rounds_leaves_the_machine(command: str) -> None:
+def test_no_agent_typed_secret_leaves_the_machine(command: str) -> None:
     with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.1, R4j=0.1)) as call:
         decide(command, ASKING)
 
     sent = [c.args[2]["command"] for c in call.call_args_list]
     assert not any("DEMO" in text for text in sent)
-    assert sent or "was not checked (the command may hold a secret" in decide(command, ASKING)[1]
+    assert sent or "was not checked (its words could not be reduced" in decide(command, ASKING)[1]
 
 
-def test_the_sent_command_keeps_its_steps_and_names() -> None:
-    command = "aws ssm put-parameter --name /prod/x --value DEMO --overwrite && cat < .env | grep -c KEY"
+@pytest.mark.parametrize(
+    ("command", "sent"),
+    [
+        ("aws ssm put-parameter --name /prod/x --value DEMO && cat < ~/.env | grep -c KEY 2>/dev/null",
+         "aws ssm put-parameter --name /prod/x --value [value] && cat < ~/.env | grep -c [value] 2> /dev/null"),
+        ("kubectl --context test-cluster describe secret web; echo $API_KEY",
+         "kubectl --context [value] describe secret web ; echo $API_KEY"),
+        ("aws ecs update-service --cluster=prod", "aws ecs update-service --cluster=[prod value]"),
+        ("aws ecs update-service --cluster=dev", "aws ecs update-service --cluster=[value]"),
+        ("bash <<'EOF'\ncat .env\nEOF", None),
+        ("echo 'open quote", None),
+    ],
+)  # fmt: skip
+def test_only_the_commands_skeleton_is_sent(command: str, sent: str | None) -> None:
+    assert map_command_to_sent_text(command) == sent
 
-    assert map_command_to_sent_text(command) == (
-        "aws ssm put-parameter --name /prod/x --value '[value]' --overwrite && cat '<' .env | grep -c KEY"
-    )
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "aws s3 rm s3://prod-assets/a && aws s3 rm s3://prod-assets/b",
+        "aws ecs \\\nupdate-service --cluster prod && aws ecs\tupdate-service --cluster prod --service api",
+    ],
+)
+def test_aws_writes_split_by_a_line_break_or_written_as_s3_rm_are_asked(command: str) -> None:
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R4j=0.9)) as call:
+        assert decide(command, ASKING)[0].startswith("bridge rule R4j needs confirmation: ")
+
+    assert call.call_count == 1
+
+
+def test_a_command_run_inside_another_is_not_sent() -> None:
+    with mock.patch("bridge.classifier.call_model") as call:
+        _, note = decide("bash -c 'cat .env'", ASKING)
+
+    assert call.call_count == 0 and "R1j was not checked" in note
+
+
+def test_one_rule_left_unanswered_keeps_the_others_answer() -> None:
+    with mock.patch("bridge.classifier.call_model", return_value=answer(R1j=0.99)):
+        refusal, _ = decide("cat .env; aws ecs update-service --cluster prod --service web", ASKING)
+
+    assert refusal.startswith("bridge rule R1j: ")
 
 
 @pytest.mark.parametrize(
