@@ -479,8 +479,9 @@ def test_ask_back_on_the_card_reaches_the_session_and_keeps_the_card_open(
 
     assert answer_on_page(dashboard, item["id"], "Ship") == "sent"
     assert 'Answer to your decision Q#1 "Ship v2?": Ship' in prompt(bridge_env, pids["a"], "conv-a", "again")
-    [answered] = items(dashboard)
+    answered, answer_card = items(dashboard)
     assert answered["answer"] == "Ship" and answered["resolved_at"]
+    assert (answer_card["kind"], answer_card["text"]) == ("answer", "Why does it happen? Keep it simple.")
 
 
 def test_an_option_with_a_question_mark_still_answers(
