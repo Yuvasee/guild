@@ -236,3 +236,39 @@ padding:.8em 1.1em;border-radius:14px;background:var(--ds-tint);max-width:none}
 :where(dl.verdict dt){font-weight:650;color:var(--ds-muted)}
 :where(dl.verdict dd){margin:0}
 @media (max-width:560px){:where(dl.verdict){grid-template-columns:1fr;gap:.1em}:where(dl.verdict dd){margin-bottom:.5em}}
+
+/* A review doc's Fields: one card per model, route or setting, one chip per field that opens in place to its details.
+   The status colours come from data-status, which the author writes from the diff. Markup: review-doc.md. */
+:where(.fields [data-status="new"]){--ds-fst:var(--ds-green)}
+:where(.fields [data-status="changed"]){--ds-fst:var(--ds-amber)}
+:where(.fields [data-status="removed"]){--ds-fst:var(--ds-red)}
+:where(.fields summary){cursor:pointer;list-style:none}:where(.fields summary)::-webkit-details-marker{display:none}
+:where(.fields-legend){display:flex;flex-wrap:wrap;gap:8px;align-items:center;font:600 14px/1.5 var(--ds-sans)}
+:where(.fields-tools){display:flex;gap:8px;margin-left:auto}.fields-tools[hidden]{display:none}
+:where(.fields-tools button){font:600 14px/1.2 var(--ds-sans);padding:6px 12px;border-radius:9px;cursor:pointer;
+color:var(--ds-fg);background:var(--ds-tint)}
+:where(.fields-badge,.field-mark){display:inline-block;border-radius:999px;padding:0 9px;font:800 12px/1.7 var(--ds-sans);
+letter-spacing:.03em;text-transform:uppercase;background:var(--ds-fst,var(--ds-grey));color:var(--ds-on-accent);white-space:nowrap}
+:where(.field-flag){font:700 13px/1.4 var(--ds-sans);color:var(--ds-red)}
+:where(.fields-group){border-radius:16px;padding:12px 14px 14px;margin:12px 0;background:color-mix(in srgb,var(--ds-s1) 8%,transparent)}
+:where(.fields-group>summary){display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+:where(.fields-group-name){font:700 20px/1.3 var(--ds-sans);color:var(--ds-s1)}
+:where(.fields-count){font:600 13px/1.5 var(--ds-sans);color:var(--ds-muted)}
+:where(.fields-group-line){flex-basis:100%;font:16px/1.45 var(--ds-sans)}
+:where(.fields-list){display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:10px}
+:where(.field){border-radius:12px;min-width:0;background:color-mix(in srgb,var(--ds-fst,var(--ds-grey)) 18%,transparent)}
+:where(.field[open]){grid-column:1/-1;background:color-mix(in srgb,var(--ds-fst,var(--ds-grey)) 8%,transparent)}
+:where(.field>summary)::before{display:none}
+:where(.field>summary){display:flex;flex-direction:column;gap:3px;padding:9px 12px 10px 14px;border-radius:12px}
+:where(.field[open]>summary){background:color-mix(in srgb,var(--ds-fst,var(--ds-grey)) 26%,transparent)}
+:where(.field-mark){align-self:flex-start}
+:where(.field-name){font:700 15px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-width:0}
+:where(.field-gist){font:15px/1.35 var(--ds-sans);color:var(--ds-muted)}
+:where(.field>dl,.field-body){padding:4px 16px 14px;margin:0}
+:where(.field dl){display:grid;grid-template-columns:11em 1fr;gap:8px 16px}
+:where(.field dt){font:700 13px/1.5 var(--ds-sans);text-transform:uppercase;letter-spacing:.04em;color:var(--ds-s1);padding-top:3px}
+:where(.field dd){margin:0;max-width:none;min-width:0}
+:where(.field pre){margin:4px 0;white-space:pre;overflow-x:auto}
+@media (max-width:640px){:where(.fields-list){grid-template-columns:1fr}:where(.field dl){grid-template-columns:1fr;gap:2px}
+:where(.field dd){margin-bottom:8px}}
+@media print{.fields-tools{display:none}}

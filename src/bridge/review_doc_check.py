@@ -31,12 +31,6 @@ _CHECKS_RE = re.compile(r"^[\W\d]*(?:checks|verified)\b", re.I)
 _VERIFIED_PART_RE = re.compile(r"^[\W\d]*verified\b", re.I)
 _FIELDS_RE = re.compile(r"^[\W\d]*fields\b", re.I)
 _FIELD_COLUMN_RE = re.compile(r"^\W*fields?\b", re.I)
-_FIELD_COLUMNS = {
-    "What": re.compile(r"\bwhat\b|\bmean|\bdescription\b", re.I),
-    "Why": re.compile(r"\bwhy\b|\bwrit|\bread", re.I),
-    "Limits": re.compile(r"\blimit|\ballowed\b|\bconstraint|\btype\b", re.I),
-    "Example": re.compile(r"\bexamples?\b", re.I),
-}
 CHECKS = "Checks"
 _OWN_CHECKS_RE = re.compile(r"^[\W\d]*checks\b", re.I)
 _LOOSE_CHECK_RE = re.compile(r"^[\W\d]*(?:tests|reviews|verified)\b", re.I)
@@ -210,21 +204,21 @@ class _DocOutline(HTMLParser):
         return self._heading is None and bool(self.headings) and bool(_WHERE_TO_LOOK_RE.match(self.headings[-1]))
 
 
-class _FieldTables(HTMLParser):
-    """The header cells (the first row) of each table under the Fields h2, and whether the table sits in a closed
-    fold."""
+class _FieldsPart(HTMLParser):
+    """Under the Fields h2: the tables whose header row names a field column, and each details.field's data-status
+    with its summary text."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.headers: list[tuple[list[str], bool]] = []
-        self._details: list[list[bool]] = []
-        self._table_folded = False
+        self.tables = 0
+        self.fields: list[tuple[str, str | None]] = []
         self._hidden = 0
         self._heading: list[str] | None = None
         self._in_fields = False
-        self._row: list[str] | None = None
+        self._header: list[str] | None = None
         self._cell: list[str] | None = None
-        self._first_row = False
+        self._field: tuple[list[str], str | None] | None = None
+        self._in_summary = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _HIDDEN_TAGS:
@@ -232,24 +226,22 @@ class _FieldTables(HTMLParser):
         elif self._hidden:
             return
         elif tag == "h2":
-            self._end_row()
+            self._end_header()
             self._heading, self._in_fields = [], False
-        elif tag == "details":
-            self._details.append(["open" in dict(attrs), False])
-        elif tag == "summary" and self._details:
-            self._details[-1][1] = True
         elif not self._in_fields:
             return
         elif tag == "table":
-            self._first_row = True
-            self._table_folded = any(not opened and not in_summary for opened, in_summary in self._details)
-        elif tag in ("tr", "tbody") and self._row is not None:
-            self._end_row()
-        elif tag == "tr" and self._first_row:
-            self._row, self._first_row = [], False
-        elif tag in ("th", "td") and self._row is not None:
+            self._end_header()
+            self._header = []
+        elif tag in ("th", "td") and self._header is not None:
             self._end_cell()
             self._cell = []
+        elif tag == "tr" and self._header:
+            self._end_header()
+        elif tag == "details" and "field" in (dict(attrs).get("class") or "").split():
+            self._field = ([], dict(attrs).get("data-status"))
+        elif tag == "summary" and self._field is not None:
+            self._in_summary = True
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _HIDDEN_TAGS:
@@ -262,11 +254,11 @@ class _FieldTables(HTMLParser):
         elif tag in ("th", "td"):
             self._end_cell()
         elif tag in ("tr", "thead", "table"):
-            self._end_row()
-        elif tag == "summary" and self._details:
-            self._details[-1][1] = False
-        elif tag == "details" and self._details:
-            self._details.pop()
+            self._end_header()
+        elif tag == "summary" and self._field is not None and self._in_summary:
+            self._in_summary = False
+            self.fields.append((" ".join("".join(self._field[0]).split()), self._field[1]))
+            self._field = None
 
     def handle_data(self, data: str) -> None:
         if self._hidden:
@@ -275,46 +267,97 @@ class _FieldTables(HTMLParser):
             self._heading.append(data)
         if self._cell is not None:
             self._cell.append(data)
+        if self._in_summary and self._field is not None:
+            self._field[0].append(data)
 
     def close(self) -> None:
         super().close()
-        self._end_row()
+        self._end_header()
 
-    def _end_row(self) -> None:
+    def _end_header(self) -> None:
         self._end_cell()
-        if self._row is not None:
-            self.headers.append((self._row, self._table_folded))
-            self._row = None
+        if self._header:
+            self.tables += any(map(_FIELD_COLUMN_RE.match, self._header))
+        self._header = None
 
     def _end_cell(self) -> None:
-        if self._cell is not None and self._row is not None:
-            self._row.append(" ".join("".join(self._cell).split()))
+        if self._cell is not None and self._header is not None:
+            self._header.append(" ".join("".join(self._cell).split()))
         self._cell = None
 
 
-def find_field_table_problems(page: str) -> list[str]:
-    """Each table of fields under Fields is visible and has What, Why, Limits and Example columns: the owner reads
-    every changed field of every changed model there, and a realistic value tells what a field holds fastest."""
-    tables = _FieldTables()
-    tables.feed(page)
-    tables.close()
+FIELD_STATUSES = ("new", "changed", "removed")
+
+
+def find_fields_problems(page: str) -> list[str]:
+    """Fields is a card per model and a chip per field, not a table: the owner scans every changed field at once and
+    opens one in place. Each field says whether it is new, changed or removed, as the author read it from the diff."""
+    part = _FieldsPart()
+    part.feed(page)
+    part.close()
     problems: list[str] = []
-    fields = [(header, folded) for header, folded in tables.headers if any(map(_FIELD_COLUMN_RE.match, header))]
-    if folded := sum(folded for _, folded in fields):
+    if part.tables:
         problems.append(
-            f"Fields has {folded} table(s) of fields inside a closed fold; every changed field of every changed model "
-            "stays visible (only writer and reader file paths may fold)"
+            f'Fields has {part.tables} table(s) of fields; write them as cards: <section class="fields">, a '
+            '<details class="fields-group"> per model titled by its code name, a <details class="field" '
+            'data-status="new|changed|removed"> per field with a <dl> (review-doc.md, Fields)'
         )
-    for header, _ in fields:
-        missing = [name for name, column in _FIELD_COLUMNS.items() if not any(map(column.search, header))]
-        if missing:
-            problems.append(
-                f"Fields has a table of fields with no {' / '.join(missing)} column (columns: {' | '.join(header)}); "
-                "per field: what it is, why it is needed (who writes, who reads), its limits, and a realistic example "
-                "value in its real shape, invented, never real customer data"
-            )
-            break
+    unmarked = [name or "(no summary)" for name, status in part.fields if status not in FIELD_STATUSES]
+    if unmarked:
+        problems.append(
+            f"Fields has {len(unmarked)} field(s) with no data-status new, changed or removed "
+            f"({', '.join(unmarked[:4])}{', …' if len(unmarked) > 4 else ''}); write each from the diff"
+        )
     return problems
+
+
+_PR_NUMBER_RE = re.compile(r"(?<![\w#&/])#(\d+)\b")
+_PULL_LINK_RE = re.compile(r"/pulls?/(\d+)\b")
+
+
+class _PrRefs(HTMLParser):
+    """PR numbers in the doc's text and pull links, outside script, style and its <footer>."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.numbers: list[int] = []
+        self._hidden = 0
+        self._footer = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _HIDDEN_TAGS:
+            self._hidden += 1
+        elif tag == "footer":
+            self._footer += 1
+        elif tag == "a" and not self._hidden and not self._footer:
+            self.numbers.extend(int(n) for n in _PULL_LINK_RE.findall(dict(attrs).get("href") or ""))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _HIDDEN_TAGS:
+            self._hidden = max(0, self._hidden - 1)
+        elif tag == "footer":
+            self._footer = max(0, self._footer - 1)
+
+    def handle_data(self, data: str) -> None:
+        if not self._hidden and not self._footer:
+            self.numbers.extend(int(n) for n in _PR_NUMBER_RE.findall(data))
+
+
+def find_other_pr_problems(page: str, number: int) -> list[str]:
+    """A review doc names only its own PR: the PRs it was built from or that come after it are noise to the owner
+    reading this one, so they go in one footer line at the bottom, and the text says what each is in words."""
+    refs = _PrRefs()
+    refs.feed(page)
+    refs.close()
+    others = sorted(set(refs.numbers) - {number})
+    if not others:
+        return []
+    listed = ", ".join(f"#{n}" for n in others[:6]) + (", …" if len(others) > 6 else "")
+    return [
+        f"it names other PRs outside its footer ({listed}); a review doc names only its own PR #{number}: say what "
+        "each is in words (the verify stage, a later PR) and put the numbers in one <footer> line at the bottom "
+        "(Built on: …)"
+    ]
 
 
 @dataclass
@@ -1669,7 +1712,7 @@ def find_doc_problems(
     top, verified = read_visible_top(page)
     problems.extend(find_story_problems(headings, top.story_steps))
     problems.extend(find_first_reader_problems(verified, rounds, text))
-    problems.extend(find_field_table_problems(text))
+    problems.extend(find_fields_problems(text))
     problems.extend(find_small_svg_text_problems(text))
     blocks = read_blocks(text)
     problems.extend(find_baseline_problems(blocks, base))
@@ -1924,6 +1967,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sandbox", action="store_true", help="the PR has a sandbox: warn when the doc lacks How to test"
     )
+    parser.add_argument("--pr", type=int, metavar="N", help="the doc's PR number: other PR numbers are refused")
     parser.add_argument("--reader-round", type=int, metavar="N", help="record first reader round N and exit")
     parser.add_argument("--term", action="append", default=[], help="a term that round flagged (repeat per term)")
     parser.add_argument(
@@ -1971,12 +2015,16 @@ def main(argv: list[str] | None = None) -> int:
     problems = find_doc_problems(
         page, args.owner_reviewed, "the owner", files, DEFAULT_LIMITS, args.base, read_reader_rounds(args.file)
     )
+    if args.pr is not None:
+        problems.extend(find_other_pr_problems(page.decode("utf-8", "replace"), args.pr))
     for problem in problems:
         print(f"- {problem}")
     for lost in find_lost_fixes(page.decode("utf-8", "replace"), args.repo, commit):
         print(f"warning: {lost}")
     for missing in find_missing_how_to_test(page.decode("utf-8", "replace")) if args.sandbox else []:
         print(f"warning: {missing}")
+    if args.pr is None:
+        print("note: other PR numbers were not looked for; pass --pr N as registration does", file=sys.stderr)
     if files is None:
         print(f"note: {args.repo} has no commit {commit}, so Where to look paths were not looked up", file=sys.stderr)
     if problems:

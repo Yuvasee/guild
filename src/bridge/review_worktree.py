@@ -25,6 +25,7 @@ from bridge.review_doc_check import (
     PlainLimits,
     find_doc_problems,
     find_lost_fixes,
+    find_other_pr_problems,
     find_sandbox_problems,
     find_screenshot_problems,
     read_doc_head,
@@ -1046,6 +1047,8 @@ def register_doc(
     problems.extend(find_screenshot_problems(text, changed, config.review_ui_paths, shots))
     counts = count_changed_lines(wt, str(row["base"]), commit) if wt and config.review_ui_paths else None
     problems.extend(find_sandbox_problems(text, counts, config.review_ui_paths, list_loc_excluded(config)))
+    if (number := ref.rpartition("#")[2]).isdigit():
+        problems.extend(find_other_pr_problems(text, int(number)))
     if problems:
         listed = "".join(f"\n- {problem}" for problem in problems)
         raise DocError(f"{ref}: the doc was not registered, as {REVIEW_DOC_SPEC} asks:{listed}")

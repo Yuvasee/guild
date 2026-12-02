@@ -105,9 +105,13 @@ sharp but has never seen this code.
 - **A term list is a list.** Two or more terms with their meanings go in a `<ul>`, a `<dl>` or a two-column table,
   never in a paragraph of `Term: meaning.` sentences.
 - **A changed model shows its fields.** A PR that adds or changes a model, a schema, an API or event contract, or a
-  stored shape has a visible **Fields** section: every changed model and contract, each with all its added or
-  changed fields, what each is, why it is needed (who writes it, who reads it), its limits and a realistic example
+  stored shape has a visible **Fields** section: every changed model and contract as a card, each with all its added
+  or changed fields, what each is, why it is needed (who writes it, who reads it), its limits and a realistic example
   value. A field nobody reads is flagged there, not left for the reader to find.
+- **Only its own PR.** The doc names no PR but its own: the PRs it was built from, folded in or followed by are
+  noise to the owner reading this one. Say what each is in words where it matters (the verify stage, a later PR);
+  their numbers go in one `<footer>` line at the very bottom (`Built on: #12, #14; next: #18`). The same holds for
+  headings, fold summaries and links.
 - **What else could break.** Whether the change breaks code elsewhere is the reviewer's hardest question, so the doc
   answers it: the other callers, readers and versions it touches (an older pod reading a new value mid-rollout, a
   client of the API, an export), each with what happens and its handling. A PR that adds a model, helper or concept
@@ -166,7 +170,7 @@ so the owner knows in seconds whether to read on (markup below).
 | 1 | **In short** | First, two or three plain sentences that tell the story: what the thing being changed is and does today, what goes wrong or is missing, and what this PR makes different, with its two or three key terms explained in the text. Then at most five bullets of at most 25 words each, readable in 30 seconds: what the PR does, for whom, why now, and what is not done yet. |
 | 2 | **User story** (only when it applies) | Only when the PR changes what a real person (a user, an admin, an operator) does or sees; internal plumbing (stored records, clean-up jobs, refactors, schemas) gets none, never a stretched one: leave the section out and **What changes and why** follows **In short**. When it applies: one concrete person, named by role (a support agent, a tenant admin; never a real customer or colleague), and what happens to them, as a numbered list (`<ol>`) of at least three steps, outside closed folds. Each step says in plain words what they do and see today and after this PR ("Today: … After: …"); a code name appears only as a term that explains it. One short line before the list may set the scene. |
 | 3 | **What changes and why** | The essence. Before and after, with a diagram, and the reasons as bullets, each with its provenance mark; when there is a **User story**, a bullet names the step it changes ("step 3"). Small changes as bullets. What it deliberately does not change. |
-| 4 | **Fields** (model / contract; others when a stored or exchanged shape changes) | Visible, not folded. Every changed model and contract, each with a table of all its added or changed fields, one row per field, with columns: the field; what it is, in plain words; why it is needed: who writes it and who reads it; its limits (type, allowed values, empty or not, size); an example value: realistic and in the field's real shape (a plausible id, date, amount or allowed value; a short JSON for an object or list), invented, never real customer data. A field with no reader is flagged as such in its row. Writer and reader file paths may go in a plain fold under the table; the fields themselves never fold. An annotated example record (a code block with a short comment per value) may come first, as well as the tables, never instead. Example (invented): why `OrderOut` gains `refund_reason` (`"arrived damaged"`), and what `include` and `exclude` on `OrderFilter` mean (`{"include": ["shipped"], "exclude": ["test"]}`). |
+| 4 | **Fields** (model / contract; others when a stored or exchanged shape changes) | Cards, never a table (markup below): one card per changed model, route, contract or setting, titled by its name in the code, with a one-line summary; one chip per added, changed or removed field, which opens in place to: what it is, in plain words; why it is needed: who writes it and who reads it; its limits (type, allowed values, empty or not, size); an example value: realistic and in the field's real shape (a plausible id, date, amount or allowed value; a short JSON for an object or list), invented, never real customer data. Each field says whether it is new, changed or removed, as you read it in the diff against the base. A field with no reader is flagged on its chip. Only names from the code, no grouping words of your own. Example (invented): why `OrderOut` gains `refund_reason` (`"arrived damaged"`), and what `include` and `exclude` on `OrderFilter` mean (`{"include": ["shipped"], "exclude": ["test"]}`). |
 | 5 | **What else could break** (every type but docs only and backport) | The other code, readers and versions the change touches, one bullet each: what happens to them and the handling, with its mark. For a model / contract or new feature PR, a line starting `Reuse:` names the existing model, helper or concept closest to what the PR adds, and whether it was reused or why not. |
 | 6 | Sections of the PR's type | **Root cause** (bug fix; infra when it fixes an incident): the symptom, the cause, and the before and after reproduction. **No behaviour change** (refactor): what shows that behaviour did not change (tests unchanged, outputs compared). **How this will be used** (enabling; a new feature or infra change that ships switched off): the five points below. **Rollout** (infra, enabling; a model or feature when a deploy order, migration or version skew matters): order, rollback, what to watch. **Differences from the original** (backport): link to the original, what differs and how conflicts were resolved, why this release, tested on the release branch; what the original's review covered is left out. |
 | 7 | **How it works** (new feature; other types only when the mechanism is not clear from What changes) | The mechanism, with a diagram: flow, sequence, data, where it runs. One `h3` per mechanism. Tables for structured facts (what each counter or field means). |
@@ -222,8 +226,8 @@ a line number after it (`run.py:40-52`) is fine.
   blocks are not counted; the limits are the install's `doc_in_short_max_bullets`, `doc_bullet_max_words` and
   `doc_sentence_max_words`), or that shows more than `doc_visible_max_words` words outside **Fields** before anything
   is opened;
-- whose **Fields** has a table of fields inside a closed fold, or one with no column for what it is, why (who writes,
-  who reads), limits or an example;
+- whose **Fields** has a table of fields, or a field with no `data-status` of `new`, `changed` or `removed`;
+- that names a PR other than its own outside its `<footer>` (a `#12` in the text or a link to a pull request);
 - with a fold whose summary starts with an id (`D3. …`) rather than its point;
 - that shows a Before (a heading, a table's header row or column, a bold or labelled line, a diagram label or image
   alt text) without '<base> today' / 'on <base>', 'branch <name>' or 'hypothetical' in the same table, figure or
@@ -271,6 +275,30 @@ fallback for reading the file outside the viewer applies only without it.
   production database</summary><h3>Tests</h3> … <h3>Reviews</h3> … <h3>Verified and not verified</h3> …
   </details>`.
 - **Plain folds:** a `<details>` without the class, for evidence under a bullet or a paragraph.
+- **Fields:** under its `h2`, one `<section class="fields">`; per model a card, per field a chip. The viewer adds
+  Expand all / Collapse all and keeps one field open per card; without scripts every part still opens.
+  `data-status` is yours, from the diff, never guessed; a card's `open` shows its chips at once.
+
+  ```html
+  <section class="fields">
+    <details class="fields-group" open>
+      <summary><span class="fields-group-name"><code>OrderOut</code></span>
+        <span class="fields-count">1 field</span>
+        <span class="fields-group-line">The order the account page shows.</span></summary>
+      <div class="fields-list">
+        <details class="field" data-status="new">
+          <summary><span class="field-mark">+ New</span><span class="field-name"><code>refund_reason</code></span>
+            <span class="field-gist">why it was refunded</span></summary>
+          <dl><dt>What it is</dt><dd>…</dd><dt>Why · who writes, who reads</dt><dd>…</dd>
+            <dt>Limits</dt><dd>…</dd><dt>Example</dt><dd><code>"arrived damaged"</code></dd></dl>
+        </details>
+      </div>
+    </details>
+  </section>
+  ```
+
+  Marks: `+ New`, `~ Changed`, `− Removed`; a field nobody reads adds `<span class="field-flag">⚑ no reader
+  yet</span>` to its summary. A JSON example goes in a `<pre>` inside its `dd`.
 - **Links:** plain `<a href>`; the viewer colors them.
 
 ## Diagrams

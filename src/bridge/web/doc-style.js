@@ -436,12 +436,51 @@
       b.classList.add("ds-center");
   }
 
+  // Fields: Expand all and Collapse all, and one open field per card. Expanding drops the shared names first, as a
+  // shared name keeps only one open. A section with a script of its own does this itself.
+  function fields() {
+    document.querySelectorAll("section.fields").forEach(function (section, s) {
+      if (section.querySelector("script") || section.querySelector(".fields-tools:not([hidden])")) return;
+      section.querySelectorAll("details.fields-group").forEach(function (group, g) {
+        group.querySelectorAll("details.field").forEach(function (d) { if (!d.name) d.name = "ds-fields-" + s + "-" + g; });
+      });
+      var tools = section.querySelector(".fields-tools");
+      if (!tools) {
+        tools = document.createElement("span");
+        tools.className = "fields-tools";
+        tools.innerHTML = '<button type="button" data-fields-all="open">Expand all</button>' +
+          '<button type="button" data-fields-all="close">Collapse all</button>';
+        var legend = section.querySelector(".fields-legend");
+        if (!legend) {
+          legend = document.createElement("div");
+          legend.className = "fields-legend";
+          section.insertBefore(legend, section.firstChild);
+        }
+        legend.appendChild(tools);
+      }
+      tools.hidden = false;
+      function setAll(open) {
+        section.querySelectorAll("details.field").forEach(function (d) {
+          if (open && d.name) { d.dataset.name = d.name; d.removeAttribute("name"); }
+          d.open = open;
+          if (!open && d.dataset.name) d.name = d.dataset.name;
+        });
+        if (open) section.querySelectorAll("details.fields-group").forEach(function (g) { g.open = true; });
+      }
+      tools.addEventListener("click", function (e) {
+        var b = e.target.closest("[data-fields-all]");
+        if (b) setAll(b.getAttribute("data-fields-all") === "open");
+      });
+      window.addEventListener("beforeprint", function () { setAll(true); });
+    });
+  }
+
   function start() {
     if (root.hasAttribute("data-ds-done")) return;
     root.setAttribute("data-ds-done", "");
     applyTheme(chosen);
     centre(); theme(); borders(); ownNumbers(); links(); inlineCode(); codeBreaks(); chips(); callouts(); blocks(); stickyTop();
-    wideTables(); themeSwitch();
+    wideTables(); themeSwitch(); fields();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
   // Stylesheets that arrived after the first pass get the chosen theme too.

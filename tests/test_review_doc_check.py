@@ -374,39 +374,67 @@ def test_the_user_storys_sentences_keep_the_plain_doc_limits() -> None:
     assert refused.startswith("a sentence above the folds has 31 words")
 
 
-def test_each_table_of_fields_is_visible_with_what_why_limits_and_example_columns() -> None:
-    header = "<tr><th>Field</th><th>What it is</th><th>Written by → read by</th><th>Limits</th>{}</tr>"
-    row = "<tr><td><code>refund_reason</code></td><td>why</td><td>form → report</td><td>text</td>{}</td></tr>"
-    bare = f"<h2>Fields</h2><table>{header.format('')}{row.format('')}</table>"
-    with_example = (
-        f"<h2>Fields</h2><table>{header.format('<th>Example</th>')}{row.format('<td>arrived damaged')}</table>"
-    )
-    other = "<h2>Fields</h2><table><tr><th>Reader</th><th>Reads</th></tr></table>"
-    later = f"<h2>How it works</h2><table>{header.format('')}</table>"
+FIELD = (
+    '<details class="field" data-status="{}"><summary><span class="field-name">refund_reason</span></summary>'
+    "<dl><dt>What it is</dt><dd>Why the order was refunded.</dd><dt>Example</dt><dd>arrived damaged</dd></dl></details>"
+)
+CARDS = (
+    '<h2>Fields</h2><section class="fields"><details class="fields-group" open><summary><code>OrderOut</code>'
+    '</summary><div class="fields-list">{}</div></details></section>'
+)
 
-    found = problems(make_doc(last=bare), files=FILES)
 
-    assert found == [
-        "Fields has a table of fields with no Example column (columns: Field | What it is | Written by → read by "
-        "| Limits); per field: what it is, why it is needed (who writes, who reads), its limits, and a realistic "
-        "example value in its real shape, invented, never real customer data"
+def test_fields_written_as_cards_with_a_status_each_pass() -> None:
+    fields = "".join(FIELD.format(status) for status in ("new", "changed", "removed"))
+    assert problems(make_doc(last=CARDS.format(fields)), files=FILES) == []
+    readers = "<h2>Fields</h2><table><tr><th>Reader</th><th>Reads</th></tr></table>" + CARDS.format(FIELD.format("new"))
+    assert problems(make_doc(last=readers), files=FILES) == [], "a table that lists no fields may stay"
+    later = "<h2>How it works</h2><table><tr><th>Field</th><th>Meaning</th></tr></table>"
+    assert problems(make_doc(last=later), files=FILES) == [], "only Fields is held to cards"
+
+
+def test_fields_as_a_table_is_refused_naming_the_cards() -> None:
+    table = "<h2>3. Fields</h2><table><tr><th>Field<th>What it is<th>Example<tr><td>mode<td>how<td>fast</table>"
+
+    assert problems(make_doc(last=table), files=FILES) == [
+        'Fields has 1 table(s) of fields; write them as cards: <section class="fields">, a <details '
+        'class="fields-group"> per model titled by its code name, a <details class="field" '
+        'data-status="new|changed|removed"> per field with a <dl> (review-doc.md, Fields)'
     ]
-    assert problems(make_doc(last=with_example), files=FILES) == []
-    assert problems(make_doc(last=other), files=FILES) == [], "a table that lists no fields is not checked"
-    assert problems(make_doc(last=later), files=FILES) == [], "only tables under Fields are checked"
-    loose = "<h2>3. Fields</h2><table><tr><th>Field<th>Meaning<tr><td>mode<td>example</table>"
-    assert len(problems(make_doc(last=loose), files=FILES)) == 1, "a numbered heading, rows with no end tags"
-    assert len(problems(make_doc(last="<h2>Fields</h2><table><tr><th>Field<th>Meaning"), files=FILES)) == 1
-    (no_why,) = problems(make_doc(last=with_example.replace("Written by → read by", "Notes")), files=FILES)
-    assert "with no Why column" in no_why
-    folded = with_example.replace("<table>", "<details><summary>All fields</summary><table>") + "</details>"
-    assert problems(make_doc(last=folded), files=FILES) == [
-        "Fields has 1 table(s) of fields inside a closed fold; every changed field of every changed model stays "
-        "visible (only writer and reader file paths may fold)"
+    folded = f"<details><summary>More</summary>{table}</details>"
+    assert problems(make_doc(last=folded), files=FILES)[0].startswith("Fields has 1 table(s) of fields; write")
+
+
+def test_each_field_says_whether_it_is_new_changed_or_removed() -> None:
+    fields = FIELD.format("new") + FIELD.format("renamed") + FIELD.replace(' data-status="{}"', "")
+
+    assert problems(make_doc(last=CARDS.format(fields)), files=FILES) == [
+        "Fields has 2 field(s) with no data-status new, changed or removed (refund_reason, refund_reason); write "
+        "each from the diff"
     ]
-    assert problems(make_doc(last=folded.replace("<details>", "<details open>")), files=FILES) == []
-    record = "<pre>{&quot;refund_reason&quot;: &quot;arrived damaged&quot;}</pre>"
-    assert problems(make_doc(last=with_example.replace("<table>", record + "<table>")), files=FILES) == []
+
+
+def test_a_review_doc_names_only_its_own_pr_and_keeps_the_rest_in_its_footer() -> None:
+    page = make_doc(last="<p>PR #7, built on #5.</p>").decode()
+
+    assert review_doc_check.find_other_pr_problems(page, 7) == [
+        "it names other PRs outside its footer (#5); a review doc names only its own PR #7: say what each is in words "
+        "(the verify stage, a later PR) and put the numbers in one <footer> line at the bottom (Built on: …)"
+    ]
+    footer = make_doc(last="<p>PR #7, built on the scan reads.</p><footer><p>Built on: #5, #6.</p></footer>").decode()
+    assert review_doc_check.find_other_pr_problems(footer, 7) == []
+    linked = '<p>See <a href="https://github.com/Org/app/pull/9">the verify stage</a>.</p>'
+    assert "(#9)" in review_doc_check.find_other_pr_problems(make_doc(last=linked).decode(), 7)[0]
+    for fine in ("Q#4", "color #1a7f37", "&#35;"):
+        assert review_doc_check.find_other_pr_problems(make_doc(last=f"<p>{fine}</p>").decode(), 7) == [], fine
+
+
+def test_registration_refuses_another_prs_number_outside_the_footer(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+
+    with pytest.raises(DocError, match=r"names other PRs outside its footer \(#5\)"):
+        register(conn, tmp_path, make_doc(last="<p>Built on #5.</p>"))
+    register(conn, tmp_path, make_doc(last="<footer><p>Built on: #5.</p></footer>"))
 
 
 def test_a_verdict_strip_with_every_line_comes_before_in_short() -> None:
@@ -468,9 +496,8 @@ def test_the_visible_layer_has_a_word_budget_that_leaves_fields_out() -> None:
     assert problems(make_doc(where=long_story.replace(" open", "") + WHERE)) == [], (
         "a closed fold's body is not counted"
     )
-    row = "<tr><td>f</td><td>" + words(20) + "</td><td>w</td><td>l</td><td>e</td></tr>"
-    fields = "<h2>Fields</h2><table><tr><th>Field</th><th>What</th><th>Why</th><th>Limits</th><th>Example</th></tr>"
-    assert problems(make_doc(last=fields + row * 60 + "</table>")) == [], "every field stays visible, uncounted"
+    field = FIELD.format("new").replace("Why the order was refunded.", words(20))
+    assert problems(make_doc(last=CARDS.format(field * 60))) == [], "Fields is reference, uncounted"
 
 
 def test_a_folds_summary_starts_with_the_point_not_an_id() -> None:
@@ -509,9 +536,7 @@ def test_the_type_is_read_from_the_start_of_its_line_and_a_folded_fields_is_fold
     assert problems(make_doc(kind="Docs only, 40 lines on a bug fix")) == []
     table = "<table><tr><th>Field</th><th>What</th><th>Why</th><th>Limits</th><th>Example</th></tr></table>"
     folded = f"<details><summary>More</summary><h2>Fields</h2>{table}</details>"
-    assert problems(make_doc(kind="Model / contract", last=folded))[0].startswith(
-        "Fields has 1 table(s) of fields inside a closed fold"
-    )
+    assert problems(make_doc(kind="Model / contract", last=folded))[0].startswith("Fields has 1 table(s) of fields")
     hidden_heading = "<details><summary>More</summary><h2>Fields</h2></details><p>" + "word " * 1000 + "</p>"
     assert problems(make_doc(where=hidden_heading + WHERE))[0].startswith("it shows 1"), "a folded h2 exempts nothing"
 
