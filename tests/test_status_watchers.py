@@ -226,7 +226,7 @@ def test_page_rewrites_watcher_chips_at_most_once_a_minute(tmp_path: Path) -> No
     globalThis.document = { getElementById: (id) => others[id] || box, createElement: node };
     const w = (at) => ({ name: "a", path: "p", status: "ok", state: "ok", summary: "", detail: "",
                          stale_after_min: 20, last_run_at: at });
-    state.watchers = [w(1_000_000), w(1_030_000)];
+    state.watchers = [w(1_000_000), { ...w(1_030_000), state: "failed", status: "failed" }];
     const moments = new Set();
     for (let second = 0; second <= 120; second += 5) {
       state.now = 1_200_000 + second * 1000;
@@ -234,8 +234,8 @@ def test_page_rewrites_watcher_chips_at_most_once_a_minute(tmp_path: Path) -> No
       renderWatchers();
       if (writes !== before) moments.add(second);
     }
-    // Each rewrite is the Guild Health chip and its panel; the chips of ok watchers are hidden and left alone.
-    if (writes !== 6) throw new Error("chips rewritten " + writes + " times");
+    // Per minute mark: the Guild Health chip, its panel and the failed watcher's chip; the ok one's is hidden.
+    if (writes !== 9) throw new Error("chips rewritten " + writes + " times");
     if ([...moments].join() !== "0,60,120") throw new Error("rewritten at seconds " + [...moments].join());
     """
     path = tmp_path / "guild.js"
@@ -289,6 +289,9 @@ def test_header_shows_one_health_chip_and_a_watcher_chip_only_while_it_is_not_ok
       const [chip, panel] = health.children;
       eq(chip.children.map((kid) => [kid.className, kid.textContent]),
          [["dot tiny LEVEL", ""], ["", "Guild Health"]]);
+      const notOkCount = STATES.filter((state) => state !== "ok").length;
+      eq(chip.attributes["aria-label"],
+         "Guild Health: " + (notOkCount ? notOkCount + " of 2 watchers not ok" : "all watchers ok"));
       eq(panel.children.map((entry) => entry.children[1].split(":")[0]), ["a", "b"]);
       eq(panel.children.every((entry) => entry.children[1].includes("Status file: p")), true);
       health.open = true;

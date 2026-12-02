@@ -56,9 +56,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .watch b { font-weight: 600; color: var(--ink); }
 .watch.late { background: color-mix(in srgb, var(--waiting) 14%, transparent); color: var(--ink); }
 .watch.bad { background: color-mix(in srgb, var(--stuck) 9%, transparent); color: var(--ink); }
-#watchers > :first-child > .panel { max-height: 70vh; overflow-y: auto; }
-#watchers > :first-child > .panel > div + div { margin-top: 10px; }
-#watchers > :first-child > .panel .dot { margin-right: 6px; }
+#watchers .health > .panel { max-height: 70vh; overflow-y: auto; }
+#watchers .health > .panel > div + div { margin-top: 10px; }
+#watchers .health > .panel .dot { margin-right: 6px; }
 #pages { display: flex; align-items: center; gap: 12px; font-size: 13px; }
 #pages > a { display: inline-flex; align-items: center; gap: 4px; }
 #pages svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -2738,8 +2738,8 @@ function mapWatcherToLine(watcher, now) {
 
 function mapWatcherLinesToHealth(lines) {
   const level = ["stuck", "waiting"].find((bad) => lines.some((line) => line.level === bad)) || "working";
-  const notOk = lines.filter((line) => line.level !== "working").length;
-  const words = notOk ? notOk + " of " + lines.length + " watchers not ok" : "all watchers ok";
+  const notOkCount = lines.filter((line) => line.level !== "working").length;
+  const words = notOkCount ? notOkCount + " of " + lines.length + " watchers not ok" : "all watchers ok";
   return { level, words: "Guild Health: " + words };
 }
 
@@ -2747,6 +2747,10 @@ function renderPop(cls) {
   const pop = el("details", "pop");
   pop.append(el("summary", cls), el("div", "panel"));
   return pop;
+}
+
+function mapWatcherLineToPanelText(line) {
+  return line.name + ": " + line.words + "\n" + line.tip;
 }
 
 function renderHealth(pop, lines) {
@@ -2760,13 +2764,13 @@ function renderHealth(pop, lines) {
   chip.replaceChildren(el("span", "dot tiny " + health.level), el("b", null, "Guild Health"));
   panel.replaceChildren(...lines.map((line) => {
     const entry = el("div");
-    entry.append(el("span", "dot tiny " + line.level), line.name + ": " + line.words + "\n" + line.tip);
+    entry.append(el("span", "dot tiny " + line.level), mapWatcherLineToPanelText(line));
     return entry;
   }));
 }
 
 // Ages count from one shared minute mark, so every chip's words change together, at most once a minute.
-// A chip is updated in place, so a panel the reader opened stays open across polls.
+// A chip is updated in place, so an open panel stays open across polls; a watcher back to ok closes its own.
 function renderWatchers() {
   const minute = Math.floor(state.now / 60_000) * 60_000;
   const lines = (state.watchers || []).map((watcher) => mapWatcherToLine(watcher, minute));
@@ -2776,10 +2780,11 @@ function renderWatchers() {
     box.replaceChildren(...Array.from({ length: popCount }, () => renderPop("watch")));
   }
   if (!lines.length) return;
-  const [health, ...pops] = box.children;
+  const [health, ...watcherPops] = box.children;
+  health.className = "pop health";
   renderHealth(health, lines);
   lines.forEach((line, index) => {
-    const pop = pops[index];
+    const pop = watcherPops[index];
     pop.hidden = line.level === "working";
     if (pop.hidden) pop.open = false;
     const signature = JSON.stringify(line);
@@ -2789,7 +2794,7 @@ function renderWatchers() {
     chip.className = "watch" + { waiting: " late", stuck: " bad" }[line.level];
     chip.title = line.words + "\n" + line.tip;
     chip.replaceChildren(el("span", "dot tiny " + line.level), el("b", null, line.name), line.short);
-    panel.textContent = line.name + ": " + line.words + "\n" + line.tip;
+    panel.textContent = mapWatcherLineToPanelText(line);
   });
 }
 
