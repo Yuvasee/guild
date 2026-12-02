@@ -257,6 +257,9 @@ guild ask list [--owner X] [--all] [--json]; guild ask show N    # show has the 
 - Verified means the user-visible result was seen: what the owner would see, where (the page, the PR, the
   channel), as it is now, and how it was checked so another session could repeat it. "Deployed" or "tests pass" is
   not that.
+- Before removing from your work (a PR, a page, a doc) something an owner's ask names (a chart, a section, a field),
+  even when a review or another session suggests it, ask the owner first with `bridge post decision`, quoting the
+  ask's words, and wait for the answer; a worker asks the lead that launched it with `bridge send <lead> "…" --request`.
 - On a claim, bridge picks its verifier and types it the ask, the claim, its refs and the verify line: the lead
   `verifier_lead` names while its tab is live, else the live lead with the fewest open verifications (then the fewest
   live workers); never the ask's owner, the claimer or the claimer's lead. The verifier checks the real artifact
