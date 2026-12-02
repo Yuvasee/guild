@@ -924,11 +924,13 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                u.ask_id, a.words AS ask_words, u.thread_id
         FROM user_items u LEFT JOIN asks a ON a.id = u.ask_id
         WHERE u.source = 'agent' AND u.kind IN ({marks}) AND u.resolved_at IS NULL
-        ORDER BY max(u.created_at,
-                     coalesce((SELECT max(m.created_at) FROM messages m WHERE m.thread_id = u.thread_id), 0)) DESC,
+        ORDER BY max(u.created_at, coalesce((
+                     SELECT max(m.created_at) FROM messages m
+                     WHERE m.thread_id = u.thread_id AND m.post_type IS NOT ? AND m.cancelled_at IS NULL
+                 ), 0)) DESC,
                  u.id DESC
         """,
-        sorted(ANSWER_KINDS),
+        (*sorted(ANSWER_KINDS), ACK_POST),
     ):
         if is_conversation_locked(conn, config, str(row["from_conversation"])):
             continue

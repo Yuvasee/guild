@@ -151,6 +151,9 @@ def test_a_card_with_a_new_reply_moves_to_the_top(conn: sqlite3.Connection) -> N
     add_post(conn, AIDE, "done", "Export fixed", "", [], [], 3000)
     assert [c["text"] for c in answer_cards(conn)] == ["Export fixed", "Why is the export slow?"]
 
+    add_ack(conn, ALEX, "alex", room.message_id, "seen", 3500)
+    assert answer_cards(conn)[0]["text"] == "Export fixed", "an ack does not move it"
+
     reply(conn, ALEX, first, "An index fixes it.", 4000)
 
     assert [c["text"] for c in answer_cards(conn)] == ["Why is the export slow?", "Export fixed"]
