@@ -353,15 +353,27 @@ def _list_some(items: list[str], most: int = 4) -> str:
 
 
 _PR_NUMBER_RE = re.compile(r"(?<![\w#&/])(?:([\w.-]+/[\w.-]+))?#(\d+)\b")
-_PULL_LINK_RE = re.compile(r"(?:github\.com/([\w.-]+/[\w.-]+))?/pulls?/(\d+)\b")
-
-
+_PULL_PATH_RE = re.compile(r"^/(?:repos/)?([\w.-]+/[\w.-]+)/pulls?/(\d+)(?:/|$)")
+_GITHUB_HOSTS = frozenset({"github.com", "www.github.com", "api.github.com"})
 _QUOTED_TAGS = frozenset({"code", "samp", "kbd", "pre"})
+_RUN_ON_TAGS = frozenset(
+    {"a", "abbr", "b", "em", "i", "ins", "mark", "s", "small", "span", "strong", "sub", "sup", "u"}
+)
+
+
+def map_link_to_pr(href: str) -> tuple[str, int] | None:
+    """owner/repo and number of a GitHub pull request link (the web page or the API); None for anything else."""
+    parts = urlsplit(href.strip())
+    if parts.netloc and (parts.hostname or "").lower() not in _GITHUB_HOSTS:
+        return None
+    found = _PULL_PATH_RE.match(parts.path)
+    return (found.group(1), int(found.group(2))) if found else None
 
 
 class _PrRefs(HTMLParser):
     """PR numbers in the doc's text and pull links, outside script, style and its <footer>. Text in code is left out:
-    a run or step number quoted as the product shows it (#16) is not a PR."""
+    a run or step number quoted as the product shows it (#16) is not a PR. Text runs on across inline tags, so
+    acme/app<b>#7</b> reads as one ref."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -370,18 +382,28 @@ class _PrRefs(HTMLParser):
         self._hidden = 0
         self._footer = 0
         self._quoted = 0
+        self._text: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in _RUN_ON_TAGS:
+            self._end_text()
         if tag in _HIDDEN_TAGS:
             self._hidden += 1
         elif tag == "footer":
             self._footer += 1
         elif tag in _QUOTED_TAGS:
             self._quoted += 1
-        elif tag == "a" and not self._hidden and not self._footer:
-            self.refs.extend((repo, int(n)) for repo, n in _PULL_LINK_RE.findall(dict(attrs).get("href") or ""))
+        elif (
+            tag == "a"
+            and not self._hidden
+            and not self._footer
+            and (pr := map_link_to_pr(dict(attrs).get("href") or ""))
+        ):
+            self.refs.append(pr)
 
     def handle_endtag(self, tag: str) -> None:
+        if tag not in _RUN_ON_TAGS:
+            self._end_text()
         if tag in _HIDDEN_TAGS:
             self._hidden = max(0, self._hidden - 1)
         elif tag == "footer":
@@ -391,7 +413,15 @@ class _PrRefs(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if not self._hidden and not self._footer and not self._quoted:
-            self.refs.extend((repo, int(n)) for repo, n in _PR_NUMBER_RE.findall(data))
+            self._text.append(data)
+
+    def close(self) -> None:
+        super().close()
+        self._end_text()
+
+    def _end_text(self) -> None:
+        self.refs.extend((repo, int(n)) for repo, n in _PR_NUMBER_RE.findall("".join(self._text)))
+        self._text = []
 
 
 def find_other_pr_problems(page: str, number: int, repo: str = "") -> list[str]:
@@ -399,8 +429,11 @@ def find_other_pr_problems(page: str, number: int, repo: str = "") -> list[str]:
     reading this one, so they go in one footer line at the bottom, and the text says what each is in words. A bare #N
     is in the doc's own repo; with `repo` empty, a qualified ref with the doc's number counts as its own."""
     refs = _PrRefs()
-    refs.feed(page)
-    refs.close()
+    try:
+        refs.feed(page)
+        refs.close()
+    except (AssertionError, ValueError):
+        return []  # the outline check already refuses markup that cannot be read
     own = repo.lower()
     others = sorted(
         {

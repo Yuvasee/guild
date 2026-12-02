@@ -442,6 +442,17 @@ def test_a_review_doc_names_only_its_own_pr_and_keeps_the_rest_in_its_footer() -
     assert "(acme/app#5, acme/web#7)" in review_doc_check.find_other_pr_problems(qualified, 7, "acme/app")[0]
     own = make_doc(last='<p>acme/app#7, <a href="https://github.com/acme/app/pull/7">this PR</a>.</p>').decode()
     assert review_doc_check.find_other_pr_problems(own, 7, "acme/app") == []
+    for other in (
+        "acme/other<strong>#7</strong>",
+        '<a href="https://GitHub.com/acme/other/pull/7">x</a>',
+        '<a href="https://api.github.com/repos/acme/other/pulls/7">x</a>',
+    ):
+        assert review_doc_check.find_other_pr_problems(make_doc(last=f"<p>{other}</p>").decode(), 7, "acme/app"), other
+    elsewhere = make_doc(last='<p><a href="https://example.com/pull/9">x</a></p>').decode()
+    assert review_doc_check.find_other_pr_problems(elsewhere, 7, "acme/app") == [], "not GitHub"
+    assert review_doc_check.find_other_pr_problems("<h2>A</h2><![bogus]>", 7) == [], (
+        "unreadable markup is refused elsewhere"
+    )
     for fine in ("Q#4", "color #1a7f37", "&#35;", "runs <code>#16</code> to <code>#18</code>"):
         assert review_doc_check.find_other_pr_problems(make_doc(last=f"<p>{fine}</p>").decode(), 7) == [], fine
 
