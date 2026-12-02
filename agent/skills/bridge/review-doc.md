@@ -100,8 +100,8 @@ sharp but has never seen this code.
 - **One concrete scenario per change.** Who does what, what they see before and after. The main one is the
   **User story** when the doc has one; without it, and for a change the story does not reach, the scenario goes in
   **What changes and why**.
-- **Every Before names its baseline:** main today, a PR it builds on (`Before (#12 today)`), a named branch
-  (`Before (branch dev/x today)`), a commit, or hypothetical; a design alternative is never shown as Before.
+- **Every Before names its baseline:** main today, a named branch (`Before (branch dev/x today)`, also for a PR it
+  builds on), a commit, or hypothetical; a design alternative is never shown as Before.
 - **A term list is a list.** Two or more terms with their meanings go in a `<ul>`, a `<dl>` or a two-column table,
   never in a paragraph of `Term: meaning.` sentences.
 - **A changed model shows its fields.** A PR that adds or changes a model, a schema, an API or event contract, or a
@@ -136,7 +136,8 @@ sharp but has never seen this code.
 - **An enabling PR says how it will be used.** A PR that only enables something (a flag off by default, an opt-in
   setting, one step of a multi-PR plan) has, near the top of its description and in plain sentences, a section
   headed `How this will be used`: (1) the problem in the product today; (2) where this PR sits in the plan, as
-  numbered steps with links to the sibling PRs and issues, each marked built or not built; (3) what switches it on,
+  numbered steps named in words, with links to their issues, each marked built or not built (the sibling PRs'
+  numbers go in the doc's footer); (3) what switches it on,
   where, and who decides; (4) what happens if it is never switched on; (5) the named risk of using it wrong. The
   doc's **How this will be used** section gives the same five points, so the plan never has to be explained in chat.
   Bridge reads the title and description for such words (off by default, an opt-in flag or value, behind a flag, step

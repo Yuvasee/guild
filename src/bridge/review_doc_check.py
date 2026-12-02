@@ -253,8 +253,9 @@ class _FieldsPart(HTMLParser):
                 self._field, self._field_depth = ([], dict(attrs).get("data-status"), []), self._details
         elif tag == "summary" and self._field is not None and not self._field[0]:
             self._in_summary = True
-        elif tag == "dt" and self._field is not None:
-            self._dt = []
+        elif tag in ("dt", "dd") and self._field is not None:
+            self._end_dt()
+            self._dt = [] if tag == "dt" else None
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _HIDDEN_TAGS:
@@ -270,10 +271,10 @@ class _FieldsPart(HTMLParser):
             self._end_header()
         elif tag == "summary":
             self._in_summary = False
-        elif tag == "dt" and self._field is not None and self._dt is not None:
-            self._field[2].append(" ".join("".join(self._dt).split()))
-            self._dt = None
+        elif tag in ("dt", "dl"):
+            self._end_dt()
         elif tag == "details" and self._details:
+            self._end_dt()
             if self._field is not None and self._details == self._field_depth:
                 self.fields.append((" ".join("".join(self._field[0]).split()), self._field[1], self._field[2]))
                 self._field = None
@@ -300,6 +301,11 @@ class _FieldsPart(HTMLParser):
         if self._header:
             self.tables += any(map(_FIELD_COLUMN_RE.match, self._header))
         self._header = None
+
+    def _end_dt(self) -> None:
+        if self._field is not None and self._dt is not None:
+            self._field[2].append(" ".join("".join(self._dt).split()))
+        self._dt = None
 
     def _end_cell(self) -> None:
         if self._cell is not None and self._header is not None:
@@ -346,8 +352,8 @@ def _list_some(items: list[str], most: int = 4) -> str:
     return ", ".join(items[:most]) + (", …" if len(items) > most else "")
 
 
-_PR_NUMBER_RE = re.compile(r"(?<![\w#&/])(?:[\w.-]+/[\w.-]+)?#(\d+)\b")
-_PULL_LINK_RE = re.compile(r"/pulls?/(\d+)\b")
+_PR_NUMBER_RE = re.compile(r"(?<![\w#&/])(?:([\w.-]+/[\w.-]+))?#(\d+)\b")
+_PULL_LINK_RE = re.compile(r"(?:github\.com/([\w.-]+/[\w.-]+))?/pulls?/(\d+)\b")
 
 
 _QUOTED_TAGS = frozenset({"code", "samp", "kbd", "pre"})
@@ -359,7 +365,8 @@ class _PrRefs(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.numbers: list[int] = []
+        self.refs: list[tuple[str, int]] = []
+        """Each PR named: its owner/repo, empty for a bare #N, and its number."""
         self._hidden = 0
         self._footer = 0
         self._quoted = 0
@@ -372,7 +379,7 @@ class _PrRefs(HTMLParser):
         elif tag in _QUOTED_TAGS:
             self._quoted += 1
         elif tag == "a" and not self._hidden and not self._footer:
-            self.numbers.extend(int(n) for n in _PULL_LINK_RE.findall(dict(attrs).get("href") or ""))
+            self.refs.extend((repo, int(n)) for repo, n in _PULL_LINK_RE.findall(dict(attrs).get("href") or ""))
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _HIDDEN_TAGS:
@@ -384,19 +391,27 @@ class _PrRefs(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if not self._hidden and not self._footer and not self._quoted:
-            self.numbers.extend(int(n) for n in _PR_NUMBER_RE.findall(data))
+            self.refs.extend((repo, int(n)) for repo, n in _PR_NUMBER_RE.findall(data))
 
 
-def find_other_pr_problems(page: str, number: int) -> list[str]:
+def find_other_pr_problems(page: str, number: int, repo: str = "") -> list[str]:
     """A review doc names only its own PR: the PRs it was built from or that come after it are noise to the owner
-    reading this one, so they go in one footer line at the bottom, and the text says what each is in words."""
+    reading this one, so they go in one footer line at the bottom, and the text says what each is in words. A bare #N
+    is in the doc's own repo; with `repo` empty, a qualified ref with the doc's number counts as its own."""
     refs = _PrRefs()
     refs.feed(page)
     refs.close()
-    others = sorted(set(refs.numbers) - {number})
+    own = repo.lower()
+    others = sorted(
+        {
+            f"{named}#{n}" if named else f"#{n}"
+            for named, n in refs.refs
+            if n != number or (own and named and named.lower() != own)
+        }
+    )
     if not others:
         return []
-    listed = ", ".join(f"#{n}" for n in others[:6]) + (", …" if len(others) > 6 else "")
+    listed = ", ".join(others[:6]) + (", …" if len(others) > 6 else "")
     return [
         f"it names other PRs outside its footer ({listed}); a review doc names only its own PR #{number}: say what "
         "each is in words (the verify stage, a later PR) and put the numbers in one <footer> line at the bottom "
@@ -1712,7 +1727,7 @@ def find_baseline_problems(reader: _BlockReader, base: str) -> list[str]:
             continue
         problems.append(
             f"{block.before} shows a Before without saying what it is; say it there or in the paragraph or caption "
-            f"next to it: '{base or 'main'} today', 'PR #N today', 'branch <name>' (the name in code), or "
+            f"next to it: '{base or 'main'} today', 'branch <name>' (the name in code), or "
             "'hypothetical'"
         )
     return list(dict.fromkeys(problems))
@@ -2011,7 +2026,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--sandbox", action="store_true", help="the PR has a sandbox: warn when the doc lacks How to test"
     )
-    parser.add_argument("--pr", type=int, metavar="N", help="the doc's PR number: other PR numbers are refused")
+    parser.add_argument("--pr", metavar="OWNER/REPO#N", help="the doc's PR (N alone works): other PRs are refused")
     parser.add_argument("--reader-round", type=int, metavar="N", help="record first reader round N and exit")
     parser.add_argument("--term", action="append", default=[], help="a term that round flagged (repeat per term)")
     parser.add_argument(
@@ -2060,7 +2075,10 @@ def main(argv: list[str] | None = None) -> int:
         page, args.owner_reviewed, "the owner", files, DEFAULT_LIMITS, args.base, read_reader_rounds(args.file)
     )
     if args.pr is not None:
-        problems.extend(find_other_pr_problems(page.decode("utf-8", "replace"), args.pr))
+        own_repo, _, own_number = args.pr.rpartition("#")
+        if not own_number.isdigit():
+            parser.error("--pr takes OWNER/REPO#N or N")
+        problems.extend(find_other_pr_problems(page.decode("utf-8", "replace"), int(own_number), own_repo))
     for problem in problems:
         print(f"- {problem}")
     for lost in find_lost_fixes(page.decode("utf-8", "replace"), args.repo, commit):

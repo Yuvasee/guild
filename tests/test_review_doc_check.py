@@ -418,6 +418,8 @@ def test_each_field_says_whether_it_is_new_changed_or_removed() -> None:
 def test_each_field_says_what_it_is_why_its_limits_and_an_example() -> None:
     bare = FIELD.format("new").replace("<dt>Example</dt><dd>arrived damaged</dd>", "")
 
+    loose = FIELD.format("new").replace("</dt>", "").replace("</dd>", "")
+    assert problems(make_doc(last=CARDS.format(loose)), files=FILES) == [], "dt and dd may leave out their end tags"
     assert problems(make_doc(last=CARDS.format(bare)), files=FILES) == [
         "Fields has 1 field(s) whose <dl> lacks a part (refund_reason: no Example); each says what it "
         "is, why it is needed (who writes, who reads), its limits and a realistic example, a <dt> each"
@@ -435,9 +437,11 @@ def test_a_review_doc_names_only_its_own_pr_and_keeps_the_rest_in_its_footer() -
     footer = make_doc(last="<p>PR #7, built on the scan reads.</p><footer><p>Built on: #5, #6.</p></footer>").decode()
     assert review_doc_check.find_other_pr_problems(footer, 7) == []
     linked = '<p>See <a href="https://github.com/Org/app/pull/9">the verify stage</a>.</p>'
-    assert "(#9)" in review_doc_check.find_other_pr_problems(make_doc(last=linked).decode(), 7)[0]
-    qualified = make_doc(last="<p>Built on acme/app#5.</p>").decode()
-    assert "(#5)" in review_doc_check.find_other_pr_problems(qualified, 7)[0]
+    assert "(Org/app#9)" in review_doc_check.find_other_pr_problems(make_doc(last=linked).decode(), 7)[0]
+    qualified = make_doc(last="<p>Built on acme/app#5, after acme/web#7.</p>").decode()
+    assert "(acme/app#5, acme/web#7)" in review_doc_check.find_other_pr_problems(qualified, 7, "acme/app")[0]
+    own = make_doc(last='<p>acme/app#7, <a href="https://github.com/acme/app/pull/7">this PR</a>.</p>').decode()
+    assert review_doc_check.find_other_pr_problems(own, 7, "acme/app") == []
     for fine in ("Q#4", "color #1a7f37", "&#35;", "runs <code>#16</code> to <code>#18</code>"):
         assert review_doc_check.find_other_pr_problems(make_doc(last=f"<p>{fine}</p>").decode(), 7) == [], fine
 
@@ -568,7 +572,7 @@ def baseline(changes: str, base: str = "main") -> list[str]:
 def test_a_before_with_no_baseline_near_it_is_refused() -> None:
     assert baseline(f"<p>The retry loop.</p>{TABLE}<p>Three tries now.</p>") == [
         "a table under 'What changes and why' shows a Before without saying what it is; say it there or in the "
-        "paragraph or caption next to it: 'main today', 'PR #N today', 'branch <name>' (the name in code), or "
+        "paragraph or caption next to it: 'main today', 'branch <name>' (the name in code), or "
         "'hypothetical'"
     ]
     assert len(baseline(f"<figure>{SVG}<figcaption>Retries.</figcaption></figure>")) == 1, "an svg label"
