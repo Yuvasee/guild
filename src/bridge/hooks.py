@@ -839,7 +839,7 @@ _TOOL_RULE_CONFIRM = (
 )
 _RULE_UNCHECKED = "bridge: rule {id} could not be checked ({why}); the rule: {says}"
 _RULE_QUESTION_TIMEOUT_S = 1.0
-_RULE_QUESTION_THRESHOLD = 0.5
+_RULE_QUESTION_THRESHOLD = 0.7
 
 
 @dataclass(frozen=True)
@@ -928,7 +928,11 @@ def _ask_rule_questions(
     why = "it quotes a customer's words, which are never sent out" if quotes_customer(command) else None
     if why is None:
         questions: dict[str, object] = {
-            r.id: {"type": "noul", "instructions": {"question": r.ask}, "criteria": {"true": "Yes.", "false": "No."}}
+            r.id: {
+                "type": "noul",
+                "instructions": {"question": r.ask, "examples_true": r.yes_examples, "examples_false": r.no_examples},
+                "criteria": {"true": "Yes.", "false": "No."},
+            }
             for r in asked
         }
         reply = call_model(

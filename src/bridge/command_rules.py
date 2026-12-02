@@ -34,6 +34,8 @@ class CommandRule:
     unless: tuple[str, ...] = ()
     prefilter: tuple[str, ...] = ()
     ask: str = ""
+    yes_examples: tuple[str, ...] = ()
+    no_examples: tuple[str, ...] = ()
 
 
 @cache
@@ -62,6 +64,7 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
     rule = CommandRule(
         id=text("id"), action=text("action"), says=text("says"), match=texts("match"), context=text("context"),
         tool=text("tool"), field=text("field"), unless=texts("unless"), prefilter=texts("prefilter"), ask=text("ask"),
+        yes_examples=texts("yes_examples"), no_examples=texts("no_examples"),
     )  # fmt: skip
     if unknown := set(table) - set(CommandRule.__dataclass_fields__):
         raise ValueError(f"rule {rule.id!r}: unknown keys {sorted(unknown)}")
