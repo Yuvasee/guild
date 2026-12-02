@@ -427,7 +427,7 @@ _QUESTION_ON_CARD_RE = re.compile(
     r'Question on your (\w+) (Q#\d+) "(.*)", which stays open until .+? chooses: (.*)', re.S
 )
 """The message reply_on_card writes for the owner's question on a card."""
-_REPLY_ON_ANSWER_RE = re.compile(r"Reply on .+?'s \w+ post A#(\d+) \"")
+_REPLY_ON_ANSWER_RE = re.compile(r"Reply on .+?'s \w+ post A#(\d+) \"(.*)\": (.*)", re.S)
 """The message reply_on_answer writes for the owner's reply on an Answers card."""
 
 
@@ -478,6 +478,15 @@ def convert_owner_question_to_card_text(question: str) -> tuple[str, str | None]
         kind, ref, card_title, words = match.groups()
         return convert_text_to_preview(words, USER_ITEM_MAX_CHARS), f'On your {kind} {ref} "{card_title}"'
     return convert_text_to_preview(question, USER_ITEM_MAX_CHARS), None
+
+
+def convert_owner_message_to_own_words(body: str) -> str:
+    """The owner's own words in a question or reply bridge wrote for them on a card; any other message as it is."""
+    if match := _QUESTION_ON_CARD_RE.fullmatch(body):
+        return match[4]
+    if match := _REPLY_ON_ANSWER_RE.fullmatch(body):
+        return match[3]
+    return body
 
 
 def mark_answer_opened(conn: sqlite3.Connection, item_id: int, at_ms: int) -> bool:

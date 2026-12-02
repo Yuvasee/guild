@@ -83,8 +83,7 @@ def test_a_reply_to_a_question_on_a_card_makes_a_card_titled_with_the_owners_wor
     assert (card["text"], card["body"], card["kind"], card["from"]) == (
         "What does v2 change?", f'On your decision Q#{item} "Ship "v2" now?"', "answer", "aide",
     )  # fmt: skip
-    assert [who for who, _ in thread_of(card)] == [OWNER, "aide"]
-    assert thread_of(card)[1] == ("aide", "Only the export page.")
+    assert thread_of(card) == [(OWNER, "What does v2 change?"), ("aide", "Only the export page.")]
     [chat] = [p for p in cast(list[dict[str, object]], page(conn)["room"]) if p.get("id") == asked.message_id]
     assert [r["body"] for r in cast(list[dict[str, object]], chat["replies"])] == ["Only the export page."]
 
@@ -143,7 +142,7 @@ def test_an_answer_to_a_reply_sent_before_cards_kept_threads_joins_that_card(con
     reply(conn, AIDE, earlier.message_id, "Yes, both.", 3000)
 
     [card] = answer_cards(conn)
-    assert card["id"] == item and thread_of(card) == [(OWNER, body), ("aide", "Yes, both.")]
+    assert card["id"] == item and thread_of(card) == [(OWNER, "Is the weekly one fixed too?"), ("aide", "Yes, both.")]
 
 
 def test_a_card_with_a_new_reply_moves_to_the_top(conn: sqlite3.Connection) -> None:

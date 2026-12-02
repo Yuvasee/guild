@@ -33,6 +33,7 @@ from bridge.feed import (
     PICK_LABEL,
     RELAYED_ANSWER,
     USER_CONVERSATION,
+    convert_owner_message_to_own_words,
     resolve_tab,
 )
 from bridge.host_workers import HOST_KIND_PREFIX
@@ -955,7 +956,14 @@ def _load_answer_thread(conn: sqlite3.Connection, config: Config, thread_id: int
     if thread_id is None:
         return []
     return [
-        {"id": row["id"], "at": row["created_at"], "who": row["from_handle"], "body": row["body"]}
+        {
+            "id": row["id"],
+            "at": row["created_at"],
+            "who": row["from_handle"],
+            "body": convert_owner_message_to_own_words(str(row["body"]))
+            if row["from_conversation"] == USER_CONVERSATION
+            else row["body"],
+        }
         for row in conn.execute(
             """
             SELECT id, created_at, from_conversation, from_handle, body FROM messages
