@@ -153,7 +153,8 @@
   // background dark and dark text light, each keeping its hue; light gives them back. Inline styles outside a diagram,
   // SVG attributes and images keep theirs. Bridge's own sheets already have a dark palette.
   var TURNED_PROPS = ["background-color", "color", "fill", "stroke"];
-  var GRADIENT_STOP = /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/gi;
+  // A stop may be named (white): every word is tried as a colour.
+  var GRADIENT_STOP = /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-z]+\b/gi;
   var turned = false, turnedRules = new Map(), colourProbe = null;
   function turnColours(on) {
     if (!on) {
@@ -161,6 +162,10 @@
         Object.keys(own).forEach(function (prop) { style.setProperty(prop, own[prop][0], own[prop][1]); });
       });
       turnedRules.clear();
+      [].forEach.call(document.querySelectorAll("[data-ds-turned]"), function (el) {
+        el.setAttribute("style", el.getAttribute("data-ds-turned"));
+        el.removeAttribute("data-ds-turned");
+      });
     } else {
       colourProbe = document.createElement("i");
       colourProbe.hidden = true;
@@ -172,13 +177,18 @@
         if (owner && owner.closest && owner.closest("[data-bridge-added]")) return;
         try { turnRules(sheet.cssRules, writes); } catch (e) { /* another origin */ }
       });
-      // Mermaid writes a diagram's own style lines (style X fill:…) onto its shapes.
+      // Mermaid writes a diagram's own style lines (style X fill:…) onto its shapes. Their own style is kept on the
+      // shape, so a copy saved from the browser can be given back as it was written.
+      var shapes = [];
       [].forEach.call(document.querySelectorAll("svg [style]"), function (el) {
-        if (!turnedRules.has(el.style)) turnStyle(el.style, writes, function () { return [el]; });
+        if (!turnedRules.has(el.style) && turnStyle(el.style, writes, function () { return [el]; })) {
+          shapes.push([el, el.getAttribute("style")]);
+        }
       });
       colourProbe.remove();
       // Read first, then write: a write between two reads would make the browser restyle the whole page each time.
       writes.forEach(function (w) { w[0].setProperty(w[1], w[2], w[3]); });
+      shapes.forEach(function (shape) { shape[0].setAttribute("data-ds-turned", shape[1]); });
     }
     turned = on;
     root.classList.toggle("ds-turned", on);
@@ -213,6 +223,7 @@
     return value;
   }
   function isText(el) { return /^(text|tspan|textPath)$/.test(el.tagName); }
+  function isTextOrArrow(el) { return isText(el) || !!el.closest("marker"); }
   function turnStyle(style, writes, matches) {
     var own = {};
     TURNED_PROPS.forEach(function (prop) {
@@ -223,13 +234,13 @@
       if (!rgb) return;
       var light = luma("rgb(" + rgb + ")"), to = null;
       var grey = Math.max.apply(null, rgb) - Math.min.apply(null, rgb) < 52;
-      // Light text drawn in a diagram sits on a shape of its own and stays light.
-      var lightText = prop === "fill" && matches().length > 0 && matches().every(isText);
-      if ((prop === "background-color" || prop === "fill") && light >= 160 && !lightText) {
+      // Text drawn in a diagram sits on a shape of its own: light text stays light, and only text, arrowheads and
+      // lines that are dark grey turn light. A dark shape carries light text of its own and stays.
+      var textFill = prop === "fill" && matches().length > 0 && matches().every(isText);
+      var lineFill = prop === "fill" && matches().length > 0 && matches().every(isTextOrArrow);
+      if ((prop === "background-color" || prop === "fill") && light >= 160 && !textFill) {
         to = turnLightness(rgb, true);
-      }
-      // A dark shape in a diagram that is not grey carries light text of its own and stays.
-      else if (light < 128 && (prop === "color" || (prop !== "background-color" && grey))) {
+      } else if (light < 128 && (prop === "color" || (grey && (prop === "stroke" || lineFill)))) {
         to = turnLightness(rgb, false);
       }
       if (!to) return;
@@ -239,7 +250,8 @@
     // A light gradient behind turned text would leave that text light on light.
     var imageWritten = "background-image", image = style.getPropertyValue(imageWritten), lightStop = false;
     if (!image) image = style.getPropertyValue(imageWritten = "background");
-    var gradient = /gradient\(/.test(image) && resolveVariables(image, matches);
+    var gradient = image && resolveVariables(image, matches);
+    if (!/gradient\(/.test(gradient)) gradient = "";
     // The shorthand's gradients only, without its position, size or repeat.
     if (gradient && imageWritten === "background") gradient = gradient.match(/[\w-]*gradient\(.*\)/)[0];
     var turnedImage = gradient && gradient.replace(GRADIENT_STOP, function (stop) {
@@ -253,6 +265,7 @@
       writes.push([style, "background-image", turnedImage, own[imageWritten][1]]);
     }
     turnedRules.set(style, own);
+    return Object.keys(own).length > 0;
   }
   // [r, g, b] of a colour value as the page resolves it (its own variables included); none for one see-through.
   function colourOf(value) {

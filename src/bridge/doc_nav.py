@@ -417,10 +417,11 @@ class _AddedScanner(HTMLParser):
             self._note("the code line breaks")
             return
         new = attrs
-        if "data-ds-widened" in named:
-            own = named["data-ds-widened"] or ""
-            new = [(k, v) for k, v in new if k not in ("data-ds-widened", "style")] + ([("style", own)] if own else [])
-            self._note("the widened tables")
+        for mark, what in (("data-ds-widened", "the widened tables"), ("data-ds-turned", "the dark diagram colours")):
+            if mark in named:
+                own = named[mark] or ""
+                new = [(k, v) for k, v in new if k not in (mark, "style")] + ([("style", own)] if own else [])
+                self._note(what)
         if any(c in _SCRIPT_CLASSES for c in classes):
             new = _drop_classes(new, lambda c: c in _SCRIPT_CLASSES)
             self._note("the layout classes")

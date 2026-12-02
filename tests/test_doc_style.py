@@ -495,6 +495,11 @@ def test_only_what_bridge_added_is_removed_never_the_pages_own_markup_or_scripts
     )
     assert found == ["the code highlighter", "the scroll boxes", "the widened tables", "the code line breaks",
         "the layout classes"]  # fmt: skip
+    turned = '<svg><rect data-ds-turned="fill:#f6eefa;stroke:#6a1b9a" style="fill: hsl(280 64% 10%);"></rect></svg>'
+    assert remove_injected_parts(turned) == (
+        '<svg><rect style="fill:#f6eefa;stroke:#6a1b9a"></rect></svg>',
+        ["the dark diagram colours"],
+    ), "a diagram saved while dark gets its own colours back"
 
 
 def test_registering_a_saved_served_copy_keeps_one_current_style_and_says_what_it_removed(tmp_path: Path) -> None:
