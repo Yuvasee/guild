@@ -519,6 +519,15 @@ def test_an_answer_name_is_a_label_only_as_given() -> None:
     ]
 
 
+def test_a_label_inside_fenced_code_stays_code() -> None:
+    body = "What: this config.\n```yaml\nCost: 10\n```\nWhy now: today.\n```\nWhat: unclosed"
+
+    assert sections(body) == [
+        ("What", "this config.\n```yaml\nCost: 10\n```"),
+        ("Why now", "today.\n```\nWhat: unclosed"),
+    ]
+
+
 def test_an_answer_cost_counts_whatever_the_answer_is_called() -> None:
     body = "What: blocked. Ship behind a flag cost: a day. ship later cost: two days."
     assert sections(body, ("Ship behind a flag", "ship later")) == [

@@ -249,6 +249,9 @@ const code = renderMarkdown("run:\\n```sh\\n  ls **x**\\n\\n| a |\\n|---|\\n```\
 eq(code.children.map((n) => n.tag), ["p", "pre", "p"]);
 eq(code.children[1].textContent, "  ls **x**\\n\\n| a |\\n|---|");
 eq(find(renderMarkdown("a | b\\nplain\\n---"), (n) => n.tag === "table").length, 0);
+const after = renderMarkdown("| s |\\n|---|\\n| 1 |\\n- Run `a | b`\\n## Next | back");
+eq(after.children.map((n) => n.className || n.tag), ["table-scroll", "ul", "heading"]);
+eq(renderMarkdown("```\\nx\\n````\\ny").children.map((n) => n.tag), ["pre", "p"]);
 const line = node("div");
 renderBody({ who: "alex", from: "alex", at: 0, body: "| n |\\n|---|\\n| 1 |" }, line);
 eq(find(line, (n) => n.tag === "td").map(words), ["1"]);

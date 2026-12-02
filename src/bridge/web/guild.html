@@ -729,25 +729,30 @@ function renderPostLinks(links) {
   return box;
 }
 
+const MD_FENCE = /^(\s*)(`{3,})[^`]*$/;
+const MD_HEADING = /^\s{0,3}#{1,6}\s+(.*)$/;
+const MD_ITEM = /^\s*(?:([-*\u2022])|\(?(\d{1,2})[.)])\s+(.*)$/;
+
 function renderMarkdown(text, refs) {
   const box = el("div", "md");
   const lines = String(text).trim().split("\n");
   let list = null, listTag = "", para = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const fence = line.match(/^(\s*)```[^`]*$/);
-    const heading = line.match(/^\s{0,3}#{1,6}\s+(.*)$/);
-    const item = line.match(/^\s*(?:([-*•])|\(?(\d{1,2})[.)])\s+(.*)$/);
+    const fence = line.match(MD_FENCE);
+    const heading = line.match(MD_HEADING);
+    const item = line.match(MD_ITEM);
     const aligns = line.includes("|") ? readTableAligns(line, lines[i + 1]) : null;
     if (fence) {
       const code = [];
-      while (++i < lines.length && !/^\s*```\s*$/.test(lines[i]))
+      const closing = new RegExp("^\\s*" + fence[2] + "`*\\s*$");
+      while (++i < lines.length && !closing.test(lines[i]))
         code.push(lines[i].startsWith(fence[1]) ? lines[i].slice(fence[1].length) : lines[i]);
       box.append(el("pre", "", code.join("\n")));
       list = para = null;
     } else if (aligns) {
       const rows = [splitTableRow(line)];
-      for (i += 2; i < lines.length && lines[i].includes("|"); i++) rows.push(splitTableRow(lines[i]));
+      for (i += 2; i < lines.length && isTableRow(lines[i]); i++) rows.push(splitTableRow(lines[i]));
       i--;
       box.append(renderTable(rows, aligns, refs));
       list = para = null;
@@ -775,6 +780,10 @@ function renderMarkdown(text, refs) {
     } else list = para = null;
   }
   return box;
+}
+
+function isTableRow(line) {
+  return line.includes("|") && ![MD_FENCE, MD_HEADING, MD_ITEM].some((block) => block.test(line));
 }
 
 // A pipe inside `code` or written \| belongs to its cell.

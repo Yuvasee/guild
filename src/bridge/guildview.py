@@ -773,12 +773,21 @@ def _find_tint_of_lead(lead: Lead, tree: dict[str, object] | None, tab_id: str |
     return lead.tint
 
 
+# From an opening ``` line to its closing line, or to the end when none closes it, as the page reads it.
+_FENCED_CODE_RE = re.compile(r"(?ms)^[ \t]*(```+)[^`\n]*$.*?(?:^[ \t]*\1`*[ \t]*$|\Z)")
+
+
 def map_body_to_sections(body: str, options: list[str]) -> list[dict[str, object]]:
     """A question's labels, each starting a section at a line start or after a sentence; an answer's name counts as a
     label. Anything else stays the author's text, line breaks included."""
     named = sorted((re.escape(option) for option in options if option), key=len, reverse=True)
     answers = "".join(f"|{option} cost|{option}" for option in named)
-    found = list(re.finditer(rf"(?m)(?:^[ \t]*|(?<=[.!?])[ \t]+)({_SECTION_LABELS}{answers}):[ \t]*", body))
+    fences = [match.span() for match in _FENCED_CODE_RE.finditer(body)]
+    found = [
+        match
+        for match in re.finditer(rf"(?m)(?:^[ \t]*|(?<=[.!?])[ \t]+)({_SECTION_LABELS}{answers}):[ \t]*", body)
+        if not any(start <= match.start() < end for start, end in fences)
+    ]
     if not found:
         return [{"label": None, "text": body}]
     before = body[: found[0].start()].rstrip()
