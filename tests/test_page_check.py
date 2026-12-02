@@ -627,10 +627,11 @@ LIGHT_ONLY_PAGE = page(
     '<p class="scoped">Own variable</p><p class="var-hero">Variable gradient</p>'
     '<p class="held-hero">Gradient in a variable</p>'
     '<svg width="300" height="100"><style>.node{fill:#ececff}.edge{stroke:#333333}.label{fill:#333333}'
-    ".dark-node{fill:#1f3b63}.node-label{fill:#fff}.grey-node{fill:#3a3a3a}</style>"
+    ".dark-node{fill:#1f3b63}.node-label{fill:#fff}.group-label{fill:#fff}.grey-node{fill:#3a3a3a}</style>"
     '<rect class="node" width="100" height="40"/><rect class="dark-node" x="150" width="100" height="40"/>'
     '<path class="edge" d="M0 80h300"/><text class="label" y="60">step</text>'
-    '<text class="node-label" x="160" y="20">db</text><rect class="grey-node" x="260" width="30" height="40"/>'
+    '<text class="node-label" x="160" y="20">db</text><g class="group-label"><text x="160" y="35">id</text></g>'
+    '<rect class="grey-node" x="260" width="30" height="40"/>'
     '<rect class="own" style="fill:#f6eefa" y="60" width="9" height="9"/></svg></main>'
     # A diagram drawn after load, as Mermaid draws one, with a stylesheet of its own.
     "<script>addEventListener('load', () => setTimeout(() => document.querySelector('main').insertAdjacentHTML("
@@ -640,7 +641,7 @@ LIGHT_ONLY_PAGE = page(
     ".chip{background:#1f3b63;color:#fff}.hero{background:linear-gradient(135deg,#e8eefc,rgb(227,244,241))}"
     ".scoped{--paper:#fff;background:var(--paper);color:#222}"
     ":root{--start:#fff;--end:#eee}.var-hero{background:linear-gradient(var(--start),var(--end))}"
-    ".held-hero{--hero:linear-gradient(white,#eee);background-image:var(--hero)}</style>",
+    ".held-hero{--hero:linear-gradient(white,#eee);background-image:var(--hero),url(data:,white)}</style>",
 )
 READ_COLOURS = """
 window.addEventListener("load", function () { setTimeout(function () {
@@ -653,7 +654,7 @@ window.addEventListener("load", function () { setTimeout(function () {
       hero: q(".hero", "backgroundImage"), nodeLabel: q(".node-label", "fill"),
       scoped: q(".scoped", "backgroundColor"), scopedInk: q(".scoped", "color"),
       varHero: q(".var-hero", "backgroundImage"), heldHero: q(".held-hero", "backgroundImage"),
-      greyNode: q(".grey-node", "fill"),
+      greyNode: q(".grey-node", "fill"), groupLabel: q(".group-label text", "fill"),
       turnedMarks: document.querySelectorAll("[data-ds-turned]").length };
   }
   var first = read(), other = document.querySelector('#ds-theme [data-theme-choice="' +
@@ -681,7 +682,8 @@ def test_a_page_with_only_light_colours_of_its_own_turns_dark_when_dark_is_chose
         "hero": "linear-gradient(135deg, rgb(232, 238, 252), rgb(227, 244, 241))",
         "nodeLabel": "rgb(255, 255, 255)", "scoped": "rgb(255, 255, 255)", "scopedInk": "rgb(34, 34, 34)",
         "varHero": "linear-gradient(rgb(255, 255, 255), rgb(238, 238, 238))",
-        "heldHero": "linear-gradient(rgb(255, 255, 255), rgb(238, 238, 238))", "greyNode": "rgb(58, 58, 58)",
+        "heldHero": "linear-gradient(rgb(255, 255, 255), rgb(238, 238, 238)), url(\"data:,white\")",
+        "greyNode": "rgb(58, 58, 58)", "groupLabel": "rgb(255, 255, 255)",
         "turnedMarks": 0,
     }  # fmt: skip
     dark_first = render_reading(convert_page_to_themed(served, "dark"), None, browser, READ_COLOURS)
@@ -691,13 +693,14 @@ def test_a_page_with_only_light_colours_of_its_own_turns_dark_when_dark_is_chose
         for surface in ("body", "card", "node", "late", "own", "scoped"):
             assert luma(dark[surface]) < 40, (surface, dark)
         assert dark["turnedMarks"] == 1, "the shape with a style line of its own keeps it to be given back"
+        assert dark["heldHero"].endswith('url("data:,white")'), "an image layer keeps its address"
         for gradient in ("hero", "varHero", "heldHero"):
-            stops = dark[gradient].split("rgb")[1:]
+            stops = dark[gradient].split("url")[0].split("rgb")[1:]
             assert len(stops) == 2 and all(luma("rgb" + stop) < 40 for stop in stops), dark[gradient]
         for ink in ("ink", "edge", "label", "scopedInk"):
             assert luma(dark[ink]) > 180, (ink, dark)
-        assert {k: dark[k] for k in ("chip", "chipInk", "darkNode", "nodeLabel", "greyNode")} == {
-            k: as_written[k] for k in ("chip", "chipInk", "darkNode", "nodeLabel", "greyNode")
+        assert {k: dark[k] for k in ("chip", "chipInk", "darkNode", "nodeLabel", "greyNode", "groupLabel")} == {
+            k: as_written[k] for k in ("chip", "chipInk", "darkNode", "nodeLabel", "greyNode", "groupLabel")
         }, "a dark shape with light text of its own stays as written"
         assert "ds-light" in light["root"] and "ds-turned" not in light["root"], light
         assert {k: v for k, v in light.items() if k != "root"} == as_written, light

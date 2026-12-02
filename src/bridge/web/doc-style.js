@@ -153,8 +153,8 @@
   // background dark and dark text light, each keeping its hue; light gives them back. Inline styles outside a diagram,
   // SVG attributes and images keep theirs. Bridge's own sheets already have a dark palette.
   var TURNED_PROPS = ["background-color", "color", "fill", "stroke"];
-  // A stop may be named (white): every word is tried as a colour.
-  var GRADIENT_STOP = /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-z]+\b/gi;
+  // A stop may be named (white): every word is tried as a colour, never one inside an image's address.
+  var GRADIENT_STOP = /url\([^)]*\)|#[\da-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)|\b[a-z]+\b/gi;
   var turned = false, turnedRules = new Map(), colourProbe = null;
   function turnColours(on) {
     if (!on) {
@@ -222,7 +222,12 @@
     }
     return value;
   }
-  function isText(el) { return /^(text|tspan|textPath)$/.test(el.tagName); }
+  var SHAPES = "rect,circle,ellipse,polygon,polyline,path,line";
+  // Text, or a group that holds text and no shape, whose text takes the group's fill.
+  function isText(el) {
+    return /^(text|tspan|textPath)$/.test(el.tagName) ||
+      (el.tagName === "g" && !!el.querySelector("text") && !el.querySelector(SHAPES));
+  }
   function isTextOrArrow(el) { return isText(el) || !!el.closest("marker"); }
   function turnStyle(style, writes, matches) {
     var own = {};
@@ -255,7 +260,7 @@
     // The shorthand's gradients only, without its position, size or repeat.
     if (gradient && imageWritten === "background") gradient = gradient.match(/[\w-]*gradient\(.*\)/)[0];
     var turnedImage = gradient && gradient.replace(GRADIENT_STOP, function (stop) {
-      var rgb = colourOf(stop);
+      var rgb = /^url\(/i.test(stop) ? null : colourOf(stop);
       if (!rgb || luma("rgb(" + rgb + ")") < 160) return stop;
       lightStop = true;
       return turnLightness(rgb, true);
