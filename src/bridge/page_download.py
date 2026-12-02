@@ -78,12 +78,11 @@ class _DownloadScanner(HTMLParser):
         url = named.get(link) if link is not None else None
         if link is None or url is None:
             return None
-        if tag == "img" and (found := self._read(url)) is not None:
+        if tag in ("img", "script") and (found := self._read(url)) is not None:
+            # A data URL, not inline text: an inline script ignores defer and async, so it would run at another time.
             data = f"data:{found[0]};base64,{base64.b64encode(found[1]).decode()}"
-            return build_tag(tag, [(k, data if k == "src" else v) for k, v in attrs if k != "srcset"])
-        if tag == "script" and (found := self._read(url)) is not None:
-            script = found[1].decode("utf-8", "replace").replace("</script", "<\\/script")
-            return build_tag(tag, [(k, v) for k, v in attrs if k not in ("src", "integrity", "crossorigin")]) + script
+            dropped = ("srcset", "integrity", "crossorigin")
+            return build_tag(tag, [(k, data if k == "src" else v) for k, v in attrs if k not in dropped])
         stylesheet = "stylesheet" in (named.get("rel") or "").lower().split()
         if tag == "link" and stylesheet and (found := self._read(url)) is not None:
             css = found[1].decode("utf-8", "replace").replace("</style", "<\\/style")
@@ -95,8 +94,9 @@ class _DownloadScanner(HTMLParser):
 
 
 def convert_page_to_download(page: bytes, read_asset: ReadAsset) -> bytes:
-    """The page as one file to send to someone: its own images, scripts and stylesheets inlined, and links that lead
-    only to this machine (another page, this server, a file beside it) left as plain text. As is when not UTF-8."""
+    """The page as one file to send to someone: its own images, scripts and stylesheets written into it, and links
+    that lead only to this machine (another page, this server, a file beside it) left as plain text. As is when not
+    UTF-8."""
     try:
         text = page.decode("utf-8")
     except UnicodeDecodeError:

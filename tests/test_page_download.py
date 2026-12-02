@@ -1,3 +1,4 @@
+import base64
 import http.client
 import threading
 from collections.abc import Generator
@@ -41,7 +42,8 @@ def test_the_one_file_copy_carries_its_own_files_and_no_link_back_to_this_machin
 
     assert '<style media="screen">body{color:red}</style>' in copy and "look.css" not in copy
     assert '<img src="data:image/png;base64,iVBORw0KGgppbWFnZQ==" alt="Shot">' in copy, "srcset would load the file"
-    assert '<script defer>window.mermaid={};var t="<\\/script>";</script>' in copy
+    script = base64.b64encode(FILES["local-mermaid.js"][1]).decode()
+    assert f'<script src="data:text/javascript;base64,{script}" defer></script>' in copy, "defer keeps its timing"
     assert '<img><img src="data:image/png;base64,AA==">' in copy, "a file the folder lacks is dead in the copy too"
     for kept in ('src="https://cdn.example/mermaid.min.js"', 'href="#top"', 'href="https://example.com/x"'):
         assert kept in copy, kept
@@ -63,9 +65,8 @@ def test_the_download_line_goes_before_the_shared_style_and_a_saved_copy_loses_i
     served = convert_page_to_downloadable(styled, "/p/plan/download")
     line = b'<script data-bridge-added="download">window.bridgeDownload="/p/plan/download";</script>'
     assert served == b"<body>" + line + styled[len(b"<body>") :]
-    assert (
-        convert_page_to_downloadable(b"<body><p>no style</p></body>", "/p/plan/download").count(b"window.bridgeDownload=") == 0
-    )
+    unstyled = b"<body><p>no style</p></body>"
+    assert convert_page_to_downloadable(unstyled, "/p/plan/download") == unstyled
     assert remove_injected_parts(served.decode())[0] == "<body><p>x</p></body>"
 
 
@@ -123,7 +124,8 @@ def test_a_page_downloads_as_one_file_and_only_the_served_page_links_to_it(
     status, headers, body = server.get("/p/plan/download")
     assert (status, headers["Content-Disposition"]) == (200, 'attachment; filename="plan.html"')
     assert_one_file(body)
-    assert b"<script>window.mermaid={run:function(){}};</script>" in body, "a mermaid the page keeps beside it"
+    mermaid = base64.b64encode(b"window.mermaid={run:function(){}};")
+    assert b'<script src="data:text/javascript;base64,' + mermaid + b'">' in body, "a mermaid kept beside the page"
 
     served = server.get("/p/plan/")[2]
     assert served.count(b'window.bridgeDownload="/p/plan/download"') == 1 and b"pinpoint" in served
@@ -133,13 +135,18 @@ def test_a_page_downloads_as_one_file_and_only_the_served_page_links_to_it(
 def test_a_review_doc_downloads_as_one_file_without_the_behind_line(
     server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    doc = b'<html><body><h2>A</h2><img src="shot.png"><h2>B</h2><a href="/reviews/Org/app/6/doc">6</a></body></html>'
+    doc = (
+        b'<html><body><h2>A</h2><img src="shot.png"><h2>B</h2><a href="/reviews/Org/app/6/doc">6</a>'
+        b'<img src="%2Fetc%2Fshot.png"></body></html>'
+    )
+    asked: list[str] = []
 
     def read_doc(_: object, repo: str, number: int) -> bytes | None:
         return doc if (repo, number) == ("Org/app", 7) else None
 
     def read_image(_: object, repo: str, number: int, name: str) -> tuple[str, bytes] | None:
-        return ("image/png", PNG) if (repo, number, name) == ("Org/app", 7, "shot.png") else None
+        asked.append(name)
+        return ("image/png", PNG) if (repo, number) == ("Org/app", 7) else None
 
     def serve_doc(*_: object) -> bytes:
         return b'<div data-bridge-added="behind">Behind the PR</div>' + convert_doc_to_viewable(doc)
@@ -151,6 +158,7 @@ def test_a_review_doc_downloads_as_one_file_without_the_behind_line(
     status, headers, body = server.get("/reviews/Org/app/7/doc/download")
     assert (status, headers["Content-Disposition"]) == (200, 'attachment; filename="Org-app-7.html"')
     assert_one_file(body)
+    assert asked == ["shot.png"], "a path is never read, only a name beside the doc"
     assert b"Behind the PR" not in body and b'id="bridge-doc-nav"' in body and b"<a>6</a>" in body
 
     status, headers, served = server.get("/reviews/Org/app/7/doc")

@@ -279,7 +279,8 @@ GIL_SWITCH_INTERVAL_S = 0.0005
 PAGES_ON_PINNED = "/pinned?kind=page"
 UNPUBLISHED_TOLD_EVERY_MS = 30 * 60_000
 _HTML = "text/html; charset=utf-8"
-_DOC_IMAGE_PATH = re.compile(r"/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/([\w][\w.-]*)(?:\?k=([0-9a-f]{64}))?")
+_DOC_IMAGE_NAME = r"[\w][\w.-]*"
+_DOC_IMAGE_PATH = re.compile(rf"/reviews/([\w.-]+/[\w.-]+)/(\d{{1,9}})/({_DOC_IMAGE_NAME})(?:\?k=([0-9a-f]{{64}}))?")
 _DOC_PINPOINT_PATH = re.compile(r"/api/pinpoint\?doc=([\w.-]+/[\w.-]+)/(\d{1,9})")
 _FROM_DOC = (("Access-Control-Allow-Origin", "null"), ("Vary", "Origin"))
 
@@ -1234,8 +1235,13 @@ class DashboardState:
             doc = read_registered_doc(conn, repo, number)
         if doc is None:
             return None
+
+        def read_asset(name: str) -> tuple[str, bytes] | None:
+            # A bare name, as the image route takes: read_doc_image joins it to a folder, and '/x' would replace it.
+            return self.read_review_image(repo, number, name) if re.fullmatch(_DOC_IMAGE_NAME, name) else None
+
         viewable = convert_page_to_zoomable(convert_doc_to_viewable(doc))
-        one_file = convert_page_to_download(viewable, lambda name: self.read_review_image(repo, number, name))
+        one_file = convert_page_to_download(viewable, read_asset)
         return f"{repo.replace('/', '-')}-{number}.html", one_file
 
     def _add_doc_times(self, doc: bytes, repo: str, number: int) -> bytes:
