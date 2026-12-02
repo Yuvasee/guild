@@ -738,6 +738,37 @@ def test_the_checks_run_as_a_lone_script_find_what_registration_finds(
     assert (done.returncode, done.stdout.strip()) == (0, "passes the checks guild review doc runs")
 
 
+def test_the_lone_script_without_tomllib_or_with_a_bad_ui_setting_names_the_ui_checks_as_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = make_worktree(tmp_path)
+    git("checkout", "-q", "main", cwd=repo)
+    config = tmp_path / "config.toml"
+    config.write_text('review_ui_paths = ["src/app/*"]\n')
+    monkeypatch.setenv("BRIDGE_CONFIG", str(config))
+    run_standalone(tmp_path, make_doc(), "--repo", str(repo), "--pr", "7")
+    checker = tmp_path / "skill" / "review_doc_check.py"
+    no_tomllib = (
+        f"import sys; sys.modules['tomllib'] = None; sys.argv = [{str(checker)!r}, 'doc.html', '--repo', "
+        f"{str(repo)!r}, '--pr', '7']; exec(compile(open(sys.argv[0]).read(), sys.argv[0], 'exec'))"
+    )
+
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", no_tomllib], cwd=tmp_path, capture_output=True, text=True, timeout=60
+    )
+
+    assert (done.returncode, done.stdout.strip()) == (
+        0,
+        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change (reading guild's config "
+        "needs Python 3.11 or newer)",
+    ), "a python3 older than 3.11 still runs every other check"
+    for bad in ('review_ui_paths = "src/app/run.py"', 'review_generated_files = [""]', "review_ui_paths = ["):
+        config.write_text(bad + "\n")
+        done = run_standalone(tmp_path, make_doc(), "--repo", str(repo), "--pr", "7")
+        assert done.returncode == 0, bad
+        assert done.stdout.startswith("passes the checks it ran; not run: the screenshot and sandbox checks"), bad
+
+
 def test_the_lone_script_refuses_a_ui_change_without_a_screenshot_as_registration_does(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

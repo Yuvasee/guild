@@ -10,11 +10,11 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 from collections import Counter
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import cast
 from urllib.parse import urlsplit
 
 IN_SHORT = "In short"
@@ -1286,15 +1286,29 @@ def find_change_problems(
     return problems + find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
 
 
-def read_install_ui_settings() -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+def read_install_ui_settings() -> tuple[tuple[str, ...], tuple[str, ...]] | str:
     """The install's review_ui_paths and review_generated_files, from the config file registration reads (its path as
-    bridge.config.config_path gives it); None when there is no config file here."""
+    bridge.config.config_path gives it, each a list of non-empty strings as bridge.config requires); otherwise why
+    they cannot be read here."""
     path = Path(os.environ.get("BRIDGE_CONFIG") or Path.home() / ".config/bridge/config.toml")
     if not path.is_file():
-        return None
-    with path.open("rb") as f:
-        raw = tomllib.load(f)
-    return tuple(raw.get("review_ui_paths", ())), tuple(raw.get("review_generated_files", ()))
+        return "no guild config file here"
+    try:
+        import tomllib  # Python 3.11+; hosts may run an older python3, which still runs every other check
+    except ImportError:
+        return "reading guild's config needs Python 3.11 or newer"
+    try:
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return f"guild's config cannot be read: {exc}"
+    settings: list[tuple[str, ...]] = []
+    for key in ("review_ui_paths", "review_generated_files"):
+        value: object = raw.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(item, str) and item for item in cast(list[object], value)):
+            return f"{key} in guild's config is not a list of non-empty strings"
+        settings.append(tuple(cast(list[str], value)))
+    return settings[0], settings[1]
 
 
 def find_sandbox_problems(
@@ -2227,8 +2241,8 @@ def main(argv: list[str] | None = None) -> int:
         problems.extend(find_other_pr_problems(page.decode("utf-8", "replace"), int(own_number), own_repo))
     not_run: list[str] = []
     ui_settings = read_install_ui_settings()
-    if ui_settings is None:
-        not_run.append("the screenshot and sandbox checks of a UI change (no guild config file here)")
+    if isinstance(ui_settings, str):
+        not_run.append(f"the screenshot and sandbox checks of a UI change ({ui_settings})")
     else:
         text = page.decode("utf-8", "surrogateescape")
         images = list_doc_images(text, Path(args.file).parent)
