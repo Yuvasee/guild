@@ -264,6 +264,18 @@ def test_both_gates_send_the_rules_commands_to_the_hook(tmp_path: Path, command:
         "aws --profile dev ssm get-parameter --name /x --with-decryption",
         "aws ssm get-parameters-by-path --path /x --with-decryption --output json",
         "ls; tail -f .env",
+        "grep -h TOKEN .env",
+        "grep --regexp=TOKEN .env",
+        "grep TOKEN < .env",
+        "sudo env",
+        "command env",
+        "cat 0<.env",
+        "rg TOKEN .env",
+        "sed -n 1p .env",
+        "cut -d= -f2 .env",
+        "cat ~/.config/gcloud/application_default_credentials.json",
+        "aws secretsmanager batch-get-secret-value --secret-id-list prod/db",
+        "aws configure get aws_secret_access_key --profile prod",
     ],
 )
 def test_a_command_that_reads_a_secret_value_is_refused(command: str) -> None:
@@ -284,6 +296,9 @@ def test_a_command_that_reads_a_secret_value_is_refused(command: str) -> None:
         "export FOO=1",
         "cat README.md",
         "cut -d= -f1 .env",
+        "cat src/credentials.py",
+        "cat /workspace/credentials-service/README.md",
+        "aws configure get region",
     ],
 )
 def test_a_command_that_shows_no_secret_value_passes_r1j(command: str) -> None:
@@ -293,12 +308,15 @@ def test_a_command_that_shows_no_secret_value_passes_r1j(command: str) -> None:
 @pytest.mark.parametrize(
     "command",
     [
-        "AWS_PROFILE=prod aws s3 rm s3://a/x && aws s3 rm s3://a/y",
+        "AWS_PROFILE=prod aws s3 rm s3://a/x && AWS_PROFILE=prod aws s3 rm s3://a/y",
         "export AWS_PROFILE=prod; aws s3 cp a s3://b/a; aws s3 cp c s3://b/c",
         "aws --profile prod ssm put-parameter --name /x --value v --overwrite; aws --profile prod ecs update-service "
         "--cluster web --service api --force-new-deployment",
         "aws ec2 start-instances --profile shop-prod --instance-ids i-1 && aws ec2 start-instances --profile shop-prod "
         "--instance-ids i-2",
+        "AWS_PROFILE=prod aws s3 rm s3://a/x; AWS_PROFILE=prod aws s3 rm s3://a/y; AWS_PROFILE=dev true",
+        "aws --profile prod dynamodb batch-write-item --request-items file://a.json; aws --profile prod dynamodb "
+        "batch-write-item --request-items file://b.json",
     ],
 )
 def test_two_aws_writes_on_a_prod_profile_in_one_command_ask_for_a_confirm(command: str) -> None:
@@ -309,10 +327,26 @@ def test_two_aws_writes_on_a_prod_profile_in_one_command_ask_for_a_confirm(comma
     "command",
     [
         "AWS_PROFILE=prod aws s3 rm s3://a/x",
+        "AWS_PROFILE=prod aws s3 rm s3://a/x && aws s3 rm s3://a/y",
         "AWS_PROFILE=dev aws s3 rm s3://a/x && aws s3 rm s3://a/y",
         "aws --profile dev ecs update-service --cluster web && aws --profile dev ecs update-service --cluster api",
         "aws --profile prod ecs describe-services --cluster web; aws --profile prod ecs list-tasks --cluster web",
+        "AWS_PROFILE=dev aws s3 rm s3://a/x; AWS_PROFILE=dev aws s3 rm s3://a/y; AWS_PROFILE=prod true",
     ],
 )
 def test_one_aws_write_or_writes_off_prod_pass(command: str) -> None:
     assert decide(command) == ("", "")
+
+
+@pytest.mark.parametrize(
+    ("command", "rule"),
+    [
+        ("git commit --allow-empty -m x < --help", "R25"),
+        ("git commit -m x < --allow-empty", None),
+        (f"{HELM_PROD} < --help", "R24"),
+    ],
+)
+def test_an_input_files_name_is_never_read_as_a_flag(command: str, rule: str | None) -> None:
+    refusal, _ = decide(command)
+
+    assert refusal.startswith(f"bridge rule {rule} ") if rule else refusal == ""

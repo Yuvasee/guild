@@ -43,10 +43,15 @@ says = "Assign only to yourself or to a person the owner named."
 [[rule]]
 id = "R1j"
 match = [
-    "printenv", "env", "export -p", "aws secretsmanager get-secret-value", "aws ssm get-parameter --with-decryption",
-    "aws ssm get-parameters --with-decryption", "aws ssm get-parameters-by-path --with-decryption",
-    "cat .env*", "less .env*", "head .env*", "tail .env*", "grep * .env*",
-    "cat *credentials*", "less *credentials*", "head *credentials*", "tail *credentials*", "grep * *credentials*",
+    "printenv", "env", "export -p", "aws secretsmanager get-secret-value", "aws secretsmanager batch-get-secret-value",
+    "aws ssm get-parameter --with-decryption", "aws ssm get-parameters --with-decryption",
+    "aws ssm get-parameters-by-path --with-decryption", "aws configure get *secret*", "cat .env*", "less .env*",
+    "head .env*", "tail .env*", "cat *credentials", "less *credentials", "head *credentials", "tail *credentials",
+    "cat *credentials.json", "less *credentials.json", "head *credentials.json", "tail *credentials.json",
+    "grep * .env*", "rg * .env*", "sed * .env*", "grep * *credentials", "rg * *credentials", "sed * *credentials",
+    "grep * *credentials.json", "rg * *credentials.json", "sed * *credentials.json", "grep -e .env*",
+    "grep --regexp .env*", "grep -e *credentials", "grep --regexp *credentials", "grep -e *credentials.json",
+    "grep --regexp *credentials.json", "cut -f2 .env*", "cut -f2 *credentials", "cut -f2 *credentials.json",
 ]
 action = "refuse"
 says = "Never read secret values, even filtered. Key names only."
@@ -56,8 +61,8 @@ id = "R4j"
 match = [
     "aws * put-*", "aws * create-*", "aws * update-*", "aws * delete-*", "aws * modify-*", "aws * set-*",
     "aws * terminate-*", "aws * reboot-*", "aws * stop-*", "aws * start-*", "aws * run-*", "aws * authorize-*",
-    "aws * revoke-*", "aws * attach-*", "aws * detach-*", "aws * invoke", "aws s3 rm", "aws s3 cp", "aws s3 mv",
-    "aws s3 sync", "aws cloudformation deploy",
+    "aws * revoke-*", "aws * attach-*", "aws * detach-*", "aws * invoke", "aws * batch-write-*", "aws * batch-delete-*",
+    "aws s3 rm", "aws s3 cp", "aws s3 mv", "aws s3 sync", "aws cloudformation deploy",
 ]
 count = 2
 context = "prod"

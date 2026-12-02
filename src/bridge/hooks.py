@@ -878,11 +878,11 @@ def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str
 
 
 def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> str | None:
-    lines, aws_profile = _list_rule_lines(command)
+    lines = _list_rule_lines(command)
     confirm = _read_confirm(command)
     fired = [
         r for r in rules
-        if r.match and sum(bool(_find_matched_pattern(r, words, config, aws_profile)) for words in lines) >= r.count
+        if r.match and sum(bool(_find_matched_pattern(r, w, config, profile)) for w, profile in lines) >= r.count
     ]  # fmt: skip
     if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
@@ -907,27 +907,39 @@ def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: 
     if problem := _find_confirm_problem(rule, confirm[0], reason, session):
         return f"{problem}\n{request}"
     # The command itself is not logged: its credentials (helm --kube-token x) pass the scrub.
-    matched = next((p for words in lines if (p := _find_matched_pattern(rule, words, config, aws_profile))), rule.tool)
+    matched = next((p for w, prof in lines if (p := _find_matched_pattern(rule, w, config, prof))), rule.tool)
     append_confirm({"session": session, "id": rule.id, "match": matched, "reason": reason})
     return None
 
 
-def _list_rule_lines(command: str) -> tuple[list[list[str]], str]:
-    """The single commands the rule list reads, and the AWS_PROFILE the command sets. The command's own segments keep
-    what the guard's lines leave out: an env run with nothing to run (env | sort) and the file of an input redirection
-    (cat < .env)."""
+def _list_rule_lines(command: str) -> list[tuple[list[str], str]]:
+    """The single commands the rule list reads, each with the AWS_PROFILE it runs with. The command's own segments
+    keep what the guard's lines leave out: an env run with nothing to run (env | sort, sudo env) and the file of an
+    input redirection (cat < .env)."""
     prefixes: list[list[str]] = []
     redirections: list[list[str]] = []
-    own: list[list[str]] = []
+    own: list[tuple[list[str], str]] = []
+    exported = ""
     for (words, _), prefix, redirected in zip(
         segment_command(command, prefixes=prefixes, redirections=redirections), prefixes, redirections, strict=True
     ):
-        inputs = [r.lstrip("<") for r in redirected if r.startswith("<") and not r.startswith("<<")]
-        inputs += [after for sign, after in pairwise(redirected) if sign == "<"]
-        own.append([*(_drop_command_prefix(words) or prefix), *(i for i in inputs if i)])
-    inner = [words for line, _ in list(_list_command_lines(command))[1:] for words, _ in line]
-    sets = [w for words in (*prefixes, *own) for w in words if w.startswith("AWS_PROFILE=")]
-    return [words for words in (*own, *inner) if words], sets[-1].partition("=")[2] if sets else ""
+        run = [*prefix, *words]
+        sets = [w.partition("=")[2] for w in run if w.startswith("AWS_PROFILE=")]
+        if words[:1] == ["export"] and sets:
+            exported = sets[-1]
+        profile = sets[-1] if sets else exported
+        inputs = [_INPUT_RE.sub("", r, count=1) for r in redirected if _INPUT_RE.match(r)]
+        inputs += [after for sign, after in pairwise(redirected) if _INPUT_RE.fullmatch(sign)]
+        files = [f for f in inputs if f]
+        # After --, an input file is read as an argument, never as a flag (git commit -m x < --allow-empty).
+        own.append((_drop_command_prefix(words) or (run[run.index("env") :] if "env" in run else []), profile))
+        if own[-1][0] and files:
+            own[-1] = ([*own[-1][0], "--", *files], profile)
+    inner = [(words, exported) for line, _ in list(_list_command_lines(command))[1:] for words, _ in line]
+    return [(words, profile) for words, profile in (*own, *inner) if words]
+
+
+_INPUT_RE = re.compile(r"\d*<(?![<>&])")
 
 
 def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config, aws_profile: str = "") -> str | None:
@@ -937,11 +949,11 @@ def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config, a
     names."""
     program = os.path.basename(words[0]).casefold()
     if program == "aws":
-        positional = [w.casefold() for w in _list_aws_positionals(words[1:])]
+        positional = [w.casefold() for w in _list_aws_positionals(words[1:], limit=None)]
         flags = {w.split("=", 1)[0].casefold() for w in words[1:] if w.startswith("-")}
     else:
         positional, flags = _split_rule_args(words[1:], _RULE_VALUE_OPTIONS.get(program, frozenset()))
-    if flags & {"--help", "-h"}:
+    if "--help" in flags or ("-h" in flags and program != "grep"):
         return None
     for pattern in rule.match:
         first, *rest = pattern.casefold().split()
@@ -1225,11 +1237,12 @@ def _list_namespaces(args: list[str]) -> list[str] | None:
     return found
 
 
-def _list_aws_positionals(args: list[str]) -> list[str]:
-    """aws's service and operation: its global options take a value, but for these flags."""
+def _list_aws_positionals(args: list[str], limit: int | None = 2) -> list[str]:
+    """aws's service and operation, or with no limit every positional word: its options take a value, but for these
+    flags."""
     found: list[str] = []
     at = 0
-    while at < len(args) and len(found) < 2:
+    while at < len(args) and (limit is None or len(found) < limit):
         if args[at].startswith("-"):
             at += 1 if args[at] in _AWS_BOOLEANS or "=" in args[at] else 2
         else:
