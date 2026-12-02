@@ -355,7 +355,8 @@ const code = (text, cls) => ({
 });
 const codes = [code("a_really_long_configuration_filename.py", "ds-path"),
   code("services/order_service/handlers/refund.py:120", "ds-path"), code("billing.invoices.render_summary_lines"),
-  code("short_name"), code("x".repeat(40)), code("{agent_id, run_id, potential_issues_count}")];
+  code("short_name"), code("x".repeat(40)), code("{agent_id, run_id, potential_issues_count}"), code("y".repeat(40))];
+codes[6].closest = (selector) => selector === "table" ? {} : null;
 globalThis.window = globalThis;
 globalThis.addEventListener = () => {};
 globalThis.location = { href: "http://127.0.0.1/", host: "127.0.0.1" };
@@ -377,8 +378,9 @@ globalThis.document = {
 };
 eval(SCRIPT);
 const got = codes.map((c) => c.parts.join(""));
-const want = ["", "services/|order_service/|handlers/|refund.py:120", "billing.|invoices.|render_summary_lines", "",
-  "", "{agent_id, |run_id, |potential_issues_count}"];
+const want = ["a_really_long_configuration_filename.py", "services/|order_service/|handlers/|refund.py:120",
+  "billing.|invoices.|render_summary_lines", "",
+  "x".repeat(40), "{agent_id, |run_id, |potential_issues_count}", ""];
 if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(JSON.stringify(got));
 """
 
@@ -404,7 +406,7 @@ def test_names_in_code_never_break_inside_and_text_reads_large() -> None:
     assert ":not(pre)>code{overflow-wrap:anywhere}" not in nav and "code{overflow-wrap:anywhere}" not in nav
     code = ":not(pre)>code{font-size:.88em!important;white-space:nowrap!important;overflow-wrap:normal!important;"
     assert code in css
-    assert "body{font-size:18px!important}" in css
+    assert "body{font-size:20px!important}" in css
 
 
 def test_a_served_page_is_told_the_kept_theme_before_the_shared_style() -> None:

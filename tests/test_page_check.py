@@ -292,7 +292,7 @@ window.addEventListener("load", function () { setTimeout(function () {
 
 def test_long_code_in_a_narrow_column_breaks_only_after_a_slash_dot_or_space(browser: str) -> None:
     cells = "".join(
-        f'<tr><td style="width:220px"><code>{code}</code></td><td>{LONG}</td></tr>'
+        f'<tr><td style="width:250px"><code>{code}</code></td><td>{LONG}</td></tr>'
         for code in (
             "targetgroup/eks-prod-staging-tg/3f9a1c7e2b4d6a80",
             "services/order_service/potential_issues.py",

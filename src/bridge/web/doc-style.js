@@ -159,7 +159,8 @@
       // that never wraps: wrapping text may otherwise break after any hyphen.
       var at = c.classList.contains("ds-path") || /\//.test(t) ? /(?<=\/|\s)(?=\S)/ : /(?<=\.|\s)(?=\S)/;
       var parts = t.split(at);
-      if (t.length <= LONG_CODE || parts.length < 2) return;
+      // One long name may break only outside a table, where nothing else keeps it from stretching the page.
+      if (t.length <= LONG_CODE || (parts.length < 2 && c.closest("table"))) return;
       c.textContent = "";
       parts.forEach(function (part, i) {
         var piece = document.createElement("span");
