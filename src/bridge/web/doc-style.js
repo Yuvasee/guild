@@ -162,10 +162,7 @@
         Object.keys(own).forEach(function (prop) { style.setProperty(prop, own[prop][0], own[prop][1]); });
       });
       turnedRules.clear();
-      [].forEach.call(document.querySelectorAll("[data-ds-turned]"), function (el) {
-        el.setAttribute("style", el.getAttribute("data-ds-turned"));
-        el.removeAttribute("data-ds-turned");
-      });
+      giveShapesBack();
     } else {
       colourProbe = document.createElement("i");
       colourProbe.hidden = true;
@@ -194,6 +191,13 @@
     root.classList.toggle("ds-turned", on);
     // A changed text colour decides again whether the page takes the dark canvas.
     applyTheme(chosen);
+  }
+  // Also run when the page opens: a copy saved from the browser while dark holds turned shapes.
+  function giveShapesBack() {
+    [].forEach.call(document.querySelectorAll("[data-ds-turned]"), function (el) {
+      el.setAttribute("style", el.getAttribute("data-ds-turned"));
+      el.removeAttribute("data-ds-turned");
+    });
   }
   function turnRules(rules, writes) {
     for (var i = 0; i < rules.length; i++) {
@@ -628,6 +632,7 @@
   function start() {
     if (root.hasAttribute("data-ds-done")) return;
     root.setAttribute("data-ds-done", "");
+    giveShapesBack();
     applyTheme(chosen);
     centre(); theme(); borders(); ownNumbers(); links(); inlineCode(); codeBreaks(); chips(); callouts(); blocks(); stickyTop();
     wideTables(); themeSwitch(); fields();
