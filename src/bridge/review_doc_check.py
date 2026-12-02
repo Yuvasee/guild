@@ -357,14 +357,18 @@ _PULL_PATH_RE = re.compile(r"^/(?:repos/)?([\w.-]+/[\w.-]+)/pulls?/(\d+)(?:/|$)"
 _GITHUB_HOSTS = frozenset({"github.com", "www.github.com", "api.github.com"})
 _QUOTED_TAGS = frozenset({"code", "samp", "kbd", "pre"})
 _RUN_ON_TAGS = frozenset(
-    {"a", "abbr", "b", "em", "i", "ins", "mark", "s", "small", "span", "strong", "sub", "sup", "u"}
+    {"a", "abbr", "b", "em", "i", "ins", "mark", "s", "small", "span", "strong", "sub", "sup", "u", "wbr"}
 )
 
 
 def map_link_to_pr(href: str) -> tuple[str, int] | None:
     """owner/repo and number of a GitHub pull request link (the web page or the API); None for anything else."""
-    parts = urlsplit(href.strip())
-    if parts.netloc and (parts.hostname or "").lower() not in _GITHUB_HOSTS:
+    try:
+        parts = urlsplit(href.strip())
+        host = (parts.hostname or "").lower()
+    except ValueError:
+        return None
+    if parts.netloc and host not in _GITHUB_HOSTS:
         return None
     found = _PULL_PATH_RE.match(parts.path)
     return (found.group(1), int(found.group(2))) if found else None

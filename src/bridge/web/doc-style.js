@@ -442,7 +442,7 @@
     document.querySelectorAll("section.fields").forEach(function (section, s) {
       if (section.querySelector("script")) return;
       section.querySelectorAll("details.fields-group").forEach(function (group, g) {
-        group.querySelectorAll("details.field").forEach(function (d) { if (!d.name) d.name = "ds-fields-" + s + "-" + g; });
+        group.querySelectorAll("details.field").forEach(function (d) { if (!d.name || d.name.indexOf("ds-fields-") === 0) d.name = "ds-fields-" + s + "-" + g; });
       });
       var tools = section.querySelector(".fields-tools");
       if (!tools) {
