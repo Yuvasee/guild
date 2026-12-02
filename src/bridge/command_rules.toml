@@ -51,7 +51,8 @@ match = [
     "grep * .env*", "rg * .env*", "sed * .env*", "grep * *credentials", "rg * *credentials", "sed * *credentials",
     "grep * *credentials.json", "rg * *credentials.json", "sed * *credentials.json", "grep -e .env*",
     "grep --regexp .env*", "grep -e *credentials", "grep --regexp *credentials", "grep -e *credentials.json",
-    "grep --regexp *credentials.json", "cut -f2 .env*", "cut -f2 *credentials", "cut -f2 *credentials.json",
+    "grep --regexp *credentials.json", "rg -e .env*", "rg --regexp .env*", "rg -e *credentials",
+    "rg --regexp *credentials", "cut -f2 .env*", "cut -f2 *credentials", "cut -f2 *credentials.json",
 ]
 action = "refuse"
 says = "Never read secret values, even filtered. Key names only."

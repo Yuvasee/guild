@@ -849,7 +849,13 @@ _HELM_VALUE_OPTIONS = _CLUSTER_VALUE_OPTIONS | {
     "-f", "--values", "--version", "--description", "--set", "--set-string", "--set-file", "--set-json", "--timeout",
     "--repo", "--post-renderer", "-o", "--output",
 }  # fmt: skip
-_RULE_VALUE_OPTIONS = {"git": _GIT_VALUE_OPTIONS, "helm": _HELM_VALUE_OPTIONS, "agtermctl": _AGTERM_VALUE_OPTIONS}
+_GREP_VALUE_OPTIONS = frozenset({
+    "-e", "--regexp", "-f", "--file", "-m", "--max-count", "-A", "-B", "-C", "-g", "--glob", "-t", "--type",
+})  # fmt: skip
+_RULE_VALUE_OPTIONS = {
+    "git": _GIT_VALUE_OPTIONS, "helm": _HELM_VALUE_OPTIONS, "agtermctl": _AGTERM_VALUE_OPTIONS,
+    "grep": _GREP_VALUE_OPTIONS, "rg": _GREP_VALUE_OPTIONS,
+}  # fmt: skip
 
 
 def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str | None:
@@ -923,8 +929,9 @@ def _list_rule_lines(command: str) -> list[tuple[list[str], str]]:
     for (words, _), prefix, redirected in zip(
         segment_command(command, prefixes=prefixes, redirections=redirections), prefixes, redirections, strict=True
     ):
-        run = [*prefix, *words]
-        sets = [w.partition("=")[2] for w in run if w.startswith("AWS_PROFILE=")]
+        # Only a prefix or an export operand sets the profile, never an argument (--value AWS_PROFILE=dev).
+        assigned = [*prefix, *(words[1:] if words[:1] == ["export"] else [])]
+        sets = [w.partition("=")[2] for w in assigned if w.startswith("AWS_PROFILE=")]
         if words[:1] == ["export"] and sets:
             exported = sets[-1]
         profile = sets[-1] if sets else exported
@@ -932,7 +939,9 @@ def _list_rule_lines(command: str) -> list[tuple[list[str], str]]:
         inputs += [after for sign, after in pairwise(redirected) if _INPUT_RE.fullmatch(sign)]
         files = [f for f in inputs if f]
         # After --, an input file is read as an argument, never as a flag (git commit -m x < --allow-empty).
-        own.append((_drop_command_prefix(words) or (run[run.index("env") :] if "env" in run else []), profile))
+        run = [*prefix, *words]
+        envs = [at for at, w in enumerate(run) if os.path.basename(w) == "env"]
+        own.append((_drop_command_prefix(words) or (["env", *run[envs[-1] + 1 :]] if envs else []), profile))
         if own[-1][0] and files:
             own[-1] = ([*own[-1][0], "--", *files], profile)
     inner = [(words, exported) for line, _ in list(_list_command_lines(command))[1:] for words, _ in line]
@@ -955,6 +964,11 @@ def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config, a
         positional, flags = _split_rule_args(words[1:], _RULE_VALUE_OPTIONS.get(program, frozenset()))
     if "--help" in flags or ("-h" in flags and program != "grep"):
         return None
+    if program == "cut":
+        fields = _option_value(words[1:], "--fields") or _option_value(words[1:], "-f")
+        fields = fields or next((w[2:] for w in words[1:] if w.startswith("-f") and len(w) > 2), "")
+        if fields.strip("1,"):
+            flags.add("-f2")  # any field past the first, the value of NAME=value: -f 2, -f2-, --fields=1,2
     for pattern in rule.match:
         first, *rest = pattern.casefold().split()
         named = [w for w in rest if not w.startswith("-")]
