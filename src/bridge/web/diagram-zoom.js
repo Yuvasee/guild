@@ -81,6 +81,10 @@
   }
 
   function scan() {
+    // Mermaid draws in a scratch element and copies its HTML into the page, our button with it: the copy has no
+    // handlers and covers the real one.
+    var ours = new Set(buttons.values());
+    document.querySelectorAll(".bdz-btn").forEach(function (b) { if (!ours.has(b)) b.remove(); });
     buttons.forEach(function (btn, el) {
       if (!el.isConnected) {
         btn.remove();

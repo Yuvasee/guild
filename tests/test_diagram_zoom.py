@@ -99,7 +99,8 @@ globalThis.document = {
   createElement: (tag) => new El(tag),
   addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
   removeEventListener: (type, fn) => { docListeners[type] = (docListeners[type] || []).filter((f) => f !== fn); },
-  querySelectorAll: (sel) => all().filter((n) => sel.split(",").includes(n.tagName.toLowerCase())),
+  querySelectorAll: (sel) => all().filter((n) =>
+    sel === ".bdz-btn" ? n.className.includes("bdz-btn") : sel.split(",").includes(n.tagName.toLowerCase())),
 };
 const buttons = () => all().filter((n) => n.className.includes("bdz-btn"));
 const overlay = () => all().find((n) => n.className.includes("bdz-overlay"));
@@ -123,10 +124,26 @@ eq(buttons()[0].getAttribute("aria-label"), "Maximize diagram");
 eq(buttons()[0].style.top, "108px");
 eq(buttons()[0].style.left, "632px");
 
-// Mermaid renders after load: the observer finds the new diagram.
-const late = body.appendChild(new El("svg", [800, 400]));
+// Mermaid renders after load, in a scratch element whose HTML it then copies into the page with our button in it:
+// the copied button, which does nothing, goes, and the diagram has one working button.
+const scratch = body.appendChild(new El("div", [800, 400]));
+scratch.appendChild(new El("svg", [800, 400]));
 observed([{ target: body }]);
 await new Promise((done) => setTimeout(done, 200));
+eq(buttons().length, 3);
+scratch.remove();
+const pre = body.appendChild(new El("pre", [800, 400]));
+const late = pre.appendChild(new El("svg", [800, 400]));
+const copied = pre.appendChild(new El("button"));
+copied.className = "bdz-btn";
+observed([{ target: body }]);
+await new Promise((done) => setTimeout(done, 200));
+eq(copied.isConnected, false);
+const lateButtons = buttons().filter((b) => b.parentElement === pre);
+eq(lateButtons.length, 1);
+lateButtons[0].fire("click");
+if (!overlay()) throw new Error("the diagram's one button opens nothing");
+overlay().children.find((n) => n.className === "bdz-close").fire("click");
 eq(buttons().length, 3);
 
 // A fold opened above moves the diagram down; its button follows.
