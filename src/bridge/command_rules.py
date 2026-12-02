@@ -20,7 +20,7 @@ MIN_REASON_WORDS = 6
 TOOL_CONFIRM_MS = 10 * 60_000
 """How long a confirm given for a tool rule covers that session's next call of the tool."""
 _ACTIONS = ("refuse", "confirm")
-_GLOB_RE = re.compile(r"[A-Za-z0-9 *_./-]+")
+_PATTERN_RE = re.compile(r"[A-Za-z0-9 _./-]+")
 
 
 @dataclass(frozen=True)
@@ -33,10 +33,6 @@ class CommandRule:
     tool: str = ""
     field: str = ""
     unless: tuple[str, ...] = ()
-    prefilter: tuple[str, ...] = ()
-    ask: str = ""
-    yes_examples: tuple[str, ...] = ()
-    no_examples: tuple[str, ...] = ()
 
 
 @cache
@@ -64,31 +60,30 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
 
     rule = CommandRule(
         id=text("id"), action=text("action"), says=text("says"), match=texts("match"), context=text("context"),
-        tool=text("tool"), field=text("field"), unless=texts("unless"), prefilter=texts("prefilter"), ask=text("ask"),
-        yes_examples=texts("yes_examples"), no_examples=texts("no_examples"),
+        tool=text("tool"), field=text("field"), unless=texts("unless"),
     )  # fmt: skip
     if unknown := set(table) - set(CommandRule.__dataclass_fields__):
         raise ValueError(f"rule {rule.id!r}: unknown keys {sorted(unknown)}")
-    kinds = [bool(rule.match), bool(rule.tool and rule.field), bool(rule.prefilter and rule.ask)]
-    if not rule.id or not rule.says or rule.action not in _ACTIONS or kinds.count(True) != 1:
-        raise ValueError(
-            f"rule {rule.id!r}: needs an id, says, action refuse or confirm, and one of match, tool with field, or "
-            "prefilter with ask"
-        )
+    if (
+        not rule.id
+        or not rule.says
+        or rule.action not in _ACTIONS
+        or bool(rule.match) == bool(rule.tool and rule.field)
+    ):
+        raise ValueError(f"rule {rule.id!r}: needs an id, says, action refuse or confirm, and match or tool with field")
     if rule.context not in ("", "prod"):
         raise ValueError(f"rule {rule.id!r}: context may only be prod")
-    if bad := [g for g in (*rule.match, *rule.prefilter) if not _GLOB_RE.fullmatch(g)]:
-        raise ValueError(f"rule {rule.id!r}: globs may only use letters, digits, spaces and * _ . / -: {bad}")
+    if bad := [g for g in rule.match if not _PATTERN_RE.fullmatch(g)]:
+        raise ValueError(f"rule {rule.id!r}: patterns may only use letters, digits, spaces and _ . / -: {bad}")
     return rule
 
 
 def list_command_rule_globs() -> list[str]:
-    """The shell gate's patterns for the rules' globs, on the whole hook payload, letters in either case, and one for a
-    confirm, which a tool rule takes from a command of its own."""
-    globs = [g for rule in load_command_rules() for g in (*rule.match, *rule.prefilter)]
-    either_case = ("".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in g) for g in globs)
-    gate_globs = (re.sub(r"\*+", "*", "*" + "*".join(g.split()) + "*") for g in either_case)
-    return [*dict.fromkeys(gate_globs), f"*{CONFIRM_ENV}=*"]
+    """The shell gate's patterns for the rules' patterns, on the whole hook payload, letters in either case, and one for
+    a confirm, which a tool rule takes from a command of its own."""
+    patterns = [p for rule in load_command_rules() for p in rule.match]
+    either_case = ("".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in p) for p in patterns)
+    return [*dict.fromkeys("*" + "*".join(p.split()) + "*" for p in either_case), f"*{CONFIRM_ENV}=*"]
 
 
 def read_confirms(session: str) -> list[dict[str, object]]:

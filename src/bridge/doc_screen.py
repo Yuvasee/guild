@@ -5,8 +5,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
 from dataclasses import dataclass
+from typing import cast
 
-from bridge.classifier import ModelAnswer, call_model, quotes_customer, read_noul, scrub
+from bridge.classifier import ModelAnswer, call_model, quotes_customer, scrub
 from bridge.config import Config
 from bridge.review_doc_check import count_words, list_top_sentences, read_visible_top
 
@@ -121,6 +122,14 @@ def make_ask(url: str, key_file: str) -> Ask:
         return call_model(url, key_file, {"sentence": scrub(sentence)}, questions, CALL_TIMEOUT_S)
 
     return ask
+
+
+def read_noul(answers: dict[str, object], key: str) -> float | None:
+    answer = answers.get(key)
+    value = cast(dict[str, object], answer).get("noul") if isinstance(answer, dict) else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
+        return float(value)
+    return None
 
 
 def list_screened_sentences(page: bytes) -> list[str]:

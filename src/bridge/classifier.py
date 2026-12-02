@@ -51,14 +51,6 @@ def quotes_customer(text: str) -> bool:
     return bool(_CUSTOMER_TEXT_RE.search(text))
 
 
-def read_noul(answers: dict[str, object], key: str) -> float | None:
-    answer = answers.get(key)
-    value = cast(dict[str, object], answer).get("noul") if isinstance(answer, dict) else None
-    if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1:
-        return float(value)
-    return None
-
-
 @dataclass(frozen=True)
 class ModelAnswer:
     answers: dict[str, object] | None
