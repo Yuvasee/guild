@@ -243,7 +243,8 @@ eq(rows(sized), [["Stack", "Size", "Share", "Note", "Id"], ["a|b", "1.5 GB", "40
   ["x | y", "200 MB", "-", "12 apples", "8"]]);
 eq(classes(sized), ["left", "right", "center", "left", "left"]);
 eq(find(sized, (n) => n.tag === "img").length, 0);
-eq(sized.children[4].start, 3);
+eq(sized.children[4].children.map((li) => li.value), [3]);
+eq(renderMarkdown("1. yes\\n3. no").children[0].children.map((li) => li.value), [1, 3]);
 eq(rows(renderMarkdown("a | b\\n--|--:\\n1 | 2 | 3")), [["a", "b"], ["1", "2 | 3"]]);
 const code = renderMarkdown("run:\\n```sh\\n  ls **x**\\n\\n| a |\\n|---|\\n```\\ndone");
 eq(code.children.map((n) => n.tag), ["p", "pre", "p"]);

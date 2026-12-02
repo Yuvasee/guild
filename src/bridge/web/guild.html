@@ -764,13 +764,10 @@ function renderMarkdown(text, refs) {
       list = para = null;
     } else if (item) {
       const tag = item[1] ? "ul" : "ol";
-      if (!list || listTag !== tag) {
-        list = el(tag);
-        listTag = tag;
-        if (item[2] && Number(item[2]) !== 1) list.start = Number(item[2]);
-        box.append(list);
-      }
+      if (!list || listTag !== tag) { list = el(tag); listTag = tag; box.append(list); }
       const li = el("li");
+      // The number typed, as an answer may point at "items 1 and 3".
+      if (item[2]) li.value = Number(item[2]);
       li.append(...renderInline(item[3], false, refs));
       list.append(li);
       para = null;
