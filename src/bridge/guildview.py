@@ -181,12 +181,14 @@ def map_db_to_guild(
             )
         if session is None or session.status in ("offline", "ended"):
             own = {"state": "stuck", "why": "no live session"}
+            seen_at = session.last_activity_at or session.last_observed_at if session else None
             needs.append(
                 {
                     "type": "lead-down",
                     "lead": lead.display_name,
                     "surface": lead.surface,
                     "text": f"{lead.display_name} has no live session",
+                    **({"at": seen_at} if seen_at else {}),
                 }
             )
         leads.append(

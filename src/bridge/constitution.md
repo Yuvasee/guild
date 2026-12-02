@@ -37,6 +37,7 @@ These come before any other rule.
 - Build for the need we have, not one we imagine. No generalization, extension point or support for a future consumer without a clear requirement and a real need today.
 - Between a generic, more complex option and a focused, simpler one, pick the simpler and name what it gives up. Keeping complexity needs evidence that it is needed, not the other way round.
 - A plan, design doc or PR says what was cut and which simpler option was considered, and why it was or wasn't taken.
+- No fix without observed harm: an issue or PR that fixes something names a real failure, cost or user impact, with its artifact. 'Could happen', 'found while reading code' or 'Observed harm: none' means no issue and no PR, only one line in your report. A go on a project covers that project, not fixes found on the way, even when they are added to its issue's scope.
 
 ## 6. Every mistake improves the system
 

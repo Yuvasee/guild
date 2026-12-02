@@ -1,7 +1,9 @@
 import json
+import os
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -16,7 +18,7 @@ from bridge.pinned import (
     map_query_string_to_request,
     map_slice_to_page,
 )
-from bridge.pins import add_pin, archive_pin
+from bridge.pins import add_pin, archive_pin, map_ms_to_short_when
 
 ARTIFACT = "https://claude.ai/artifact/Ex4mpleArtifactId00004"
 
@@ -33,6 +35,7 @@ def source(tmp_path: Path) -> str:
     folder = tmp_path / "src"
     folder.mkdir()
     (folder / "index.html").write_text("<html></html>")
+    os.utime(folder / "index.html", (0, 0))
     return str(folder)
 
 
@@ -152,3 +155,49 @@ def test_pinned_api_and_page_are_served(bridge_env: BridgeEnv, dashboard: str, t
 
     page = http_request(dashboard + "/pinned?q=weekly")
     assert 'id="page-report"' in page and f'id="pin-{pin.id}"' not in page and 'id="search"' in page
+
+
+def test_a_time_reads_as_clock_yesterday_weekday_or_date_in_the_dashboards_words() -> None:
+    now_year = 2026
+    now = int(datetime(now_year, 12, 2, 14, 5).timestamp() * 1000)
+
+    def when(*parts: int) -> str:
+        return map_ms_to_short_when(int(datetime(*parts).timestamp() * 1000), now)  # type: ignore[arg-type]
+
+    assert when(now_year, 12, 2, 0, 3) == "00:03"
+    assert when(now_year, 12, 1, 23, 59) == "Yesterday 23:59"
+    assert when(now_year, 11, 29, 9, 7) == "Sun 09:07"
+    assert when(now_year, 11, 25, 9, 7) == "25 Nov 09:07"
+    assert when(now_year - 1, 12, 30, 14, 5) == f"30 Dec {now_year - 1} 14:05"
+
+
+def test_a_page_in_pinned_shows_when_it_was_created_and_when_its_file_last_changed(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    folder = tmp_path / "page"
+    folder.mkdir()
+    (folder / "index.html").write_text("<title>x</title>")
+    add_page(conn, "p", "A page", str(folder), None, False, "alex", 1_000_000_000_000)
+    html = list_pinned_items(conn, PinnedRequest()).items[0].html
+    assert "Created " in html and " · Updated " in html
+    assert "Created <time datetime=" in html
+    created = map_ms_to_short_when(1_000_000_000_000, int(datetime.now().timestamp() * 1000))
+    assert f">{created}</time> · Updated " in html, "created is the registration time"
+    assert html.count(created) == 1, "updated is the later file change, not the registration time"
+
+
+def test_a_page_whose_file_changed_after_it_was_registered_sorts_and_pages_by_that_change(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    for slug in ("edited", "newer"):
+        (tmp_path / slug).mkdir()
+        (tmp_path / slug / "index.html").write_text("<title>x</title>")
+    add_page(conn, "edited", "Edited", str(tmp_path / "edited"), None, False, "alex", 1_000_000_000_000)
+    add_page(conn, "newer", "Newer", str(tmp_path / "newer"), None, False, "alex", 1_100_000_000_000)
+    first = list_pinned_items(conn, PinnedRequest(kind="page", limit=1)).items
+    assert [item.key for item in first] in (["page-edited"], ["page-newer"])
+    both = [item.key for item in list_pinned_items(conn, PinnedRequest(kind="page")).items]
+    assert [first[0].key] == both[:1], "the first page of one is the first of all"
+    os.utime(tmp_path / "newer" / "index.html", (1_200_000_000, 1_200_000_000))
+    os.utime(tmp_path / "edited" / "index.html", (1_300_000_000, 1_300_000_000))
+    assert [i.key for i in list_pinned_items(conn, PinnedRequest(kind="page", limit=1)).items] == ["page-edited"]

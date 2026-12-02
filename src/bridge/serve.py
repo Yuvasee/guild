@@ -77,6 +77,7 @@ from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_s
 from bridge.db import connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
 from bridge.doc_nav import THEMES, convert_page_to_themed, convert_page_to_zoomable, convert_served_page_to_styled
+from bridge.doc_times import convert_page_to_timed
 from bridge.dream import (
     ALL,
     find_night_start,
@@ -134,6 +135,7 @@ from bridge.pages import (
     map_request_path_to_page_file,
     map_request_path_to_slug,
     map_sourceless_page_to_html,
+    read_page_updated_at,
 )
 from bridge.pinned import (
     PinnedRequest,
@@ -481,7 +483,14 @@ class DashboardState:
             _HTML,
             convert_page_to_pinpointed(
                 convert_page_to_zoomable(
-                    convert_page_to_themed(convert_served_page_to_styled(html_file.read_bytes()), self.read_theme())
+                    convert_page_to_timed(
+                        convert_page_to_themed(
+                            convert_served_page_to_styled(html_file.read_bytes()), self.read_theme()
+                        ),
+                        page.created_at,
+                        read_page_updated_at(page),
+                        now_ms(),
+                    )
                 )
             ),
         )
@@ -1187,7 +1196,16 @@ class DashboardState:
             return None
         key = build_doc_key(self.pinpoint_secret, repo, number)
         themed = convert_page_to_zoomable(convert_page_to_themed(doc, self.read_theme()))
-        return convert_doc_to_pinpointed(themed, repo, number, key)
+        return convert_doc_to_pinpointed(self._add_doc_times(themed, repo, number), repo, number, key)
+
+    def _add_doc_times(self, doc: bytes, repo: str, number: int) -> bytes:
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT doc_first_at, doc_at FROM review_prs WHERE repo = ? AND number = ?", (repo, number)
+            ).fetchone()
+        if row is None or row["doc_at"] is None:
+            return doc
+        return convert_page_to_timed(doc, row["doc_first_at"] or row["doc_at"], row["doc_at"], now_ms())
 
     def is_doc_key(self, key: str | None, repo: str, number: int) -> bool:
         # Bytes: a header may carry any character, and compare_digest refuses non-ASCII text.

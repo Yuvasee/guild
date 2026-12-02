@@ -1635,3 +1635,18 @@ def test_editor_settings_add_the_configured_shared_source_roots_that_exist(tmp_p
     write_editor_settings(tmp_path, tmp_path / ".venv" / "bin" / "python", [], paths)
     settings = json.loads((tmp_path / ".vscode" / "settings.json").read_text())
     assert settings["python.analysis.extraPaths"] == [str(tmp_path), str(tmp_path / "common" / "python")]
+
+
+def test_a_doc_keeps_its_first_registration_time_when_it_is_registered_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path, **large())
+    source = tmp_path / "doc.html"
+    source.write_text(f"{TOP}v1")
+    with transaction(conn):
+        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
+    with transaction(conn):
+        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW + 5000)
+    row = conn.execute("SELECT doc_first_at, doc_at FROM review_prs").fetchone()
+    assert (row["doc_first_at"], row["doc_at"]) == (NOW, NOW + 5000)

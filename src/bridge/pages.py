@@ -39,6 +39,7 @@ class Page:
     created_by: str
     updated_at: int
     archived_at: int | None
+    created_at: int
 
 
 @dataclass(frozen=True)
@@ -134,13 +135,14 @@ def add_page(
         )
     conn.execute(
         """
-        INSERT INTO pages (slug, title, source_dir, artifact_url, shared, created_by, updated_at, archived_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
+        INSERT INTO pages (slug, title, source_dir, artifact_url, shared, created_by, updated_at, archived_at,
+          created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)
         ON CONFLICT (slug) DO UPDATE SET title = excluded.title, source_dir = excluded.source_dir,
           artifact_url = excluded.artifact_url, shared = excluded.shared, created_by = excluded.created_by,
-          updated_at = excluded.updated_at, archived_at = NULL
+          updated_at = excluded.updated_at, archived_at = NULL, created_at = excluded.created_at
         """,
-        (slug, title, str(source_dir), url, int(shared), by, now),
+        (slug, title, str(source_dir), url, int(shared), by, now, now),
     )
     _archive_published_pin(conn, url, slug, now)
     return get_live_page(conn, slug)
@@ -361,7 +363,17 @@ def _map_row_to_page(row: sqlite3.Row) -> Page:
         created_by=str(row["created_by"]),
         updated_at=int(row["updated_at"]),
         archived_at=row["archived_at"],
+        created_at=int(row["created_at"]),
     )
+
+
+def read_page_updated_at(page: Page) -> int:
+    """The later of its last registration and its HTML file's last change."""
+    html_file = find_html_file(Path(page.source_dir).expanduser())
+    try:
+        return max(page.updated_at, int(html_file.stat().st_mtime * 1000)) if html_file else page.updated_at
+    except OSError:
+        return page.updated_at
 
 
 def map_request_path_to_page_file(path: str) -> tuple[str, str] | None:

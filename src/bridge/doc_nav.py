@@ -42,6 +42,7 @@ _PARTS = {
     "behind": "the behind-the-PR line",
     "pinpoint": "the pinpoint widget",
     "zoom": "the diagram zoom",
+    "times": "the created and updated line",
 }
 """What each value of the mark names."""
 _LEGACY_IDS = {NAV_ID: "bar", VIEW_ID: "viewer", DOC_STYLE_ID: "style", "ds-theme": "switch", "bdv-pop": "popover"}
@@ -587,6 +588,18 @@ def convert_doc_to_viewable(doc: bytes) -> bytes:
     for at, piece in sorted(edits, key=lambda edit: edit[0], reverse=True):
         text = text[:at] + piece + text[at:]
     return text.encode("utf-8", "surrogateescape")
+
+
+def find_insert_point_after_body(text: str) -> int | None:
+    """Just after the page's own <body> tag; None without one, or when the text cannot be read as HTML. A part put
+    elsewhere could close the implicit head. Script text and quoted attributes are not mistaken for tags."""
+    scanner = _DocScanner(text)
+    try:
+        scanner.feed(text)
+        scanner.close()
+    except (AssertionError, ValueError):
+        return None
+    return scanner.after_body
 
 
 def convert_page_to_styled(text: str) -> str | None:

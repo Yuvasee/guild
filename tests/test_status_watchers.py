@@ -34,6 +34,7 @@ globalThis.CSS = { escape: s => s };
 """
 
 NOW = int(datetime(2026, 11, 4, 12, 0, tzinfo=UTC).timestamp() * 1000)
+FAILED_AT = int(datetime(2026, 11, 4, 11, 58, tzinfo=UTC).timestamp() * 1000)
 PAGE = Path(__file__).parent.parent / "src/bridge/web/guild.html"
 
 
@@ -79,7 +80,10 @@ def test_failed_sweep_is_failed_and_keeps_its_detail(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("fields", "cards"),
     [
-        ({"status": "failed", "needs_owner": True}, [{"type": "watcher", "text": "Claude · devbox: login needed"}]),
+        (
+            {"status": "failed", "needs_owner": True},
+            [{"type": "watcher", "text": "Claude · devbox: login needed", "at": FAILED_AT}],
+        ),
         ({"status": "failed"}, []),
         ({"status": "failed", "needs_owner": "yes"}, []),
         ({"status": "ok", "needs_owner": True}, []),
@@ -105,7 +109,7 @@ def test_the_owner_card_is_among_the_pages_needs_while_failed_and_gone_once_ok(
     )  # fmt: skip
     config = Config(watchers=(watcher,))
     needs = map_db_to_guild(conn, config, NOW, lambda ref: "")["needs"]
-    card = {"type": "watcher", "path": watcher.path, "text": "Claude · devbox: login needed"}
+    card = {"type": "watcher", "path": watcher.path, "text": "Claude · devbox: login needed", "at": FAILED_AT}
     assert card in needs  # type: ignore[operator]
     _write(tmp_path, name="Claude · devbox", status="ok", summary="ok", last_run_utc="2026-11-04T11:59:00Z")
     assert map_db_to_guild(conn, config, NOW, lambda ref: "")["needs"] == []

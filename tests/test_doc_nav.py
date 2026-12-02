@@ -1,7 +1,8 @@
 import re
 import time
 
-from bridge.doc_nav import NAV_ID, TERMS_FLAG, VIEW_ID, convert_doc_to_viewable
+from bridge.doc_nav import NAV_ID, TERMS_FLAG, VIEW_ID, convert_doc_to_viewable, remove_injected_parts
+from bridge.doc_times import convert_page_to_timed
 
 DOC = b"""<!doctype html><html><head><title>t</title></head><body>
 <h1>Title</h1>
@@ -151,3 +152,27 @@ def test_many_heading_literals_in_a_script_scan_quickly() -> None:
 def test_non_utf8_bytes_survive_the_rewrite() -> None:
     served = convert_doc_to_viewable(b"<body><p>\xff\xfe</p><h2>A</h2><h2>B</h2></body>")
     assert b"<p>\xff\xfe</p>" in served
+
+
+def test_the_created_and_updated_line_goes_after_the_real_body_tag_and_is_removed_again() -> None:
+    now = 2_000_000_000_000
+    created = now - 86_400_000 * 20
+    timed = convert_page_to_timed(b'<html><body class="x"><h1>T</h1></body></html>', created, now, now).decode()
+    assert timed.startswith('<html><body class="x"><div data-bridge-added="times"')
+    assert " · Updated " in timed and timed.endswith("<h1>T</h1></body></html>")
+    assert remove_injected_parts(timed) == (
+        '<html><body class="x"><h1>T</h1></body></html>',
+        ["the created and updated line"],
+    )
+
+    in_script = b'<html><head><script>var s = "<body>";</script></head><body><h1>T</h1></body></html>'
+    text = convert_page_to_timed(in_script, created, now, now).decode()
+    assert text.startswith('<html><head><script>var s = "<body>";</script></head><body><div data-bridge-added')
+
+    quoted = b'<html><body data-x="a>b"><h1>T</h1></body></html>'
+    text = convert_page_to_timed(quoted, created, now, now).decode()
+    assert text.startswith('<html><body data-x="a>b"><div data-bridge-added')
+
+    no_body = b"<!doctype html><title>T</title><script>document.head.id = 'h'</script><h1>T</h1>"
+    assert convert_page_to_timed(no_body, created, now, now) == no_body
+    assert convert_page_to_timed(b"\xff\xfe", created, now, now) == b"\xff\xfe"

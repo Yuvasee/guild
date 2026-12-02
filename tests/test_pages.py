@@ -1,4 +1,5 @@
 import http.client
+import re
 import sqlite3
 import urllib.parse
 from collections.abc import Generator
@@ -303,7 +304,7 @@ def test_routes_serve_the_local_page_and_its_folder_never_a_hosted_copy(
 
     assert request_without_redirect(dashboard + "/p/live") == (302, "/p/live/", "")
     served_page = convert_page_to_zoomable(f"<!doctype html>{build_doc_style()}<title>x</title>".encode()).decode()
-    assert request_without_redirect(dashboard + "/p/live/") == (200, None, served_page)
+    assert request_without_redirect(dashboard + "/p/live/") == (200, None, served_page), "no body tag, no times line"
     assert (source / "index.html").read_text() == "<!doctype html><title>x</title>", "the style is added as served"
     assert request_without_redirect(dashboard + "/p/live/img/a.svg") == (200, None, "<svg/>")
     for outside in ("/p/live/../secret.txt", "/p/live/%2e%2e/secret.txt", "/p/live/nope.png"):
@@ -369,3 +370,17 @@ def test_opening_a_page_with_no_local_file_tells_its_owner_once(
             " WHERE m.from_handle = 'bridge' AND r.handle = 'alex' AND m.body LIKE '%''draft''%'"
         ).fetchall()
     assert len(told) == 1 and "holds no index.html" in told[0][0]
+
+
+def test_a_served_page_with_a_body_tag_carries_its_created_and_updated_line(
+    bridge_env: BridgeEnv, dashboard: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "index.html").write_text("<!doctype html><html><body><h1>x</h1></body></html>")
+    with closing(bridge_env.connect()) as db:
+        add_page(db, "live", "Live", str(source), None, False, "alex", 1000)
+    status, _, body = request_without_redirect(dashboard + "/p/live/")
+    times = re.search(r'<div data-bridge-added="times"[^>]*>([^<]*)</div>', body)
+    assert status == 200 and times and re.fullmatch(r"Created .+ · Updated .+", times.group(1))
+    assert body.index(times.group(0)) < body.index("<h1>x</h1>")
