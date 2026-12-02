@@ -440,7 +440,7 @@
   // shared name keeps only one open. A section with a script of its own does this itself.
   function fields() {
     document.querySelectorAll("section.fields").forEach(function (section, s) {
-      if (section.querySelector("script") || section.querySelector(".fields-tools:not([hidden])")) return;
+      if (section.querySelector("script")) return;
       section.querySelectorAll("details.fields-group").forEach(function (group, g) {
         group.querySelectorAll("details.field").forEach(function (d) { if (!d.name) d.name = "ds-fields-" + s + "-" + g; });
       });
@@ -448,12 +448,14 @@
       if (!tools) {
         tools = document.createElement("span");
         tools.className = "fields-tools";
+        tools.setAttribute("data-bridge-added", "fields");
         tools.innerHTML = '<button type="button" data-fields-all="open">Expand all</button>' +
           '<button type="button" data-fields-all="close">Collapse all</button>';
         var legend = section.querySelector(".fields-legend");
         if (!legend) {
           legend = document.createElement("div");
           legend.className = "fields-legend";
+          legend.setAttribute("data-bridge-added", "fields");
           section.insertBefore(legend, section.firstChild);
         }
         legend.appendChild(tools);

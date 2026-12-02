@@ -31,6 +31,12 @@ _CHECKS_RE = re.compile(r"^[\W\d]*(?:checks|verified)\b", re.I)
 _VERIFIED_PART_RE = re.compile(r"^[\W\d]*verified\b", re.I)
 _FIELDS_RE = re.compile(r"^[\W\d]*fields\b", re.I)
 _FIELD_COLUMN_RE = re.compile(r"^\W*fields?\b", re.I)
+_FIELD_PARTS = {
+    "What": re.compile(r"\bwhat\b|\bmean|\bdescription\b", re.I),
+    "Why": re.compile(r"\bwhy\b|\bwrit|\bread", re.I),
+    "Limits": re.compile(r"\blimit|\ballowed\b|\bconstraint|\btype\b", re.I),
+    "Example": re.compile(r"\bexamples?\b", re.I),
+}
 CHECKS = "Checks"
 _OWN_CHECKS_RE = re.compile(r"^[\W\d]*checks\b", re.I)
 _LOOSE_CHECK_RE = re.compile(r"^[\W\d]*(?:tests|reviews|verified)\b", re.I)
@@ -205,20 +211,23 @@ class _DocOutline(HTMLParser):
 
 
 class _FieldsPart(HTMLParser):
-    """Under the Fields h2: the tables whose header row names a field column, and each details.field's data-status
-    with its summary text."""
+    """Under the Fields h2: the tables whose header row names a field column, and per details.field its summary text,
+    its data-status and the dt labels of its details."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.tables = 0
-        self.fields: list[tuple[str, str | None]] = []
+        self.fields: list[tuple[str, str | None, list[str]]] = []
         self._hidden = 0
         self._heading: list[str] | None = None
         self._in_fields = False
         self._header: list[str] | None = None
         self._cell: list[str] | None = None
-        self._field: tuple[list[str], str | None] | None = None
+        self._field: tuple[list[str], str | None, list[str]] | None = None
+        self._field_depth = 0
+        self._details = 0
         self._in_summary = False
+        self._dt: list[str] | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _HIDDEN_TAGS:
@@ -238,10 +247,14 @@ class _FieldsPart(HTMLParser):
             self._cell = []
         elif tag == "tr" and self._header:
             self._end_header()
-        elif tag == "details" and "field" in (dict(attrs).get("class") or "").split():
-            self._field = ([], dict(attrs).get("data-status"))
-        elif tag == "summary" and self._field is not None:
+        elif tag == "details":
+            self._details += 1
+            if self._field is None and "field" in (dict(attrs).get("class") or "").split():
+                self._field, self._field_depth = ([], dict(attrs).get("data-status"), []), self._details
+        elif tag == "summary" and self._field is not None and not self._field[0]:
             self._in_summary = True
+        elif tag == "dt" and self._field is not None:
+            self._dt = []
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _HIDDEN_TAGS:
@@ -255,10 +268,16 @@ class _FieldsPart(HTMLParser):
             self._end_cell()
         elif tag in ("tr", "thead", "table"):
             self._end_header()
-        elif tag == "summary" and self._field is not None and self._in_summary:
+        elif tag == "summary":
             self._in_summary = False
-            self.fields.append((" ".join("".join(self._field[0]).split()), self._field[1]))
-            self._field = None
+        elif tag == "dt" and self._field is not None and self._dt is not None:
+            self._field[2].append(" ".join("".join(self._dt).split()))
+            self._dt = None
+        elif tag == "details" and self._details:
+            if self._field is not None and self._details == self._field_depth:
+                self.fields.append((" ".join("".join(self._field[0]).split()), self._field[1], self._field[2]))
+                self._field = None
+            self._details -= 1
 
     def handle_data(self, data: str) -> None:
         if self._hidden:
@@ -269,6 +288,8 @@ class _FieldsPart(HTMLParser):
             self._cell.append(data)
         if self._in_summary and self._field is not None:
             self._field[0].append(data)
+        if self._dt is not None:
+            self._dt.append(data)
 
     def close(self) -> None:
         super().close()
@@ -302,16 +323,30 @@ def find_fields_problems(page: str) -> list[str]:
             '<details class="fields-group"> per model titled by its code name, a <details class="field" '
             'data-status="new|changed|removed"> per field with a <dl> (review-doc.md, Fields)'
         )
-    unmarked = [name or "(no summary)" for name, status in part.fields if status not in FIELD_STATUSES]
+    unmarked = [name or "(no summary)" for name, status, _ in part.fields if status not in FIELD_STATUSES]
     if unmarked:
         problems.append(
             f"Fields has {len(unmarked)} field(s) with no data-status new, changed or removed "
-            f"({', '.join(unmarked[:4])}{', …' if len(unmarked) > 4 else ''}); write each from the diff"
+            f"({_list_some(unmarked)}); write each from the diff"
+        )
+    lacking = [
+        f"{name or '(no summary)'}: no {' / '.join(missing)}"
+        for name, _, labels in part.fields
+        if (missing := [key for key, label in _FIELD_PARTS.items() if not any(map(label.search, labels))])
+    ]
+    if lacking:
+        problems.append(
+            f"Fields has {len(lacking)} field(s) whose <dl> lacks a part ({_list_some(lacking)}); each says what it "
+            "is, why it is needed (who writes, who reads), its limits and a realistic example, a <dt> each"
         )
     return problems
 
 
-_PR_NUMBER_RE = re.compile(r"(?<![\w#&/])#(\d+)\b")
+def _list_some(items: list[str], most: int = 4) -> str:
+    return ", ".join(items[:most]) + (", …" if len(items) > most else "")
+
+
+_PR_NUMBER_RE = re.compile(r"(?<![\w#&/])(?:[\w.-]+/[\w.-]+)?#(\d+)\b")
 _PULL_LINK_RE = re.compile(r"/pulls?/(\d+)\b")
 
 

@@ -39,6 +39,7 @@ _PARTS = {
     "switch": "the theme switch",
     "popover": "the term popover",
     "highlighter": "the code highlighter",
+    "fields": "the Fields buttons",
     "behind": "the behind-the-PR line",
     "pinpoint": "the pinpoint widget",
     "zoom": "the diagram zoom",

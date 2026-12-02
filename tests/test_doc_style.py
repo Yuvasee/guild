@@ -460,6 +460,12 @@ def test_a_copy_saved_from_the_browser_loses_the_marks_that_keep_the_style_from_
     assert remove_injected_parts(padded)[0] == '<html style="color: red"><body></body></html>', "the bar's gutter goes"
     own = '<!doctype html><html data-theme="dark"><body><pre>&lt;nav id="bridge-doc-nav"&gt;</pre></body></html>'
     assert remove_injected_parts(own) == (own, []), "a page's own data-theme, and markup shown as text, stay"
+    fields = (
+        '<section class="fields"><div class="fields-legend" data-bridge-added="fields"><span>…</span></div></section>'
+    )
+    assert remove_injected_parts(fields) == ('<section class="fields"></section>', ["the Fields buttons"]), (
+        "a saved copy gets its buttons again, with their handlers, when served"
+    )
 
 
 def test_only_what_bridge_added_is_removed_never_the_pages_own_markup_or_scripts() -> None:

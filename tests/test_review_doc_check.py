@@ -376,7 +376,8 @@ def test_the_user_storys_sentences_keep_the_plain_doc_limits() -> None:
 
 FIELD = (
     '<details class="field" data-status="{}"><summary><span class="field-name">refund_reason</span></summary>'
-    "<dl><dt>What it is</dt><dd>Why the order was refunded.</dd><dt>Example</dt><dd>arrived damaged</dd></dl></details>"
+    "<dl><dt>What it is</dt><dd>Why the order was refunded.</dd><dt>Who writes, who reads</dt><dd>form, report</dd>"
+    "<dt>Limits</dt><dd>text</dd><dt>Example</dt><dd>arrived damaged</dd></dl></details>"
 )
 CARDS = (
     '<h2>Fields</h2><section class="fields"><details class="fields-group" open><summary><code>OrderOut</code>'
@@ -414,6 +415,15 @@ def test_each_field_says_whether_it_is_new_changed_or_removed() -> None:
     ]
 
 
+def test_each_field_says_what_it_is_why_its_limits_and_an_example() -> None:
+    bare = FIELD.format("new").replace("<dt>Example</dt><dd>arrived damaged</dd>", "")
+
+    assert problems(make_doc(last=CARDS.format(bare)), files=FILES) == [
+        "Fields has 1 field(s) whose <dl> lacks a part (refund_reason: no Example); each says what it "
+        "is, why it is needed (who writes, who reads), its limits and a realistic example, a <dt> each"
+    ]
+
+
 def test_a_review_doc_names_only_its_own_pr_and_keeps_the_rest_in_its_footer() -> None:
     page = make_doc(last="<p>PR #7, built on #5.</p>").decode()
 
@@ -426,6 +436,8 @@ def test_a_review_doc_names_only_its_own_pr_and_keeps_the_rest_in_its_footer() -
     assert review_doc_check.find_other_pr_problems(footer, 7) == []
     linked = '<p>See <a href="https://github.com/Org/app/pull/9">the verify stage</a>.</p>'
     assert "(#9)" in review_doc_check.find_other_pr_problems(make_doc(last=linked).decode(), 7)[0]
+    qualified = make_doc(last="<p>Built on acme/app#5.</p>").decode()
+    assert "(#5)" in review_doc_check.find_other_pr_problems(qualified, 7)[0]
     for fine in ("Q#4", "color #1a7f37", "&#35;", "runs <code>#16</code> to <code>#18</code>"):
         assert review_doc_check.find_other_pr_problems(make_doc(last=f"<p>{fine}</p>").decode(), 7) == [], fine
 
