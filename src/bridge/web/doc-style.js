@@ -174,7 +174,7 @@
       });
       // Mermaid writes a diagram's own style lines (style X fill:…) onto its shapes.
       [].forEach.call(document.querySelectorAll("svg [style]"), function (el) {
-        if (!turnedRules.has(el.style)) turnStyle(el.style, writes);
+        if (!turnedRules.has(el.style)) turnStyle(el.style, writes, function () { return [el]; });
       });
       colourProbe.remove();
       // Read first, then write: a write between two reads would make the browser restyle the whole page each time.
@@ -188,22 +188,46 @@
   function turnRules(rules, writes) {
     for (var i = 0; i < rules.length; i++) {
       var rule = rules[i];
-      if (rule.style && !turnedRules.has(rule.style)) turnStyle(rule.style, writes);
+      if (rule.style && !turnedRules.has(rule.style)) turnStyle(rule.style, writes, matcher(rule.selectorText));
       if (rule.cssRules) turnRules(rule.cssRules, writes);
       else if (rule.styleSheet) try { turnRules(rule.styleSheet.cssRules, writes); } catch (e) { /* another origin */ }
     }
   }
-  function turnStyle(style, writes) {
+  // The elements a rule draws, found only when a colour needs them.
+  function matcher(selector) {
+    var found = null;
+    return function () {
+      if (found) return found;
+      try { found = selector ? [].slice.call(document.querySelectorAll(selector)) : []; } catch (e) { found = []; }
+      return found;
+    };
+  }
+  // A variable is read where the rule applies: a component may set its own.
+  function resolveVariables(value, matches) {
+    var scope = matches()[0] || root;
+    for (var i = 0; i < 5 && /var\(/.test(value); i++) {
+      value = value.replace(/var\(\s*(--[\w-]+)\s*(?:,((?:[^()]|\([^()]*\))*))?\)/g, function (_, name, fallback) {
+        return getComputedStyle(scope).getPropertyValue(name).trim() || (fallback || "").trim();
+      });
+    }
+    return value;
+  }
+  function isText(el) { return /^(text|tspan|textPath)$/.test(el.tagName); }
+  function turnStyle(style, writes, matches) {
     var own = {};
     TURNED_PROPS.forEach(function (prop) {
       var written = prop, value = style.getPropertyValue(prop);
       // A shorthand that names a variable leaves its longhands empty until the page is drawn.
       if (!value && prop === "background-color") value = style.getPropertyValue(written = "background");
-      var rgb = value && colourOf(value);
+      var rgb = value && colourOf(resolveVariables(value, matches));
       if (!rgb) return;
       var light = luma("rgb(" + rgb + ")"), to = null;
       var grey = Math.max.apply(null, rgb) - Math.min.apply(null, rgb) < 52;
-      if ((prop === "background-color" || prop === "fill") && light >= 160) to = turnLightness(rgb, true);
+      // Light text drawn in a diagram sits on a shape of its own and stays light.
+      var lightText = prop === "fill" && matches().length > 0 && matches().every(isText);
+      if ((prop === "background-color" || prop === "fill") && light >= 160 && !lightText) {
+        to = turnLightness(rgb, true);
+      }
       // A dark shape in a diagram that is not grey carries light text of its own and stays.
       else if (light < 128 && (prop === "color" || (prop !== "background-color" && grey))) {
         to = turnLightness(rgb, false);
@@ -213,16 +237,20 @@
       writes.push([style, prop, to, own[written][1]]);
     });
     // A light gradient behind turned text would leave that text light on light.
-    var image = style.getPropertyValue("background-image"), lightStop = false;
-    var turnedImage = /gradient\(/.test(image) && image.replace(GRADIENT_STOP, function (stop) {
+    var imageWritten = "background-image", image = style.getPropertyValue(imageWritten), lightStop = false;
+    if (!image) image = style.getPropertyValue(imageWritten = "background");
+    var gradient = /gradient\(/.test(image) && resolveVariables(image, matches);
+    // The shorthand's gradients only, without its position, size or repeat.
+    if (gradient && imageWritten === "background") gradient = gradient.match(/[\w-]*gradient\(.*\)/)[0];
+    var turnedImage = gradient && gradient.replace(GRADIENT_STOP, function (stop) {
       var rgb = colourOf(stop);
       if (!rgb || luma("rgb(" + rgb + ")") < 160) return stop;
       lightStop = true;
       return turnLightness(rgb, true);
     });
     if (lightStop) {
-      own["background-image"] = [image, style.getPropertyPriority("background-image")];
-      writes.push([style, "background-image", turnedImage, own["background-image"][1]]);
+      own[imageWritten] = [image, style.getPropertyPriority(imageWritten)];
+      writes.push([style, "background-image", turnedImage, own[imageWritten][1]]);
     }
     turnedRules.set(style, own);
   }
