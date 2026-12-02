@@ -1,4 +1,5 @@
 import base64
+import http.client
 import re
 import urllib.parse
 import urllib.request
@@ -16,7 +17,8 @@ _LINK_ATTRIBUTE = {"a": "href", "area": "href", "link": "href"} | dict.fromkeys(
 MERMAID_MAX_BYTES = 8_000_000
 _MERMAID_SCRIPT = re.compile(r"https://cdn\.jsdelivr\.net/npm/mermaid@([\w.-]+)/dist/mermaid\.min\.js")
 _MERMAID_IMPORT = re.compile(
-    r"""import\s+mermaid\s+from\s*(["'])https://cdn\.jsdelivr\.net/npm/mermaid@([\w.-]+)/dist/mermaid\.esm\.min\.mjs\1\s*;?"""
+    r"""(?m)^([ \t]*)import\s+mermaid\s+from\s*(["'])"""
+    r"https://cdn\.jsdelivr\.net/npm/mermaid@([\w.-]+)/dist/mermaid\.esm\.min\.mjs\2[ \t]*;?"
 )
 _mermaid_builds: dict[str, bytes] = {}
 
@@ -33,9 +35,11 @@ def fetch_mermaid(version: str) -> bytes | None:
         try:
             with urllib.request.urlopen(url, timeout=20) as response:
                 build = response.read(MERMAID_MAX_BYTES + 1)
-        except (OSError, ValueError):
+                promised = response.headers.get("Content-Length")
+        except (OSError, ValueError, http.client.HTTPException):
             return None
-        if len(build) > MERMAID_MAX_BYTES:
+        # A connection cut short can end the read early without an error; kept, that would break every later copy.
+        if len(build) > MERMAID_MAX_BYTES or (promised is not None and promised != str(len(build))):
             return None
         _mermaid_builds[version] = build
     return _mermaid_builds[version]
@@ -97,12 +101,12 @@ class _DownloadScanner(HTMLParser):
             line, column = self.getpos()
             close = self.line_starts[line - 1] + column
             found = _MERMAID_IMPORT.search(self.text, end, close)
-            build = self.read_mermaid(found.group(2)) if found else None
+            build = self.read_mermaid(found.group(3)) if found else None
             if found and build is not None:
                 # The module build loads more files from the CDN; the one-file build sets the same object as a global.
                 classic = f'<script src="{_build_data_url("text/javascript", build)}"></script>'
                 self.edits.append((at, end, classic + self.text[at:end]))
-                self.edits.append((found.start(), found.end(), "const mermaid = window.mermaid;"))
+                self.edits.append((found.start(), found.end(), f"{found.group(1)}const mermaid = window.mermaid;"))
 
     def _open(self, tag: str, attrs: list[tuple[str, str | None]], closed: bool) -> None:
         if tag in _INERT_TAGS and not closed:

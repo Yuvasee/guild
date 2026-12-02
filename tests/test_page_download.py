@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from conftest import BridgeEnv
 
-from bridge import pinpoint, serve
+from bridge import page_download, pinpoint, serve
 from bridge.config import load_config
 from bridge.db import transaction
 from bridge.doc_nav import DOC_STYLE_ID, build_doc_style, convert_doc_to_viewable, remove_injected_parts
@@ -57,6 +57,7 @@ CDN = "https://cdn.jsdelivr.net/npm/mermaid"
 MERMAID_PAGE = f"""<body><pre class="mermaid">graph LR; A-->B</pre>
 <script src="{CDN}@11/dist/mermaid.min.js" integrity="sha384-x" crossorigin="anonymous"></script>
 <script type="module">
+  // import mermaid from "{CDN}@9/dist/mermaid.esm.min.mjs"
   import mermaid from '{CDN}@10.9.1/dist/mermaid.esm.min.mjs';
   mermaid.initialize({{ startOnLoad: true }});
 </script><pre>import mermaid from "{CDN}@10.9.1/dist/mermaid.esm.min.mjs";</pre></body>"""
@@ -76,8 +77,9 @@ def test_mermaid_from_the_cdn_is_written_in_so_diagrams_draw_offline() -> None:
 
     assert asked == ["11", "10.9.1"]
     assert f'<script src="{data("11")}"></script>' in copy, "integrity and crossorigin would refuse a data URL"
-    module = f'<script src="{data("10.9.1")}"></script><script type="module">\n  const mermaid = window.mermaid;\n'
-    assert module in copy, "the module build would load more files from the CDN"
+    module = f'<script src="{data("10.9.1")}"></script><script type="module">\n'
+    module += f'  // import mermaid from "{CDN}@9/dist/mermaid.esm.min.mjs"\n  const mermaid = window.mermaid;\n'
+    assert module in copy, "the module build would load more files from the CDN; a comment stays a comment"
     assert f'<pre>import mermaid from "{CDN}@10.9.1/dist/mermaid.esm.min.mjs";</pre>' in copy, "text is left alone"
 
 
@@ -202,3 +204,30 @@ def test_a_review_doc_downloads_as_one_file_without_the_behind_line(
     assert headers["Content-Security-Policy"] == "sandbox allow-scripts allow-downloads", "else the link does nothing"
     assert served.count(b'window.bridgeDownload="/reviews/Org/app/7/doc/download"') == 1
     assert server.get("/reviews/Org/app/8/doc/download")[0] == 404
+
+
+class CutResponse:
+    def __init__(self, body: bytes, length: str) -> None:
+        self.body, self.headers = body, {"Content-Length": length}
+
+    def __enter__(self) -> "CutResponse":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        return None
+
+    def read(self, _: int) -> bytes:
+        return self.body
+
+
+def test_a_mermaid_build_cut_short_is_neither_used_nor_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    responses = [CutResponse(b"window.mermaid = ", "1000"), CutResponse(b"window.mermaid={};", "18")]
+
+    def open_url(*_: object, **__: object) -> CutResponse:
+        return responses.pop(0)
+
+    monkeypatch.setattr(page_download.urllib.request, "urlopen", open_url)
+    monkeypatch.setattr(page_download, "_mermaid_builds", {})
+    assert page_download.fetch_mermaid("11") is None
+    assert page_download.fetch_mermaid("11") == b"window.mermaid={};"
+    assert page_download.fetch_mermaid("11") == b"window.mermaid={};" and not responses, "kept, not fetched again"
