@@ -1164,6 +1164,9 @@ _CARD_ASK = re.compile(r"\bask #(\d+)\b", re.IGNORECASE)
 _WAIT_CARD = re.compile(r"\bQ#(\d+)\b", re.IGNORECASE)
 _PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 _SHORT_PR = re.compile(r"(?<![\w./#-])(?:([\w.-]+/[\w.-]+)|([\w.-]+))?#(\d+)\b")
+_OTHER_APPROVER = re.compile(
+    r"(?i:\b(?:colleague|reviewer)s?\b)|\b[A-Z][a-z]+['\u2019]s (?:GitHub )?(?:approval|(?:re-)?review)\b"
+)
 
 
 def is_waiting_on_owner(ask: Ask, owner_name: str) -> bool:
@@ -1220,10 +1223,21 @@ def find_asks_without_card(conn: sqlite3.Connection, config: Config, now: int) -
     return [ask for ask in asks if ask.id not in carded | named]
 
 
+def is_waiting_on_other_approver(wait_on: str, wait_why: str, owner_names: list[str]) -> bool:
+    """An approval whose why names a colleague, a reviewer or "<Name>'s review" and not the owner. One that names
+    nobody may be the owner's."""
+    if wait_on != "approval" or any(
+        re.search(rf"(?<!\w){re.escape(n)}(?!\w)", wait_why, re.IGNORECASE) for n in owner_names
+    ):
+        return False
+    return bool(_OTHER_APPROVER.search(wait_why))
+
+
 def map_asks_to_waited_prs(conn: sqlite3.Connection, config: Config) -> dict[str, list[int]]:
-    """Per PR ref in lower case, the asks still open that wait on the owner or an approval and name that PR in their
-    refs or wait reason: by URL, as owner/repo#N, repo#N (repo in the review org) or a bare #N that only one open
-    review PR carries. A short ref counts only when it is an open review PR; `ask #N` and `Q#N` never do."""
+    """Per PR ref in lower case, the asks still open that wait on the owner or an approval that may be the owner's, and
+    name that PR in their refs or wait reason: by URL, as owner/repo#N, repo#N (repo in the review org) or a bare #N
+    that only one open review PR carries. A short ref counts only when it is an open review PR; `ask #N` and `Q#N`
+    never do."""
     open_prs = [str(r[0]).lower() for r in conn.execute("SELECT ref FROM review_prs WHERE closed_at IS NULL")]
     by_number: dict[str, list[str]] = {}
     for ref in open_prs:
@@ -1231,10 +1245,12 @@ def map_asks_to_waited_prs(conn: sqlite3.Connection, config: Config) -> dict[str
     org = config.review_org.lower()
     waited: dict[str, list[int]] = {}
     for row in conn.execute(
-        f"SELECT id, refs, wait_why FROM asks WHERE wait_on IN ('owner', 'approval') "
+        f"SELECT id, refs, wait_on, wait_why FROM asks WHERE wait_on IN ('owner', 'approval') "
         f"AND state IN ({','.join('?' * len(WAITABLE))}) ORDER BY id",
         WAITABLE,
     ):
+        if is_waiting_on_other_approver(row["wait_on"], row["wait_why"] or "", config.owner_names):
+            continue
         text = " ".join([*json.loads(row["refs"]), row["wait_why"] or ""])
         found = {f"pr:{repo.lower()}#{number}" for repo, number in _PR_URL.findall(text)}
         for owner_repo, name, number in _SHORT_PR.findall(_CARD_ASK.sub("", _WAIT_CARD.sub("", text))):

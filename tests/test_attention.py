@@ -899,6 +899,37 @@ def test_a_pr_named_by_a_short_ref_is_marked_but_an_ask_number_is_not(tmp_path: 
     }
 
 
+def test_an_approval_that_is_someone_elses_marks_no_pr(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "w.db")
+    url = "https://github.com/Org/app/pull/{}".format
+    prs = [make_pr(ref=f"pr:Org/app#{n}", number=n, url=url(n), head_oid=f"h{n}") for n in range(1, 10)]
+    store_open_prs(conn, prs, 1)
+    lead = Actor("alex", "conv-l", "lead")
+
+    def waiting(number: int, on: str, why: str) -> int:
+        ask = add_ask(conn, "alex", "aide", "Ship the part", "tab", [url(number)], 1)
+        wait_ask(conn, ask.id, lead, on, why, 2)
+        return ask.id
+
+    waiting(1, "approval", "a colleague's GitHub approval, then kai merges")
+    waiting(2, "approval", "changes requested by its reviewer; waits on re-review")
+    waiting(3, "approval", "mergeable; waits Kim's approval, then I merge")
+    on_owner = waiting(4, "owner", "after a colleague looked, it is yours")
+    owner_named = waiting(5, "approval", "a colleague approved; waits Sam's review")
+    unnamed = waiting(6, "approval", "waits for an approval")
+    human = waiting(7, "approval", "CI green, review bot clear; waits a human approval")
+
+    listed = map_db_to_reviews(conn, replace(CONFIG, owner_name="Sam"), 3)["prs"]
+    asks = {pr["ref"]: pr["waiting_asks"] for pr in cast(Any, listed) if pr["waiting_asks"]}
+
+    assert asks == {
+        "pr:Org/app#4": [on_owner],
+        "pr:Org/app#5": [owner_named],
+        "pr:Org/app#6": [unnamed],
+        "pr:Org/app#7": [human],
+    }
+
+
 def test_the_asked_mark_names_each_task_that_waits_on_the_pr(tmp_path: Path) -> None:
     checks = """
     globalThis.document = { createElement: (tag) => ({ tag }) };
