@@ -315,20 +315,27 @@ _PR_NUMBER_RE = re.compile(r"(?<![\w#&/])#(\d+)\b")
 _PULL_LINK_RE = re.compile(r"/pulls?/(\d+)\b")
 
 
+_QUOTED_TAGS = frozenset({"code", "samp", "kbd", "pre"})
+
+
 class _PrRefs(HTMLParser):
-    """PR numbers in the doc's text and pull links, outside script, style and its <footer>."""
+    """PR numbers in the doc's text and pull links, outside script, style and its <footer>. Text in code is left out:
+    a run or step number quoted as the product shows it (#16) is not a PR."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.numbers: list[int] = []
         self._hidden = 0
         self._footer = 0
+        self._quoted = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _HIDDEN_TAGS:
             self._hidden += 1
         elif tag == "footer":
             self._footer += 1
+        elif tag in _QUOTED_TAGS:
+            self._quoted += 1
         elif tag == "a" and not self._hidden and not self._footer:
             self.numbers.extend(int(n) for n in _PULL_LINK_RE.findall(dict(attrs).get("href") or ""))
 
@@ -337,9 +344,11 @@ class _PrRefs(HTMLParser):
             self._hidden = max(0, self._hidden - 1)
         elif tag == "footer":
             self._footer = max(0, self._footer - 1)
+        elif tag in _QUOTED_TAGS:
+            self._quoted = max(0, self._quoted - 1)
 
     def handle_data(self, data: str) -> None:
-        if not self._hidden and not self._footer:
+        if not self._hidden and not self._footer and not self._quoted:
             self.numbers.extend(int(n) for n in _PR_NUMBER_RE.findall(data))
 
 
@@ -356,7 +365,7 @@ def find_other_pr_problems(page: str, number: int) -> list[str]:
     return [
         f"it names other PRs outside its footer ({listed}); a review doc names only its own PR #{number}: say what "
         "each is in words (the verify stage, a later PR) and put the numbers in one <footer> line at the bottom "
-        "(Built on: …)"
+        "(Built on: …); a number that is not a PR (a run, as the product shows it) goes in <code>"
     ]
 
 

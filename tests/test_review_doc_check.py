@@ -419,13 +419,14 @@ def test_a_review_doc_names_only_its_own_pr_and_keeps_the_rest_in_its_footer() -
 
     assert review_doc_check.find_other_pr_problems(page, 7) == [
         "it names other PRs outside its footer (#5); a review doc names only its own PR #7: say what each is in words "
-        "(the verify stage, a later PR) and put the numbers in one <footer> line at the bottom (Built on: …)"
+        "(the verify stage, a later PR) and put the numbers in one <footer> line at the bottom (Built on: …); a "
+        "number that is not a PR (a run, as the product shows it) goes in <code>"
     ]
     footer = make_doc(last="<p>PR #7, built on the scan reads.</p><footer><p>Built on: #5, #6.</p></footer>").decode()
     assert review_doc_check.find_other_pr_problems(footer, 7) == []
     linked = '<p>See <a href="https://github.com/Org/app/pull/9">the verify stage</a>.</p>'
     assert "(#9)" in review_doc_check.find_other_pr_problems(make_doc(last=linked).decode(), 7)[0]
-    for fine in ("Q#4", "color #1a7f37", "&#35;"):
+    for fine in ("Q#4", "color #1a7f37", "&#35;", "runs <code>#16</code> to <code>#18</code>"):
         assert review_doc_check.find_other_pr_problems(make_doc(last=f"<p>{fine}</p>").decode(), 7) == [], fine
 
 

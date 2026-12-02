@@ -111,7 +111,7 @@ sharp but has never seen this code.
 - **Only its own PR.** The doc names no PR but its own: the PRs it was built from, folded in or followed by are
   noise to the owner reading this one. Say what each is in words where it matters (the verify stage, a later PR);
   their numbers go in one `<footer>` line at the very bottom (`Built on: #12, #14; next: #18`). The same holds for
-  headings, fold summaries and links.
+  headings, fold summaries and links. A number that is not a PR (a run as the product shows it, `#16`) goes in code.
 - **What else could break.** Whether the change breaks code elsewhere is the reviewer's hardest question, so the doc
   answers it: the other callers, readers and versions it touches (an older pod reading a new value mid-rollout, a
   client of the API, an export), each with what happens and its handling. A PR that adds a model, helper or concept
