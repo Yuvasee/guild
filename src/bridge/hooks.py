@@ -11,6 +11,7 @@ import traceback
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from itertools import pairwise, takewhile
 from pathlib import Path
 from typing import cast
 
@@ -877,9 +878,12 @@ def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str
 
 
 def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: Config, session: str) -> str | None:
-    lines = [words for line, _ in _list_command_lines(command) for words, _ in line if words]
+    lines, aws_profile = _list_rule_lines(command)
     confirm = _read_confirm(command)
-    fired = [r for r in rules if r.match and any(_find_matched_pattern(r, words, config) for words in lines)]
+    fired = [
+        r for r in rules
+        if r.match and sum(bool(_find_matched_pattern(r, words, config, aws_profile)) for words in lines) >= r.count
+    ]  # fmt: skip
     if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
         fired = [r for r in rules if r.tool and r.action == "confirm" and r.id == confirm[0]]
@@ -903,34 +907,68 @@ def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: 
     if problem := _find_confirm_problem(rule, confirm[0], reason, session):
         return f"{problem}\n{request}"
     # The command itself is not logged: its credentials (helm --kube-token x) pass the scrub.
-    matched = next((p for words in lines if (p := _find_matched_pattern(rule, words, config))), rule.tool)
+    matched = next((p for words in lines if (p := _find_matched_pattern(rule, words, config, aws_profile))), rule.tool)
     append_confirm({"session": session, "id": rule.id, "match": matched, "reason": reason})
     return None
 
 
-def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config) -> str | None:
-    """The rule's pattern this command meets. A pattern is a program, its subcommand words and its flags: the
-    subcommand words are the command's first positional words and each flag is one of its own flags, not an option's
-    value (git commit -m --allow-empty)."""
+def _list_rule_lines(command: str) -> tuple[list[list[str]], str]:
+    """The single commands the rule list reads, and the AWS_PROFILE the command sets. The command's own segments keep
+    what the guard's lines leave out: an env run with nothing to run (env | sort) and the file of an input redirection
+    (cat < .env)."""
+    prefixes: list[list[str]] = []
+    redirections: list[list[str]] = []
+    own: list[list[str]] = []
+    for (words, _), prefix, redirected in zip(
+        segment_command(command, prefixes=prefixes, redirections=redirections), prefixes, redirections, strict=True
+    ):
+        inputs = [r.lstrip("<") for r in redirected if r.startswith("<") and not r.startswith("<<")]
+        inputs += [after for sign, after in pairwise(redirected) if sign == "<"]
+        own.append([*(_drop_command_prefix(words) or prefix), *(i for i in inputs if i)])
+    inner = [words for line, _ in list(_list_command_lines(command))[1:] for words, _ in line]
+    sets = [w for words in (*prefixes, *own) for w in words if w.startswith("AWS_PROFILE=")]
+    return [words for words in (*own, *inner) if words], sets[-1].partition("=")[2] if sets else ""
+
+
+def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config, aws_profile: str = "") -> str | None:
+    """The rule's pattern this command meets. A pattern is a program, its subcommand words, its flags and globs: the
+    subcommand words are the command's first positional words, each flag is one of its own flags, not an option's
+    value (git commit -m --allow-empty), and the globs (.env*) match later positional words, in order, or their file
+    names."""
     program = os.path.basename(words[0]).casefold()
-    positional, flags = _split_rule_args(words[1:], _RULE_VALUE_OPTIONS.get(program, frozenset()))
+    if program == "aws":
+        positional = [w.casefold() for w in _list_aws_positionals(words[1:])]
+        flags = {w.split("=", 1)[0].casefold() for w in words[1:] if w.startswith("-")}
+    else:
+        positional, flags = _split_rule_args(words[1:], _RULE_VALUE_OPTIONS.get(program, frozenset()))
     if flags & {"--help", "-h"}:
         return None
     for pattern in rule.match:
         first, *rest = pattern.casefold().split()
-        subcommand = [w for w in rest if not w.startswith("-")]
+        named = [w for w in rest if not w.startswith("-")]
+        subcommand = list(takewhile(lambda w: "*" not in w, named))
+        later = iter(positional[len(subcommand) :])
         if (
             program == first
             and positional[: len(subcommand)] == subcommand
             and all(w in flags for w in rest if w.startswith("-"))
+            and all(any(_matches_glob(w, glob) for w in later) for glob in named[len(subcommand) :])
         ):
             break
     else:
         return None
     if rule.context != "prod":
         return pattern
-    context = _option_value(words[1:], "--kube-context") or _option_value(words[1:], "--context") or ""
-    return pattern if any(fnmatch.fnmatchcase(context, p) for p in config.prod_kube_contexts) else None
+    if program == "aws":
+        context, prod = _option_value(words[1:], "--profile") or aws_profile, config.prod_aws_profiles
+    else:
+        context = _option_value(words[1:], "--kube-context") or _option_value(words[1:], "--context") or ""
+        prod = config.prod_kube_contexts
+    return pattern if any(fnmatch.fnmatchcase(context, p) for p in prod) else None
+
+
+def _matches_glob(word: str, glob: str) -> bool:
+    return fnmatch.fnmatchcase(word, glob) or fnmatch.fnmatchcase(os.path.basename(word), glob)
 
 
 def _split_rule_args(args: list[str], value_options: frozenset[str]) -> tuple[list[str], set[str]]:

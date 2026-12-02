@@ -20,7 +20,7 @@ MIN_REASON_WORDS = 6
 TOOL_CONFIRM_MS = 10 * 60_000
 """How long a confirm given for a tool rule covers that session's next call of the tool."""
 _ACTIONS = ("refuse", "confirm")
-_PATTERN_RE = re.compile(r"[A-Za-z0-9 _./-]+")
+_PATTERN_RE = re.compile(r"[A-Za-z0-9 *_./-]+")
 
 
 @dataclass(frozen=True)
@@ -33,6 +33,7 @@ class CommandRule:
     tool: str = ""
     field: str = ""
     unless: tuple[str, ...] = ()
+    count: int = 1
 
 
 @cache
@@ -60,7 +61,7 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
 
     rule = CommandRule(
         id=text("id"), action=text("action"), says=text("says"), match=texts("match"), context=text("context"),
-        tool=text("tool"), field=text("field"), unless=texts("unless"),
+        tool=text("tool"), field=text("field"), unless=texts("unless"), count=_read_count(table),
     )  # fmt: skip
     if unknown := set(table) - set(CommandRule.__dataclass_fields__):
         raise ValueError(f"rule {rule.id!r}: unknown keys {sorted(unknown)}")
@@ -74,8 +75,15 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
     if rule.context not in ("", "prod"):
         raise ValueError(f"rule {rule.id!r}: context may only be prod")
     if bad := [g for g in rule.match if not _PATTERN_RE.fullmatch(g)]:
-        raise ValueError(f"rule {rule.id!r}: patterns may only use letters, digits, spaces and _ . / -: {bad}")
+        raise ValueError(f"rule {rule.id!r}: patterns may only use letters, digits, spaces and * _ . / -: {bad}")
     return rule
+
+
+def _read_count(table: dict[str, object]) -> int:
+    count = table.get("count", 1)
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        raise ValueError(f"rule {table.get('id')!r}: count must be a whole number from 1")
+    return count
 
 
 def list_command_rule_globs() -> list[str]:
@@ -83,7 +91,8 @@ def list_command_rule_globs() -> list[str]:
     a confirm, which a tool rule takes from a command of its own."""
     patterns = [p for rule in load_command_rules() for p in rule.match]
     either_case = ("".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in p) for p in patterns)
-    return [*dict.fromkeys("*" + "*".join(p.split()) + "*" for p in either_case), f"*{CONFIRM_ENV}=*"]
+    gate_globs = (re.sub(r"\*+", "*", "*" + "*".join(p.split()) + "*") for p in either_case)
+    return [*dict.fromkeys(gate_globs), f"*{CONFIRM_ENV}=*"]
 
 
 def read_confirms(session: str) -> list[dict[str, object]]:

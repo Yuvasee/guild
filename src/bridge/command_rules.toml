@@ -3,12 +3,15 @@
 #
 # id        the rule's name, said in every text the agent sees
 # match     patterns on each command the guard reads (split at ;, &&, ssh, sh -c, env prefixes): the program, its
-#           subcommand words (its first positional words) and flags it must carry anywhere; case does not matter
-# context   "prod": only on a context the config's prod_kube_contexts names (--context or --kube-context)
+#           subcommand words (its first positional words), flags it must carry anywhere, and globs (with *) that
+#           later positional words or their file names match in order; case does not matter. Nothing leaves the Mac.
+# count     how many of one command's parts must meet a pattern (default 1): 2 is a chain of two
+# context   "prod": only on a context the config's prod_kube_contexts names (--context or --kube-context), or for
+#           aws a profile its prod_aws_profiles names (--profile or AWS_PROFILE)
 # tool      a tool call instead of a command, with `field` set and not one of `unless`
 # action    refuse, or confirm: passes when run again with BRIDGE_CONFIRM='<id>: <what was checked and found>'
 # says      the rule in one line
-# Patterns use letters, digits, spaces and _ . / - only: they also become the shell gate's patterns.
+# Patterns use letters, digits, spaces and * _ . / - only: they also become the shell gate's patterns.
 
 [[rule]]
 id = "R24"
@@ -36,3 +39,27 @@ field = "assignee"
 unless = ["me"]
 action = "confirm"
 says = "Assign only to yourself or to a person the owner named."
+
+[[rule]]
+id = "R1j"
+match = [
+    "printenv", "env", "export -p", "aws secretsmanager get-secret-value", "aws ssm get-parameter --with-decryption",
+    "aws ssm get-parameters --with-decryption", "aws ssm get-parameters-by-path --with-decryption",
+    "cat .env*", "less .env*", "head .env*", "tail .env*", "grep * .env*",
+    "cat *credentials*", "less *credentials*", "head *credentials*", "tail *credentials*", "grep * *credentials*",
+]
+action = "refuse"
+says = "Never read secret values, even filtered. Key names only."
+
+[[rule]]
+id = "R4j"
+match = [
+    "aws * put-*", "aws * create-*", "aws * update-*", "aws * delete-*", "aws * modify-*", "aws * set-*",
+    "aws * terminate-*", "aws * reboot-*", "aws * stop-*", "aws * start-*", "aws * run-*", "aws * authorize-*",
+    "aws * revoke-*", "aws * attach-*", "aws * detach-*", "aws * invoke", "aws s3 rm", "aws s3 cp", "aws s3 mv",
+    "aws s3 sync", "aws cloudformation deploy",
+]
+count = 2
+context = "prod"
+action = "confirm"
+says = "Run each production or secret write through aws as its own step, and read its result before the next."

@@ -201,6 +201,8 @@ class Config:
     prod_kube_contexts: tuple[str, ...] = ()
     """Kube contexts that are production, as names or fnmatch patterns (acme-prod, *-prod): the guard lets kubectl and
     helm only read there."""
+    prod_aws_profiles: tuple[str, ...] = ()
+    """AWS profiles that are production (--profile, AWS_PROFILE), as names or fnmatch patterns, for the rule list."""
     prod_kube_writable_namespaces: tuple[str, ...] = ()
     """Namespaces on a production context where kubectl and helm may write too, as names or fnmatch patterns
     (staging, pr-*): only when the command names its namespace literally with -n and no cluster-wide kind."""
@@ -484,6 +486,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         links=tuple(map_table_to_link(t) for t in _tables(raw, "links")),
         restricted_paths=tuple(map_table_to_restricted_path(t) for t in _tables(raw, "restricted_paths")),
         prod_kube_contexts=_str_list(raw, "prod_kube_contexts", defaults.prod_kube_contexts),
+        prod_aws_profiles=_str_list(raw, "prod_aws_profiles", defaults.prod_aws_profiles),
         prod_kube_writable_namespaces=_str_list(
             raw, "prod_kube_writable_namespaces", defaults.prod_kube_writable_namespaces
         ),

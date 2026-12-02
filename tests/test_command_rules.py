@@ -14,7 +14,9 @@ from bridge.gbridge import may_need_guard
 from bridge.hooks import handle_pre_tool_use
 from bridge.install import convert_event_to_command, list_guard_globs
 
-CONFIG = Config(prod_kube_contexts=("acme-prod",), prod_kube_writable_namespaces=("shop",))
+CONFIG = Config(
+    prod_kube_contexts=("acme-prod",), prod_kube_writable_namespaces=("shop",), prod_aws_profiles=("prod", "*-prod")
+)
 SAVE_ISSUE = "mcp__claude_ai_Linear__save_issue"
 REASON = "helm list -n shop shows 1.10.3 running, this installs 1.10.4"
 HELM_PROD = "helm upgrade web ./chart --kube-context acme-prod -n shop"
@@ -199,13 +201,16 @@ def test_a_rule_in_code_speaks_before_the_list() -> None:
 
 
 def test_the_shipped_rules_load_and_a_bad_rule_is_refused(tmp_path: Path) -> None:
-    assert [r.id for r in load_command_rules()] == ["R24", "R25", "R33", "R36"]
+    assert [r.id for r in load_command_rules()] == ["R24", "R25", "R33", "R36", "R1j", "R4j"]
     bad = tmp_path / "rules.toml"
-    bad.write_text('[[rule]]\nid = "X"\nmatch = ["git *"]\naction = "confirm"\nsays = "s"\n')
+    bad.write_text('[[rule]]\nid = "X"\nmatch = ["git ?"]\naction = "confirm"\nsays = "s"\n')
     with pytest.raises(ValueError, match="patterns may only use"):
         load_command_rules(bad)
     bad.write_text('[[rule]]\nid = "X"\nmatch = ["git x"]\naction = "warn"\nsays = "s"\n')
     with pytest.raises(ValueError, match="action refuse or confirm"):
+        load_command_rules(bad)
+    bad.write_text('[[rule]]\nid = "X"\nmatch = ["git x"]\ncount = 0\naction = "confirm"\nsays = "s"\n')
+    with pytest.raises(ValueError, match="count must be a whole number"):
         load_command_rules(bad)
 
 
@@ -216,6 +221,10 @@ def test_the_shipped_rules_load_and_a_bad_rule_is_refused(tmp_path: Path) -> Non
         "git commit --allow-empty -m x",
         "agtermctl session restart --target 3",
         "BRIDGE_CONFIRM='R36: Kim asked for it in the planning thread today' true",
+        "env | sort",
+        "export -p",
+        "cat < .env",
+        "AWS_PROFILE=prod aws s3 rm s3://a && aws s3 rm s3://b",
     ],
 )
 def test_both_gates_send_the_rules_commands_to_the_hook(tmp_path: Path, command: str) -> None:
@@ -234,3 +243,76 @@ def test_both_gates_send_the_rules_commands_to_the_hook(tmp_path: Path, command:
 
     assert done.stdout.strip() == "started"
     assert may_need_guard(list_guard_globs(), command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "printenv",
+        "printenv GITHUB_TOKEN",
+        "env",
+        "env | sort",
+        "env -0",
+        "export -p",
+        "cat .env",
+        "cat < .env",
+        "sudo cat ./app/.env.local",
+        "head -n 5 .env.production",
+        "grep -c KEY .env",
+        "cat ~/.aws/credentials",
+        "aws secretsmanager get-secret-value --secret-id prod/db",
+        "aws --profile dev ssm get-parameter --name /x --with-decryption",
+        "aws ssm get-parameters-by-path --path /x --with-decryption --output json",
+        "ls; tail -f .env",
+    ],
+)
+def test_a_command_that_reads_a_secret_value_is_refused(command: str) -> None:
+    assert decide(command)[0] == (
+        "bridge rule R1j: Never read secret values, even filtered. Key names only. (Refused. To change the rule, ask "
+        "your lead.)"
+    )
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env FOO=1 python app.py",
+        "grep -rn .env src/",
+        "cat > .env <<EOF\nA=1\nEOF",
+        "aws ssm get-parameter --name /x",
+        "aws secretsmanager list-secrets",
+        "export FOO=1",
+        "cat README.md",
+        "cut -d= -f1 .env",
+    ],
+)
+def test_a_command_that_shows_no_secret_value_passes_r1j(command: str) -> None:
+    assert decide(command) == ("", "")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "AWS_PROFILE=prod aws s3 rm s3://a/x && aws s3 rm s3://a/y",
+        "export AWS_PROFILE=prod; aws s3 cp a s3://b/a; aws s3 cp c s3://b/c",
+        "aws --profile prod ssm put-parameter --name /x --value v --overwrite; aws --profile prod ecs update-service "
+        "--cluster web --service api --force-new-deployment",
+        "aws ec2 start-instances --profile shop-prod --instance-ids i-1 && aws ec2 start-instances --profile shop-prod "
+        "--instance-ids i-2",
+    ],
+)
+def test_two_aws_writes_on_a_prod_profile_in_one_command_ask_for_a_confirm(command: str) -> None:
+    assert decide(command)[0].startswith("bridge rule R4j needs confirmation: ")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "AWS_PROFILE=prod aws s3 rm s3://a/x",
+        "AWS_PROFILE=dev aws s3 rm s3://a/x && aws s3 rm s3://a/y",
+        "aws --profile dev ecs update-service --cluster web && aws --profile dev ecs update-service --cluster api",
+        "aws --profile prod ecs describe-services --cluster web; aws --profile prod ecs list-tasks --cluster web",
+    ],
+)
+def test_one_aws_write_or_writes_off_prod_pass(command: str) -> None:
+    assert decide(command) == ("", "")

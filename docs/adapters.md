@@ -164,6 +164,10 @@ the detached host run for any other; a script given to `bash -c` (or `sh`, `zsh`
 `GUILD_TESTS_ON_MAC=1` in the session's environment, which a session cannot set for itself, lets it run here; on the
 command it does not.
 
+`prod_aws_profiles = ["prod", "*-prod"]` (fnmatch patterns) names production AWS profiles (`--profile`,
+`AWS_PROFILE`) for the rule list's `context = "prod"` entries in `src/bridge/command_rules.toml`, such as two aws writes
+chained in one command; empty, the default, marks none.
+
 `prod_kube_contexts = ["acme-prod", "*-production"]` names production kube contexts (fnmatch patterns): there the
 guard lets kubectl and helm only read there (kubectl get, describe, logs, top, explain, api-resources, api-versions,
 version, cluster-info, auth can-i, diff, events, wait; helm list, status, history, get, show, template, search, version,
