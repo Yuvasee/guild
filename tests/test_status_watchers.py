@@ -217,7 +217,7 @@ def test_page_rewrites_watcher_chips_at_most_once_a_minute(tmp_path: Path) -> No
     assert script is not None
     checks = """
     let writes = 0;
-    const node = () => ({ dataset: {}, children: [], classList: { toggle() {} },
+    const node = () => ({ dataset: {}, children: [], classList: { toggle() {} }, setAttribute() {},
                           append(...kids) { this.children.push(...kids); }, replaceChildren() { writes++; } });
     const box = { ...node(), replaceChildren(...kids) { this.children = kids; } };
     const quiet = () => ({ dataset: {}, classList: { toggle() {} }, replaceChildren() {} });
@@ -234,9 +234,71 @@ def test_page_rewrites_watcher_chips_at_most_once_a_minute(tmp_path: Path) -> No
       renderWatchers();
       if (writes !== before) moments.add(second);
     }
+    // Each rewrite is the Guild Health chip and its panel; the chips of ok watchers are hidden and left alone.
     if (writes !== 6) throw new Error("chips rewritten " + writes + " times");
     if ([...moments].join() !== "0,60,120") throw new Error("rewritten at seconds " + [...moments].join());
     """
+    path = tmp_path / "guild.js"
+    path.write_text(STUBS + script.group(1) + checks)
+    done = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=20, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("states", "health_level", "chips"),
+    [
+        (["ok", "ok"], "working", []),
+        (["ok", "failed"], "waiting", [("b", "waiting", "watch late")]),
+        (["ok", "stale"], "stuck", [("b", "stuck", "watch bad")]),
+        (["failed", "stale"], "stuck", [("a", "waiting", "watch late"), ("b", "stuck", "watch bad")]),
+        (["ok", "missing"], "stuck", [("b", "stuck", "watch bad")]),
+        (["ok", "unreadable"], "stuck", [("b", "stuck", "watch bad")]),
+        ([], "", []),
+    ],
+)
+def test_header_shows_one_health_chip_and_a_watcher_chip_only_while_it_is_not_ok(
+    tmp_path: Path, states: list[str], health_level: str, chips: list[tuple[str, str, str]]
+) -> None:
+    node = shutil.which("node")
+    assert node, "node is required to check the page script"
+    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
+    assert script is not None
+    checks = """
+    const node = (tag) => ({ tag, dataset: {}, children: [], attributes: {}, textContent: "", className: "",
+      append(...kids) { this.children.push(...kids); }, replaceChildren(...kids) { this.children = kids; },
+      setAttribute(name, value) { this.attributes[name] = value; } });
+    const box = node("span");
+    globalThis.document = { getElementById: () => box, createElement: node };
+    const w = (state, index) => ({ name: "ab"[index], path: "p" + index, state, status: state, summary: "s",
+      detail: "", why: "no status file", stale_after_min: 20,
+      last_run_at: ["missing", "unreadable"].includes(state) ? undefined : 1_000_000 });
+    state.now = 1_200_000;
+    const eq = (a, b) => {
+      if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b));
+    };
+    const render = (states) => { state.watchers = states.map(w); renderWatchers(); };
+    const shownChips = () => box.children.slice(1).filter((pop) => !pop.hidden).map((pop) => {
+      const [dot, name] = pop.children[0].children;
+      return [name.textContent, dot.className.replace("dot tiny ", ""), pop.children[0].className];
+    });
+    render(STATES);
+    eq(shownChips(), CHIPS);
+    if (!STATES.length) eq(box.children.length, 0);
+    else {
+      const [health] = box.children;
+      const [chip, panel] = health.children;
+      eq(chip.children.map((kid) => [kid.className, kid.textContent]),
+         [["dot tiny LEVEL", ""], ["", "Guild Health"]]);
+      eq(panel.children.map((entry) => entry.children[1].split(":")[0]), ["a", "b"]);
+      eq(panel.children.every((entry) => entry.children[1].includes("Status file: p")), true);
+      health.open = true;
+      render(["ok", "failed"]);
+      render(["ok", "ok"]);
+      eq([box.children[0] === health, health.open, shownChips()], [true, true, []]);
+    }
+    """
+    for word, value in (("STATES", json.dumps(states)), ("CHIPS", json.dumps(chips)), ("LEVEL", health_level)):
+        checks = checks.replace(word, value)
     path = tmp_path / "guild.js"
     path.write_text(STUBS + script.group(1) + checks)
     done = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=20, check=False)

@@ -50,12 +50,15 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .alive.fresh { background: var(--working); }
 .alive.late { background: var(--waiting); }
 .alive.stale { background: var(--stuck); }
-/* Right of the name: one chip per watcher, the page links, and Links, a menu of the configured sites. */
+/* Right of the name: Guild Health, a chip per watcher that is not ok, the page links, and Links, a menu of the configured sites. */
 #watchers { display: flex; flex-wrap: wrap; gap: 6px; }
 .watch { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 11px; background: var(--row); font-size: 12px; color: var(--soft); white-space: nowrap; }
 .watch b { font-weight: 600; color: var(--ink); }
 .watch.late { background: color-mix(in srgb, var(--waiting) 14%, transparent); color: var(--ink); }
 .watch.bad { background: color-mix(in srgb, var(--stuck) 9%, transparent); color: var(--ink); }
+#watchers > :first-child > .panel { max-height: 70vh; overflow-y: auto; }
+#watchers > :first-child > .panel > div + div { margin-top: 10px; }
+#watchers > :first-child > .panel .dot { margin-right: 6px; }
 #pages { display: flex; align-items: center; gap: 12px; font-size: 13px; }
 #pages > a { display: inline-flex; align-items: center; gap: 4px; }
 #pages svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -2733,10 +2736,33 @@ function mapWatcherToLine(watcher, now) {
   return { name: watcher.name, words, short: short || "no status", level, tip: tip.join("\n") };
 }
 
+function mapWatcherLinesToHealth(lines) {
+  const level = ["stuck", "waiting"].find((bad) => lines.some((line) => line.level === bad)) || "working";
+  const notOk = lines.filter((line) => line.level !== "working").length;
+  const words = notOk ? notOk + " of " + lines.length + " watchers not ok" : "all watchers ok";
+  return { level, words: "Guild Health: " + words };
+}
+
 function renderPop(cls) {
   const pop = el("details", "pop");
   pop.append(el("summary", cls), el("div", "panel"));
   return pop;
+}
+
+function renderHealth(pop, lines) {
+  const signature = JSON.stringify(lines);
+  if (pop.dataset.shown === signature) return;
+  pop.dataset.shown = signature;
+  const health = mapWatcherLinesToHealth(lines);
+  const [chip, panel] = pop.children;
+  chip.title = health.words;
+  chip.setAttribute("aria-label", health.words);
+  chip.replaceChildren(el("span", "dot tiny " + health.level), el("b", null, "Guild Health"));
+  panel.replaceChildren(...lines.map((line) => {
+    const entry = el("div");
+    entry.append(el("span", "dot tiny " + line.level), line.name + ": " + line.words + "\n" + line.tip);
+    return entry;
+  }));
 }
 
 // Ages count from one shared minute mark, so every chip's words change together, at most once a minute.
@@ -2745,14 +2771,22 @@ function renderWatchers() {
   const minute = Math.floor(state.now / 60_000) * 60_000;
   const lines = (state.watchers || []).map((watcher) => mapWatcherToLine(watcher, minute));
   const box = document.getElementById("watchers");
-  if (box.children.length !== lines.length) box.replaceChildren(...lines.map(() => renderPop("watch")));
+  const popCount = lines.length ? lines.length + 1 : 0;
+  if (box.children.length !== popCount) {
+    box.replaceChildren(...Array.from({ length: popCount }, () => renderPop("watch")));
+  }
+  if (!lines.length) return;
+  const [health, ...pops] = box.children;
+  renderHealth(health, lines);
   lines.forEach((line, index) => {
-    const pop = box.children[index];
+    const pop = pops[index];
+    pop.hidden = line.level === "working";
+    if (pop.hidden) pop.open = false;
     const signature = JSON.stringify(line);
-    if (pop.dataset.shown === signature) return;
+    if (pop.hidden || pop.dataset.shown === signature) return;
     pop.dataset.shown = signature;
     const [chip, panel] = pop.children;
-    chip.className = "watch" + { working: "", waiting: " late", stuck: " bad" }[line.level];
+    chip.className = "watch" + { waiting: " late", stuck: " bad" }[line.level];
     chip.title = line.words + "\n" + line.tip;
     chip.replaceChildren(el("span", "dot tiny " + line.level), el("b", null, line.name), line.short);
     panel.textContent = line.name + ": " + line.words + "\n" + line.tip;

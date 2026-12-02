@@ -120,7 +120,8 @@ only reads the file:
 ```
 
 `status` is `ok` or `failed`; a run older than `stale_after_min` shows as stale, and a missing or unreadable file
-says so.
+says so. The page's header has one Guild Health dot (green: all ok; amber: a run failed; red: a watcher is stale,
+missing or unreadable) whose pop-over lists every watcher; a watcher gets its own chip only while it is not ok.
 
 Set `watcher_alert_to = "<handle>"` and a watcher that leaves ok (failed, stale, missing or unreadable) is told to that
 session once, by bridge; still not ok after `watcher_escalate_after_min` (default 60), the assistant hears it once too,
