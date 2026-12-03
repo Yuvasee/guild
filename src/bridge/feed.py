@@ -62,6 +62,8 @@ OPEN_KINDS = frozenset({"blocked", "decision"})
 """Kinds that wait for the user's answer; the others are news."""
 ANSWER_KINDS = frozenset({"done", "insight", "answer"})
 """News for the owner: the dashboard's Answers column. An answer card is made by bridge from a thread, never posted."""
+WITHDRAWN = "withdrawn"
+"""resolved_why of a post its author or the assistant took off, as against one the owner OK'd."""
 OPTIONS_MAX = 6
 OPTION_MAX_CHARS = 60
 LINKS_MAX = 8
@@ -286,18 +288,20 @@ def resolve_corrected_answers(conn: sqlite3.Connection, item_id: int, at_ms: int
     )
 
 
-def reopen_corrections_resolved_with(conn: sqlite3.Connection, item_id: int, resolved_at: int) -> None:
-    """An answer a correction's OK took off comes back with that correction, up its chain, so it never returns
-    looking right; one resolved at another moment (withdrawn by its author) stays off."""
+def reopen_corrections_of(conn: sqlite3.Connection, item_id: int) -> None:
+    """An answer that comes back comes back with its corrections, up their chain, so it never returns looking right;
+    one its author withdrew stays off."""
     conn.execute(
-        """
+        f"""
         WITH RECURSIVE chain(id) AS (
             SELECT ?1
-            UNION SELECT u.id FROM user_items u JOIN chain c ON u.corrects_id = c.id WHERE u.resolved_at = ?2
+            UNION SELECT u.id FROM user_items u JOIN chain c ON u.corrects_id = c.id
+                  WHERE u.resolved_why IS NOT '{WITHDRAWN}'
         )
-        UPDATE user_items SET opened_at = NULL, resolved_at = NULL WHERE id IN (SELECT id FROM chain) AND id != ?1
+        UPDATE user_items SET opened_at = NULL, resolved_at = NULL
+        WHERE id IN (SELECT id FROM chain) AND id != ?1 AND resolved_at IS NOT NULL
         """,
-        (item_id, resolved_at),
+        (item_id,),
     )
 
 
@@ -499,7 +503,7 @@ def add_reply_to_answer_card(conn: sqlite3.Connection, message_id: int, at_ms: i
     if card is not None:
         conn.execute("UPDATE user_items SET opened_at = NULL, resolved_at = NULL WHERE id = ?", (card["id"],))
         if card["resolved_at"] is not None:
-            reopen_corrections_resolved_with(conn, int(card["id"]), int(card["resolved_at"]))
+            reopen_corrections_of(conn, int(card["id"]))
         return int(card["id"])
     root = conn.execute("SELECT from_conversation, board, body FROM messages WHERE id = ?", (thread_id,)).fetchone()
     if root is None or root["from_conversation"] != USER_CONVERSATION or not root["board"]:
@@ -585,7 +589,7 @@ def withdraw_post(conn: sqlite3.Connection, sender: Party, item_id: int, at_ms: 
         raise MessageStateError(f"post #{item_id} is {row['from_handle']}'s, and only its author withdraws it")
     if row["resolved_at"] is not None:
         raise MessageStateError(f"post #{item_id} is already closed")
-    conn.execute("UPDATE user_items SET resolved_at = ? WHERE id = ?", (at_ms, item_id))
+    conn.execute("UPDATE user_items SET resolved_at = ?, resolved_why = ? WHERE id = ?", (at_ms, WITHDRAWN, item_id))
 
 
 def dismiss_undelivered_answer(conn: sqlite3.Connection, item_id: int, at_ms: int) -> bool:

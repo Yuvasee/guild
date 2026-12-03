@@ -23,7 +23,7 @@ from bridge.attention import Question, map_page_to_ranked_page, map_streams_to_r
 from bridge.board import MessageStateError, Party
 from bridge.config import Config
 from bridge.db import connect
-from bridge.feed import add_post, answer_post, reply_on_answer, resolve_corrected_answers
+from bridge.feed import add_post, answer_post, reply_on_answer, resolve_corrected_answers, withdraw_post
 from bridge.guildview import ANSWERS_MAX, map_db_to_guild
 
 PAGE = Path(__file__).parent.parent / "src/bridge/web/guild.html"
@@ -110,7 +110,7 @@ def test_a_withdrawn_correction_leaves_the_answer_plain_and_a_locked_answer_lend
     add_session(conn, aide.conversation_id, aide.handle)
     wrong = post(conn, "done", "Export fixed", 1000)
     withdrawn = add_post(conn, aide, "done", "Export fixed: daily only", "", [], [], 2000, corrects_id=wrong)
-    conn.execute("UPDATE user_items SET resolved_at = 3000 WHERE id = ?", (withdrawn,))
+    withdraw_post(conn, aide, withdrawn, 3000)
     assert [a["corrected_by"] for a in page(conn)["answers"]] == [None]
 
     fix = add_post(conn, aide, "done", "Export fixed: weekly too", "", [], [], 4000, corrects_id=wrong)
@@ -129,19 +129,28 @@ def test_a_late_reply_brings_a_corrected_answer_back_with_its_correction(conn: s
     add_session(conn, ALEX.conversation_id, ALEX.handle)
     wrong = post(conn, "done", "Weekly export fixed", 1000)
     question = reply_on_answer(conn, wrong, "Did you run it?", "owner", "alex", 2000)
+
+    def press_ok(item_id: int, at: int) -> None:
+        conn.execute("UPDATE user_items SET resolved_at = ? WHERE id = ?", (at, item_id))
+        resolve_corrected_answers(conn, item_id, at)
+
+    press_ok(wrong, 2500)
     withdrawn = post(conn, "done", "Weekly export: one more file", 3000, corrects_id=wrong)
-    conn.execute("UPDATE user_items SET resolved_at = 4000 WHERE id = ?", (withdrawn,))
-    fix = post(conn, "done", "Weekly export still fails", 5000, corrects_id=wrong)
-    conn.execute("UPDATE user_items SET resolved_at = 6000 WHERE id = ?", (fix,))
-    resolve_corrected_answers(conn, fix, 6000)
+    withdraw_post(conn, ALEX, withdrawn, 3500)
+    fix = post(conn, "done", "Weekly export still fails", 4000, corrects_id=wrong)
+    press_ok(fix, 4500)
+    second_fix = post(conn, "done", "Weekly export fails only on Mondays", 5000, corrects_id=fix)
+    press_ok(second_fix, 5500)
     assert page(conn)["answers"] == []
 
     reply(conn, ALEX, question.message_id, "Yes, it ran.", 7000)
 
     shown = [(a["id"], a["message_type"], a["corrected_by"], a["unread"]) for a in page(conn)["answers"]]
-    assert shown == [(fix, "correction", None, True), (wrong, "result", f"A#{fix}", True)], (
-        "the withdrawn one stays off"
-    )
+    assert sorted(shown) == [
+        (wrong, "result", f"A#{fix}", True),
+        (fix, "correction", f"A#{second_fix}", True),
+        (second_fix, "correction", None, True),
+    ], "each OK came at its own time; the withdrawn one stays off"
 
 
 def test_an_opened_correction_stays_on_the_page_past_the_answers_cut(conn: sqlite3.Connection) -> None:
