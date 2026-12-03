@@ -223,8 +223,9 @@ def map_db_to_guild(
     needs.extend(_load_undelivered_to_needs(conn, config))
     needs.extend(_load_assistant_undelivered_to_needs(conn, config))
     needs.extend(find_owner_needs(config.watchers, now))
-    for need in needs:
-        need["message_type"] = NOW if need.get("urgent") or need["type"] == "lead-down" else DECIDE
+    needs = [
+        {**need, "message_type": NOW if need.get("urgent") or need["type"] == "lead-down" else DECIDE} for need in needs
+    ]
     needs.sort(key=lambda need: need["message_type"] != NOW)
     answers = _load_answers(conn, config, url_of)
     return {
@@ -980,7 +981,8 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
         SELECT u.id, u.created_at, u.from_conversation, u.from_handle, u.kind, u.text, u.body, u.links, u.opened_at,
                u.ask_id, a.words AS ask_words, a.state AS ask_state, a.evidence_by, a.verified_at, u.thread_id,
                u.corrects_id, u.fyi,
-               (SELECT max(c.id) FROM user_items c WHERE c.corrects_id = u.id) AS corrected_by_id
+               (SELECT max(c.id) FROM user_items c WHERE c.corrects_id = u.id AND c.resolved_at IS NULL)
+                   AS corrected_by_id
         FROM user_items u LEFT JOIN asks a ON a.id = u.ask_id
         WHERE u.source = 'agent' AND u.kind IN ({marks}) AND u.resolved_at IS NULL
         ORDER BY max(u.created_at, coalesce((
@@ -999,7 +1001,7 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 "id": row["id"],
                 "ref": convert_item_id_to_answer_ref(int(row["id"])),
                 "message_type": message_type,
-                "corrects": _load_corrected_chain(conn, row["corrects_id"]),
+                "corrects": _load_corrected_chain(conn, config, row["corrects_id"]),
                 "corrected_by": convert_item_id_to_answer_ref(int(row["corrected_by_id"]))
                 if row["corrected_by_id"] is not None
                 else None,
@@ -1033,19 +1035,25 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
 CORRECTED_CHAIN_MAX = 5
 
 
-def _load_corrected_chain(conn: sqlite3.Connection, corrects_id: int | None) -> dict[str, object] | None:
-    """The answer a correction corrects, by its title, and the earlier answers that one corrected in turn."""
+def _load_corrected_chain(
+    conn: sqlite3.Connection, config: Config, corrects_id: int | None
+) -> dict[str, object] | None:
+    """The answer a correction corrects, by its title, and the earlier answers that one corrected in turn; a locked
+    session's answer gives its number only."""
     if corrects_id is None:
         return None
     refs: list[str] = []
     title = ""
     next_id: int | None = corrects_id
     while next_id is not None and len(refs) < CORRECTED_CHAIN_MAX:
-        row = conn.execute("SELECT text, corrects_id FROM user_items WHERE id = ?", (next_id,)).fetchone()
+        row = conn.execute(
+            "SELECT text, corrects_id, from_conversation FROM user_items WHERE id = ?", (next_id,)
+        ).fetchone()
         if row is None:
             break
         refs.append(convert_item_id_to_answer_ref(next_id))
-        title = title or str(row["text"])
+        if len(refs) == 1 and not is_conversation_locked(conn, config, str(row["from_conversation"])):
+            title = str(row["text"])
         next_id = row["corrects_id"]
     return {"id": corrects_id, "refs": refs, "title": title}
 

@@ -3,6 +3,7 @@ import re
 import shutil
 import sqlite3
 from collections.abc import Generator
+from contextlib import closing
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,6 +15,7 @@ from test_doc_style import run_node
 from test_feed import start
 from test_leads import Team
 from test_page_input_errors import DOM
+from test_reviews import add_session
 
 from bridge.asks import add_ask, claim_ask_done, start_ask, verify_ask
 from bridge.attention import Question, map_page_to_ranked_page, map_streams_to_ranking
@@ -87,7 +89,28 @@ def test_a_second_correction_names_the_chain(conn: sqlite3.Connection) -> None:
 
     [card] = [a for a in page(conn)["answers"] if a["id"] == third]
 
-    assert card["corrects"] == {"id": second, "refs": [f"A#{second}", f"A#{first}"], "title": "SaaS takes 30k: load test"}
+    assert card["corrects"] == {
+        "id": second,
+        "refs": [f"A#{second}", f"A#{first}"],
+        "title": "SaaS takes 30k: load test",
+    }
+
+
+def test_a_withdrawn_correction_leaves_the_answer_plain_and_a_locked_answer_lends_no_title(
+    conn: sqlite3.Connection,
+) -> None:
+    add_session(conn, ALEX.conversation_id, ALEX.handle)
+    aide = Party("conv-aide", "aide")
+    add_session(conn, aide.conversation_id, aide.handle)
+    wrong = post(conn, "done", "Export fixed", 1000)
+    withdrawn = add_post(conn, aide, "done", "Export fixed: daily only", "", [], [], 2000, corrects_id=wrong)
+    conn.execute("UPDATE user_items SET resolved_at = 3000 WHERE id = ?", (withdrawn,))
+    assert [a["corrected_by"] for a in page(conn)["answers"]] == [None]
+
+    fix = add_post(conn, aide, "done", "Export fixed: weekly too", "", [], [], 4000, corrects_id=wrong)
+    conn.execute("UPDATE surfaces SET tab_name = '\U0001f512 private' WHERE handle = 'alex'")
+    [card] = page(conn)["answers"]
+    assert (card["id"], card["corrects"]) == (fix, {"id": wrong, "refs": [f"A#{wrong}"], "title": ""})
 
 
 def test_corrects_and_fyi_are_for_news_and_corrects_names_an_answer(conn: sqlite3.Connection) -> None:
@@ -172,7 +195,7 @@ def test_a_draft_carries_corrects_and_fyi_to_the_assistant(bridge_env: BridgeEnv
     status = bridge_env.cli("post", "insight", "Pushed abc1234", "--fyi", pid=team.a)
 
     assert fix.returncode == 0 and status.returncode == 0, status.stderr
-    with bridge_env.connect() as db:
+    with closing(bridge_env.connect()) as db:
         bodies = [str(r[0]) for r in db.execute("SELECT body FROM messages ORDER BY id")]
     assert bodies[0].startswith("Draft done post (corrects A#1), not shown to the owner: Export fixed for weekly too")
     assert bodies[1].startswith("Draft insight post (fyi), not shown to the owner: Pushed abc1234")
@@ -256,7 +279,8 @@ const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " 
 const at = Date.UTC(2026, 11, 3, 9, 30);
 state.now = at;
 Date.now = () => at;
-const text = (node) => node.text !== undefined ? node.text : node.textContent + (node.children || []).map(text).join("");
+const text = (node) =>
+  node.text !== undefined ? node.text : node.textContent + (node.children || []).map(text).join("");
 const chip = (card) => find(card, (n) => n.className && n.className.startsWith("type "));
 const has = (card, cls) => find(card, (n) => n.className === cls);
 
@@ -270,7 +294,8 @@ const blocked = renderNeedCard({ ...question, kind: "blocked", message_type: "de
 eq(text(has(blocked, "work-waits")), "work waits");
 const now = renderNeedCard({ ...question, urgent: true, message_type: "now" });
 eq(now.className + " / " + text(chip(now)), "card now / !Now");
-const down = renderNeedCard({ type: "lead-down", lead: "Boris", surface: "s", text: "Boris is down", message_type: "now" });
+const down = renderNeedCard({ type: "lead-down", lead: "Boris", surface: "s", text: "Boris is down",
+                              message_type: "now" });
 eq(down.className + " / " + chip(down).className, "card now / type now");
 eq(chip(renderDeliveringCard({ ...question, message_type: "decide", answer: "yes", answer_to: "alex",
                                delivering: true })).className, "type decide");
@@ -278,8 +303,9 @@ eq(chip(renderDeliveringCard({ ...question, message_type: "decide", answer: "yes
 const answer0 = { id: 4, ref: "A#4", at, kind: "done", from: "alex", text: "Calls batch in one place", body: "",
                   links: [], refs: [], unread: false, ask: null, can_reply: true, thread: [], corrects: null,
                   corrected_by: null, message_type: "result" };
-const result = renderAnswerCard({ ...answer0, ask: { id: 617, words: "Render tables", claimed_not_checked: false,
-                                                       checked_by: "lead", checked_at: Date.UTC(2026, 11, 3, 2, 15) } });
+const checkedAsk = { id: 617, words: "Render tables", claimed_not_checked: false, checked_by: "lead",
+                     checked_at: Date.UTC(2026, 11, 3, 2, 15) };
+const result = renderAnswerCard({ ...answer0, ask: checkedAsk });
 eq(result.className + " / " + text(chip(result)), "card answer result / \\u2713Result");
 eq(text(has(result, "checked")), "\\u2713 Checked by lead at 02:15");
 const claimed = renderAnswerCard({ ...answer0, ask: { id: 625, words: "", claimed_not_checked: true, checked_by: null,
@@ -299,13 +325,16 @@ const old = renderAnswerCard({ ...answer0, corrected_by: "A#5" });
 eq(old.className, "card answer result corrected");
 eq(old.id, "answer-4");
 eq(chip(old), undefined);
-eq(text(find(old, (n) => n.className === "source")), "\\u21ba Corrected by A#5 \\u00b7 OK on the correction takes this off too");
+eq(text(find(old, (n) => n.className === "source")),
+   "\\u21ba Corrected by A#5 \\u00b7 OK on the correction takes this off too");
 state.answers = [correction];
 eq(find(renderAnswerCard(correction), (n) => n.tag === "a" && n.href === "#answer-4"), undefined);
 
 const fyi = (id, title, minute) => ({ ...answer0, id, ref: "A#" + id, text: title, message_type: "fyi",
                                       at: Date.UTC(2026, 11, 3, 0, minute) });
-state.answers = [correction, fyi(8, "pushed abc1234", 41), fyi(9, "merged Org/app#7", 50)];
+const mergedNotice = { ...fyi(9, "merged the scan stage", 50), body: "Merged, not deployed: its lead was told.",
+                       links: [{ label: "c0ffee1", url: "https://github.com/Org/app/commit/c0ffee1" }] };
+state.answers = [correction, fyi(8, "pushed abc1234", 41), mergedNotice];
 const box = new Node("div");
 box.insertBefore = (node) => box.children.push(node);
 showSection = () => box;
@@ -315,7 +344,10 @@ const row = box.children[1];
 eq(row.tag + " " + row.className + " " + row.open, "details fyi false");
 const summary = find(row, (n) => n.tag === "summary");
 eq(text(summary).startsWith("\\u24d8FYI2 status linessince 00:41"), true);
-eq(find(row, (n) => n.tag === "ul").children.map(text).join(" | "), "pushed abc1234 | merged Org/app#7");
+const lines = find(row, (n) => n.tag === "ul").children;
+eq(lines.map((li) => li.children[0].text).join(" | "), "pushed abc1234 | merged the scan stage");
+eq(text(find(lines[1], (n) => n.className === "md")).includes("Merged, not deployed"), true);
+eq(find(lines[1], (n) => n.tag === "a").href, "https://github.com/Org/app/commit/c0ffee1");
 const resolved = [];
 answer = async (path) => { resolved.push(path); return { json: async () => ({ ok: true }) }; };
 (async () => {

@@ -1053,6 +1053,7 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE user_items ADD COLUMN corrects_id INTEGER;
     ALTER TABLE user_items ADD COLUMN fyi INTEGER NOT NULL DEFAULT 0;
+    CREATE INDEX user_items_corrects ON user_items (corrects_id) WHERE corrects_id IS NOT NULL;
     """,
 )
 

@@ -233,6 +233,10 @@ header .end { margin-left: auto; }
 .fyi > summary .ok { margin-left: auto; color: var(--you); font-weight: 600; }
 .fyi ul { margin: 6px 0 0; padding-left: 1.1em; }
 .fyi li { overflow-wrap: anywhere; }
+.fyi li + li { margin-top: 6px; }
+.fyi li .md { margin-top: 2px; }
+.fyi li .links { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 2px; }
+.fyi li .links a { color: var(--you); font-weight: 600; }
 .card.answer .delivered:empty { display: none; }
 .card.answer .md.folded { max-height: calc(1.5em * 6); overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
 .card.answer .more { margin-top: 4px; font-size: 12px; color: var(--you); }
@@ -1310,7 +1314,8 @@ function renderCorrectsLine(corrects) {
   const onPage = state.answers.some((other) => other.id === corrects.id);
   const ref = onPage ? el("a", "", first) : el("span", "", first);
   if (onPage) ref.href = "#answer-" + corrects.id;
-  line.append("Corrects ", ref, earlier.map((r) => ", which corrected " + r).join("") + ": \u201c" + corrects.title + "\u201d");
+  const said = corrects.title ? ": \u201c" + corrects.title + "\u201d" : "";
+  line.append("Corrects ", ref, earlier.map((r) => ", which corrected " + r).join("") + said);
   return line;
 }
 
@@ -1336,6 +1341,8 @@ function renderFyiRow(fyis) {
     const item = el("li");
     item.title = fyi.ref + " from " + fyi.from + ", " + fullTime(fyi.at);
     item.append(...withUrls(fyi.text, fyi.refs));
+    if (fyi.body) item.append(renderMarkdown(fyi.body, fyi.refs));
+    if (fyi.links.length) item.append(renderPostLinks(fyi.links));
     list.append(item);
   }
   row.append(summary, list, errorLine("fyi"));
