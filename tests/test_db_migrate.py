@@ -71,3 +71,17 @@ def test_serve_lock_holders_look_rows_up_by_index(tmp_path: Path) -> None:
     scans += _map_queries_to_scans(conn, lambda: record_branch_writes(conn, "c1", [("git push", 1)]))
 
     assert scans == []
+
+
+def test_the_last_connection_to_close_leaves_the_wal_to_the_commits_checkpoints(tmp_path: Path) -> None:
+    # A close that copies the WAL into the database holds an exclusive lock that fails a hook opening meanwhile.
+    path = tmp_path / "bridge.db"
+    conn = connect(path)
+    conn.execute("CREATE TABLE filler (b BLOB)")
+    conn.execute("INSERT INTO filler VALUES (randomblob(100000))")
+    conn.close()
+    wal = tmp_path / "bridge.db-wal"
+    assert wal.exists() and wal.stat().st_size > 0
+    reader = connect(path)
+    assert reader.execute("SELECT length(b) FROM filler").fetchone()[0] == 100000
+    reader.close()

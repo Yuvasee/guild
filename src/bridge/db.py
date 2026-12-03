@@ -1086,6 +1086,9 @@ SLOW_HOLD_MS = 1000
 def connect(path: Path, busy_timeout_ms: int = CLI_BUSY_TIMEOUT_MS) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=busy_timeout_ms / 1000, isolation_level=None)
+    # The last connection to close would copy the whole WAL into the database under an exclusive lock, and a hook
+    # opening meanwhile waits only its 200 ms; commits' own checkpoints keep the WAL short and block no one.
+    conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA synchronous = NORMAL")
