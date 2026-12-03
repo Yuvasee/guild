@@ -279,6 +279,8 @@ def test_a_refusal_read_from_the_command_alone_holds_when_the_database_cannot_be
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str, denied: bool
 ) -> None:
     monkeypatch.setattr(hooks, "ON_MAC", True)
+    # The suite's own local run sets this to let its tests run, which would lift the refusal under test.
+    monkeypatch.delenv(hooks.SUITE_ON_MAC_ENV, raising=False)
     monkeypatch.setattr(hooks, "load_config", lambda: replace(PROD, worker_host="pod"))
     monkeypatch.setattr(hooks, "connect", Mock(side_effect=sqlite3.OperationalError("database is locked")))
     payload = {"session_id": "conv-aide", "cwd": "/w", "tool_name": "Bash", "tool_input": {"command": command}}
