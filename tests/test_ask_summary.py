@@ -23,6 +23,7 @@ from bridge.db import connect
 from bridge.feed import add_post
 
 HOUR = 3_600_000
+DAY = 24 * HOUR
 
 
 @pytest.fixture
@@ -61,23 +62,34 @@ def test_an_ask_waiting_on_the_owner_names_the_review_or_card_it_waits_for(conn:
         wait_ask(conn, ask_id, LEAD, on, why, HOUR)
         return ask_id
 
+    def question(title: str, at: int) -> int:
+        return add_post(conn, Party("conv-aide", "aide"), "decision", title, "", [], ["A", "B"], at)
+
+    now = 4 * DAY
     queue_pr(conn, "Acme/Web", 12, "web-12.html")
     queue_pr(conn, "Acme/Infra", 3, None)
     reviews = waiting("Delete the old gate", "Theo reviews it", ["https://github.com/Acme/Web/pull/12"])
     both = waiting("Move the cron", "Theo reviews https://github.com/Acme/Infra/pull/3, then #12")
     tied = waiting("Pick the export format", "Theo picks one")
-    card = add_post(conn, Party("conv-aide", "aide"), "decision", "Which format?", "", [], ["A", "B"], HOUR)
+    card = question("Which format?", now - HOUR)
     link_card_to_ask(conn, tied, card)
     named = waiting("Choose the vendor", f"Theo answers Q#{card}")
+    approval = waiting("Merge the vendor switch", f"Theo's approval, after Q#{card}", on="approval")
+    hidden = waiting("Pick a colour", "Theo picks one")
+    link_card_to_ask(conn, hidden, question("Which colour?", 0))  # older than the Questions column shows
     said = waiting("Rename the bucket", "Theo says which name he wants", ["https://github.com/Acme/Docs/pull/9"])
-    other = waiting("Ship the fix", "a colleague's review of Web#12", on="approval")
+    other = waiting("Ship the fix", "a colleague's review of #12", on="approval")
 
-    page = map_db_to_asks_page(conn, NAG_CONFIG, 2 * HOUR)
-    waits_for = {a["id"]: a["waits_for"] for a in cast(list[dict[str, object]], page["active"])}
+    page = map_db_to_asks_page(conn, NAG_CONFIG, now)
+    active = cast(list[dict[str, object]], page["active"])
     web = {"text": "your review of Web#12", "url": "/reviews/Acme/Web/12/doc"}
     infra = {"text": "your review of Infra#3", "url": "https://github.com/Acme/Infra/pull/3"}
     answer = {"text": f"your answer to Q#{card}", "url": f"#q-{card}"}
-    assert waits_for == {reviews: [web], both: [web, infra], tied: [answer], named: [answer], said: [], other: []}
+    assert {a["id"]: a["waits_for"] for a in active} == {
+        reviews: [web], both: [web, infra], tied: [answer], named: [answer], approval: [answer], hidden: [],
+        said: [], other: [],
+    }  # fmt: skip
+    assert [a["id"] for a in active if a["on_you"]] == [reviews, both, tied, named, approval, hidden, said]
 
 
 def test_a_lead_records_an_ask_only_with_a_summary_and_can_fix_it_later(

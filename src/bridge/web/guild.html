@@ -1080,7 +1080,6 @@ function renderNeedCard(need) {
   if (need.delivering) return renderDeliveringCard(need);
   if (need.colleague) return renderColleagueDraftCard(need);
   const card = el("div", "card" + (need.message_type === "now" ? " now" : ""));
-  card.id = "q-" + need.id;
   const title = el("div", "title");
   title.append(el("span", "attention-slot"), typeChip(need.message_type));
   if (need.kind === "blocked") title.append(el("span", "work-waits", "work waits"));
@@ -1242,6 +1241,8 @@ function renderNeeds() {
     if (!node) {
       node = renderNeedCard(need);
       node.dataset.key = key;
+      // An ask waiting on this question links here.
+      if (need.type === "post") node.id = "q-" + need.id;
     }
     return node;
   });
@@ -1712,7 +1713,7 @@ function askMeta(ask, verified) {
 
 // One status per ask, in this order, for the bar's counts and the list's groups.
 const ASK_GROUPS = [
-  ["Waiting on you", (ask) => ask.wait && ask.wait.on === "owner"],
+  ["Waiting on you", (ask) => ask.on_you],
   ["To verify", (ask) => ask.state === "done_claimed"],
   ["In progress", (ask) => ask.state === "in_progress"],
   ["Open", () => true],
@@ -1755,7 +1756,7 @@ function renderAskCard(ask, verified) {
   const line = el("div", "meta");
   line.title = fullTime(ask.at);
   card.append(summary, line);
-  if (ask.wait && ask.wait.on === "owner") card.append(renderAskWaitsFor(ask));
+  if (ask.on_you) card.append(renderAskWaitsFor(ask));
   card.append(renderAskPart("Your words", ask.words));
   if (ask.refs && ask.refs.length) {
     const refs = renderAskPart("Refs", "");

@@ -41,7 +41,8 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   state.asks = { verified: [], active: [
     ask(1, "Answer the vendor", "open", { overdue: true, summary: "Reply to the vendor about the contract" }),
     ask(2, "Grant the bot org rights", "in_progress", { wait: { on: "owner", why: "admin only", by: "alex", at: 0 },
-      waits_for: [{ text: "your review of Web#12", url: "/reviews/Acme/Web/12/doc" }, { text: "your answer to Q#7", url: "#q-7" }] }),
+      on_you: true, waits_for: [{ text: "your review of Web#12", url: "/reviews/Acme/Web/12/doc" },
+        { text: "your answer to Q#7", url: "#q-7" }] }),
     ask(3, "Move the export button", "in_progress"),
     ask(4, "Show totals on the status page", "done_claimed", { claim: "Deployed it", by: "mira", done_at: 0 }),
   ] };
@@ -64,8 +65,9 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
     "/reviews/Acme/Web/12/doc _blank | #q-7 ");
   eq(cards[2].querySelector(".waits"), undefined);
   state.asks = { verified: [], active: [
-    ask(5, "Rename the bucket", "open", { wait: { on: "owner", why: "Theo picks the name", by: "alex", at: 0 } }),
-    ask(6, "Rotate the key", "open", { wait: { on: "owner", why: "", by: "alex", at: 0 } }),
+    ask(5, "Rename the bucket", "open",
+      { on_you: true, wait: { on: "owner", why: "Theo picks the name", by: "alex", at: 0 } }),
+    ask(6, "Rotate the key", "open", { on_you: true, wait: { on: "owner", why: "", by: "alex", at: 0 } }),
   ] };
   renderAsks();
   const [said, unknown] = askBody.children.filter((n) => n.tag === "div").map((c) => c.querySelector(".waits"));

@@ -875,14 +875,14 @@ def test_a_waiting_ask_is_not_nagged_until_it_moves(conn: sqlite3.Connection) ->
             "id": open_id, "owner": "alex", "words": "Add the bot to the org", "state": "open", "overdue": False,
             "claim": None, "by": None, "verifier": None, "at": 0, "done_at": None, "updated_at": HOUR,
             "wait": {"on": "owner", "why": WAIT_WHY, "by": "alex", "at": HOUR}, "summary": None, "refs": (),
-            "waits_for": [],
+            "on_you": True, "waits_for": [],
         },
         {
             "id": claimed_id, "owner": "alex", "words": "Reload the status page copy", "state": "done_claimed",
             "overdue": False, "claim": "Deployed the new copy to the status page", "by": "alex", "verifier": None,
             "at": 0, "done_at": 0, "updated_at": HOUR,
             "wait": {"on": "verifier", "why": "boris verifies once the worktree is back", "by": "alex", "at": HOUR},
-            "summary": None, "refs": (), "waits_for": [],
+            "summary": None, "refs": (), "on_you": False, "waits_for": [],
         },
     ]  # fmt: skip
     assert list_ask_events(conn, open_id)[-1]["note"] == f"waiting on owner: {WAIT_WHY}"

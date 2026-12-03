@@ -1572,7 +1572,7 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
     verified: list[dict[str, object]] = []
     asks = list_asks(conn)
     locked = {owner for owner in {a.owner for a in asks} if is_owner_locked(conn, config, owner)}
-    waits_for = map_asks_to_owner_waits(conn, config, asks)
+    waits_for = map_asks_to_owner_waits(conn, config, asks, now)
     for ask in asks:
         if ask.owner in locked:
             continue
@@ -1592,7 +1592,8 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
                 "id": ask.id, "owner": ask.owner, "words": ask.words, "summary": ask.summary, "refs": ask.refs,
                 "state": ask.state, "overdue": overdue, "claim": ask.claim, "by": ask.claim_by,
                 "verifier": ask.verifier, "at": ask.created_at, "done_at": ask.done_at, "updated_at": ask.updated_at,
-                "wait": wait, "waits_for": waits_for.get(ask.id, []),
+                "wait": wait, "on_you": is_waiting_on_owner(ask, config.owner_name),
+                "waits_for": waits_for.get(ask.id, []),
             }
         )  # fmt: skip
         entry = by_owner.setdefault(ask.owner, {"open": 0, "oldest_at": ask.created_at, "overdue": False, "items": []})
@@ -1605,11 +1606,12 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
 
 
 def map_asks_to_owner_waits(
-    conn: sqlite3.Connection, config: Config, asks: list[Ask]
+    conn: sqlite3.Connection, config: Config, asks: list[Ask], now: int
 ) -> dict[int, list[dict[str, str]]]:
     """For each ask waiting on the owner, what it waits for, as links: the owner's review of a PR open in the review
-    queue that its refs or wait reason name, and the owner's answer to an open question card that stands for it."""
-    waiting = {ask.id: ask for ask in asks if ask.wait_on == "owner" and ask.state in WAITABLE}
+    queue that its refs or wait reason name, and the owner's answer to a question card the Questions column shows
+    that stands for it."""
+    waiting = {ask.id: ask for ask in asks if is_waiting_on_owner(ask, config.owner_name)}
     if not waiting:
         return {}
     found: dict[int, list[dict[str, str]]] = {}
@@ -1626,10 +1628,17 @@ def map_asks_to_owner_waits(
         for ask_id in ask_ids:
             if ask_id in waiting:
                 found.setdefault(ask_id, []).append({"text": f"your review of {name}", "url": url})
+    from bridge.guildview import STALE_QUESTION_MS  # the page's module; hooks never run this
+
     cards: dict[int, set[int]] = {}
     for card in conn.execute(
-        "SELECT id, text, body, ask_id FROM user_items WHERE kind IN ('blocked', 'decision') AND resolved_at IS NULL"
+        "SELECT id, from_conversation, text, body, ask_id FROM user_items WHERE source = 'agent' "
+        "AND kind IN ('blocked', 'decision') AND resolved_at IS NULL "
+        "AND (created_at > ? OR id IN (SELECT item_id FROM colleague_calls))",
+        (now - STALE_QUESTION_MS,),
     ):
+        if is_conversation_locked(conn, config, str(card["from_conversation"])):
+            continue
         named = {int(n) for n in _CARD_ASK.findall(f"{card['text']}\n{card['body'] or ''}")}
         if card["ask_id"] is not None:
             named.add(int(card["ask_id"]))
