@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sqlite3
@@ -8,6 +9,7 @@ import time
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import PurePosixPath
+from typing import cast
 from urllib.parse import unquote
 
 from bridge.agent_prefix import (
@@ -907,14 +909,16 @@ def _read_gh_written_texts(call: _GhCall, command: str) -> tuple[str | None, lis
     """The repo a gh command names (None: the one it runs in) and the titles and bodies it writes there; None for a
     command that writes none."""
     texts: list[tuple[str, _Text]] = []
-    if call.args[:1] == ["api"]:
-        found, positional = _scan(call.args[1:], _GH_API)
+    group, i = _read_positional(call.args, 0)
+    if group == "api":
+        found, positional = _scan(call.args[i:], _GH_API)
         if not positional or [v.upper() for k, v in found if k == "method"][-1:] in (["GET"], ["HEAD"]):
             return None
         for key, value in found:
             name, eq, text = value.partition("=")
             if key == "input":
-                texts.append(("input", _read_written_text({"body-file": [value]}, call, command)))
+                payload = _read_written_text({"body-file": [value]}, call, command)
+                texts.append(("input", _Text(_decode_json_strings(payload.text), payload.known)))
             elif key in ("field", "raw-field") and eq and (name in ("title", "body") or name.endswith("[body]")):
                 from_file = key == "field" and text.startswith("@")
                 values = {"body-file": [text[1:]]} if from_file else {"body": [text]}
@@ -922,7 +926,6 @@ def _read_gh_written_texts(call: _GhCall, command: str) -> tuple[str | None, lis
         path = _API_REPO_RE.search(positional[0])
         repo = path.group(1) if path else _read_repo([call.env.get("GH_REPO", "")], None)
     else:
-        group, i = _read_positional(call.args, 0)
         action, _ = _read_positional(call.args, i)
         if action not in _GH_WRITE_ACTIONS.get(group or "", ()):
             return None
@@ -950,6 +953,25 @@ def _read_written_text(values: dict[str, list[str]], call: _GhCall, command: str
     return text
 
 
+def _decode_json_strings(text: str) -> str:
+    """The string values of a JSON text, one after another, so an escaped character is checked as GitHub stores it; a
+    text that is no JSON as it is."""
+    try:
+        pending: list[object] = [json.loads(text)]
+    except ValueError:
+        return text
+    strings: list[str] = []
+    while pending:
+        node = pending.pop()
+        if isinstance(node, str):
+            strings.append(node)
+        elif isinstance(node, dict):
+            pending += reversed(list(cast(dict[str, object], node).values()))
+        elif isinstance(node, list):
+            pending += reversed(cast(list[object], node))
+    return "\n".join(strings)
+
+
 def _find_gated_checkout(conn: sqlite3.Connection | None, repo: str | None, directory: str) -> str | None:
     """A checkout of repo (the directory's own when None) that has the leak-gate configured."""
     facts = read_repo_facts(directory)
@@ -971,9 +993,13 @@ def _has_leak_gate(root: str) -> bool:
         return False
     if os.environ.get("GUILD_LEAK_DIR"):
         return True
-    configured = subprocess.run(
-        ["git", "-C", root, "config", "--get", "guild.leakDir"], capture_output=True, text=True, timeout=1
-    )
+    try:
+        configured = subprocess.run(
+            ["git", "-C", root, "config", "--get", "guild.leakDir"], capture_output=True, text=True, timeout=1
+        )
+    except subprocess.TimeoutExpired:
+        # The gate then runs, and refuses by itself when it has no list.
+        return True
     return bool(configured.stdout.strip())
 
 
@@ -984,7 +1010,9 @@ def _run_leak_gate(root: str, texts: list[tuple[str, _Text]]) -> str:
     for name, text in texts:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as file:
             # The gate reads the file as a commit message and skips lines starting with #, as markdown headings do.
-            file.write("".join(f" {line}\n" for line in text.text.splitlines()))
+            file.write(
+                "".join(f" {line}\n" if line.startswith("#") else f"{line}\n" for line in text.text.splitlines())
+            )
             file.flush()
             try:
                 done = subprocess.run(

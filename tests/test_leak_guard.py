@@ -50,6 +50,7 @@ def check(command: str, cwd: Path, conn: sqlite3.Connection | None = None) -> st
         "gh issue comment 3 --body AcmeCorp",
         "gh release create v1 --notes AcmeCorp",
         "gh api repos/acme/gated/issues/7/comments -f body=AcmeCorp",
+        "gh --hostname github.com api repos/acme/gated/issues/7/comments -f body=AcmeCorp",
         "gh api -X PATCH 'repos/{owner}/{repo}/pulls/7' -f title=AcmeCorp",
         "gh pr create -t x -b \"$(cat <<'EOF'\nuses `AcmeCorp`\nEOF\n)\"",
     ],
@@ -130,3 +131,8 @@ def test_the_named_repo_is_checked_by_its_known_checkout(gated: Path, tmp_path: 
     conn.execute("CREATE TABLE instances (repo TEXT, repo_root TEXT, last_observed_at INTEGER)")
     conn.execute("INSERT INTO instances VALUES ('acme/gated', ?, 1)", (str(gated),))
     assert "a private word" in check(command, tmp_path, conn)
+
+
+def test_a_json_input_is_checked_as_github_stores_it(gated: Path) -> None:
+    (gated / "body.json").write_text('{"comments": [{"body": "Fine.\\n\\u0041cmeCorp."}]}')
+    assert "input line 2: a private word" in check("gh api repos/acme/gated/pulls/7/reviews --input body.json", gated)
