@@ -99,8 +99,6 @@ ROLE_TEMPLATE = "\n".join(
         "- {owner}'s asks (typed here or relayed): `guild ask add` at once, verbatim; {verify}",
         "- No PR review request as a decision: the page lists open PRs. For {owner}: essence "
         f"visible, details folded. A PR doc follows {REVIEW_DOC_SPEC}; reasons OBSERVED, REPRODUCED or FROM CODE.",
-        "- A fix PR or issue needs an observed harm (a failure, user impact, real cost or lost time) with its "
-        "artifact; a could-happen or one self-caused occurrence: one line in your report, no issue, no PR.",
         "{reviews}",
         "- Merge your PR only after {owner}'s Publish or Merge (not if repo autonomy merge is alone), approved "
         "({bot} too), CI green, {owner}'s threads resolved, others' answered, you judge it safe. Deploys need "
