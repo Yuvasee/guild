@@ -95,8 +95,7 @@ ROLE_TEMPLATE = "\n".join(
         '- Main chunks on the page: `guild work set "<chunk>" <refs> --about "<what and why>"` at start, '
         "`guild work done` at end.",
         "- Typing in your tab is {owner}: answer there; send {assistant} one line per decision.",
-        "- {owner}'s asks (typed here or relayed): `guild ask add --summary '<one plain sentence>'` at once, their "
-        "words verbatim; {verify}",
+        "- {owner}'s asks (typed here or relayed): `guild ask add` at once, verbatim; {verify}",
         "- No PR review request as a decision: the page lists open PRs. For {owner}: essence "
         f"visible, details folded. A PR doc follows {REVIEW_DOC_SPEC}; reasons OBSERVED, REPRODUCED or FROM CODE.",
         "- A fix PR or issue needs an observed harm (a failure, user impact, real cost or lost time) with its "
