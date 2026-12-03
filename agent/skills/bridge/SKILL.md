@@ -156,9 +156,9 @@ A tab enrolled with `guild lead add` is a named team lead. Its role, scope and n
   ```
 - Other tabs hand work over with `guild handover <lead>` (stdin); read yours with
   `guild notes --handovers` and fold what matters into your notes.
-- A lead coordinates and does not execute. Each separate task gets its own visible tab, nested under yours and named
-  after the task, and reports over bridge; a second concurrent task always does. Only a lookup of a few commands stays
-  inline or goes to a native subagent.
+- A lead delegates first: a deliverable or a multi-step investigation goes to a worker in its own nested tab; in its
+  own tab only coordination, short checks, reviews and replies. Each separate task gets its own visible tab, named
+  after the task, and reports over bridge; a second concurrent task always does.
 
   ```bash
   guild worker "<short task name in English>" --model opus|sonnet|haiku --cwd <dir> --prompt "<brief>"   # or --prompt - for stdin

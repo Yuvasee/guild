@@ -263,8 +263,8 @@ class Config:
     people_dir: str = ""
     """Local folder whose people.toml holds the keys about people (PEOPLE_KEYS); set, config.toml may not hold them."""
     lead_tool_calls_without_worker: int = 60
-    """A lead's tab that makes this many tool calls with no worker started or reopened from it is told once, and so
-    is the assistant; 0 is off."""
+    """A lead's tab that makes this many tool calls since `guild worker` last accepted a start or reopen from it is
+    told once, and so is the assistant; 0 is off."""
     batch_count: int = 10
     """An idle tab is woken or typed into once this many messages bridge would type wait for it, the oldest waited
     batch_age_min, or one goes now; a busy tab's hooks deliver as they come."""
