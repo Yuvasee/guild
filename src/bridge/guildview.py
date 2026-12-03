@@ -33,6 +33,7 @@ from bridge.feed import (
     PICK_LABEL,
     RELAYED_ANSWER,
     USER_CONVERSATION,
+    WITHDRAWN,
     convert_owner_message_to_own_words,
     resolve_tab,
 )
@@ -985,7 +986,7 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
         f"""
         SELECT u.id, u.created_at, u.from_conversation, u.from_handle, u.kind, u.text, u.body, u.links, u.opened_at,
                u.ask_id, a.words AS ask_words, a.state AS ask_state, a.evidence_by, a.verified_at, u.thread_id,
-               u.corrects_id, u.fyi
+               u.corrects_id, u.fyi, u.resolved_why
         FROM user_items u LEFT JOIN asks a ON a.id = u.ask_id
         WHERE u.source = 'agent' AND u.kind IN ({marks}) AND u.resolved_at IS NULL
         ORDER BY max(u.created_at, coalesce((
@@ -998,13 +999,15 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
     ):
         if is_conversation_locked(conn, config, str(row["from_conversation"])):
             continue
-        message_type = CORRECTION if row["corrects_id"] is not None else FYI if row["fyi"] else RESULT
+        # A withdrawn correction that a later reply brought back is only a result now.
+        corrects_id = row["corrects_id"] if row["resolved_why"] != WITHDRAWN else None
+        message_type = CORRECTION if corrects_id is not None else FYI if row["fyi"] else RESULT
         answers.append(
             {
                 "id": row["id"],
                 "ref": convert_item_id_to_answer_ref(int(row["id"])),
                 "message_type": message_type,
-                "corrects": _load_corrected_chain(conn, config, row["corrects_id"]),
+                "corrects": _load_corrected_chain(conn, config, corrects_id),
                 "corrected_by": None,
                 "at": row["created_at"],
                 "kind": row["kind"],
@@ -1027,15 +1030,27 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 "thread": _load_answer_thread(conn, config, row["thread_id"]),
             }
         )
-    # Only a correction the owner can see marks its answer, so a locked one never strikes a visible answer.
-    by_id = {a["id"]: a for a in answers}
-    for correction in sorted((a for a in answers if a["message_type"] == CORRECTION), key=lambda a: cast(int, a["id"])):
-        if corrected := by_id.get(cast(dict[str, object], correction["corrects"])["id"]):
-            corrected["corrected_by"] = correction["ref"]
+    _mark_corrected_answers(conn, config, answers)
     answers.sort(
         key=lambda a: 0 if a["message_type"] == CORRECTION and a["unread"] else 2 if a["message_type"] == FYI else 1
     )
     return answers
+
+
+def _mark_corrected_answers(conn: sqlite3.Connection, config: Config, answers: list[dict[str, object]]) -> None:
+    """Each answer names its latest correction, open or OK'd, so an answer a late reply brings back stays struck; a
+    withdrawn correction, or one from a locked session, marks nothing."""
+    by_id = {a["id"]: a for a in answers}
+    for row in conn.execute(
+        """
+        SELECT c.id, c.corrects_id, c.from_conversation FROM user_items c JOIN user_items u ON u.id = c.corrects_id
+        WHERE u.resolved_at IS NULL AND c.resolved_why IS NOT ? ORDER BY c.id
+        """,
+        (WITHDRAWN,),
+    ):
+        corrected = by_id.get(row["corrects_id"])
+        if corrected is not None and not is_conversation_locked(conn, config, str(row["from_conversation"])):
+            corrected["corrected_by"] = convert_item_id_to_answer_ref(int(row["id"]))
 
 
 CORRECTED_CHAIN_MAX = 5

@@ -125,7 +125,7 @@ def test_a_withdrawn_correction_leaves_the_answer_plain_and_a_locked_answer_lend
     )
 
 
-def test_a_late_reply_brings_a_corrected_answer_back_with_its_correction(conn: sqlite3.Connection) -> None:
+def test_an_answer_a_late_reply_brings_back_stays_marked_by_its_kept_correction(conn: sqlite3.Connection) -> None:
     add_session(conn, ALEX.conversation_id, ALEX.handle)
     wrong = post(conn, "done", "Weekly export fixed", 1000)
     question = reply_on_answer(conn, wrong, "Did you run it?", "owner", "alex", 2000)
@@ -135,22 +135,20 @@ def test_a_late_reply_brings_a_corrected_answer_back_with_its_correction(conn: s
         resolve_corrected_answers(conn, item_id, at)
 
     press_ok(wrong, 2500)
-    withdrawn = post(conn, "done", "Weekly export: one more file", 3000, corrects_id=wrong)
-    withdraw_post(conn, ALEX, withdrawn, 3500)
-    fix = post(conn, "done", "Weekly export still fails", 4000, corrects_id=wrong)
-    press_ok(fix, 4500)
-    second_fix = post(conn, "done", "Weekly export fails only on Mondays", 5000, corrects_id=fix)
-    press_ok(second_fix, 5500)
+    fix = post(conn, "done", "Weekly export still fails", 3000, corrects_id=wrong)
+    press_ok(fix, 3500)
+    withdrawn = post(conn, "done", "Weekly export: one more file", 4000, corrects_id=wrong)
+    doubt = reply_on_answer(conn, withdrawn, "Which file?", "owner", "alex", 4200)
+    withdraw_post(conn, ALEX, withdrawn, 4500)
     assert page(conn)["answers"] == []
 
     reply(conn, ALEX, question.message_id, "Yes, it ran.", 7000)
+    reply(conn, ALEX, doubt.message_id, "None; I was wrong.", 7100)
 
-    shown = [(a["id"], a["message_type"], a["corrected_by"], a["unread"]) for a in page(conn)["answers"]]
-    assert sorted(shown) == [
-        (wrong, "result", f"A#{fix}", True),
-        (fix, "correction", f"A#{second_fix}", True),
-        (second_fix, "correction", None, True),
-    ], "each OK came at its own time; the withdrawn one stays off"
+    shown = {a["id"]: (a["message_type"], a["corrects"], a["corrected_by"]) for a in page(conn)["answers"]}
+    assert shown == {wrong: ("result", None, f"A#{fix}"), withdrawn: ("result", None, None)}, (
+        "the OK'd correction still marks it; the withdrawn one, back for its reply, marks nothing"
+    )
 
 
 def test_an_opened_correction_stays_on_the_page_past_the_answers_cut(conn: sqlite3.Connection) -> None:
@@ -380,6 +378,8 @@ eq(old.id, "answer-4");
 eq(chip(old), undefined);
 eq(text(find(old, (n) => n.className === "source")),
    "\\u21ba Corrected by A#5 \\u00b7 OK on the correction takes this off too");
+state.answers = [{ ...answer0, corrected_by: "A#5" }];
+eq(text(find(renderAnswerCard(state.answers[0]), (n) => n.className === "source")), "\\u21ba Corrected by A#5");
 state.answers = [correction];
 eq(find(renderAnswerCard(correction), (n) => n.tag === "a" && n.href === "#answer-4"), undefined);
 
