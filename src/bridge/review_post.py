@@ -769,11 +769,14 @@ def build_send_env() -> dict[str, str]:
 
 
 def send_to_slack(
-    config: Config, text: str, still_claimed: Callable[[], bool] = lambda: True, channel_id: str = ""
+    config: Config, text: str, still_claimed: Callable[[], bool] = lambda: True, channel_id: str | None = None
 ) -> SendOutcome:
-    channel = channel_id or config.review_channel_id
+    """To the review channel unless a channel is named."""
+    channel = config.review_channel_id if channel_id is None else channel_id
     if not channel:
-        return SendOutcome(FAILED, None, "review_channel_id is not set")
+        return SendOutcome(
+            FAILED, None, "no channel to send to" if channel_id is not None else "review_channel_id is not set"
+        )
     outcome = SendOutcome(FAILED, None, "not attempted")
     for attempt in range(SEND_ATTEMPTS):
         if attempt:

@@ -303,6 +303,15 @@ UNPUBLISHED_TOLD_EVERY_MS = 30 * 60_000
 _HTML = "text/html; charset=utf-8"
 _DOC_IMAGE_NAME = r"[\w][\w.-]*"
 _DOC_IMAGE_PATH = re.compile(rf"/reviews/([\w.-]+/[\w.-]+)/(\d{{1,9}})/({_DOC_IMAGE_NAME})(?:\?k=([0-9a-f]{{64}}))?")
+# A sandbox card's preview shows its test passwords: the card's limits, and fetches only to this server.
+_SHARE_PAGE_HEADERS = (
+    (
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; "
+        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    ),
+    ("Referrer-Policy", "no-referrer"),
+)
 _DOC_PINPOINT_PATH = re.compile(r"/api/pinpoint\?doc=([\w.-]+/[\w.-]+)/(\d{1,9})")
 _FROM_DOC = (("Access-Control-Allow-Origin", "null"), ("Vary", "Origin"))
 
@@ -418,6 +427,7 @@ class DashboardState:
     def __init__(self, config: Config) -> None:
         self.config = config
         self._lock = threading.Lock()
+        self._shares_sending: set[tuple[str, str]] = set()
         self._reconciled_at = 0.0
         self._tree: tuple[dict[str, object] | None, int | None] = (None, None)
         self._scanned_from: int | None = None
@@ -1391,13 +1401,25 @@ class DashboardState:
         refusal = find_share_refusal(page, message)
         if refusal is not None:
             return False, f"not shared: {refusal}"
-        outcome = send_share(self.config, channel_id, message)
+        # A send can take minutes; a second click, tab or reload meanwhile would post it twice.
+        sending = (path, channel_id)
+        with self._lock:
+            if sending in self._shares_sending:
+                return False, f"this page is already being sent to {to}"
+            self._shares_sending.add(sending)
+        try:
+            outcome = send_share(self.config, channel_id, message)
+        finally:
+            with self._lock:
+                self._shares_sending.discard(sending)
         record_share(path, to, channel_id, self.config.user_alias or "user", now_ms(), outcome)
         if outcome.state == FAILED:
             return False, outcome.detail or "the send failed"
         if outcome.state == DRY_RUN:
             return True, f"Not sent: {outcome.detail}."
-        return True, f"Sent to {to}." + (f" {outcome.link}" if outcome.link else "")
+        # The sender's notes say what went out differs from what was asked: the page's text may have steered it.
+        warning = f" Check it: {outcome.detail}." if outcome.detail else ""
+        return True, f"Sent to {to}." + (f" {outcome.link}" if outcome.link else "") + warning
 
     def read_review_image(self, repo: str, number: int, name: str) -> tuple[str, bytes] | None:
         with self._connection() as conn:
@@ -1954,7 +1976,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(404, "text/plain", b"no page to share at that address")
             else:
                 body = convert_page_to_themed(convert_served_page_to_styled(page.encode()), self.state.read_theme())
-                self._send(200, "text/html; charset=utf-8", body)
+                self._send(200, "text/html; charset=utf-8", body, _SHARE_PAGE_HEADERS)
         elif match := _DOC_IMAGE_PATH.fullmatch(self.path):
             image = self.state.read_review_image(match.group(1), int(match.group(2)), match.group(3))
             if image is None:

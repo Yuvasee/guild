@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
 from bridge.classifier import find_secret_kinds
 from bridge.config import Config, state_dir
@@ -82,8 +83,12 @@ class _SlackText(HTMLParser):
 
 
 def _is_shareable_link(href: str) -> bool:
-    match = re.match(r"https?://([^/:?#]+)", href.strip(), re.IGNORECASE)
-    return match is not None and match.group(1).strip("[]").lower() not in LOCAL_HOSTS
+    try:
+        parts = urlsplit(href.strip())
+        host = (parts.hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and bool(host) and host not in LOCAL_HOSTS and host != "0.0.0.0"
 
 
 def map_html_to_slack_text(page: str) -> str:
@@ -123,8 +128,8 @@ def find_share_refusal(page: SharedPage, message: str) -> str | None:
             "sending it as a file is not built yet, so download it with ⤓ HTML and attach it by hand"
         )
     scanned = message
-    for value in sorted(page.test_logins, key=len, reverse=True):
-        scanned = scanned.replace(value, "")
+    for value in page.test_logins:
+        scanned = scanned.replace(f"`{value}`", "``")
     found = find_secret_kinds(scanned)
     if not found:
         return None

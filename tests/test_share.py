@@ -62,7 +62,9 @@ def start_server(bridge_env: BridgeEnv, monkeypatch: pytest.MonkeyPatch, **confi
         monkeypatch.setenv(key, value)
     sent: list[dict[str, Any]] = []
 
-    def send_to_slack(_config: object, text: str, still_claimed: object = None, channel_id: str = "") -> SendOutcome:
+    def send_to_slack(
+        _config: object, text: str, still_claimed: object = None, channel_id: str | None = None
+    ) -> SendOutcome:
         sent.append({"channel": channel_id, "text": text})
         return SendOutcome(POSTED, LINK, None)
 
@@ -106,6 +108,7 @@ def add_doc(monkeypatch: pytest.MonkeyPatch, doc: bytes) -> None:
         return doc if (repo, number) == ("Org/app", 7) else None
 
     monkeypatch.setattr(serve, "read_registered_doc", read_doc)
+
     def serve_doc(*_: object) -> bytes:
         return convert_doc_to_viewable(doc)
 
@@ -127,6 +130,12 @@ def test_the_text_keeps_links_off_this_machine_and_drops_scripts_diagrams_and_th
     assert map_html_to_slack_text(PAGE) == (
         "**Plan**\nWe ship the export.\n- See [the PR](https://github.com/Org/app/pull/7)\n- other page"
     )
+
+
+def test_a_link_to_this_machine_in_any_spelling_stays_plain_text() -> None:
+    for href in ("http://[::1]:8765/p/x/", "http://user@localhost/p/x/", "http://LOCALHOST./p/x/", "http://0.0.0.0:1/"):
+        assert map_html_to_slack_text(f'<a href="{href}">x</a>') == "x", href
+    assert map_html_to_slack_text('<a href="javascript:alert(1)">x</a>') == "x"
 
 
 def test_every_page_kind_links_to_its_share_page(
@@ -170,6 +179,48 @@ def test_a_short_page_goes_out_as_one_message_to_the_person_picked_and_is_record
         "link": LINK,
     }
     assert "text" not in entry
+
+
+def test_the_share_page_keeps_the_cards_limits_since_it_shows_test_passwords(
+    bridge_env: BridgeEnv, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_sandbox_pr(bridge_env, monkeypatch)
+    conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+    conn.request("GET", "/share?page=/reviews/Org/app/7/sandbox", headers={"Host": f"127.0.0.1:{server.port}"})
+    response = conn.getresponse()
+    body = response.read().decode()
+    conn.close()
+
+    policy = response.getheader("Content-Security-Policy") or ""
+    assert PASSWORD in body and response.getheader("Referrer-Policy") == "no-referrer"
+    assert "frame-ancestors 'none'" in policy and "connect-src 'self'" in policy and "default-src 'none'" in policy
+
+
+def test_a_send_that_went_out_changed_is_reported_and_a_second_send_meanwhile_is_refused(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_plan_page(bridge_env, tmp_path)
+    started, release = threading.Event(), threading.Event()
+
+    def send(_config: object, text: str, still_claimed: object = None, channel_id: str | None = None) -> SendOutcome:
+        started.set()
+        release.wait(10)
+        return SendOutcome(POSTED, LINK, "the text or channel sent differs from what was asked")
+
+    monkeypatch.setattr(share, "send_to_slack", send)
+    first: list[tuple[int, str]] = []
+    sender = threading.Thread(target=lambda: first.append(server.share("/p/plan/", "Ana")))
+    sender.start()
+    assert started.wait(10)
+    second = server.share("/p/plan/", "Ana")
+    release.set()
+    sender.join(10)
+
+    assert second[0] == 409 and "already being sent to Ana" in json.loads(second[1])["detail"]
+    assert json.loads(first[0][1])["detail"] == (
+        f"Sent to Ana. {LINK} Check it: the text or channel sent differs from what was asked."
+    )
+    assert len(read_shares(bridge_env)) == 1
 
 
 def test_the_review_channel_and_a_typed_channel_are_recipients_and_anything_else_is_refused(
