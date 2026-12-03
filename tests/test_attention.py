@@ -554,7 +554,7 @@ def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     assert "reasons OBSERVED, REPRODUCED or FROM CODE" in role
     assert "essence visible, details folded" in role
     assert "Typing in your tab is Sam: answer there; send aide one line per decision." in role
-    assert "run independent pieces in parallel workers, never queued; inline/subagent only for a quick lookup." in role
+    assert "independent ones in parallel, never queued; in your tab only coordination" in role
     assert "approved (ReviewBot too)" in role and "- Pages: source in ~/pages/<slug>/" in role
     assert "Sam's threads resolved" in role
     assert "Merge your PR only after Sam's Publish or Merge (not if repo autonomy merge is alone)" in role
@@ -569,8 +569,9 @@ def test_overlay_slots_put_the_installs_own_lines_where_the_generic_role_has_non
     added = [line for line in house if line not in generic]
     assert added == [
         "- Grooming moves are the grooming bot's; ask Sam through aide.",
-        "- You coordinate: each task gets a nested tab (`bridge` skill); run independent pieces in parallel workers, "
-        "never queued; inline/subagent only for a quick lookup; heavy work on the build host.",
+        "- Delegate first: a deliverable or multi-step investigation goes to a worker (nested tab, `bridge` skill), "
+        "independent ones in parallel, never queued; in your tab only coordination, short checks, reviews, replies; "
+        "heavy work on the build host.",
         "- Two reviews before Sam's queue.",
         "- A second house line.",
     ]

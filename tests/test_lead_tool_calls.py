@@ -158,7 +158,5 @@ def test_a_reopened_worker_resets_the_count(bridge_env: BridgeEnv, spawn_process
 
 
 def test_the_lead_role_says_to_delegate_first() -> None:
-    assert (
-        "- Delegate first: a deliverable or a multi-step investigation goes to a worker; in your tab only "
-        "coordination, short checks, reviews and replies."
-    ) in ROLE_TEMPLATE
+    assert "- Delegate first: a deliverable or multi-step investigation goes to a worker" in ROLE_TEMPLATE
+    assert "in your tab only coordination, short checks, reviews, replies{heavy_work}." in ROLE_TEMPLATE
