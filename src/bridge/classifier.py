@@ -2,6 +2,7 @@
 of what is sent to it."""
 
 import http.client
+import itertools
 import json
 import re
 import time
@@ -55,14 +56,21 @@ def scrub(text: str) -> str:
     return text
 
 
-def find_secret_kinds(text: str) -> list[tuple[int, str]]:
-    """(line number, kind) of each line holding what scrub hides as a secret; never the secret itself."""
-    found: list[tuple[int, str]] = []
-    for number, line in enumerate(text.splitlines(), 1):
-        kind = next((k for k, pattern, hide in _SECRET_RES if k and pattern.sub(hide, line) != line), None)
-        if kind is not None:
-            found.append((number, kind))
+def find_secret_kinds(text: str) -> list[tuple[str, str]]:
+    """(where, kind) for each line holding what scrub hides as a secret, never the secret itself; where none does, for
+    each two lines that hold one read together, as a label above its value or a token wrapped in two."""
+    lines = text.splitlines()
+    found = [(f"line {n}", kind) for n, line in enumerate(lines, 1) if (kind := _find_secret_kind(line))]
+    if found:
+        return found
+    for n, (first, second) in enumerate(itertools.pairwise(lines), 1):
+        if kind := _find_secret_kind(f"{first} {second}") or _find_secret_kind(first + second):
+            found.append((f"lines {n} and {n + 1} read together", kind))
     return found
+
+
+def _find_secret_kind(text: str) -> str | None:
+    return next((kind for kind, pattern, hide in _SECRET_RES if kind and pattern.sub(hide, text) != text), None)
 
 
 def quotes_customer(text: str) -> bool:

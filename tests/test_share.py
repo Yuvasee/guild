@@ -1,5 +1,6 @@
 import http.client
 import json
+import re
 import threading
 from collections.abc import Generator
 from dataclasses import replace
@@ -53,8 +54,12 @@ class Server:
         conn.close()
         return result
 
-    def share(self, page: str, to: str, note: str = "", **headers: str) -> tuple[int, str]:
-        return self.request("POST", "/api/share", {"page": page, "to": to, "note": note}, headers)
+    def share(self, page: str, to: str, note: str = "", digest: str | None = None, **headers: str) -> tuple[int, str]:
+        """With the digest the share page shows, as the browser sends it."""
+        if digest is None:
+            shown = re.search(r'data-digest="([0-9a-f]+)"', self.request("GET", "/share?page=" + page)[1])
+            digest = shown.group(1) if shown else ""
+        return self.request("POST", "/api/share", {"page": page, "to": to, "note": note, "digest": digest}, headers)
 
 
 def start_server(bridge_env: BridgeEnv, monkeypatch: pytest.MonkeyPatch, **config: Any) -> Generator[Server]:
@@ -130,6 +135,11 @@ def test_the_text_keeps_links_off_this_machine_and_drops_scripts_diagrams_and_th
     assert map_html_to_slack_text(PAGE) == (
         "**Plan**\nWe ship the export.\n- See [the PR](https://github.com/Org/app/pull/7)\n- other page"
     )
+
+
+def test_a_pre_block_keeps_its_lines_and_spaces_in_a_code_fence() -> None:
+    page = "<p>Run   it</p><pre>def f():\n    return  1\n</pre>"
+    assert map_html_to_slack_text(page) == "Run it\n```\ndef f():\n    return  1\n```"
 
 
 def test_a_link_to_this_machine_in_any_spelling_stays_plain_text() -> None:
@@ -212,7 +222,7 @@ def test_a_send_that_went_out_changed_is_reported_and_a_second_send_meanwhile_is
     sender = threading.Thread(target=lambda: first.append(server.share("/p/plan/", "Ana")))
     sender.start()
     assert started.wait(10)
-    second = server.share("/p/plan/", "Ana")
+    second = server.share("/p/plan", "Ana")
     release.set()
     sender.join(10)
 
@@ -274,12 +284,49 @@ def test_a_page_or_note_holding_a_secret_is_refused_without_naming_it(
     doc_status, doc_body = server.share("/reviews/Org/app/7/doc", "Ana")
     note_status, note_body = server.share("/p/plan/", "Ana", "the key is api_key=abc123")
 
-    assert "line 3 holds what looks like an API token" in picker and 'id="share-form"' not in picker
+    assert "line 3: what looks like an API token" in picker and 'id="share-form"' not in picker
     assert doc_status == note_status == 409
     assert "a page with a secret is never shared" in json.loads(doc_body)["detail"]
     assert "a password, secret or key after its label" in json.loads(note_body)["detail"]
     assert token not in picker + doc_body and "abc123" not in note_body
     assert server.sent == []
+
+
+def test_a_secret_wrapped_over_two_lines_is_refused_too(bridge_env: BridgeEnv, server: Server, tmp_path: Path) -> None:
+    add_plan_page(bridge_env, tmp_path, "<p>The key is</p><p>ghp_" + "a1B2" * 4 + "</p><p>" + "c3D4" * 5 + "</p>")
+    add_plan_page(bridge_env, tmp_path, "<p>Admin password:</p><p>hunter22</p>", slug="label")
+
+    token_status, token_body = server.share("/p/plan/", "Ana")
+    label_status, label_body = server.share("/p/label/", "Ana")
+
+    assert token_status == label_status == 409 and server.sent == []
+    assert "lines 2 and 3 read together: what looks like an API token" in json.loads(token_body)["detail"]
+    assert "a password, secret or key after its label" in json.loads(label_body)["detail"]
+
+
+def test_a_page_that_changed_after_its_share_page_opened_is_not_sent(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    add_plan_page(bridge_env, tmp_path)
+    shown = server.request("GET", "/share?page=/p/plan/")[1]
+    (tmp_path / "plan" / "index.html").write_text("<p>Rewritten after the preview.</p>")
+
+    status, body = server.share("/p/plan/", "Ana", digest=re.findall(r'data-digest="([0-9a-f]+)"', shown)[0])
+
+    assert status == 409 and "the page changed since this share page opened" in json.loads(body)["detail"]
+    assert server.sent == []
+
+
+def test_a_send_whose_log_line_cannot_be_written_still_says_it_was_sent(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    add_plan_page(bridge_env, tmp_path)
+    (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / SHARES_LOG).mkdir(parents=True)
+
+    status, body = server.share("/p/plan/", "Ana")
+
+    assert status == 200 and len(server.sent) == 1
+    assert json.loads(body)["detail"] == f"Sent to Ana. {LINK} It is not in {SHARES_LOG}: IsADirectoryError."
 
 
 def test_a_pr_sandbox_card_goes_out_with_its_test_logins(

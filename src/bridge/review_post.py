@@ -2,14 +2,17 @@ import json
 import os
 import pwd
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -31,6 +34,7 @@ from bridge.review_worktree import (
     map_row_to_doc_behind,
     map_row_to_doc_heads,
 )
+from bridge.send_gate import APPROVED_ENV, ONCE_ENV, map_send_to_digest
 
 SEND_TOOL = "mcp__claude_ai_Slack__slack_send_message"
 REVIEW_POST_MODEL = "haiku"
@@ -742,17 +746,21 @@ def read_event_blocks(stdout: str) -> Iterator[dict[str, Any]]:
 
 
 def build_send_command(channel_id: str, text: str) -> list[str]:
+    """The send tool is not pre-allowed: in dontAsk mode only the send gate's "allow" lets it run, and the gate allows
+    one call with exactly this channel and text, whatever the text asks the model to do. No setting source is read, so
+    the user's own hooks stay off while the gate's runs."""
     prompt = (
         f"Call {SEND_TOOL} exactly once with exactly this JSON as its input, changing nothing, then stop:\n"
         + json.dumps({"channel_id": channel_id, "message": text}, ensure_ascii=False)
     )
+    gate = {"type": "command", "command": f"{shlex.quote(sys.executable)} -m bridge.send_gate"}
+    settings = {"hooks": {"PreToolUse": [{"matcher": SEND_TOOL, "hooks": [gate]}]}}
     return [
         shutil.which("claude") or "claude", "-p", prompt,
         "--model", REVIEW_POST_MODEL,
-        "--setting-sources", "user",
-        "--settings", '{"disableAllHooks":true}',
+        "--setting-sources", "",
+        "--settings", json.dumps(settings),
         "--tools", "",
-        "--allowedTools", SEND_TOOL,
         "--permission-mode", "dontAsk",
         "--max-turns", "2",
         "--no-session-persistence",
@@ -761,12 +769,12 @@ def build_send_command(channel_id: str, text: str) -> list[str]:
     ]  # fmt: skip
 
 
-def build_send_env() -> dict[str, str]:
+def build_send_env(approved: dict[str, str] | None = None) -> dict[str, str]:
     """launchd sets neither USER nor LOGNAME, and without them claude reads as logged out. claude -p starts its turn
     before the claude.ai connectors connect unless told to wait, and the model then only writes the call as text."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "AGTERM_"))}
     user = pwd.getpwuid(os.getuid()).pw_name
-    return {**env, "USER": user, "LOGNAME": user, "MCP_CONNECTION_NONBLOCKING": "false"}
+    return {**env, "USER": user, "LOGNAME": user, "MCP_CONNECTION_NONBLOCKING": "false", **(approved or {})}
 
 
 def send_to_slack(
@@ -778,6 +786,13 @@ def send_to_slack(
         return SendOutcome(
             FAILED, None, "no channel to send to" if channel_id is not None else "review_channel_id is not set"
         )
+    with tempfile.TemporaryDirectory(prefix="bridge-send-") as gate_dir:
+        # One once-file for every attempt: a retry is only for an attempt that never reached the tool.
+        approved = {APPROVED_ENV: map_send_to_digest(channel, text), ONCE_ENV: str(Path(gate_dir) / "sent")}
+        return _send_attempts(channel, text, still_claimed, build_send_env(approved))
+
+
+def _send_attempts(channel: str, text: str, still_claimed: Callable[[], bool], env: dict[str, str]) -> SendOutcome:
     outcome = SendOutcome(FAILED, None, "not attempted")
     for attempt in range(SEND_ATTEMPTS):
         if attempt:
@@ -791,7 +806,7 @@ def send_to_slack(
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
-                env=build_send_env(),
+                env=env,
                 cwd=state_dir(),
                 stdin=subprocess.DEVNULL,
                 timeout=SEND_TIMEOUT_S,

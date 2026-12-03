@@ -230,6 +230,7 @@ from bridge.shadow_filter import find_start_id as find_shadow_start_id
 from bridge.shadow_filter import run_shadow_tick
 from bridge.share import (
     SHARED_PATH,
+    SHARES_LOG,
     SharedPage,
     ShareError,
     build_share_message,
@@ -237,6 +238,8 @@ from bridge.share import (
     map_card_to_shared_page,
     map_html_to_slack_text,
     map_recipient_to_channel,
+    map_shared_path_to_key,
+    map_text_to_digest,
     record_share,
     render_share_page,
     send_share,
@@ -428,7 +431,7 @@ class DashboardState:
     def __init__(self, config: Config) -> None:
         self.config = config
         self._lock = threading.Lock()
-        self._shares_sending: set[tuple[str, str]] = set()
+        self._shares_sending: set[tuple[tuple[str | None, ...], str]] = set()
         self._reconciled_at = 0.0
         self._tree: tuple[dict[str, object] | None, int | None] = (None, None)
         self._scanned_from: int | None = None
@@ -1388,8 +1391,9 @@ class DashboardState:
         page = self.read_shared_page(path)
         return render_share_page(self.config, path, page) if page is not None else None
 
-    def share(self, path: str, to: str, note: str) -> tuple[bool, str]:
-        """Sends at once: the owner's click on Send is the OK. Every attempt that reaches the sender is recorded."""
+    def share(self, path: str, to: str, note: str, shown_digest: str) -> tuple[bool, str]:
+        """Sends at once: the owner's click on Send is the OK, for the text the share page showed. Every attempt that
+        reaches the sender is recorded."""
         page = self.read_shared_page(path)
         if page is None:
             return False, f"no page to share at {path}"
@@ -1402,8 +1406,10 @@ class DashboardState:
         refusal = find_share_refusal(page, message)
         if refusal is not None:
             return False, f"not shared: {refusal}"
+        if map_text_to_digest(page.text) != shown_digest:
+            return False, "the page changed since this share page opened: reload it to see what would go out"
         # A send can take minutes; a second click, tab or reload meanwhile would post it twice.
-        sending = (path, channel_id)
+        sending = (map_shared_path_to_key(path), channel_id)
         with self._lock:
             if sending in self._shares_sending:
                 return False, f"this page is already being sent to {to}"
@@ -1413,15 +1419,21 @@ class DashboardState:
         finally:
             with self._lock:
                 self._shares_sending.discard(sending)
-        record_share(path, to, channel_id, self.config.user_alias or "user", now_ms(), outcome)
+        try:
+            record_share(path, to, channel_id, self.config.user_alias or "user", now_ms(), outcome)
+            unrecorded = ""
+        except OSError as error:
+            # The message may already be in Slack: say so, and that the log line is missing.
+            log_error("share", f"{path} to {channel_id}: {outcome.state}, not recorded: {error}")
+            unrecorded = f" It is not in {SHARES_LOG}: {type(error).__name__}."
         if outcome.state == FAILED:
-            return False, outcome.detail or "the send failed"
+            return False, (outcome.detail or "the send failed") + unrecorded
         if outcome.state == DRY_RUN:
-            return True, f"Not sent: {outcome.detail}."
+            return True, f"Not sent: {outcome.detail}." + unrecorded
         link = outcome.link or "Its link could not be read."
         # The sender's notes say what went out differs from what was asked: the page's text may have steered it.
         notes = outcome.detail if outcome.detail not in (None, LINK_UNKNOWN) else None
-        return True, f"Sent to {to}. {link}" + (f" Check it: {notes}." if notes else "")
+        return True, f"Sent to {to}. {link}" + (f" Check it: {notes}." if notes else "") + unrecorded
 
     def read_review_image(self, repo: str, number: int, name: str) -> tuple[str, bytes] | None:
         with self._connection() as conn:
@@ -2142,11 +2154,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json(200 if ok else 409, {"ok": ok})
         elif self.path == "/api/share":
             data = self._read_json() or {}
-            page, to, note = data.get("page"), data.get("to"), data.get("note", "")
-            if not isinstance(page, str) or not isinstance(to, str) or not isinstance(note, str):
-                self._json(400, {"ok": False, "detail": "expected {page: string, to: string, note: string}"})
+            page, to, note, digest = data.get("page"), data.get("to"), data.get("note", ""), data.get("digest")
+            if not all(isinstance(value, str) for value in (page, to, note, digest)):
+                detail = "expected {page: string, to: string, note: string, digest: string}"
+                self._json(400, {"ok": False, "detail": detail})
                 return
-            ok, detail = self.state.share(page, to.strip(), note)
+            ok, detail = self.state.share(str(page), str(to).strip(), str(note), str(digest))
             self._json(200 if ok else 409, {"ok": ok, "detail": detail})
         elif match := re.fullmatch(r"/api/sessions/([\w-]+)/jump", self.path):
             ok, detail = self.state.jump(match.group(1))

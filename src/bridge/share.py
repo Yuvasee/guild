@@ -1,6 +1,7 @@
 """Sharing a served page with a colleague or a channel in Slack: the page's text as one message, sent from the owner's
 account by the same sender as review posts. The owner's click on Send is the OK."""
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -22,6 +23,9 @@ SHARED_PATH = re.compile(r"/p/([a-z0-9-]{1,80})/?|/reviews/([\w.-]+/[\w.-]+)/(\d
 _TYPED_CHANNEL = re.compile(r"#[a-z0-9][a-z0-9._-]{0,79}|[CG][A-Z0-9]{6,20}")
 _TEST_NAMESPACE = re.compile(r"pr-\d{1,9}")
 _HIDDEN_TAGS = ("script", "style", "template", "title", "noscript")
+# Control characters no page text holds: they carry a <pre> block's lines through the per-line whitespace clean-up.
+_CODE_MARK = "\x1e"
+_CODE_LINE = "\x1f"
 
 
 class ShareError(Exception):
@@ -38,13 +42,15 @@ class SharedPage:
 
 class _SlackText(HTMLParser):
     """The text a reader sees, one block per line, list items as "- ", headings bold and links that lead off this
-    machine as [text](url). A Mermaid diagram's source is left out: as text it reads as code."""
+    machine as [text](url). A <pre> block stays as written, in a code fence. A Mermaid diagram's source is left out: as
+    text it reads as code."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
         self._hidden: list[str] = []
         self._links: list[tuple[str | None, int]] = []
+        self._pre_at: int | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if self._hidden:
@@ -53,6 +59,8 @@ class _SlackText(HTMLParser):
         values = dict(attrs)
         if tag in _HIDDEN_TAGS or "mermaid" in (values.get("class") or "").split():
             self._hidden = [tag]
+        elif tag == "pre" and self._pre_at is None:
+            self._pre_at = len(self.parts)
         elif tag == "a":
             self._links.append((values.get("href"), len(self.parts)))
         elif tag == "li":
@@ -72,6 +80,10 @@ class _SlackText(HTMLParser):
             if href is not None and _is_shareable_link(href):
                 text = " ".join("".join(self.parts[at:]).split())
                 self.parts[at:] = [href if not text or text == href else f"[{text}]({href})"]
+        elif tag == "pre" and self._pre_at is not None:
+            code = "".join(self.parts[self._pre_at :]).strip("\n")
+            self.parts[self._pre_at :] = ["\n" + _CODE_MARK + code.replace("\n", _CODE_LINE) + "\n"]
+            self._pre_at = None
         elif tag in ("h1", "h2", "h3", "h4"):
             self.parts.append("**\n")
         elif tag in BLOCK_TAGS:
@@ -98,8 +110,14 @@ def map_html_to_slack_text(page: str) -> str:
         reader.close()
     except (AssertionError, ValueError):
         pass
-    lines = (" ".join(line.split()) for line in "".join(reader.parts).split("\n"))
+    lines = (_map_line_to_slack(line) for line in "".join(reader.parts).split("\n"))
     return "\n".join(line for line in lines if line and line != "-" and line != "****")
+
+
+def _map_line_to_slack(line: str) -> str:
+    if line.startswith(_CODE_MARK):
+        return "```\n" + line.removeprefix(_CODE_MARK).replace(_CODE_LINE, "\n") + "\n```"
+    return " ".join(line.split())
 
 
 def map_card_to_shared_page(card: SandboxCard) -> SharedPage:
@@ -133,9 +151,19 @@ def find_share_refusal(page: SharedPage, message: str) -> str | None:
     found = find_secret_kinds(scanned)
     if not found:
         return None
-    where = "; ".join(f"line {number} holds what looks like {kind}" for number, kind in found[:3])
+    where = "; ".join(f"{place}: what looks like {kind}" for place, kind in found[:3])
     more = f" and {len(found) - 3} more lines" if len(found) > 3 else ""
     return f"a page with a secret is never shared: {where}{more}"
+
+
+def map_text_to_digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def map_shared_path_to_key(path: str) -> tuple[str | None, ...]:
+    """One key for every spelling of a page's address, as /p/x and /p/x/."""
+    match = SHARED_PATH.fullmatch(path)
+    return match.groups() if match is not None else (path,)
 
 
 def build_share_message(note: str, page_text: str) -> str:
@@ -208,7 +236,7 @@ form.addEventListener("submit", async (event) => {
     const response = await fetch("/api/share", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Bridge": "1" },
-      body: JSON.stringify({ page: form.dataset.page, to, note: form.note.value }),
+      body: JSON.stringify({ page: form.dataset.page, digest: form.dataset.digest, to, note: form.note.value }),
     });
     const answer = await response.json();
     result.textContent = (answer.ok ? "" : "Not sent: ") + answer.detail;
@@ -224,6 +252,7 @@ def render_share_page(config: Config, path: str, page: SharedPage) -> str:
     """The picker for one page: who gets it, a note, and the text they will read. A page that may not go out shows why,
     with no Send."""
     refusal = find_share_refusal(page, page.text)
+    digest = map_text_to_digest(page.text)
     people = "".join(
         f'<option value="{escape(name)}">{escape(name)}</option>' for name, _ in config.review_mention_people
     )
@@ -234,14 +263,14 @@ def render_share_page(config: Config, path: str, page: SharedPage) -> str:
         else ""
     )
     dry_run = (
-        "<p>review_post_dry_run is on: Send writes the message to a log and sends nothing.</p>"
+        "<p>review_post_dry_run is on: Send only records the share in slack-shares.log and sends nothing.</p>"
         if config.review_post_dry_run
         else ""
     )
     form = (
         f'<p class="share-refusal">This page is not shared: {escape(refusal)}.</p>'
         if refusal
-        else f'<form id="share-form" data-ds-skip data-page="{escape(path)}">'
+        else f'<form id="share-form" data-ds-skip data-page="{escape(path)}" data-digest="{digest}">'
         '<label>To <select name="to"><option value="">Pick a colleague or a channel</option>'
         f'<optgroup label="People">{people}</optgroup>{channel}</select></label>'
         '<label>Or another channel <input name="channel" placeholder="#channel or its id, like C0123456789" '

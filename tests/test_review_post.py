@@ -196,13 +196,8 @@ def test_a_changed_text_or_channel_is_said_on_the_row() -> None:
     assert "differs" in str(map_events_to_outcome("\n".join(lines), "C1", TEXT).detail)
 
 
-def test_the_send_allows_only_the_send_tool_with_hooks_off_and_user_settings() -> None:
+def test_the_send_prompt_carries_the_exact_input() -> None:
     command = build_send_command("C1", TEXT)
-    assert command[command.index("--allowedTools") + 1] == SEND_TOOL
-    assert command[command.index("--tools") + 1] == ""
-    assert command[command.index("--permission-mode") + 1] == "dontAsk"
-    assert command[command.index("--setting-sources") + 1] == "user"
-    assert "disableAllHooks" in command[command.index("--settings") + 1]
     assert json.dumps({"channel_id": "C1", "message": TEXT}, ensure_ascii=False) in command[2]
 
 
