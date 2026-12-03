@@ -95,6 +95,8 @@ _APPROVAL_LEFT = {
     WAITS_ON_PR: "waits on another PR",
     NOT_APPROVED: "an approval",
 }
+BACKPORT_MERGE_PRESS_LEFT = "ready: press Merge"
+"""A backport gets no Publish, so only the owner's Merge press is left for its lead's merge."""
 PROJECT_SHORT_CHARS = 12
 _BACKPORT_WAIT_WORDS = {
     NOT_APPROVED: "an approving review or a waiver",
@@ -134,6 +136,8 @@ def map_row_to_approval_left(
     waits = list_merge_waits(map_row_to_merge_facts(config, row, row["merge_block"], waits_on))
     # The owner's word is the step left once the rest is done, so any other wait shows first.
     waits = tuple(sorted(waits, key=lambda wait: wait == NOT_OWNER_REVIEWED))
+    if waits == (NOT_OWNER_REVIEWED,) and is_backport_base(config.backport_bases, str(row["base"])):
+        return BACKPORT_MERGE_PRESS_LEFT
     # A wait this table lacks is shown by its own name: one unknown wait must not take the whole page down.
     return _APPROVAL_LEFT.get(waits[0], waits[0]) if waits else "ready to merge (lead)"
 

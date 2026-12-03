@@ -2479,6 +2479,13 @@ def test_a_backport_gets_the_merge_button_and_its_press_satisfies_the_guard(tmp_
     assert list_merge_waits(map_row_to_merge_facts(Config(), row, None)) == ()
 
 
+def test_an_approved_green_backport_asks_only_for_a_merge_press_as_it_gets_no_publish(tmp_path: Path) -> None:
+    config = replace(CONFIG, backport_bases=("release/*",))
+    conn = setup_pr(tmp_path, approved_by=("mira",), base="release/1.2")
+    pr = cast(list[dict[str, Any]], map_db_to_reviews(conn, config, 600)["prs"])[0]
+    assert pr["group"] == "backports" and pr["approval_left"] == "ready: press Merge" and not pr["can_publish"]
+
+
 def test_a_merge_ok_for_a_pr_that_keeps_a_sandbox_says_nothing_of_the_sandbox(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, approved_by=("mira",), bot_cleared=True, persist_sandbox=True)
     assert merge_ok_view(conn)["persist_sandbox"] is True
