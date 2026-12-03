@@ -2756,8 +2756,8 @@ function renderQueueTableRow(pr) {
     name.append(mark);
   }
   if (pr.force_approved) {
-    const mark = el("span", "mark", "approved on your order");
-    mark.title = pr.force_approved;
+    const mark = el("span", "mark", pr.force_approved);
+    mark.title = pr.force_approved_why;
     name.append(mark);
   }
   if (pr.issue_missing) {

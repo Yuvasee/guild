@@ -1108,9 +1108,10 @@ def has_merge_ok_at_head(row: sqlite3.Row) -> bool:
     return row["merge_ok_oid"] is not None and row["merge_ok_oid"] == row["head_oid"]
 
 
-def has_force_approval_at_head(row: sqlite3.Row) -> bool:
-    """The review bot approved this head on the owner's order: no review ran."""
-    return row["force_approved_oid"] is not None and row["force_approved_oid"] == row["head_oid"]
+def has_force_approval(row: sqlite3.Row) -> bool:
+    """The review bot's approval was ordered, or the order was sent and not confirmed. Of any head: GitHub keeps that
+    verdict across new commits, and the cached head can lag the one approved."""
+    return row["force_approved_oid"] is not None
 
 
 def is_approved_row(row: sqlite3.Row) -> bool:
@@ -1151,7 +1152,7 @@ def map_row_to_merge_facts(
         colleague_block=map_row_to_colleague_block(row),
         # An approval given on order orders no merge, so "alone" does not apply to it.
         merge_setting=(
-            "after-review" if has_force_approval_at_head(row) else config.autonomy_for("merge", str(row["repo"]))
+            "after-review" if has_force_approval(row) else config.autonomy_for("merge", str(row["repo"]))
         ),
     )
 

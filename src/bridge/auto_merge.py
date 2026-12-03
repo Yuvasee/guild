@@ -19,7 +19,7 @@ from bridge.guard import (
     GITHUB_STALE_S,
     MergeRefusal,
     find_standing_rule_block,
-    has_force_approval_at_head,
+    has_force_approval,
     is_waiting_for_owner_review,
     load_open_siblings,
     map_row_to_colleague_block,
@@ -88,8 +88,8 @@ def map_row_to_own_auto_merge_block(config: Config, row: sqlite3.Row, with_sibli
         return f"no colleague's approval ({config.review_bot_name}'s or a waiver does not count)"
     if not row["bot_cleared"]:
         return f"{config.review_bot_name} has not reviewed its newest commit without asking for changes"
-    if has_force_approval_at_head(row):
-        return f"{config.review_bot_name} approved this head on {owner}'s order, without reviewing it"
+    if has_force_approval(row):
+        return f"{config.review_bot_name}'s approval was ordered by {owner}, without a review"
     if row["checks"] not in (None, "SUCCESS"):
         return f"CI is {str(row['checks']).lower()}"
     if row["merge_state"] != "CLEAN":
@@ -247,7 +247,8 @@ def merge_pr(conn: sqlite3.Connection, config: Config, row: sqlite3.Row, now: in
         claimed = conn.execute(
             """
             UPDATE review_prs SET auto_merge_oid = ?1, auto_merge_error = NULL
-            WHERE ref = ?2 AND head_oid = ?1 AND closed_at IS NULL AND held_at IS NULL AND auto_merge_oid IS NOT ?1
+            WHERE ref = ?2 AND head_oid = ?1 AND closed_at IS NULL AND held_at IS NULL AND force_approved_oid IS NULL
+              AND auto_merge_oid IS NOT ?1
             """,
             (head, ref),
         ).rowcount

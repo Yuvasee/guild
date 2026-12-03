@@ -37,13 +37,16 @@ def force_approve(conn: sqlite3.Connection, config: Config, ref: str, owner_said
         head_oid = _fetch_open_head(path)
     except GitHubError as exc:
         raise UsageError(f"nothing was posted: the PR's head could not be read ({exc})") from exc
-    url, login = _post_approval(config, path, head_oid, map_words_to_approval_body(config, owner_said, head_oid))
+    # Recorded before the post: an approval GitHub took whose answer got lost must never read as a review.
     with transaction(conn):
         conn.execute(
             "UPDATE review_prs SET force_approved_at = ?, force_approved_by = ?, force_approved_oid = ?, "
-            "force_approved_words = ?, force_approved_url = ? WHERE ref = ?",
-            (now_ms(), by, head_oid, owner_said, url, ref),
+            "force_approved_words = ?, force_approved_url = NULL WHERE ref = ?",
+            (now_ms(), by, head_oid, owner_said, ref),
         )
+    url, login = _post_approval(config, path, head_oid, map_words_to_approval_body(config, owner_said, head_oid))
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET force_approved_url = ? WHERE ref = ?", (url, ref))
     try:
         head_after = _fetch_open_head(path)
     except GitHubError:

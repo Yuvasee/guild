@@ -27,7 +27,7 @@ from bridge.guard import (
     READY,
     WAITS_ON_PR,
     find_dependency_wait,
-    has_force_approval_at_head,
+    has_force_approval,
     list_merge_waits,
     load_open_siblings,
     map_row_to_colleague_block,
@@ -543,10 +543,11 @@ def map_row_to_review(
             if row["approval_waived_at"] is not None
             else None
         ),
-        "force_approved": (
-            f"{config.review_bot_name} approved this head on {config.owner_name}'s order, not a review: "
+        "force_approved": map_row_to_force_approval_mark(config, row),
+        "force_approved_why": (
+            f"{config.review_bot_name}, head {str(row['force_approved_oid'])[:DOC_SHA_CHARS]}, no review: "
             f'"{row["force_approved_words"]}"'
-            if has_force_approval_at_head(row)
+            if has_force_approval(row)
             else None
         ),
         "held": f"held for {config.owner_name}" if row["held_at"] is not None else None,
@@ -635,6 +636,14 @@ def map_row_to_restricted_marks(config: Config, row: sqlite3.Row) -> list[str]:
         return []
     files = map_row_to_files(row)
     return [f"{r.label}: needs {r.owner}'s team" for r in config.restricted_paths if any(r.covers(f) for f in files)]
+
+
+def map_row_to_force_approval_mark(config: Config, row: sqlite3.Row) -> str | None:
+    if not has_force_approval(row):
+        return None
+    if row["force_approved_url"] is None:
+        return f"{config.owner_name}'s order to approve not confirmed"
+    return f"approved on {config.owner_name}'s order"
 
 
 def map_row_to_backport_check(row: sqlite3.Row) -> dict[str, object] | None:
