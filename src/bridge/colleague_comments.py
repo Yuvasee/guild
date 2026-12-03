@@ -552,6 +552,8 @@ def release_failed_choice(conn: sqlite3.Connection, item_id: int, error: str) ->
         "UPDATE colleague_calls SET choice = NULL, chosen_at = NULL, reply_error = ? WHERE item_id = ?",
         (error[:ERROR_MAX_CHARS], item_id),
     )
+    # Dismissed while posting: the next try's card shows again.
+    conn.execute("DELETE FROM dismissed_needs WHERE key = ?", (f"colleague-posting:{item_id}",))
 
 
 def finish_choice(

@@ -10,6 +10,7 @@ from test_message_types import MAIN_SCRIPT
 from test_page_input_errors import DOM
 from test_typing import Team, _overdue_message_to  # pyright: ignore[reportPrivateUsage]
 
+from bridge.colleague_comments import release_failed_choice
 from bridge.config import Config, Watcher
 from bridge.feed import dismiss_need, take_new_undelivered_tabs, tell_of_undelivered_tab
 from bridge.guildview import map_db_to_guild
@@ -142,6 +143,16 @@ def test_a_dismissed_lead_down_card_comes_back_at_the_leads_next_downtime(bridge
 
     assert dismissed == []
     assert len(cards()) == 1
+
+
+def test_a_failed_reply_forgets_that_its_posting_card_was_dismissed(bridge_env: BridgeEnv, team: Team) -> None:
+    with bridge_env.connect() as conn:
+        dismiss_need(conn, "colleague-posting:57", AT)
+        dismiss_need(conn, "colleague-posting:571", AT)
+        release_failed_choice(conn, 57, "GitHub refused it")
+        left = [r[0] for r in conn.execute("SELECT key FROM dismissed_needs")]
+
+    assert left == ["colleague-posting:571"]
 
 
 def test_only_the_page_may_dismiss_a_card(bridge_env: BridgeEnv, dashboard: str) -> None:
