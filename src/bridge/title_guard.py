@@ -2,6 +2,8 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from itertools import pairwise
@@ -849,6 +851,161 @@ _GH_TEXT_COMMANDS = frozenset(
     (group, action) for group in ("pr", "issue") for action in ("create", "new", "edit", "comment")
 ) | {("pr", "review")}
 _API_COMMENTS_RE = re.compile(r"/(?:comments|reviews)(?:/\d+(?:/replies)?)?/?(?:\?.*)?$")
+
+
+_GH_RELEASE = _Options(
+    {
+        "repo": "repo", "title": "title", "notes": "body", "notes-file": "body-file", "target": "target",
+        "discussion-category": "discussion-category", "notes-start-tag": "notes-start-tag",
+    },
+    {"R": "repo", "t": "title", "n": "body", "F": "body-file"},
+)  # fmt: skip
+_GH_WRITE_ACTIONS = {
+    "pr": ("create", "new", "edit", "comment", "review"),
+    "issue": ("create", "new", "edit", "comment"),
+    "release": ("create", "new", "edit"),
+}
+_GH_URL_REPO_RE = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/(?:pull|issues|releases)/")
+_API_REPO_RE = re.compile(r"(?:^|\.com/|^/)repos/([\w.-]+/[\w.-]+)")
+_GATE_HIT_RE = re.compile(r"^(PRIVATE|PATTERN)  commit message:(\d+): (?:([\w-]+) )?", re.M)
+_LEAK_GATE = "scripts/leak-gate.py"
+_LEAK_GATE_TIMEOUT_S = 2.0
+
+
+def find_leak_refusal(conn: sqlite3.Connection | None, command: str, cwd: str) -> str | None:
+    """Why a gh command would send GitHub text that its repo's leak-gate refuses, or that cannot be read to check;
+    None when it is fine or no known checkout of the repo has the gate configured. conn finds the checkouts of a repo
+    other than the one the command runs in."""
+    if "gh" not in command:
+        return None
+    for call in _list_gh_calls(command, cwd):
+        if any(a in ("-h", "--help") for a in call.args):
+            continue
+        written = _read_gh_written_texts(call, command)
+        if written is None:
+            continue
+        repo, texts = written
+        root = _find_gated_checkout(conn, repo, call.directory or cwd)
+        if root is None:
+            continue
+        if not all(text.known for _, text in texts):
+            return (
+                f"bridge: {root} has a leak-gate, and the text of this gh command cannot be read to check it (stdin, "
+                "a shell variable, backticks or substitution, or a file that is missing or written by the same "
+                "command). Write the text to a file first, then pass it by path: --body-file <file>, or for gh api "
+                "-F body=@<file>."
+            )
+        if problems := _run_leak_gate(root, texts):
+            return (
+                f"bridge: the leak-gate of {root} refuses this text before it reaches GitHub: {problems}. Reword it; "
+                f"`python3 {_LEAK_GATE} --commit-msg <file>` in that checkout shows the matched words."
+            )
+    return None
+
+
+def _read_gh_written_texts(call: _GhCall, command: str) -> tuple[str | None, list[tuple[str, _Text]]] | None:
+    """The repo a gh command names (None: the one it runs in) and the titles and bodies it writes there; None for a
+    command that writes none."""
+    texts: list[tuple[str, _Text]] = []
+    if call.args[:1] == ["api"]:
+        found, positional = _scan(call.args[1:], _GH_API)
+        if not positional or [v.upper() for k, v in found if k == "method"][-1:] in (["GET"], ["HEAD"]):
+            return None
+        for key, value in found:
+            name, eq, text = value.partition("=")
+            if key == "input":
+                texts.append(("input", _read_written_text({"body-file": [value]}, call, command)))
+            elif key in ("field", "raw-field") and eq and (name in ("title", "body") or name.endswith("[body]")):
+                from_file = key == "field" and text.startswith("@")
+                values = {"body-file": [text[1:]]} if from_file else {"body": [text]}
+                texts.append((name, _read_written_text(values, call, command)))
+        path = _API_REPO_RE.search(positional[0])
+        repo = path.group(1) if path else _read_repo([call.env.get("GH_REPO", "")], None)
+    else:
+        group, i = _read_positional(call.args, 0)
+        action, _ = _read_positional(call.args, i)
+        if action not in _GH_WRITE_ACTIONS.get(group or "", ()):
+            return None
+        options = _GH_RELEASE if group == "release" else _GH_PR_ANSWER if action == "review" else _GH_ISSUE_PR
+        found, positional = _scan(call.args, options)
+        values: dict[str, list[str]] = {}
+        for key, value in found:
+            values.setdefault(key, []).append(value)
+        if "title" in values:
+            texts.append(("title", _read_written_text({"body": values["title"]}, call, command)))
+        if "body" in values or "body-file" in values:
+            texts.append(("body", _read_written_text(values, call, command)))
+        url = next((m for word in positional if (m := _GH_URL_REPO_RE.search(word))), None)
+        named = values.get("repo", [])[-1:] or [call.env.get("GH_REPO", "")]
+        repo = url.group(1) if url else _read_repo(named, None)
+    return (repo, texts) if texts else None
+
+
+def _read_written_text(values: dict[str, list[str]], call: _GhCall, command: str) -> _Text:
+    text = _read_body(values, call.directory, command)
+    inline = "" if "body-file" in values else values["body"][-1].strip()
+    # Under a quoted delimiter the shell expands nothing, so backticks and $ in a heredoc are the text itself.
+    if (heredoc := _HEREDOC_SUBSTITUTION_RE.match(inline)) and heredoc.group(1):
+        return _Text(text.text, True)
+    return text
+
+
+def _find_gated_checkout(conn: sqlite3.Connection | None, repo: str | None, directory: str) -> str | None:
+    """A checkout of repo (the directory's own when None) that has the leak-gate configured."""
+    facts = read_repo_facts(directory)
+    own_repo = facts.repo if facts else None
+    wanted = (repo or own_repo or "").casefold()
+    roots = [facts.repo_root] if facts and (repo is None or wanted == (own_repo or "").casefold()) else []
+    if conn is not None and wanted:
+        rows = conn.execute(
+            "SELECT repo_root FROM instances WHERE lower(repo) = ? AND repo_root IS NOT NULL "
+            "GROUP BY repo_root ORDER BY max(last_observed_at) DESC",
+            (wanted,),
+        )
+        roots += [str(row[0]) for row in rows]
+    return next((root for root in roots if _has_leak_gate(root)), None)
+
+
+def _has_leak_gate(root: str) -> bool:
+    if not os.path.isfile(os.path.join(root, _LEAK_GATE)):
+        return False
+    if os.environ.get("GUILD_LEAK_DIR"):
+        return True
+    configured = subprocess.run(
+        ["git", "-C", root, "config", "--get", "guild.leakDir"], capture_output=True, text=True, timeout=1
+    )
+    return bool(configured.stdout.strip())
+
+
+def _run_leak_gate(root: str, texts: list[tuple[str, _Text]]) -> str:
+    """The gate's findings as places and kinds, never the matched words, which may be secret; empty when clean."""
+    deadline = time.monotonic() + _LEAK_GATE_TIMEOUT_S
+    problems: list[str] = []
+    for name, text in texts:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as file:
+            # The gate reads the file as a commit message and skips lines starting with #, as markdown headings do.
+            file.write("".join(f" {line}\n" for line in text.text.splitlines()))
+            file.flush()
+            try:
+                done = subprocess.run(
+                    [sys.executable, "-I", _LEAK_GATE, "--commit-msg", file.name],
+                    cwd=root,
+                    capture_output=True,
+                    text=True,
+                    timeout=max(0.1, deadline - time.monotonic()),
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return "the gate did not finish, so nothing was checked"
+        if done.returncode == 0:
+            continue
+        hits = [
+            f"{name} line {line}: {'a private word' if label == 'PRIVATE' else f'pattern {kind}'}"
+            for label, line, kind in _GATE_HIT_RE.findall(done.stdout)
+        ]
+        if not hits:
+            return f"the gate failed (exit {done.returncode}): {done.stderr.strip().splitlines()[-1:]}"
+        problems += hits
+    return "; ".join(dict.fromkeys(problems))
 
 
 def find_unsourced_owner_refusal(

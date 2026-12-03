@@ -14,4 +14,5 @@
 - Writing an adapter (task tracker, chat, code host): [docs/adapters.md](docs/adapters.md).
 - `scripts/leak-gate.py` refuses a commit or push that names what an install keeps private; its lists live outside
   the repo (`GUILD_LEAK_DIR` or `git config guild.leakDir`). Install it as `pre-commit` (`--staged`), `commit-msg`
-  (`--commit-msg "$1"`) and `pre-push` (`--pre-push`) hooks in a clone that must not leak.
+  (`--commit-msg "$1"`) and `pre-push` (`--pre-push`) hooks in a clone that must not leak. Where a checkout has it
+  configured, the PreToolUse guard also runs it on the titles and bodies `gh` would send to GitHub.
