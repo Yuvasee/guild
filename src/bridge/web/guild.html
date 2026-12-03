@@ -87,26 +87,24 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #pages > a, #pages summary { color: var(--soft); text-decoration: none; }
 #pages > a:hover, #pages summary:hover { color: var(--ink); }
 /* A click opens the details under its row, right-aligned, so on a phone it never runs off the screen. */
-#top, #leads > header { position: relative; }
+#top { position: relative; }
 .pop { margin: 0; font-size: inherit; color: inherit; }
 .pop > summary { display: inline-flex; align-items: center; list-style: none; cursor: pointer; }
 .pop > summary::-webkit-details-marker { display: none; }
 .pop > .panel { position: absolute; z-index: 10; right: 0; top: calc(100% + 6px); width: max-content; max-width: min(440px, calc(100vw - 32px)); padding: 10px 12px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); font-size: 12px; line-height: 1.6; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
 .pop > .panel a { display: block; padding: 2px 0; font-size: 13px; color: var(--ink); text-decoration: none; }
 .pop > .panel a:hover { text-decoration: underline; }
-#laptop { font-size: 12px; }
-#laptop > summary { color: var(--soft); }
-#laptop.bad > summary { color: var(--stuck); font-weight: 600; }
 
 /* Stays on screen while the page scrolls; a narrow screen scrolls the bar sideways, never the page. */
 #sections { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 26px; padding: 8px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line); }
 #sections::-webkit-scrollbar { display: none; }
-#sections a { flex: none; padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); text-decoration: none; white-space: nowrap; }
-#sections a:hover { color: var(--ink); }
-#sections a.current { background: var(--row); color: var(--ink); font-weight: 600; }
+#sections > a { flex: none; padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); text-decoration: none; white-space: nowrap; }
+#sections > a:hover { color: var(--ink); }
+#sections > a.current { background: var(--row); color: var(--ink); font-weight: 600; }
 /* Light, dark or the system's, kept at the bar's right end even when a narrow bar scrolls. */
 /* Chrome sticks it inside the bar's padding; the shadow covers that strip, so no tab shows past it. */
-#theme-switch { position: sticky; right: 0; flex: none; display: flex; gap: 2px; margin-left: auto; padding: 2px 0 2px 8px; background: var(--bg); box-shadow: var(--gutter) 0 0 var(--bg); }
+#bar-end { position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 10px; margin-left: auto; padding: 2px 0 2px 8px; background: var(--bg); box-shadow: var(--gutter) 0 0 var(--bg); }
+#theme-switch { display: flex; gap: 2px; }
 #theme-switch button { min-width: 30px; padding: 2px 8px; border-radius: 8px; font-size: 13px; color: var(--soft); }
 #theme-switch button:hover { color: var(--ink); }
 #theme-switch button[aria-pressed="true"] { background: var(--row); color: var(--ink); font-weight: 600; }
@@ -272,32 +270,46 @@ header .end { margin-left: auto; }
 .lead .asks { font-size: 12px; color: var(--soft); white-space: nowrap; cursor: help; }
 .lead .asks.late { color: var(--stuck); font-weight: 600; }
 
-/* A lead: its name line, then one row per work chunk, with Linear issues and PRs in columns of their own. */
-.lead + .lead { margin-top: 22px; }
-.lead .head, .chunk { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 26%) minmax(0, 32%); gap: 0 18px; padding: 0 12px; }
-.lead .head { align-items: baseline; margin-bottom: 4px; }
-/* Wraps, so a narrow first column pushes asks and the worker count to a second line, not over the column labels. */
-.lead .who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; min-width: 0; }
-.lead .colhead { font-size: 12px; color: var(--faint); }
-.lead .name { font-size: 15px; font-weight: 600; white-space: nowrap; }
+/* The Leads menu sits in the bar, which scrolls sideways on a narrow screen and would clip a panel inside it, so the
+   panel is fixed to the window and placeLeadsPanel puts it under the bar. */
+#leads > summary { padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+#leads > summary:hover, #leads[open] > summary { color: var(--ink); }
+#leads[open] > summary { background: var(--row); }
+#leads > summary .stuck { color: var(--stuck); font-weight: 600; }
+/* Right-aligned with the page's text column: main is at most 1680px wide and centred, with --gutter inside. */
+#leads > .menu { position: fixed; z-index: 10; top: 48px; right: calc(max(0px, (100vw - 1680px) / 2) + var(--gutter)); width: min(640px, calc(100vw - 2 * var(--gutter))); overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 4px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); font-size: 13px; line-height: 1.5; }
+#laptop { margin: 0; padding: 0 12px 6px; font-size: 12px; color: var(--soft); }
+#laptop > summary { cursor: pointer; }
+#laptop.bad > summary { color: var(--stuck); font-weight: 600; }
+#laptop > div { padding: 4px 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+#leads-list > .note { padding: 6px 12px; }
+/* A lead: its name line, its focus cut to one line, one line per worker, then its work folded. */
+.lead { padding: 6px 0; border-top: 1px solid var(--line); }
+.lead .who { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 9px; min-width: 0; padding: 0 12px; }
+/* At most the line beside its dot, so a long tab name is cut rather than pushed under the dot. */
+.lead .name { max-width: calc(100% - 19px); overflow: hidden; text-overflow: ellipsis; font-size: 14px; font-weight: 600; white-space: nowrap; }
 .lead button.name:hover { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--faint); }
-.lead .word { font-size: 12px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lead .word { font-size: 12px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 100%; }
 .lead .word.you { color: var(--you); font-weight: 600; }
 .lead .word.stuck { color: var(--stuck); font-weight: 600; }
 .lead .word.unknown { color: var(--faint); }
+.lead > .focus { padding: 0 12px 1px 28px; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lead .who .refs { display: flex; gap: 0 8px; font-size: 12px; }
+.lead .who .ref a { font-weight: 500; }
 /* One line per worker: the PRs it holds never shrink, so their numbers stay findable; a long focus is cut instead. */
-.lead .worker { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 1px 12px 1px 26px; font-size: 12px; line-height: 20px; color: var(--soft); white-space: nowrap; min-width: 0; }
+.lead .worker { display: flex; align-items: baseline; gap: 0 10px; padding: 1px 12px 1px 28px; font-size: 12px; line-height: 20px; color: var(--soft); white-space: nowrap; min-width: 0; }
 .lead .worker .task { display: flex; align-items: center; gap: 6px; flex: none; color: var(--ink); }
 .lead .worker .task:hover { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--faint); }
 .lead .worker .refs { display: flex; gap: 0 8px; flex: none; }
-.lead .who .refs { display: flex; gap: 0 8px; font-size: 12px; }
-.lead .who .ref a { font-weight: 500; }
 .lead .worker .ref a { font-weight: 500; }
 .lead .worker .focus { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.lead .worker + .chunk, .lead .worker + .quiet { margin-top: 4px; }
 .lead .cap { font-size: 12px; color: var(--faint); white-space: nowrap; }
 .lead .cap.full { color: var(--stuck); font-weight: 600; }
-.lead .quiet { font-size: 13px; color: var(--faint); padding: 6px 12px; }
+.lead .work { margin: 0; padding: 2px 12px 0 28px; color: var(--ink); }
+.lead .work > summary { width: max-content; font-size: 12px; color: var(--soft); cursor: pointer; }
+.lead .work > summary:hover { color: var(--ink); }
+.lead .work .chunk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; padding: 4px 8px; font-size: 12px; }
+.lead .quiet { font-size: 12px; color: var(--faint); padding: 0 12px 0 28px; }
 
 /* The PR pipeline breaks out of the text column: its stages read left to right. */
 .tablewrap { overflow-x: auto; }
@@ -459,8 +471,6 @@ details td.what { color: var(--faint); font-weight: 400; }
   #top .end, #pages { column-gap: 8px; }
   /* Beside the name, so it never wraps onto a line of its own. */
   #top .alive { position: absolute; right: 0; top: 12px; }
-  .lead .head, .chunk { grid-template-columns: minmax(0, 1fr); }
-  .lead .colhead { display: none; }
   th.what { width: 40%; } th.why, td.why { display: none; }
   /* Each PR is a card: number and title; who, size, CI, review and merge; then doc, review checkout and Slack. */
   .tablewrap { overflow: visible; }
@@ -515,7 +525,7 @@ details td.what { color: var(--faint); font-weight: 400; }
 <body>
 <main>
   <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="pages"><a href="/pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a><details id="links" class="pop" hidden><summary>Links ▾</summary><div class="panel"></div></details></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
-  <nav id="sections" aria-label="Sections"><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></nav>
+  <nav id="sections" aria-label="Sections"><span id="bar-end"><details id="leads" class="pop"><summary>Leads ▾</summary><div class="menu"><details id="laptop" hidden><summary></summary><div></div></details><div id="leads-list"></div></div></details><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
 
   <!--
     A section: <section id=X class=section hidden><header><h2>…</h2></header><div class=body></div></section>,
@@ -527,10 +537,6 @@ details td.what { color: var(--faint); font-weight: 400; }
   </div>
   <section id="queue" class="section" data-tab="PRs" hidden><header><h2>PRs</h2><span class="note" id="priority"></span><span class="note end" id="queue-fresh"></span></header><div class="body"></div></section>
   <section id="colleagues" class="section" data-tab="Comments" hidden><header><h2>Colleague comments</h2><span class="note">on our PRs, only what waits for a reply, a draft or your choice</span></header><div class="body"></div></section>
-  <section id="leads" class="section" data-tab="Leads"><header>
-    <h2>Team Leads</h2>
-    <details id="laptop" class="pop end" hidden><summary></summary><div class="panel"></div></details>
-  </header><div class="body"></div></section>
   <section id="spend" class="section" data-tab="Spend" hidden><header><h2>Spend this week</h2><span class="note" id="spend-note"></span></header><div class="body"></div></section>
   <section id="resources" class="section" data-tab="Resources" hidden><header><h2>Resources in use</h2></header><div class="body"></div></section>
   <section id="chat" class="section" data-tab="Chat"><header>
@@ -1473,13 +1479,30 @@ function renderLeadRow(lead) {
       : "live workers under this lead, resting ones included; at most " + lead.worker_cap;
     who.append(cap);
   }
-  const head = el("div", "head");
-  head.append(who, el("span", "colhead", "Linear"), el("span", "colhead", "PRs"));
   const block = el("div", "lead");
-  block.append(head, ...lead.workers.map(renderWorkerLine));
-  if (lead.work.length) block.append(...lead.work.map(renderChunk));
-  else block.append(el("div", "quiet", "No work declared"));
+  block.append(who);
+  if (lead.focus) {
+    const focus = el("div", "focus", lead.focus);
+    focus.title = lead.focus;
+    block.append(focus);
+  }
+  block.append(...lead.workers.map(renderWorkerLine));
+  if (lead.work.length) block.append(renderLeadWork(lead));
+  else block.append(el("div", "quiet", "No assignments"));
   return block;
+}
+
+// A lead's assignments stay folded unless opened, and stay open across refreshes once opened.
+const openLeadWork = new Set();
+
+function renderLeadWork(lead) {
+  const fold = el("details", "work");
+  fold.append(el("summary", null, plural(lead.work.length, "assignment")));
+  const newestFirst = lead.work.slice().sort((a, b) => (b.set_at || 0) - (a.set_at || 0));
+  fold.append(...newestFirst.map(renderChunk));
+  fold.open = openLeadWork.has(lead.name);
+  fold.ontoggle = () => fold.open ? openLeadWork.add(lead.name) : openLeadWork.delete(lead.name);
+  return fold;
 }
 
 function renderWorkerLine(worker) {
@@ -1646,7 +1669,7 @@ function renderAsks() {
     rest.dataset.key = "more:" + title + more;
     wanted.push(rest);
   };
-  // The Team Leads section is rebuilt only when it changes, so the age on its rows is kept current here.
+  // The Leads menu is rebuilt only when it changes, so the age on its rows is kept current here.
   for (const word of document.querySelectorAll(".lead .asks[data-oldest]")) {
     const text = leadAsksText(Number(word.dataset.open), Number(word.dataset.oldest));
     if (word.textContent !== text) word.textContent = text;
@@ -1660,12 +1683,32 @@ function renderAsks() {
 }
 
 function renderLeads() {
-  const box = showSection("leads", 1);
   if (!changed("leads", state.leads)) return;
-  box.replaceChildren();
-  if (!state.leads.length) box.append(el("div", "note", "No team leads yet."));
-  for (const lead of state.leads) box.append(renderLeadRow(lead));
+  const menu = document.getElementById("leads");
+  const summary = menu.children[0];
+  const panel = menu.children[1];
+  const working = state.leads.filter((lead) => lead.state === "working").length;
+  const stuck = state.leads.filter((lead) => lead.state === "stuck").length;
+  summary.replaceChildren("Leads · " + working + " working");
+  if (stuck) summary.append(" · ", el("span", "stuck", stuck + " stuck"));
+  summary.append(" ▾");
+  summary.title = plural(state.leads.length, "team lead") + "; click for what each does now";
+  const scrolled = panel.scrollTop;
+  const list = document.getElementById("leads-list");
+  list.replaceChildren(...state.leads.map(renderLeadRow));
+  if (!state.leads.length) list.append(el("div", "note", "No team leads yet."));
+  panel.scrollTop = scrolled;
 }
+
+function placeLeadsPanel() {
+  const menu = document.getElementById("leads");
+  if (!menu.open) return;
+  const top = document.getElementById("sections").getBoundingClientRect().bottom + 6;
+  const panel = menu.children[1];
+  panel.style.top = top + "px";
+  panel.style.maxHeight = Math.max(160, window.innerHeight - top - 12) + "px";
+}
+document.getElementById("leads").addEventListener("toggle", placeLeadsPanel);
 
 function renderChips() {
   const box = document.getElementById("chips");
@@ -3119,7 +3162,7 @@ function renderLinks() {
   }));
 }
 
-// The laptop's own signals sit with the team leads, whose workers they count, not in the page's top row.
+// The laptop's own signals sit on top of the Leads menu, with the workers they count, not in the page's top row.
 function renderLaptop() {
   const box = document.getElementById("laptop");
   const parts = [laptopLoadCount(state.agents), diskFree(state.disk)].filter(Boolean);
@@ -3179,7 +3222,7 @@ function renderSectionTabs() {
 
 // A section the page hides has no tab; the current one is the last whose top has passed under the bar.
 function renderSectionNav() {
-  const tabs = [...document.querySelectorAll("#sections a")];
+  const tabs = [...document.querySelectorAll("#sections > a")];
   for (const tab of tabs) tab.hidden = document.getElementById(tab.hash.slice(1)).hidden;
   const shown = tabs.filter((tab) => !tab.hidden);
   const line = document.getElementById("sections").getBoundingClientRect().bottom + 24;
@@ -3195,6 +3238,7 @@ document.addEventListener("scroll", () => {
   requestAnimationFrame(() => {
     sectionNavQueued = false;
     renderSectionNav();
+    placeLeadsPanel();
   });
 }, { passive: true });
 

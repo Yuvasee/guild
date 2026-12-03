@@ -204,6 +204,7 @@ def map_db_to_guild(
                 "tint": _find_tint_of_lead(lead, tree, tab_id),
                 "surface": lead.surface,
                 **map_states_to_rollup(own, workers),
+                "focus": session.focus if session else None,
                 "holds": holds_of.get(conversation, []) if conversation else [],
                 "workers": workers,
                 "worker_count": worker_count,

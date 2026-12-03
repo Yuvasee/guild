@@ -447,7 +447,7 @@ def test_resources_list_environments_before_branches_and_prs(
     assert [(c["kind"], c["label"]) for c in claims] == [("env", "staging"), ("branch", "feat-x"), ("pr", "web#9")]
 
 
-def test_a_worker_shows_its_focus_and_the_prs_and_issues_it_holds_and_its_lead_shows_its_own(
+def test_a_worker_and_its_lead_each_show_their_focus_and_the_prs_and_issues_they_hold(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
     team = Team(bridge_env, spawn_process)
@@ -456,6 +456,7 @@ def test_a_worker_shows_its_focus_and_the_prs_and_issues_it_holds_and_its_lead_s
         assert bridge_env.cli("claim", resource, "--reason", "why", "--offline", pid=team.b).returncode == 0
     assert bridge_env.cli("claim", "pr:acme/web#9", "--reason", "why", "--offline", pid=team.a).returncode == 0
     assert bridge_env.cli("focus", "fixing review comments on web#3141", pid=team.b).returncode == 0
+    assert bridge_env.cli("focus", "planning the data export", pid=team.a).returncode == 0
     now = int(time.time() * 1000)
     tab: dict[str, object] = {"id": "TAB-B", "name": "Review fixes", "parent": "TAB-A", "status": "active"}
     tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [tab]}]}
@@ -470,6 +471,7 @@ def test_a_worker_shows_its_focus_and_the_prs_and_issues_it_holds_and_its_lead_s
         {"ref": "issue:ACME-12", "label": "ACME-12", "url": "https://example.test/issue:ACME-12"},
     ]
     assert lead["holds"] == [{"ref": "pr:acme/web#9", "label": "web#9", "url": "https://example.test/pr:acme/web#9"}]
+    assert lead["focus"] == "planning the data export"
 
 
 def test_page_has_a_favicon_no_external_loads_and_never_says_idle() -> None:
