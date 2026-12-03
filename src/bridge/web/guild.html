@@ -249,6 +249,7 @@ header .end { margin-left: auto; }
 
 /* Asks: a folded bar under Questions and Answers with the counts; open, every active ask in a box of limited height. */
 #asks { max-width: 190ch; margin-left: auto; margin-right: auto; }
+#asks-list { margin-top: 0; font-size: inherit; color: inherit; }
 #asks-list > summary { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 6px 12px; border-radius: 10px; background: var(--row); cursor: pointer; }
 #asks-list > summary::-webkit-details-marker { display: none; }
 #asks-list > summary::before { content: "▸"; font-size: 15px; color: var(--soft); }
@@ -556,7 +557,7 @@ details td.what { color: var(--faint); font-weight: 400; }
   <section id="asks" class="section">
     <details id="asks-list"><summary><h2>Asks</h2><span id="asks-count"></span><span id="asks-status"></span></summary><div class="body"></div></details>
     <form class="compose" id="ask-compose">
-      <textarea id="ask-text" rows="1" placeholder="A new ask, short or long; ⌘/Ctrl+Enter sends it to the assistant"></textarea>
+      <textarea id="ask-text" rows="1" placeholder="A new ask, any size; ⌘/Ctrl+Enter sends"></textarea>
       <button type="submit">Send</button>
     </form>
     <div class="input-error" data-error-for="ask-compose" role="alert" hidden></div>
