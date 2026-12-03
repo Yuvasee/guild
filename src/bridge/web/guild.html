@@ -275,7 +275,7 @@ header .end { margin-left: auto; }
 #leads > summary { padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); white-space: nowrap; }
 #leads > summary:hover, #leads[open] > summary { color: var(--ink); }
 #leads[open] > summary { background: var(--row); }
-#leads > summary .stuck { color: var(--stuck); font-weight: 600; }
+#leads > summary .stuck, #leads.laptop-bad > summary { color: var(--stuck); font-weight: 600; }
 /* Right-aligned with the page's text column: main is at most 1680px wide and centred, with --gutter inside. */
 #leads > .menu { position: fixed; z-index: 10; top: 48px; right: calc(max(0px, (100vw - 1680px) / 2) + var(--gutter)); width: min(640px, calc(100vw - 2 * var(--gutter))); overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 4px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); font-size: 13px; line-height: 1.5; }
 #laptop { margin: 0; padding: 0 12px 6px; font-size: 12px; color: var(--soft); }
@@ -3175,6 +3175,8 @@ function renderLaptop() {
   box.dataset.shown = signature;
   const [summary, panel] = box.children;
   box.classList.toggle("bad", parts.some((part) => part.bad));
+  // Inside a closed menu the warning would go unseen, so the menu's button turns red with it.
+  document.getElementById("leads").classList.toggle("laptop-bad", parts.some((part) => part.bad));
   summary.textContent = "Laptop · " + parts.map((part) => part.short).join(" · ");
   summary.title = parts.map((part) => part.tip).join("\n\n");
   panel.textContent = parts.map((part) => part.name + "\n" + part.tip).join("\n\n");

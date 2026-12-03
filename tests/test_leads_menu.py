@@ -14,7 +14,8 @@ class Node {
     this.textContent = ""; this.title = ""; this.hidden = false; this.open = false; this.scrollTop = 0; }
   get classList() {
     const names = () => this.className.split(" ").filter(Boolean);
-    return { contains: (n) => names().includes(n), toggle: () => {}, add: () => {}, remove: () => {} };
+    const toggle = (n, on) => { this.className = [...names().filter((m) => m !== n), ...(on ? [n] : [])].join(" "); };
+    return { contains: (n) => names().includes(n), toggle, add: () => {}, remove: () => {} };
   }
   append(...nodes) { for (const n of nodes) this.children.push(typeof n === "string" ? { text: n } : n); }
   replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
@@ -30,8 +31,10 @@ const stub = () => new Proxy(function () {}, {
   set: () => true,
   apply: () => stub(),
 });
-const nodes = { leads: new Node("details"), "leads-list": new Node("div"), sections: new Node("nav") };
+const nodes = { leads: new Node("details"), "leads-list": new Node("div"), sections: new Node("nav"),
+                laptop: new Node("details") };
 nodes.leads.append(new Node("summary"), new Node("div"));
+nodes.laptop.append(new Node("summary"), new Node("div"));
 globalThis.document = new Proxy({
   createElement: (tag) => new Node(tag),
   getElementById: (id) => nodes[id] || stub(),
@@ -108,6 +111,14 @@ eq(all(list.children[0], "work")[0].open, false);
 placeLeadsPanel();
 eq(panel.style.top, "46px");
 eq(panel.style.maxHeight, "742px");
+// A low disk warning sits in the closed menu, so the menu's button carries it.
+state.disk = { free: 20e9, total: 500e9, used_pct: 96, at: 0, low: true };
+renderLaptop();
+eq(menu.classList.contains("laptop-bad"), true);
+state.disk = { ...state.disk, free: 200e9, used_pct: 60, low: false };
+renderLaptop();
+eq(menu.classList.contains("laptop-bad"), false);
+
 window.innerHeight = 30;
 placeLeadsPanel();
 eq(panel.style.maxHeight, "0px");

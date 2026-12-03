@@ -205,7 +205,9 @@ def map_db_to_guild(
                 "surface": lead.surface,
                 **map_states_to_rollup(own, workers),
                 "focus": None
-                if session is None or (conversation and is_conversation_locked(conn, config, conversation))
+                if session is None
+                or session.status in ("offline", "ended")
+                or (conversation and is_conversation_locked(conn, config, conversation))
                 else session.focus,
                 "holds": holds_of.get(conversation, []) if conversation else [],
                 "workers": workers,

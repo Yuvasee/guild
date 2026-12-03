@@ -473,6 +473,12 @@ def test_a_worker_and_its_lead_each_show_their_focus_and_the_prs_and_issues_they
     ]
     assert lead["holds"] == [{"ref": "pr:acme/web#9", "label": "web#9", "url": "https://example.test/pr:acme/web#9"}]
     assert lead["focus"] == "planning the data export"
+    with bridge_env.connect() as conn:
+        conn.execute("UPDATE instances SET status = 'ended' WHERE pid = ?", (team.a,))
+        offline = map_db_to_guild(conn, Config(), now, lambda ref: "", tree, now, {}, now)
+    assert cast(list[dict[str, Any]], offline["leads"])[0]["focus"] is None, (
+        "a lead with no live session does nothing now"
+    )
 
 
 def test_page_has_a_favicon_no_external_loads_and_never_says_idle() -> None:
