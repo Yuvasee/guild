@@ -79,6 +79,8 @@ ROLE_TEMPLATE = "\n".join(
         "{grooming}",
         "- You coordinate: each task gets a nested tab (`bridge` skill); run independent pieces in parallel workers, "
         "never queued; inline/subagent only for a quick lookup{heavy_work}.",
+        "- Delegate first: a deliverable or a multi-step investigation goes to a worker; in your tab only "
+        "coordination, short checks, reviews and replies.",
         '- Team board: `bridge board "…" --type heads-up|question|report|handoff`, one line, what others must not '
         "collide with; @name only for a lead needed now.",
         "- A board broadcast needs no reply; ack only a post to you (@name, handoff) or a claim conflict: "
@@ -626,6 +628,25 @@ def take_lead_role(conn: sqlite3.Connection, config: Config, surface: str | None
         (conversation_id, lead.name),
     )
     return lead if updated.rowcount else None
+
+
+def add_tool_calls_since_worker(
+    conn: sqlite3.Connection, surface: str | None, added: int, limit: int
+) -> tuple[str, int] | None:
+    """(lead's display name, new count); None off a lead's tab and once its count reached the limit."""
+    row = conn.execute(
+        """
+        UPDATE leads SET tool_calls_since_worker = tool_calls_since_worker + ?1
+        WHERE surface = ?2 AND retired_at IS NULL AND tool_calls_since_worker < ?3
+        RETURNING display_name, tool_calls_since_worker
+        """,
+        (added, surface, limit),
+    ).fetchone()
+    return (str(row[0]), int(row[1])) if row else None
+
+
+def reset_tool_calls_since_worker(conn: sqlite3.Connection, surface: str | None) -> None:
+    conn.execute("UPDATE leads SET tool_calls_since_worker = 0 WHERE surface = ?", (surface,))
 
 
 def convert_lead_to_role(lead: Lead, config: Config) -> str:

@@ -262,6 +262,9 @@ class Config:
     """Folder of this install's own texts (house rules), one <slot>.md per named slot; empty uses the generic texts."""
     people_dir: str = ""
     """Local folder whose people.toml holds the keys about people (PEOPLE_KEYS); set, config.toml may not hold them."""
+    lead_tool_calls_without_worker: int = 60
+    """A lead's tab that makes this many tool calls with no worker started or reopened from it is told once, and so
+    is the assistant; 0 is off."""
     batch_count: int = 10
     """An idle tab is woken or typed into once this many messages bridge would type wait for it, the oldest waited
     batch_age_min, or one goes now; a busy tab's hooks deliver as they come."""
@@ -515,6 +518,9 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         overlay_dir=_str(raw, "overlay_dir", defaults.overlay_dir),
         host_sync_dirs=_str_list(raw, "host_sync_dirs", defaults.host_sync_dirs),
         people_dir=_str(raw, "people_dir", defaults.people_dir),
+        lead_tool_calls_without_worker=int(
+            _non_negative(raw, "lead_tool_calls_without_worker", defaults.lead_tool_calls_without_worker)
+        ),
         batch_count=_positive(raw, "batch_count", defaults.batch_count),
         batch_age_min=_batch_minutes(raw, "batch_age_min", defaults.batch_age_min),
         batch_on_age_min=_batch_minutes(raw, "batch_on_age_min", defaults.batch_on_age_min),

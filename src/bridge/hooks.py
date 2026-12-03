@@ -20,13 +20,17 @@ from bridge.agent_typing import record_agent_typing
 from bridge.board import (
     HINT_SENT,
     INJECT_BUDGET_BYTES,
+    SYSTEM_CONVERSATION,
+    AddressError,
     Party,
     Recipient,
     is_delivery_owner,
     mark_user_parts_shown,
     merge_user_messages,
     next_hint_epoch,
+    resolve_handle,
     retarget_open_messages,
+    send_message,
     split_user_parts,
     take_delivery,
     take_user_messages,
@@ -75,6 +79,7 @@ from bridge.feed import (
     find_command_waiver,
     find_cut_user_parts,
     release_dead_typing_claims,
+    resolve_tab,
     spawn_typed_delivery,
     take_command_waiver,
 )
@@ -114,6 +119,7 @@ from bridge.inject import (
     take_later_parts,
 )
 from bridge.leads import (
+    add_tool_calls_since_worker,
     find_lead_conversations,
     find_lead_of,
     find_lead_on_surface,
@@ -188,6 +194,7 @@ HOOK_EVENTS = (
 ARTIFACT_HOOK = "ArtifactPublish"
 """A PostToolUse hook of its own for the Artifact tool, outside the hint gate, so every publish reaches /pinned."""
 _DELIVERY_EVENTS = frozenset({"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure"})
+_TOOL_CALL_EVENTS = frozenset({"PostToolUse", "PostToolUseFailure"})
 _CONTEXT_EVENTS = frozenset({"UserPromptSubmit", "PostToolUse", "PostToolUseFailure", "Stop"})
 _PIN_SOURCES = frozenset({"startup", "resume", "clear", "fork"})
 _NON_TERMINAL_END_REASONS = frozenset({"clear", "resume", "compact"})
@@ -2347,7 +2354,8 @@ def handle_hook(
     worker_compacted = False
     reopened = 0
     packed: Packed | None = None
-    cut_mail: list[tuple[int, Recipient]] = []
+    sent_mail: list[tuple[int, Recipient]] = []
+    counts_tool_calls = False
     surface = observation.surface.surface if observation.surface else None
     drive: str | None = None
     can_drive = not nested and caller is None and map_env_to_can_drive(env)
@@ -2469,10 +2477,10 @@ def handle_hook(
             if not nested:
                 answered_at = tail.reading.at_ms if tail and tail.reading else None
                 error = _str(payload, "error")
-                cut_mail = take_turn_cut(conn, config, conversation_id, surface, error, text, answered_at, at_ms)
+                sent_mail = take_turn_cut(conn, config, conversation_id, surface, error, text, answered_at, at_ms)
                 if caller is not None:
                     # On the host the worker types gbridge.
-                    for message_id, _ in cut_mail:
+                    for message_id, _ in sent_mail:
                         conn.execute(
                             "UPDATE messages SET body = replace(body, 'bridge inbox', 'gbridge inbox') WHERE id = ?",
                             (message_id,),
@@ -2536,6 +2544,13 @@ def handle_hook(
             # The start's fallback already gave the role and notes; taking them here only records that.
             give_roles = not (pending is not None and pending.shown)
             if owner and conversation_id:
+                limit = config.lead_tool_calls_without_worker
+                counted = add_tool_calls_since_worker(conn, surface, int(event in _TOOL_CALL_EVENTS), limit)
+                if counted:
+                    name, calls = counted
+                    counts_tool_calls = calls < limit
+                    if not counts_tool_calls:
+                        sent_mail += send_no_worker_notices(conn, config, name, calls, conversation_id, surface, at_ms)
                 for note in (
                     take_expired_claim_reminder(conn, conversation_id, at_ms),
                     take_english_name_nudge(conn, surface),
@@ -2578,6 +2593,9 @@ def handle_hook(
                 mark_user_parts_shown(conn, conversation_id, packed.shown, at_ms)
             # Waiting parts must reach the very next tool result, not one 30 s later.
             hint_due = next_hint_epoch(leftover or bool(packed.later))
+            if counts_tool_calls and hint_due != HINT_SENT:
+                # Every one of a lead's tool calls must reach Python to be counted.
+                hint_due = int(time.time())
             if conversation_id and is_near_threshold(
                 conn, conversation_id, config.compact_at_tokens, _find_window_share(conn, surface)
             ):
@@ -2595,13 +2613,13 @@ def handle_hook(
             write_hint(pid, hint_due)
         except OSError:
             log_error("hint", traceback.format_exc())
-    for message_id, recipient in cut_mail:
+    for message_id, recipient in sent_mail:
         try:
             if recipient.pid:
                 write_hint(recipient.pid, HINT_SENT)
             spawn_typed_delivery(message_id, [recipient])
         except OSError:
-            log_error("turn cut", traceback.format_exc())
+            log_error("hook mail", traceback.format_exc())
     keep = map_packed_to_keep_status(restored, packed)
     if (
         drive
@@ -2617,6 +2635,29 @@ def handle_hook(
     text = packed.text if packed else "\n\n".join(contexts)
     output = convert_context_to_hook_output(event, cap_context(text)) if text else ""
     return HookResult(instance_id, output, "ok", pin_conversation, hint_due)
+
+
+def send_no_worker_notices(
+    conn: sqlite3.Connection,
+    config: Config,
+    lead_name: str,
+    calls: int,
+    conversation_id: str,
+    surface: str | None,
+    at_ms: int,
+) -> list[tuple[int, Recipient]]:
+    """Tells the lead, whose own hook delivers it now, and the assistant; returns what still has to reach a tab."""
+    system = Party(SYSTEM_CONVERSATION, "bridge")
+    row = conn.execute("SELECT handle FROM surfaces WHERE surface = ?", (surface,)).fetchone()
+    lead = resolve_tab(conn, conversation_id, str(row["handle"] or lead_name.lower()))
+    text = f"{calls} tool calls in your tab since your last worker: hand the rest to a worker, or say why not."
+    send_message(conn, system, [lead], "info", text, at_ms)
+    try:
+        assistant = resolve_handle(conn, config.assistant_handle)
+    except AddressError:
+        return []
+    text = f"{lead_name}: {calls} tool calls in its tab since its last worker; it was told."
+    return [(send_message(conn, system, [assistant], "info", text, at_ms).message_id, assistant)]
 
 
 def record_made_up_start(

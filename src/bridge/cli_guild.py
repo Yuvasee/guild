@@ -8,7 +8,7 @@ import sqlite3
 import sys
 import time
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any, cast
@@ -127,6 +127,7 @@ from bridge.leads import (
     read_handovers,
     read_notes,
     read_tab_context,
+    reset_tool_calls_since_worker,
     restore_tab_after_retirement,
     retire_lead,
     set_lead_domains,
@@ -869,6 +870,21 @@ WORKER_BRIEF_MIN_CHARS = 10
 WORKER_NAMES_NOT_TASKS = frozenset({"list", "ls", "show", "status", "help", "close", "closed", "reopen", "test"})
 
 
+def _resets_tool_calls_since_worker(
+    command: Callable[[argparse.Namespace, sqlite3.Connection, Config], int],
+) -> Callable[[argparse.Namespace, sqlite3.Connection, Config], int]:
+    def run(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+        code = command(args, conn, config)
+        if code == 0:
+            surface = _my_surface(conn)
+            with transaction(conn):
+                reset_tool_calls_since_worker(conn, surface)
+        return code
+
+    return run
+
+
+@_resets_tool_calls_since_worker
 def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     me = current_party(conn)
     parent = os.environ.get("AGTERM_SESSION_ID")
@@ -1425,6 +1441,7 @@ def cmd_worker_closed(args: argparse.Namespace, conn: sqlite3.Connection, config
     return 0
 
 
+@_resets_tool_calls_since_worker
 def cmd_worker_reopen(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     parent = os.environ.get("AGTERM_SESSION_ID")
     if not parent:

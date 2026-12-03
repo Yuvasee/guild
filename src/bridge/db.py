@@ -1062,6 +1062,7 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN force_approved_words TEXT;
     ALTER TABLE review_prs ADD COLUMN force_approved_url TEXT;
     """,
+    "ALTER TABLE leads ADD COLUMN tool_calls_since_worker INTEGER NOT NULL DEFAULT 0;",
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200
