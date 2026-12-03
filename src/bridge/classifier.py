@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import cast
 
 MODEL = "jev-latest"
-_SECRET_RES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
+_SECRET_RES: tuple[tuple[str | None, re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     (
+        "an API token",
         re.compile(
             r"\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}"
             r"|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+)"
@@ -22,19 +23,26 @@ _SECRET_RES: tuple[tuple[re.Pattern[str], str | Callable[[re.Match[str]], str]],
         "[secret]",
     ),
     (
+        "a password, secret or key after its label",
         re.compile(
             r"(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|authorization)[\"']?\s*[:=]\s*(?:bearer\s+)?\S+"
         ),
         r"\1=[secret]",
     ),
-    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer [secret]"),
-    (re.compile(r"(?i)\b(mongodb(\+srv)?|postgres(ql)?|mysql|redis|amqp)://\S+"), "[connection-string]"),
-    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
+    ("a bearer token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer [secret]"),
     (
+        "a database or queue address",
+        re.compile(r"(?i)\b(mongodb(\+srv)?|postgres(ql)?|mysql|redis|amqp)://\S+"),
+        "[connection-string]",
+    ),
+    (None, re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
+    (
+        "a long token",
         re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"),
         lambda m: m.group(0) if re.fullmatch(r"[0-9a-f]{40}", m.group(0)) else "[long-token]",
     ),
 )
+"""(kind a refusal names it by, pattern, replacement); an email address is hidden but is no secret."""
 _CUSTOMER_TEXT_RE = re.compile(
     r"(?im)((customer|user|client) (said|says|wrote|writes|asked|asks)|conversation text|transcript of|\"role\"\s*:"
     r"|\buser:\s|\bassistant:\s|^\s*(customer|client):|message content:|the (bot|agent) (replied|answered):)"
@@ -42,9 +50,19 @@ _CUSTOMER_TEXT_RE = re.compile(
 
 
 def scrub(text: str) -> str:
-    for pattern, replacement in _SECRET_RES:
+    for _, pattern, replacement in _SECRET_RES:
         text = pattern.sub(replacement, text)
     return text
+
+
+def find_secret_kinds(text: str) -> list[tuple[int, str]]:
+    """(line number, kind) of each line holding what scrub hides as a secret; never the secret itself."""
+    found: list[tuple[int, str]] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        kind = next((k for k, pattern, hide in _SECRET_RES if k and pattern.sub(hide, line) != line), None)
+        if kind is not None:
+            found.append((number, kind))
+    return found
 
 
 def quotes_customer(text: str) -> bool:

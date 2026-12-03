@@ -36,6 +36,7 @@ CARD_STYLE = """
 body { font: 17px/1.5 system-ui, sans-serif; max-width: 52rem; margin: 1.5rem auto; padding: 0 1rem; }
 a { color: var(--link); }
 header { padding: .6rem 1rem; border-radius: 14px; background: var(--tint); }
+header .share { float: right; font-size: .85rem; }
 .kicker { font-size: .75rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 h1 { font-size: 1.5rem; margin: .2rem 0; }
 .warn { margin: 1rem 0; padding: .5rem 1rem; border-radius: 10px; background: rgba(154,103,0,.14); font-size: .9rem; }
@@ -218,15 +219,19 @@ def _render_how_to_test(lines: Sequence[tuple[str, bool]] | None) -> str:
     return "".join(out)
 
 
-def render_card(
-    repo: str,
-    number: int,
-    title: str,
-    details: SandboxDetails | None,
-    problem: str | None,
-    doc_url: str | None,
-    how_to_test: Sequence[tuple[str, bool]] | None,
-) -> str:
+@dataclass(frozen=True)
+class SandboxCard:
+    repo: str
+    number: int
+    title: str
+    details: SandboxDetails | None
+    problem: str | None
+    how_to_test: tuple[tuple[str, bool], ...] | None
+
+
+def render_card(card: SandboxCard, doc_url: str | None) -> str:
+    repo, number, title, details, problem = card.repo, card.number, card.title, card.details, card.problem
+    share_url = escape(f"/share?page=/reviews/{repo}/{number}/sandbox", quote=True)
     rows: list[tuple[str, str]] = []
     if details is None:
         rows.append(("Sandbox", escape(problem or "no sandbox details")))
@@ -257,14 +262,15 @@ def render_card(
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>sandbox</title>'
         f"<style>{CARD_STYLE}</style></head><body>"
-        f'<header><span class="kicker">{escape(repo)} · PR #{number}</span><h1>{escape(title)}</h1></header>'
+        f'<header><a class="share" href="{share_url}">Share to Slack</a>'
+        f'<span class="kicker">{escape(repo)} · PR #{number}</span><h1>{escape(title)}</h1></header>'
         '<div class="warn">This card holds sandbox test passwords. Only this Mac serves it; nothing is stored.</div>'
-        f"<table>{table}</table><h2>How to test</h2>{_render_how_to_test(how_to_test)}"
+        f"<table>{table}</table><h2>How to test</h2>{_render_how_to_test(card.how_to_test)}"
         f"<script>{CARD_SCRIPT}</script></body></html>"
     )
 
 
-def build_card(repo: str, number: int, title: str, doc_html: str | None, doc_url: str | None) -> str:
+def read_card(repo: str, number: int, title: str, doc_html: str | None) -> SandboxCard:
     details: SandboxDetails | None = None
     problem: str | None = None
     try:
@@ -277,7 +283,32 @@ def build_card(repo: str, number: int, title: str, doc_html: str | None, doc_url
         else:
             details = parse_sandbox_comment(comment)
     how = read_how_to_test(doc_html) if doc_html is not None else None
-    return render_card(repo, number, title, details, problem, doc_url, how)
+    return SandboxCard(repo, number, title, details, problem, how)
+
+
+def build_card(repo: str, number: int, title: str, doc_html: str | None, doc_url: str | None) -> str:
+    return render_card(read_card(repo, number, title, doc_html), doc_url)
+
+
+def map_card_to_slack_text(card: SandboxCard) -> str:
+    """The card as a colleague reads it in Slack: what it links to and its test logins; the review doc's address is
+    this machine's, so it is left out."""
+    lines = [f"**{card.title}**", f"{card.repo} PR #{card.number}: https://github.com/{card.repo}/pull/{card.number}"]
+    if card.details is None:
+        lines.append(f"Sandbox: {card.problem or 'no sandbox details'}")
+    else:
+        details = card.details
+        lines += [f"Sandbox: {details.app or 'none'}", f"Chat: {details.chat or 'none'}"]
+        lines += [f"{login.role}: `{login.user}` / `{login.password}`" for login in details.logins]
+        lines += [f"Namespace: `{details.namespace}`", f"Image: `{details.image}`"]
+    lines += ["", "**How to test**"]
+    if not card.how_to_test:
+        lines.append(NO_HOW_TO_TEST)
+    step = 0
+    for text, is_step in card.how_to_test or ():
+        step = step + 1 if is_step else 0
+        lines.append(f"{step}. {text}" if is_step else text)
+    return "\n".join(lines)
 
 
 SANDBOX_ALIVE_TTL_MS = 5 * 60_000

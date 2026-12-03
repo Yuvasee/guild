@@ -188,6 +188,8 @@ from bridge.review_merge import MergeOkRefused, record_merge_ok
 from bridge.review_notices import send_to_handle
 from bridge.review_owner import find_issue_lead, find_owner_of_ref
 from bridge.review_post import (
+    DRY_RUN,
+    FAILED,
     ReviewError,
     advance_posts,
     ask_for_doc_updates,
@@ -220,11 +222,24 @@ from bridge.review_worktree import (
 )
 from bridge.reviews import add_owner_label, poll_review_queue, read_github_failure
 from bridge.rewake_marks import prune_rewake_marks
-from bridge.sandbox_card import build_card, probe_sandboxes
+from bridge.sandbox_card import SandboxCard, probe_sandboxes, read_card, render_card
 from bridge.shadow_filter import EVERY_S as SHADOW_EVERY_S
 from bridge.shadow_filter import ask_model as ask_shadow_model
 from bridge.shadow_filter import find_start_id as find_shadow_start_id
 from bridge.shadow_filter import run_shadow_tick
+from bridge.share import (
+    SHARED_PATH,
+    SharedPage,
+    ShareError,
+    build_share_message,
+    find_share_refusal,
+    map_card_to_shared_page,
+    map_html_to_slack_text,
+    map_recipient_to_channel,
+    record_share,
+    render_share_page,
+    send_share,
+)
 from bridge.signals import SessionRefs, find_signals, map_enrichment_to_status, map_signal_to_dict
 from bridge.spend import map_file_to_spend
 from bridge.stall_guard import tell_of_stalls
@@ -1321,6 +1336,11 @@ class DashboardState:
         return 409, f"saved in {folder} but not delivered: {'; '.join(refusals)}"
 
     def read_sandbox_card(self, repo: str, number: int) -> str | None:
+        found = self._read_card(repo, number)
+        return render_card(*found) if found is not None else None
+
+    def _read_card(self, repo: str, number: int) -> tuple[SandboxCard, str | None] | None:
+        """The card and its review doc's address, None when the PR has no sandbox."""
         if not self.config.has_sandbox(repo):
             return None
         with self._connection() as conn:
@@ -1332,7 +1352,52 @@ class DashboardState:
             doc = read_registered_doc(conn, row["repo"], number)
         doc_url = f"/reviews/{row['repo']}/{number}/doc" if doc is not None else None
         text = doc.decode("utf-8", errors="replace") if doc is not None else None
-        return build_card(row["repo"], number, str(row["title"]), text, doc_url)
+        return read_card(row["repo"], number, str(row["title"]), text), doc_url
+
+    def read_shared_page(self, path: str) -> SharedPage | None:
+        """What a share of a served page sends: a /p/ page's or review doc's text, or a sandbox card's details."""
+        match = SHARED_PATH.fullmatch(path)
+        if match is None:
+            return None
+        slug, repo, number, kind = match.groups()
+        if kind == "sandbox":
+            found = self._read_card(repo, int(number))
+            return map_card_to_shared_page(found[0]) if found is not None else None
+        with self._connection() as conn:
+            if kind == "doc":
+                html = read_registered_doc(conn, repo, int(number))
+            else:
+                page = find_page(conn, slug)
+                live = page is not None and page.archived_at is None
+                html_file = find_html_file(Path(page.source_dir).expanduser()) if live and page else None
+                html = html_file.read_bytes() if html_file is not None else None
+        return SharedPage(map_html_to_slack_text(html.decode("utf-8", "replace"))) if html is not None else None
+
+    def share_page(self, path: str) -> str | None:
+        page = self.read_shared_page(path)
+        return render_share_page(self.config, path, page) if page is not None else None
+
+    def share(self, path: str, to: str, note: str) -> tuple[bool, str]:
+        """Sends at once: the owner's click on Send is the OK. Every attempt that reaches the sender is recorded."""
+        page = self.read_shared_page(path)
+        if page is None:
+            return False, f"no page to share at {path}"
+        people = dict(self.config.review_mention_people)
+        try:
+            channel_id = map_recipient_to_channel(self.config, to)
+            message = build_share_message(map_typed_comment_to_slack(note, people), page.text)
+        except (ShareError, ReviewError) as error:
+            return False, str(error)
+        refusal = find_share_refusal(page, message)
+        if refusal is not None:
+            return False, f"not shared: {refusal}"
+        outcome = send_share(self.config, channel_id, message)
+        record_share(path, to, channel_id, self.config.user_alias or "user", now_ms(), outcome)
+        if outcome.state == FAILED:
+            return False, outcome.detail or "the send failed"
+        if outcome.state == DRY_RUN:
+            return True, f"Not sent: {outcome.detail}."
+        return True, f"Sent to {to}." + (f" {outcome.link}" if outcome.link else "")
 
     def read_review_image(self, repo: str, number: int, name: str) -> tuple[str, bytes] | None:
         with self._connection() as conn:
@@ -1882,6 +1947,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(404, "text/plain", b"no sandbox for this repo")
             else:
                 self._send_card(card)
+        elif self.path.startswith("/share?"):
+            shared = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("page", [""])[0]
+            page = self.state.share_page(shared)
+            if page is None:
+                self._send(404, "text/plain", b"no page to share at that address")
+            else:
+                body = convert_page_to_themed(convert_served_page_to_styled(page.encode()), self.state.read_theme())
+                self._send(200, "text/html; charset=utf-8", body)
         elif match := _DOC_IMAGE_PATH.fullmatch(self.path):
             image = self.state.read_review_image(match.group(1), int(match.group(2)), match.group(3))
             if image is None:
@@ -2043,6 +2116,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             ok = self.state.set_pinned_star(match.group(1), starred)
             self._json(200 if ok else 409, {"ok": ok})
+        elif self.path == "/api/share":
+            data = self._read_json() or {}
+            page, to, note = data.get("page"), data.get("to"), data.get("note", "")
+            if not isinstance(page, str) or not isinstance(to, str) or not isinstance(note, str):
+                self._json(400, {"ok": False, "detail": "expected {page: string, to: string, note: string}"})
+                return
+            ok, detail = self.state.share(page, to.strip(), note)
+            self._json(200 if ok else 409, {"ok": ok, "detail": detail})
         elif match := re.fullmatch(r"/api/sessions/([\w-]+)/jump", self.path):
             ok, detail = self.state.jump(match.group(1))
             self._json(200 if ok else 409, {"ok": ok, "detail": detail})

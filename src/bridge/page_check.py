@@ -58,7 +58,7 @@ def find_browser() -> str | None:
     return None
 
 
-_BLOCK_TAGS = frozenset({
+BLOCK_TAGS = frozenset({
     "p", "div", "section", "article", "header", "footer", "main", "aside", "nav", "h1", "h2", "h3", "h4", "h5", "h6",
     "li", "dt", "dd", "tr", "td", "th", "caption", "blockquote", "pre", "figure", "figcaption", "table", "ul", "ol",
     "dl", "br", "hr",
@@ -74,13 +74,13 @@ class _VisibleText(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self._hidden += tag in ("script", "style", "template")
-        if tag in _BLOCK_TAGS:
+        if tag in BLOCK_TAGS:
             self.parts.append("\n")
 
     def handle_endtag(self, tag: str) -> None:
         if tag in ("script", "style", "template"):
             self._hidden = max(0, self._hidden - 1)
-        if tag in _BLOCK_TAGS:
+        if tag in BLOCK_TAGS:
             self.parts.append("\n")
 
     def handle_data(self, data: str) -> None:

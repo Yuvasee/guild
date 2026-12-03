@@ -768,8 +768,10 @@ def build_send_env() -> dict[str, str]:
     return {**env, "USER": user, "LOGNAME": user, "MCP_CONNECTION_NONBLOCKING": "false"}
 
 
-def send_to_slack(config: Config, text: str, still_claimed: Callable[[], bool] = lambda: True) -> SendOutcome:
-    channel = config.review_channel_id
+def send_to_slack(
+    config: Config, text: str, still_claimed: Callable[[], bool] = lambda: True, channel_id: str = ""
+) -> SendOutcome:
+    channel = channel_id or config.review_channel_id
     if not channel:
         return SendOutcome(FAILED, None, "review_channel_id is not set")
     outcome = SendOutcome(FAILED, None, "not attempted")

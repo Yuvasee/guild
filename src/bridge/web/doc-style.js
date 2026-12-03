@@ -106,8 +106,13 @@
       save.setAttribute("download", "");
       save.textContent = "\u2913 HTML";
       save.title = "Download HTML: this page as one file to send";
-      bar.setAttribute("aria-label", "Theme and download");
+      bar.setAttribute("aria-label", "Theme, download and share");
       bar.appendChild(save);
+      var share = document.createElement("a");
+      share.href = "/share?page=" + encodeURIComponent(location.pathname);
+      share.innerHTML = 'Share<span class="ds-wide"> to Slack</span>';
+      share.title = "Send this page to a colleague or a channel in Slack";
+      bar.appendChild(share);
     }
     document.body.appendChild(bar);
     pressed(chosen);
