@@ -6,7 +6,7 @@ the full version, so change it here first.
 
 **When:** a code PR of 100 lines or more (docs, images, lockfiles and generated files left out). Register it with
 `guild review doc <pr> /path/file.html`, and again after each update.
-**Reader:** the owner, on the Guild page, on a laptop or a phone. They read the verdict strip, **In short** and the
+**Reader:** the owner, on the Guild page, on a laptop or a phone. They read **You decide** when there is one, **In short** and the
 **User story** when there is one, skim the headings and the one-line summaries, and open only what they want to check.
 
 ## Before you write, and before you register
@@ -16,13 +16,13 @@ the full version, so change it here first.
 2. **First reader.** Before `guild review doc`, give a fresh subagent the install's reader profile (who the reader is
    and what they already know; `house.md` names the file), the doc's **In short**, **User story** (when it has one),
    **What changes and why** and **Fields** (when it has one), the top of the PR's description (its three opening parts,
-   see **The PR description** below), the verdict strip and **What else could break** (when it has them), and the
+   see **The PR description** below), **You decide** and **What else could break** (when it has them), and the
    PR's diff, and ask it to retell the user story, if there is one, in its own words, step by step, today and after;
    to explain back from the doc and the diff what changes, why and how, and what each field in **Fields** is for and
-   whether its example value looks real; to say whether the verdict strip agrees with the doc and the diff, and to
-   name any caller, reader or version the diff touches that **What else could break** leaves out; to list every term
+   whether its example value looks real; to say whether the lines above **In short** agree with the doc and the diff,
+   and to name any caller, reader or version the diff touches that **What else could break** leaves out; to list every term
    that reader would not understand; and to list the sentences that could be deleted without losing anything the
-   reader needs to decide or review. A wrong retelling of the story, a wrong or vague explain-back, a strip that
+   reader needs to decide or review. A wrong retelling of the story, a wrong or vague explain-back, a top line that
    disagrees with the doc, a missed caller or reader, or a flagged term the doc neither explains nor drops, means
    rewrite and ask a new fresh reader. The deletion list is advice: cut what you agree with; readers differ there, so it never blocks a pass. It
    passes once a reader's explain-back is right and every term it flagged is explained or gone. At most three readers:
@@ -40,8 +40,7 @@ the full version, so change it here first.
 The PR's own description opens with a condensed version of the doc's opening, for a colleague with no context and little
 attention, in three parts (the second only when it applies):
 
-1. **Context**: what this is and its type (the doc's verdict strip names it: a model change, a bug fix, a refactor,
-   …), where it came from (the issue, incident or request), why it is needed now. Two or three sentences.
+1. **Context**: what this is and its type (a model change, a bug fix, a refactor, …), where it came from (the issue, incident or request), why it is needed now. Two or three sentences.
 2. **User story**, only when the PR changes what a real person (a user, an admin, an operator) does or sees; internal
    plumbing (stored records, clean-up jobs, refactors, schemas) gets none, never a stretched one, so skip this part.
    Numbered steps with concrete actors: who does what, what the system does, what goes wrong today or doesn't happen;
@@ -67,7 +66,7 @@ This holds for everything made for the owner (review docs, pages, reports), not 
 essence and opens details only when they want them. The doc can be long; what shows before anything is opened is
 short.
 
-- **The visible layer** is the verdict strip, headings, one-line summaries, short bullets, tables and diagrams. Outside
+- **The visible layer** is the lines above **In short**, headings, one-line summaries, short bullets, tables and diagrams. Outside
   **Fields** it holds at most 900 words (the install's `doc_visible_max_words`), about four minutes of reading: fold
   summary lines count, fold bodies, diagrams and code blocks do not. **Fields** is reference the owner reads whole,
   so it is not counted, nor is a `<footer>` line of PR numbers of 40 words or fewer (a longer footer counts).
@@ -150,21 +149,20 @@ sharp but has never seen this code.
 
 ## The order
 
-The doc opens with a verdict strip, then uses these `h2` headings, in this order, worded as here. Which ones it has
-follows the PR's type (below); a section that does not apply is left out, never kept to say "nothing here". Inside a
-section, use `h3` only to group (a mechanism in **How it works**, the parts of **Checks**); single items are folded
-blocks, not `h3`s.
+The doc opens with its title and the lines below, then uses these `h2` headings, in this order, worded as here. Which
+ones it has follows the PR's type (below); a section that does not apply is left out, never kept to say "nothing here".
+Inside a section, use `h3` only to group (a mechanism in **How it works**, the parts of **Checks**); single items are
+folded blocks, not `h3`s.
 
-**The verdict strip** comes before **In short** and nothing else does: five labelled lines, at most 25 words each,
-so the owner knows in seconds whether to read on (markup below).
+**Above In short** go the title and at most two paragraphs, nothing else (markup below):
 
-| Line | What it says |
-|---|---|
-| **Type** | The PR's type first, one or two of: model / contract, refactor, bug fix, new feature, infra / chart, docs only, enabling, backport (joined by `+`); then, after a comma, its size in a few words. Only the part before the first comma, colon or number is read as the type. |
-| **You decide** | What the owner must decide, or "nothing". |
-| **Could break** | The short answer of **What else could break**. |
-| **Main risk** | The main risk and its handling, or "none known". |
-| **Checks** | The outcome of tests, reviews and checks: what passes, open findings, what could not be verified. |
+1. `Lines changed: <n> production · <n> tests`, always: two counts of lines added or changed, as numbers.
+2. `You decide: …`, only when the owner has something to decide: what it is, in plain sentences. No decision, no line.
+
+No test or pass counts, risk or "could break" summary there: **What else could break**, **Costs and risks** and
+**Checks** hold those, and a failing or skipped test shows in the **Checks** summary line. The PR's type is not shown:
+`<meta name="pr-type" content="…">` names it, one or two of model / contract, refactor, bug fix, new feature,
+infra / chart, docs only, enabling, backport (joined by `+`).
 
 | # | `h2` heading | What it holds |
 |---|---|---|
@@ -182,7 +180,7 @@ so the owner knows in seconds whether to read on (markup below).
 | 12 | **Changes since the last review** | Only after the owner's own review of this PR (their GitHub review or comments on it, or a review sent from the Guild page), covering what changed since their latest one. Never for other reviewers' rounds or for updates before the owner has looked. Always last; newest first, one folded block per update: what changed in the code and in this doc; commits inside. |
 
 **Which sections, by type.** In short, Where to look and Checks are always there, and What changes and why for every
-type but docs only and backport. Then, by the strip's Type (a PR of two types takes both sets):
+type but docs only and backport. Then, by the `pr-type` (a PR of two types takes both sets):
 
 | Type | Signals in the PR | Needs |
 |---|---|---|
@@ -198,7 +196,7 @@ type but docs only and backport. Then, by the strip's Type (a PR of two types ta
 The rest (User story, Fields for other types, How it works, Decisions) comes in when its condition in the table
 above holds.
 
-Nothing comes before In short but the verdict strip: no 'changed since' or update box at the top, even right after
+Nothing comes before In short but the title and the lines above: no 'changed since' or update box at the top, even right after
 an update. What changed goes only in **Changes since the last review**, which exists only once the owner has
 reviewed an earlier head, and stays last and folded.
 
@@ -212,8 +210,9 @@ In **Where to look**, each file is named once, by its full path from the repo ro
 a line number after it (`run.py:40-52`) is fine.
 
 `guild review doc` refuses a doc:
-- with no verdict strip before **In short** (outside closed folds), a strip missing one of its five lines or with a line over 25 words
-  (`doc_bullet_max_words`), or whose Type names none of the types above;
+- with a verdict strip (`<dl class="verdict">`, which docs had before; one registered then stays as it is until it is
+  registered again), without the `Lines changed` paragraph in that form before **In short** (outside closed folds), or
+  whose `pr-type` is missing or names none of the types above;
 - whose first `h2` is not **In short**; that lacks a section its type needs (Fields, What else could break, Root
   cause, No behaviour change, Rollout, How this will be used, Differences from the original, as in the table above);
   or whose **What else could break**, for a model / contract or new feature PR, has no Reuse line;
@@ -239,7 +238,7 @@ a line number after it (`run.py:40-52`) is fine.
   worktree, a path the commit in `pr-head` does not have.
 
 The first-reader line is read from the Verified part of **Checks** only. The checker does not check the order of the
-sections past these, that **Checks** is folded or has its three parts, what a Reuse line or a strip line says, or that
+sections past these, that **Checks** is folded or has its three parts, what a Reuse line or **You decide** says, or that
 In short explains its key terms: the first reader and the word budget do. Once registered, where the install has a classifier key, each visible
 sentence of In short, User story and What changes and why is screened for telling the PR's history, being about the
 review process, or stacking subordinate clauses; each flagged sentence is printed back quoted, as a warning. The
@@ -265,9 +264,9 @@ fallback for reading the file outside the viewer applies only without it.
   `from-code` (provenance), and `decided` (a decision taken and kept), `accepted`, `fixed-here`, `deferred`,
   `rejected`, `needs-decision`, `technical` (handling; with `decided`, a technical choice the author made). The text is the class in
   lowercase, with a space for the hyphen.
-- **Verdict strip:** before the first `h2`, `<dl class="verdict"><dt>Type</dt><dd>Model / contract, 800 lines, mostly
-  models and tests</dd><dt>You decide</dt><dd>…</dd><dt>Could break</dt><dd>…</dd><dt>Main risk</dt><dd>…</dd>
-  <dt>Checks</dt><dd>…</dd></dl>`. The viewer lays it out.
+- **Top:** `<meta name="pr-type" content="bug fix">` in the head; then
+  `<h1>Title</h1><p>Lines changed: 240 production · 130 tests</p>` and, only with a decision,
+  `<p><b>You decide:</b> whether the retry stays on by default. I recommend yes.</p>`, before the first `h2`.
 - **Folded block:** one per decision, cost or risk, review, update and long test detail:
   `<details class="item"><summary><b>Metrics keep 12 snapshots</b> - all-time counts come from the evidence rows
   <span class="mark decided">decided</span></summary> body: bullets, tables, evidence </details>`. Nothing but the

@@ -48,12 +48,13 @@ STORY = (
 )
 
 
-def strip(kind: str = "New feature", **lines: str) -> str:
-    """The verdict strip; a keyword argument replaces a label's line, None drops it."""
-    labels = {"Type": kind, "You decide": "Nothing", "Could break": "Nothing", "Main risk": "None", "Checks": "Pass"}
-    labels.update({label.replace("_", " "): line for label, line in lines.items()})
-    rows = "".join(f"<dt>{label}</dt><dd>{line}</dd>" for label, line in labels.items() if line != "None ")
-    return f'<dl class="verdict">{rows}</dl>'
+COUNTS = "<p>Lines changed: 940 production \u00b7 1,430 tests</p>"
+OLD_STRIP = '<dl class="verdict"><dt>Type</dt><dd>New feature</dd></dl>'
+
+
+def top(kind: str = "New feature") -> str:
+    """What goes before In short, the PR's type with it."""
+    return f'<meta name="pr-type" content="{kind}">{COUNTS}'
 
 
 CLOSE = "<h2>What else could break</h2><p>Reuse: no existing helper looks alike.</p>"
@@ -66,7 +67,7 @@ CHECKS = (
 def make_doc(where: str = WHERE, first: str = "In short", last: str = "", kind: str = "New feature") -> bytes:
     sections = ["What changes and why", "How it works", "Costs and risks"]
     body = f"<h2>{first}</h2><p>text</p>{STORY}" + "".join(f"<h2>{title}</h2><p>text</p>" for title in sections)
-    return f"<html><body>{strip(kind)}{body}{CLOSE}{where}{CHECKS}{last}</body></html>".encode()
+    return f"<html><body>{top(kind)}{body}{CLOSE}{where}{CHECKS}{last}</body></html>".encode()
 
 
 CLEAN_ROUND: list[tuple[int, list[str], str]] = [(1, [], "right")]
@@ -94,10 +95,10 @@ def test_a_doc_in_the_specs_order_with_full_paths_passes() -> None:
 
 def test_the_doc_opens_with_in_short() -> None:
     assert problems(make_doc(first="Why")) == [
-        "its first h2 is 'Why'; it opens with 'In short', with only the verdict strip before it"
+        "its first h2 is 'Why'; it opens with 'In short', with only the title, the line counts and You decide before it"
     ]
     assert (
-        problems(strip().encode() + b"<h1>Doc</h1><p>no sections</p>")[0]
+        problems(top().encode() + b"<h1>Doc</h1><p>no sections</p>")[0]
         == "it has no h2 headings; it opens with the h2 'In short'"
     )
     hidden = b"<script>document.write('<h2>Top</h2>')</script>" + make_doc()
@@ -132,7 +133,7 @@ def test_where_to_look_names_each_file_once_by_its_path_from_the_repo_root() -> 
 
 def test_markup_a_browser_shows_is_read_as_it_shows_it(monkeypatch: pytest.MonkeyPatch) -> None:
     story = STORY.encode() + f"<h2>Where to look</h2><h2>Checks</h2><h3>Verified</h3>{PASSED}".encode()
-    docs = strip("Docs only").encode()
+    docs = top("Docs only").encode()
     assert len(problems(docs + b"<h2>Why<h2>In short</h2>" + story)) == 2, "a heading left open ends at the next one"
     since = docs + b"<h2>In short</h2>" + story + b"<h2>Changes since the last review"
     assert len(problems(since)) == 1, "or at the end"
@@ -246,7 +247,7 @@ def make_top(
 ) -> bytes:
     rest = "<h2>How it works</h2><p>" + "word " * 60 + "ends here.</p><h2>Costs and risks</h2>"
     return (
-        f"<html><body><h1>Title</h1>{strip()}<p>{'lead ' * 40}</p><h2>In short</h2>{short}{story}"
+        f"<html><body><h1>Title</h1>{top()}<p>{'lead ' * 40}</p><h2>In short</h2>{short}{story}"
         f"<h2>What changes and why</h2>{changes}{rest}{CLOSE}<h2>Where to look</h2><h2>Checks</h2><h3>Verified</h3>"
         f"{verified}</body></html>"
     ).encode()
@@ -297,7 +298,7 @@ def test_no_sentence_above_the_folds_runs_over_30_words() -> None:
     folded_heading = "<details><summary>More</summary><h2>Background</h2></details><p>" + words(31) + "</p>"
     assert len(problems(make_top(folded_heading))) == 1, "a heading in a fold starts no section"
     unclosed = (
-        strip("Docs only").encode()
+        top("Docs only").encode()
         + b"<h2>In short"
         + STORY.encode()
         + b"<h2>What changes and why</h2><p>"
@@ -322,7 +323,7 @@ def test_the_limits_come_from_config() -> None:
         "an In short bullet has 8 words",
         "an In short bullet has 8 words",
         "a sentence above the folds has 12 words",
-        "it shows 195 words before anything is opened (Fields left out)",
+        "it shows 187 words before anything is opened (Fields left out)",
     ]
     assert map_toml_to_config({"doc_visible_max_words": 600}).doc_visible_max_words == 600
 
@@ -473,25 +474,41 @@ def test_registration_refuses_another_prs_number_outside_the_footer(tmp_path: Pa
     register(conn, tmp_path, make_doc(last="<footer><p>Built on: #5.</p></footer>"))
 
 
-def test_a_verdict_strip_with_every_line_comes_before_in_short() -> None:
-    page = make_doc()
-    assert problems(page.replace(strip().encode(), b"")) == [
-        "it has no verdict strip before 'In short': a <dl class=\"verdict\"> with Type, You decide, Could break, "
-        "Main risk, Checks, one short line each"
+def test_a_doc_with_the_old_verdict_strip_is_told_to_remove_it() -> None:
+    (refused,) = problems(make_doc().replace(COUNTS.encode(), (OLD_STRIP + COUNTS).encode()))
+    assert refused.startswith('it has a verdict strip (<dl class="verdict">); remove it')
+    (folded,) = problems(make_doc(where=f"<details><summary>V</summary>{OLD_STRIP}</details>" + WHERE))
+    assert folded.startswith("it has a verdict strip"), "anywhere in the doc"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "<p>Lines changed: 940 production</p>",
+        "<p>Lines changed: about 900 production \u00b7 400 tests</p>",
+        "<p>Lines changed: 940 production \u00b7 430 tests, all passing</p>",
+        f"<details><summary>S</summary>{COUNTS}</details>",
+    ],
+)
+def test_the_two_line_counts_come_before_in_short_in_their_form(line: str) -> None:
+    assert problems(make_doc().replace(COUNTS.encode(), line.encode())) == [
+        "it has no paragraph 'Lines changed: <n> production \u00b7 <n> tests' before 'In short', with the two counts "
+        "as numbers"
     ]
-    assert problems(page.replace(strip().encode(), strip(Main_risk="None ").encode())) == [
-        "the verdict strip has no 'Main risk' line"
-    ]
-    (long_line,) = problems(page.replace(strip().encode(), strip(You_decide=words(26)).encode()))
-    assert long_line == "the verdict strip's 'You decide' line has 26 words, over 25"
-    later = page.replace(strip().encode(), b"").replace(b"<h2>How it works", strip().encode() + b"<h2>How it works")
-    assert problems(later)[0].startswith("it has no verdict strip before 'In short'"), "a strip further down is not one"
+
+
+def test_the_top_may_hold_a_you_decide_paragraph_and_marked_up_counts() -> None:
+    decided = "<p><b>Lines changed:</b> 12 production \u00b7 0 tests</p><p><b>You decide:</b> keep the retry?</p>"
+    assert problems(make_doc().replace(COUNTS.encode(), decided.encode())) == []
+    later = make_doc().replace(COUNTS.encode(), b"").replace(b"<h2>How it works", COUNTS.encode() + b"<h2>How it works")
+    assert problems(later)[0].startswith("it has no paragraph"), "counts further down are not at the top"
 
 
 def test_the_prs_type_picks_the_sections_it_needs() -> None:
     assert problems(make_doc(kind="Docs only")) == []
     (unknown,) = problems(make_doc(kind="Misc"))
-    assert unknown.startswith('the verdict strip\'s Type "Misc" names no PR type; use one or two of: model / contract')
+    assert unknown.startswith('its <meta name="pr-type" content="Misc"> names no PR type; use one or two of: model / ')
     assert problems(make_doc(kind="Bug fix")) == ["a bug fix PR has no 'Root cause' h2"]
     root_cause = make_doc(kind="Bug fix", where="<h2>Root cause</h2><p>x</p>" + WHERE)
     assert problems(root_cause) == []
@@ -557,11 +574,6 @@ def test_markup_that_hides_or_breaks_a_part_is_read_as_a_browser_shows_it() -> N
     only_tests = page.replace(b"<h3>Verified and not verified</h3>" + PASSED.encode(), b"<h3>Verified</h3><p>x</p>")
     only_tests = only_tests.replace(b"<h3>Tests</h3>", b"<h3>Tests</h3>" + PASSED.encode())
     assert problems(only_tests)[0].startswith("Checks does not say the first reader"), "only its Verified part says it"
-    assert problems(page.replace(strip().encode(), f"<details><summary>V</summary>{strip()}</details>".encode()))[
-        0
-    ].startswith("it has no verdict strip"), "a folded strip is not seen first"
-    unclosed_strip = page.replace(b"</dl>", b"")
-    assert problems(unclosed_strip) == [], "each line ends with its dd, and the strip at the first h2"
     reuse_word = page.replace(b"Reuse: no existing helper looks alike.", b"Other services reuse this key.")
     assert problems(reuse_word)[0].startswith("'What else could break' has no Reuse line")
     open_heading = page.replace(CLOSE.encode(), b"<h2>What else could break")
@@ -573,9 +585,7 @@ def test_markup_that_hides_or_breaks_a_part_is_read_as_a_browser_shows_it() -> N
         assert problems(make_doc(where=fold.format(refused) + WHERE))[0].startswith("1 fold summaries start"), refused
 
 
-def test_the_type_is_read_from_the_start_of_its_line_and_a_folded_fields_is_folded() -> None:
-    assert problems(make_doc(kind="New feature, 120 lines plus model tests")) == []
-    assert problems(make_doc(kind="Docs only, 40 lines on a bug fix")) == []
+def test_a_folded_fields_is_folded() -> None:
     table = "<table><tr><th>Field</th><th>What</th><th>Why</th><th>Limits</th><th>Example</th></tr></table>"
     folded = f"<details><summary>More</summary><h2>Fields</h2>{table}</details>"
     assert problems(make_doc(kind="Model / contract", last=folded))[0].startswith("Fields has 1 table(s) of fields")

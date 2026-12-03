@@ -42,13 +42,6 @@ CHECKS = "Checks"
 _OWN_CHECKS_RE = re.compile(r"^[\W\d]*checks\b", re.I)
 _LOOSE_CHECK_RE = re.compile(r"^[\W\d]*(?:tests|reviews|verified)\b", re.I)
 _SUMMARY_ID_RE = re.compile(r"^\W*[A-Z]{1,2}\d{1,3}(?:[.:)]|\s+[-\u2013\u2014])\s")
-VERDICT_LABELS = {
-    "Type": re.compile(r"^\W*type\b", re.I),
-    "You decide": re.compile(r"\bdecide", re.I),
-    "Could break": re.compile(r"\bbreak", re.I),
-    "Main risk": re.compile(r"\brisk", re.I),
-    "Checks": re.compile(r"^\W*checks?\b", re.I),
-}
 _CLOSE_BREAK = "What else could break"
 _WORKS = "How it works"
 _RISKS = "Costs and risks"
@@ -66,7 +59,8 @@ _SECTION_RES = {
     "Differences from the original": re.compile(r"^[\W\d]*differences from the original\b", re.I),
 }
 _REUSE_RE = re.compile(r"\breuse\s*:", re.I)
-_TYPE_END_RE = re.compile(r"[,;:(\u00b7\u2013\u2014\d]| - ")
+_LINES_CHANGED = "Lines changed: <n> production \u00b7 <n> tests"
+_LINES_CHANGED_RE = re.compile(r"Lines changed: \d[\d,]* production \u00b7 \d[\d,]* tests")
 _INLINE_TAGS = frozenset(
     {
         "a",
@@ -465,8 +459,11 @@ FOOTER_MAX_WORDS = 40
 class DocBody:
     """What the doc shows before anything is opened, and the text of each h2 section, folds included."""
 
-    strip: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
-    """The verdict strip before the first h2: each label (dt) and its line (dd)."""
+    pr_type: str = ""
+    """What <meta name="pr-type"> declares."""
+    has_verdict_strip: bool = False
+    intro: list[str] = field(default_factory=list[str])
+    """The paragraphs before the first h2, outside closed folds."""
     visible_words: int = 0
     """Words outside closed folds (fold summaries count), diagrams, code blocks, Fields and a short footer."""
     sections: dict[str, str] = field(default_factory=dict[str, str])
@@ -487,10 +484,7 @@ class _BodyReader(HTMLParser):
         self._visible: list[str] = []
         self._footer_text: list[str] = []
         self._summary: list[str] | None = None
-        self._strip = 0
-        self._label: list[str] | None = None
-        self._line: list[str] | None = None
-        self._line_label = ""
+        self._intro: list[str] | None = None
 
     def _folded(self) -> bool:
         return any(not opened and not in_summary for opened, in_summary in self._details)
@@ -508,22 +502,20 @@ class _BodyReader(HTMLParser):
         if tag == "h2" and not self._folded():
             self._end_heading()
             self._end_section()
-            self._strip = 0
-            self._end_strip_line()
+            self._end_intro()
             self._heading = []
         elif tag == "details":
             self._details.append(["open" in dict(attrs), False])
         elif tag == "summary" and self._details:
             self._details[-1][1] = True
             self._summary = []
-        elif tag == "dl" and (self._strip or self._opens_strip(attrs)):
-            self._strip += 1
-        elif tag == "dt" and self._strip == 1:
-            self._end_strip_line()
-            self._label = []
-        elif tag == "dd" and self._strip == 1 and self._label is not None:
-            self._line_label = " ".join("".join(self._label).split())
-            self._label, self._line = None, []
+        elif tag == "meta" and dict(attrs).get("name") == "pr-type":
+            self.body.pr_type = " ".join((dict(attrs).get("content") or "").split())
+        elif tag == "dl" and "verdict" in (dict(attrs).get("class") or "").split():
+            self.body.has_verdict_strip = True
+        elif tag == "p" and self._section is None and self._heading is None and not self._folded():
+            self._end_intro()
+            self._intro = []
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _BODY_UNREAD_TAGS:
@@ -537,8 +529,8 @@ class _BodyReader(HTMLParser):
             self._footer = max(0, self._footer - 1)
         if tag == "h2":
             self._end_heading()
-        elif tag == "dd" and self._strip == 1:
-            self._end_strip_line()
+        elif tag == "p":
+            self._end_intro()
         elif tag == "summary" and self._details:
             self._details[-1][1] = False
             if self._summary is not None:
@@ -546,19 +538,17 @@ class _BodyReader(HTMLParser):
                 self._summary = None
         elif tag == "details" and self._details:
             self._details.pop()
-        elif tag == "dl" and self._strip:
-            self._strip -= 1
-            if not self._strip:
-                self._end_strip_line()
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if not self._unread and tag not in _INLINE_TAGS:
+        if tag == "meta":
+            self.handle_starttag(tag, attrs)
+        elif not self._unread and tag not in _INLINE_TAGS:
             self._space()
 
     def handle_data(self, data: str) -> None:
         if self._unread:
             return
-        for part in (self._heading, self._section, self._summary, self._label, self._line):
+        for part in (self._heading, self._section, self._summary, self._intro):
             if part is not None:
                 part.append(data)
         if not self._folded() and not self._in_fields:
@@ -568,7 +558,7 @@ class _BodyReader(HTMLParser):
         super().close()
         self._end_heading()
         self._end_section()
-        self._end_strip_line()
+        self._end_intro()
         footer_words = count_words("".join(self._footer_text))
         self.body.visible_words = count_words("".join(self._visible)) + (
             footer_words if footer_words > FOOTER_MAX_WORDS else 0
@@ -576,11 +566,6 @@ class _BodyReader(HTMLParser):
 
     def _space(self) -> None:
         self.handle_data(" ")
-
-    def _opens_strip(self, attrs: list[tuple[str, str | None]]) -> bool:
-        """Only before the first h2 and outside closed folds: a strip further down or folded is not read first."""
-        verdict = "verdict" in (dict(attrs).get("class") or "").split()
-        return verdict and self._section is None and self._heading is None and not self._folded()
 
     def _end_heading(self) -> None:
         if self._heading is not None:
@@ -594,10 +579,10 @@ class _BodyReader(HTMLParser):
         self._section = None
         self._in_fields = False
 
-    def _end_strip_line(self) -> None:
-        if self._line is not None:
-            self.body.strip.append((self._line_label, " ".join("".join(self._line).split())))
-        self._label = self._line = None
+    def _end_intro(self) -> None:
+        if self._intro is not None:
+            self.body.intro.append(" ".join("".join(self._intro).split()))
+            self._intro = None
 
 
 def read_doc_body(page: str) -> DocBody:
@@ -610,56 +595,48 @@ def read_doc_body(page: str) -> DocBody:
     return reader.body
 
 
-def find_strip_problems(body: DocBody, limits: "PlainLimits") -> list[str]:
-    """The verdict strip tells in seconds whether to read on; its Type picks the sections the doc needs."""
-    if not body.strip:
-        return [
-            f"it has no verdict strip before '{IN_SHORT}': a <dl class=\"verdict\"> with "
-            f"{', '.join(VERDICT_LABELS)}, one short line each"
-        ]
-    problems = [
-        f"the verdict strip has no '{label}' line"
-        for label, pattern in VERDICT_LABELS.items()
-        if not any(pattern.search(name) for name, _ in body.strip)
-    ]
-    for name, line in body.strip:
-        if (words := count_words(line)) > limits.bullet_words:
-            problems.append(f"the verdict strip's '{name}' line has {words} words, over {limits.bullet_words}")
+def find_top_problems(body: DocBody) -> list[str]:
+    """Above In short: the line counts, and a You decide paragraph only when the owner has something to decide."""
+    problems: list[str] = []
+    if body.has_verdict_strip:
+        problems.append(
+            f"it has a verdict strip (<dl class=\"verdict\">); remove it: above '{IN_SHORT}' go only the title, "
+            f"'{_LINES_CHANGED}' and, when there is a decision, a 'You decide:' paragraph; the type goes in "
+            '<meta name="pr-type">'
+        )
+    if not any(_LINES_CHANGED_RE.fullmatch(paragraph) for paragraph in body.intro):
+        problems.append(f"it has no paragraph '{_LINES_CHANGED}' before '{IN_SHORT}', with the two counts as numbers")
     return problems
 
 
 def read_pr_types(body: DocBody) -> list[PrType]:
-    line = next((line for name, line in body.strip if VERDICT_LABELS["Type"].search(name)), "")
-    declared = _TYPE_END_RE.split(line, maxsplit=1)[0]
-    return [kind for kind in PR_TYPES if kind.signal.search(declared)]
+    return [kind for kind in PR_TYPES if kind.signal.search(body.pr_type)]
 
 
 def find_section_problems(body: DocBody, headings: list[str]) -> list[str]:
     """Sections follow the PR's type; Tests, Reviews and Verified sit folded under Checks."""
     problems: list[str] = []
-    if any(VERDICT_LABELS["Type"].search(name) for name, _ in body.strip):
-        kinds = read_pr_types(body)
-        if not kinds:
-            line = next(line for name, line in body.strip if VERDICT_LABELS["Type"].search(name))
-            problems.append(
-                f'the verdict strip\'s Type "{_shorten(line)}" names no PR type; use one or two of: '
-                f"{', '.join(kind.name for kind in PR_TYPES)}"
-            )
-        missing: dict[str, str] = {}
-        for kind in kinds:
-            for needed in kind.sections:
-                if not any(_SECTION_RES[needed].match(text) for text in headings):
-                    missing.setdefault(needed, kind.name)
-        problems.extend(
-            f"{'an' if kind[0] in 'aeiou' else 'a'} {kind} PR has no '{needed}' h2" for needed, kind in missing.items()
+    kinds = read_pr_types(body)
+    if not kinds:
+        problems.append(
+            f'its <meta name="pr-type" content="{_shorten(body.pr_type)}"> names no PR type; use one or two of: '
+            f"{', '.join(kind.name for kind in PR_TYPES)}"
         )
-        if any(kind.reuse for kind in kinds):
-            close = next((text for name, text in body.sections.items() if _SECTION_RES[_CLOSE_BREAK].match(name)), None)
-            if close is not None and not _REUSE_RE.search(close):
-                problems.append(
-                    f"'{_CLOSE_BREAK}' has no Reuse line: a PR that adds a model, helper or concept names the existing "
-                    "one closest to it, and whether it was reused or why not"
-                )
+    missing: dict[str, str] = {}
+    for kind in kinds:
+        for needed in kind.sections:
+            if not any(_SECTION_RES[needed].match(text) for text in headings):
+                missing.setdefault(needed, kind.name)
+    problems.extend(
+        f"{'an' if kind[0] in 'aeiou' else 'a'} {kind} PR has no '{needed}' h2" for needed, kind in missing.items()
+    )
+    if any(kind.reuse for kind in kinds):
+        close = next((text for name, text in body.sections.items() if _SECTION_RES[_CLOSE_BREAK].match(name)), None)
+        if close is not None and not _REUSE_RE.search(close):
+            problems.append(
+                f"'{_CLOSE_BREAK}' has no Reuse line: a PR that adds a model, helper or concept names the existing "
+                "one closest to it, and whether it was reused or why not"
+            )
     for text in headings:
         if _LOOSE_CHECK_RE.match(text):
             problems.append(
@@ -1525,9 +1502,9 @@ def find_first_reader_problems(verified: str, rounds: list[tuple[int, list[str],
         return []
     return [
         f"{CHECKS} does not say the first reader (with the reader profile) passed: before registering, a fresh reader "
-        "gets the reader profile, the verdict strip, In short, User story if any, What changes and why, Fields if any, "
-        "What else could break and the diff, and explains back what changes and why; wrong or vague means rewrite, "
-        "and the doc says once it passed"
+        "gets the reader profile, You decide if any, In short, User story if any, What changes and why, Fields if "
+        "any, What else could break and the diff, and explains back what changes and why; wrong or vague means "
+        "rewrite, and the doc says once it passed"
     ]
 
 
@@ -1922,11 +1899,12 @@ def find_doc_problems(
         problems.append(f"it has no h2 headings; it opens with the h2 '{IN_SHORT}'")
     elif not _IN_SHORT_RE.match(headings[0]):
         problems.append(
-            f"its first h2 is '{headings[0]}'; it opens with '{IN_SHORT}', with only the verdict strip before it"
+            f"its first h2 is '{headings[0]}'; it opens with '{IN_SHORT}', with only the title, the line counts and "
+            "You decide before it"
         )
     text = page.decode("utf-8", "replace")
     body = read_doc_body(text)
-    problems.extend(find_strip_problems(body, limits))
+    problems.extend(find_top_problems(body))
     problems.extend(find_section_problems(body, headings))
     top, verified = read_visible_top(page)
     problems.extend(find_story_problems(headings, top.story_steps))

@@ -54,12 +54,9 @@ LONG_AGO = "2026-01-01T00:00:00+00:00"
 
 REVIEWS_CONFIG = Config(required_reviews=("Codex", "Claude"))
 
-STRIP = (
-    '<dl class="verdict"><dt>Type</dt><dd>Docs only</dd><dt>You decide</dt><dd>Nothing</dd>'
-    "<dt>Could break</dt><dd>Nothing</dd><dt>Main risk</dt><dd>None</dd><dt>Checks</dt><dd>All pass</dd></dl>"
-)
+COUNTS = '<meta name="pr-type" content="Docs only"><p>Lines changed: 0 production \u00b7 0 tests</p>'
 TOP = (
-    f"{STRIP}<h2>In short</h2><h2>User story</h2><ol><li>a<li>b<li>c</ol><h2>Where to look</h2>"
+    f"{COUNTS}<h2>In short</h2><h2>User story</h2><ol><li>a<li>b<li>c</ol><h2>Where to look</h2>"
     "<h2>Checks</h2><h3>Verified</h3><p>First reader: passed.</p>"
 )
 

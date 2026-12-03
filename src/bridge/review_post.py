@@ -658,8 +658,8 @@ def ask_for_docs(conn: sqlite3.Connection, config: Config, now: int) -> list[tup
         name = f"{row['repo']}#{row['number']}"
         text = (
             f"{row['url']} ({TITLE_SLOT}) is large, so {config.owner_name}'s review needs a document. Write a local "
-            f"HTML file exactly as {REVIEW_DOC_SPEC} lays it out: essence visible, details folded; a verdict strip, "
-            "then the h2 sections the PR's type needs, in order, with a diagram; it opens with the plain story of "
+            f"HTML file exactly as {REVIEW_DOC_SPEC} lays it out: essence visible, details folded; lines changed on "
+            "top, then the h2 sections the PR's type needs, in order, with a diagram; it opens with the plain story of "
             "what is changed, for a reader who never saw this code, then a User story only when the PR changes what a "
             "real person (a user, an admin, an operator) does or sees: one person, at least three numbered steps, "
             "today and after (internal plumbing gets none, never a stretched one); full sentences, a concrete scenario "
