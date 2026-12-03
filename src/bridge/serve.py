@@ -17,6 +17,7 @@ import urllib.parse
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import asdict, replace
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from pathlib import Path
@@ -233,17 +234,18 @@ from bridge.shadow_filter import run_shadow_tick
 from bridge.share import (
     SHARED_PATH,
     SHARES_LOG,
+    SharedFile,
     SharedPage,
     ShareError,
-    build_share_message,
-    find_share_refusal,
     map_card_to_shared_page,
     map_html_to_slack_text,
+    map_page_to_digest,
     map_recipient_to_channel,
     map_shared_path_to_key,
-    map_text_to_digest,
+    plan_share,
     record_share,
     render_share_page,
+    render_share_plan,
     send_share,
 )
 from bridge.signals import SessionRefs, find_signals, map_enrichment_to_status, map_signal_to_dict
@@ -1390,11 +1392,28 @@ class DashboardState:
                 live = page is not None and page.archived_at is None
                 html_file = find_html_file(Path(page.source_dir).expanduser()) if live and page else None
                 html = html_file.read_bytes() if html_file is not None else None
-        return SharedPage(map_html_to_slack_text(html.decode("utf-8", "replace"))) if html is not None else None
+        if html is None:
+            return None
+        one_file = self.review_doc_download(repo, int(number)) if kind == "doc" else self.page_download(slug)
+        file = SharedFile(*one_file) if one_file is not None else None
+        return SharedPage(map_html_to_slack_text(html.decode("utf-8", "replace")), file=file)
 
     def share_page(self, path: str) -> str | None:
         page = self.read_shared_page(path)
         return render_share_page(self.config, path, page) if page is not None else None
+
+    def share_preview(self, path: str, to: str, note: str) -> tuple[bool, str]:
+        """(Send may go, what it sends as HTML): the share page's preview for this note and recipient."""
+        page = self.read_shared_page(path)
+        if page is None:
+            return False, escape(f"no page to share at {path}")
+        try:
+            channel_id = map_recipient_to_channel(self.config, to) if to else None
+            note = map_typed_comment_to_slack(note, dict(self.config.review_mention_people))
+            plan = plan_share(page, note, channel_id or "")
+        except (ShareError, ReviewError) as error:
+            return False, f'<p class="share-refusal">{escape(str(error))}.</p>'
+        return plan.refusal is None, render_share_plan(page, plan, channel_id)
 
     def share(self, path: str, to: str, note: str, shown_digest: str) -> tuple[bool, str]:
         """Sends at once: the owner's click on Send is the OK, for the text the share page showed. Every attempt that
@@ -1405,13 +1424,12 @@ class DashboardState:
         people = dict(self.config.review_mention_people)
         try:
             channel_id = map_recipient_to_channel(self.config, to)
-            message = build_share_message(map_typed_comment_to_slack(note, people), page.text)
+            plan = plan_share(page, map_typed_comment_to_slack(note, people), channel_id)
         except (ShareError, ReviewError) as error:
             return False, str(error)
-        refusal = find_share_refusal(page, message)
-        if refusal is not None:
-            return False, f"not shared: {refusal}"
-        if map_text_to_digest(page.text) != shown_digest:
+        if plan.refusal is not None:
+            return False, f"not shared: {plan.refusal}"
+        if map_page_to_digest(page) != shown_digest:
             return False, "the page changed since this share page opened: reload it to see what would go out"
         # A send can take minutes; a second click, tab or reload meanwhile would post it twice.
         sending = (map_shared_path_to_key(path), channel_id)
@@ -1420,7 +1438,7 @@ class DashboardState:
                 return False, f"this page is already being sent to {to}"
             self._shares_sending.add(sending)
         try:
-            outcome = send_share(self.config, channel_id, message)
+            outcome = send_share(self.config, channel_id, plan)
         finally:
             with self._lock:
                 self._shares_sending.discard(sending)
@@ -2172,6 +2190,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             ok = self.state.set_pinned_star(match.group(1), starred)
             self._json(200 if ok else 409, {"ok": ok})
+        elif self.path == "/api/share/preview":
+            data = self._read_json() or {}
+            page, to, note = data.get("page"), data.get("to", ""), data.get("note", "")
+            if not all(isinstance(value, str) for value in (page, to, note)):
+                self._json(400, {"ok": False, "html": "expected {page: string, to: string, note: string}"})
+                return
+            ok, html = self.state.share_preview(str(page), str(to).strip(), str(note))
+            self._json(200, {"ok": ok, "html": html})
         elif self.path == "/api/share":
             data = self._read_json() or {}
             page, to, note, digest = data.get("page"), data.get("to"), data.get("note", ""), data.get("digest")

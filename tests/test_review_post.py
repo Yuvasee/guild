@@ -201,7 +201,7 @@ def test_a_changed_text_or_channel_is_said_on_the_row() -> None:
 
 
 def test_the_send_prompt_carries_the_exact_input() -> None:
-    command = build_send_command("C1", TEXT)
+    command = build_send_command(SEND_TOOL, {"channel_id": "C1", "message": TEXT})
     assert json.dumps({"channel_id": "C1", "message": TEXT}, ensure_ascii=False) in command[2]
 
 

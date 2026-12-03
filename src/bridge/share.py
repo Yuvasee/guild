@@ -1,9 +1,11 @@
-"""Sharing a served page with a colleague or a channel in Slack: the page's text as one message, sent from the owner's
-account by the same sender as review posts. The owner's click on Send is the OK."""
+"""Sharing a served page with a colleague or a channel in Slack, from the owner's account by the same sender as review
+posts: the page's text as one message, or a page too long for one as its one-file HTML with a short message. The
+owner's click on Send is the OK."""
 
 import hashlib
 import json
 import re
+import urllib.request
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
@@ -13,12 +15,32 @@ from bridge.classifier import find_secret_kinds
 from bridge.config import Config, state_dir
 from bridge.page_check import BLOCK_TAGS
 from bridge.page_download import LOCAL_HOSTS
-from bridge.review_post import DRY_RUN, SendOutcome, send_to_slack
+from bridge.review_post import (
+    ANSWER_LOST,
+    DRY_RUN,
+    FAILED,
+    NO_ANSWER,
+    POSTED,
+    POSTED_NO_LINK,
+    SEND_TOOL,
+    SLACK_MESSAGE_LINK,
+    SendOutcome,
+    read_tool_answer,
+    run_approved_call,
+    send_to_slack,
+)
 from bridge.sandbox_card import SandboxCard, map_card_to_slack_text
 
 SHARE_MAX_CHARS = 4000
 """Page text one message carries; with a note it stays under the 5000 characters Slack takes in one message."""
 SHARES_LOG = "slack-shares.log"
+UPLOAD_URL_TOOL = "mcp__claude_ai_Slack__slack_get_file_upload_url"
+COMPLETE_UPLOAD_TOOL = "mcp__claude_ai_Slack__slack_complete_file_upload"
+UPLOAD_TIMEOUT_S = 120
+_UPLOAD_URL = re.compile(r"https://files\.slack\.com/[^\s\"'<>\\]+")
+_FILE_ID = re.compile(r"\bF[A-Z0-9]{8,}\b")
+_DIRECT_MESSAGE = re.compile(r"/archives/(D[A-Z0-9]{6,20})/")
+_PERSON_ID = re.compile(r"[UW][A-Z0-9]{6,20}")
 SHARED_PATH = re.compile(r"/p/([a-z0-9-]{1,80})/?|/reviews/([\w.-]+/[\w.-]+)/(\d{1,9})/(doc|sandbox)")
 _TYPED_CHANNEL = re.compile(r"#[a-z0-9][a-z0-9._-]{0,79}|[CG][A-Z0-9]{6,20}")
 _TEST_NAMESPACE = re.compile(r"pr-\d{1,9}")
@@ -36,11 +58,28 @@ class ShareError(Exception):
 
 
 @dataclass(frozen=True)
+class SharedFile:
+    name: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class SharedPage:
     text: str
     test_logins: tuple[str, ...] = ()
     """Sandbox test users and passwords the secret check lets through: only a pr-<number> sandbox card has them."""
     refusal: str | None = None
+    file: SharedFile | None = None
+    """The page as one HTML file, as ⤓ HTML downloads it: what goes out when the text is too long for one message."""
+
+
+@dataclass(frozen=True)
+class SharePlan:
+    """What Send sends: the message, or the file with the message that goes with it."""
+
+    message: str
+    file: SharedFile | None
+    refusal: str | None
 
 
 class _SlackText(HTMLParser):
@@ -139,15 +178,27 @@ def map_card_to_shared_page(card: SandboxCard) -> SharedPage:
     return SharedPage(text, tuple(value for login in logins for value in (login.user, login.password) if value))
 
 
-def find_share_refusal(page: SharedPage, message: str) -> str | None:
-    """Why the message may not go out, or None."""
+def plan_share(page: SharedPage, note: str, channel_id: str = "") -> SharePlan:
+    """The page's text as one message with the note on top, or, too long for one, its file with the note (or the
+    file's name) as the message. note is the owner's, its @names already made mentions."""
+    message = build_share_message(note, page.text)
+    if len(message) <= SHARE_MAX_CHARS or page.file is None:
+        return SharePlan(message, None, find_share_refusal(page, message))
+    comment = note or page.file.name
+    refusal = find_share_refusal(page, build_share_message(note, page.text), as_file=True)
+    if refusal is None and channel_id.startswith("#"):
+        refusal = "a file goes to a channel by its id, like C0123456789, not by its #name"
+    return SharePlan(comment, page.file, refusal)
+
+
+def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) -> str | None:
+    """Why the message, or the file whose text and note it holds, may not go out, or None."""
     if page.refusal is not None:
         return page.refusal
-    if len(message) > SHARE_MAX_CHARS:
+    if len(message) > SHARE_MAX_CHARS and not as_file:
         return (
             f"the message is {len(message):,} characters as sent, with Slack's escaping and the note, and one Slack "
-            f"message holds {SHARE_MAX_CHARS:,}; sending it as a file is not built yet, so download it with ⤓ HTML "
-            "and attach it by hand"
+            f"message holds {SHARE_MAX_CHARS:,}"
         )
     scanned = _CONTENT_DIGEST.sub("sha256:", message)
     for value in page.test_logins:
@@ -160,8 +211,9 @@ def find_share_refusal(page: SharedPage, message: str) -> str | None:
     return f"a page with a secret is never shared: {where}{more}"
 
 
-def map_text_to_digest(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
+def map_page_to_digest(page: SharedPage) -> str:
+    """What the share page showed: its text and, for a long page, its file's bytes."""
+    return hashlib.sha256(page.text.encode() + b"\0" + (page.file.data if page.file else b"")).hexdigest()
 
 
 def map_shared_path_to_key(path: str) -> tuple[str | None, ...]:
@@ -201,10 +253,83 @@ def map_recipient_to_channel(config: Config, to: str) -> str:
     raise ShareError(f"not someone in the picker, a #channel or a channel id: {to}")
 
 
-def send_share(config: Config, channel_id: str, message: str) -> SendOutcome:
+def send_share(config: Config, channel_id: str, plan: SharePlan) -> SendOutcome:
     if config.review_post_dry_run:
         return SendOutcome(DRY_RUN, None, "review_post_dry_run is on, so it was only logged")
-    return send_to_slack(config, message, channel_id=channel_id)
+    if plan.file is None:
+        return send_to_slack(config, plan.message, channel_id=channel_id)
+    return send_share_file(channel_id, plan.file, plan.message)
+
+
+def list_upload_steps(channel_id: str) -> list[str]:
+    """A file can be shared into a direct message only by its D… id, which the message to the person tells."""
+    to_person = _PERSON_ID.fullmatch(channel_id) is not None
+    return [
+        "get an upload address",
+        "upload the file",
+        *(["send the message"] if to_person else []),
+        "share the file" if to_person else "share the file with the message",
+    ]
+
+
+def send_share_file(channel_id: str, file: SharedFile, message: str) -> SendOutcome:
+    """Each step is its own gated call; bridge itself, not the model, uploads the bytes. A step that fails stops the
+    rest, and nothing is tried again without a new click."""
+    steps = list_upload_steps(channel_id)
+
+    def failed(step: int, why: str) -> SendOutcome:
+        if why == NO_ANSWER and step == 3:
+            why += ", so the message may have gone out; the file was not shared. Check Slack before sending again"
+        elif step == 4:
+            why += ". The message went out; the file did not"
+        return SendOutcome(FAILED, None, f"step {step} of {len(steps)}, {steps[step - 1]}: {why}.")
+
+    answer, why = _call(UPLOAD_URL_TOOL, {"filename": file.name, "content_length": len(file.data)})
+    if answer is None:
+        return failed(1, why or "no answer")
+    plain = answer.replace("\\/", "/").replace("\\u0026", "&")
+    url, file_id = _UPLOAD_URL.search(plain), _FILE_ID.search(plain)
+    if url is None or file_id is None:
+        return failed(1, "its answer held no upload address on files.slack.com and file id")
+    try:
+        request = urllib.request.Request(
+            url.group(0),
+            data=file.data,
+            method="POST",
+            headers={"Content-Type": "text/html; charset=utf-8", "Content-Length": str(len(file.data))},
+        )
+        with urllib.request.urlopen(request, timeout=UPLOAD_TIMEOUT_S) as response:
+            status = response.status
+    except (OSError, ValueError) as error:
+        return failed(2, f"{type(error).__name__}: {str(error)[:200]}")
+    if status != 200:
+        return failed(2, f"Slack answered HTTP {status}")
+    share_to: dict[str, object] = {"file_id": file_id.group(0), "channel_id": channel_id, "initial_comment": message}
+    if len(steps) == 4:
+        sent, why = _call(SEND_TOOL, {"channel_id": channel_id, "message": message})
+        if sent is None:
+            return failed(3, why or "no answer")
+        direct = _DIRECT_MESSAGE.search(sent.replace("\\/", "/"))
+        if direct is None:
+            return failed(3, "the message went out, but its answer named no direct message to share the file in")
+        share_to = {"file_id": file_id.group(0), "channel_id": direct.group(1)}
+    shared, why = _call(COMPLETE_UPLOAD_TOOL, share_to)
+    if shared is None:
+        if why == NO_ANSWER:
+            return SendOutcome(POSTED_NO_LINK, None, f"{ANSWER_LOST} (step {len(steps)}, {steps[-1]})")
+        return failed(len(steps), why or "no answer")
+    link = SLACK_MESSAGE_LINK.search(shared.replace("\\/", "/")) or re.search(
+        r"https://[\w.-]+\.slack\.com/files/[^\s\"'<>)\]\\]+", shared.replace("\\/", "/")
+    )
+    return SendOutcome(POSTED, link.group(0), None) if link else SendOutcome(POSTED_NO_LINK, None, None)
+
+
+def _call(tool: str, tool_input: dict[str, object]) -> tuple[str | None, str | None]:
+    try:
+        stdout = run_approved_call(tool, tool_input)
+    except OSError as error:
+        return None, f"claude did not start: {type(error).__name__}"
+    return read_tool_answer(stdout, tool)
 
 
 def record_share(page: str, to: str, channel_id: str, by: str, at: int, outcome: SendOutcome) -> None:
@@ -240,39 +365,88 @@ background:color-mix(in srgb,currentColor 7%,transparent)}
 
 SHARE_PAGE_SCRIPT = """
 const form = document.getElementById("share-form");
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const result = document.getElementById("share-result");
-  const button = form.querySelector("button");
-  const to = form.channel.value.trim() || form.to.value;
-  if (!to) { result.textContent = "Pick a colleague or a channel first."; return; }
-  button.disabled = true;
-  result.textContent = "Sending…";
-  try {
-    const response = await fetch("/api/share", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Bridge": "1" },
-      body: JSON.stringify({ page: form.dataset.page, digest: form.dataset.digest, to, note: form.note.value }),
+const result = document.getElementById("share-result");
+const recipient = () => form.channel.value.trim() || form.to.value;
+let previewAsked = 0;
+// What goes out depends on the note and, for a file, on who gets it: the server builds it as Send would.
+async function showPlan() {
+  const asked = ++previewAsked;
+  const response = await fetch("/api/share/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Bridge": "1" },
+    body: JSON.stringify({ page: form.dataset.page, to: recipient(), note: form.note.value }),
+  });
+  const answer = await response.json();
+  if (asked !== previewAsked) return;
+  document.getElementById("share-plan").innerHTML = answer.html;
+  form.querySelector("button").disabled = !answer.ok;
+}
+let previewTimer = 0;
+if (form) {
+  for (const name of ["to", "channel", "note"]) {
+    form[name].addEventListener("input", () => {
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(showPlan, 250);
     });
-    const answer = await response.json();
-    result.textContent = (answer.ok ? "" : "Not sent: ") + answer.detail;
-    // ok means it went out or may have; Send stays off so it does not go twice. A reload turns it on.
-    if (answer.ok) return;
-  } catch (error) {
-    // The send may have gone out with its answer lost; Send stays off so it does not go twice. A reload turns it on.
-    result.textContent = "Not known whether it was sent (" + error + "): check Slack before sending again.";
-    return;
   }
-  button.disabled = false;
-});
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector("button");
+    const to = recipient();
+    if (!to) { result.textContent = "Pick a colleague or a channel first."; return; }
+    button.disabled = true;
+    result.textContent = "Sending…";
+    try {
+      const response = await fetch("/api/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Bridge": "1" },
+        body: JSON.stringify({ page: form.dataset.page, digest: form.dataset.digest, to, note: form.note.value }),
+      });
+      const answer = await response.json();
+      result.textContent = (answer.ok ? "" : "Not sent: ") + answer.detail;
+      // ok means it went out or may have; Send stays off so it does not go twice. A reload turns it on.
+      if (answer.ok) return;
+    } catch (error) {
+      // The send may have gone out with its answer lost; Send stays off so it does not go twice. A reload turns it on.
+      result.textContent = "Not known whether it was sent (" + error + "): check Slack before sending again.";
+      return;
+    }
+    button.disabled = false;
+  });
+}
 """
 
 
+def render_share_plan(page: SharedPage, plan: SharePlan, channel_id: str | None) -> str:
+    """Exactly what Send sends, as Slack gets it: the message with its note and mentions, or the file's name and size
+    with the message that goes with it."""
+    refusal = f'<p class="share-refusal">Not sent as it is: {escape(plan.refusal)}.</p>' if plan.refusal else ""
+    if plan.file is None:
+        return f'{refusal}<p>One message:</p><div class="share-preview">{escape(plan.message)}</div>'
+    steps = list_upload_steps(channel_id) if channel_id else []
+    order = (
+        "<p>The message goes first, then the file in the same direct message.</p>"
+        if "send the message" in steps
+        else "<p>The file goes with this message.</p>"
+    )
+    size = f"{len(plan.file.data) / 1024:,.0f} KB" if len(plan.file.data) >= 1024 else f"{len(plan.file.data)} bytes"
+    # A refused page's text may hold the secret, and this screen may be shared.
+    text = (
+        ""
+        if plan.refusal
+        else f'<p>The page\'s text, as the file shows it:</p><div class="share-preview">{escape(page.text)}</div>'
+    )
+    return (
+        f"{refusal}<p>Too long for one message, so it goes as a file: <b>{escape(plan.file.name)}</b>, {size}, the "
+        f'page as ⤓ HTML downloads it.</p><p>Message:</p><div class="share-preview">{escape(plan.message)}</div>'
+        f"{order}{text}"
+    )
+
+
 def render_share_page(config: Config, path: str, page: SharedPage) -> str:
-    """The picker for one page: who gets it, a note, and the text they will read. A page that may not go out shows why,
+    """The picker for one page: who gets it, a note, and what they will get. A page that may not go out shows why,
     with no Send."""
-    refusal = find_share_refusal(page, build_share_message("", page.text))
-    digest = map_text_to_digest(page.text)
+    plan = plan_share(page, "")
     people = "".join(
         f'<option value="{escape(name)}">{escape(name)}</option>' for name, _ in config.review_mention_people
     )
@@ -288,9 +462,9 @@ def render_share_page(config: Config, path: str, page: SharedPage) -> str:
         else ""
     )
     form = (
-        f'<p class="share-refusal">This page is not shared: {escape(refusal)}.</p>'
-        if refusal
-        else f'<form id="share-form" data-ds-skip data-page="{escape(path)}" data-digest="{digest}">'
+        f'<p class="share-refusal">This page is not shared: {escape(plan.refusal)}.</p>'
+        if plan.refusal
+        else f'<form id="share-form" data-ds-skip data-page="{escape(path)}" data-digest="{map_page_to_digest(page)}">'
         '<label>To <select name="to"><option value="">Pick a colleague or a channel</option>'
         f'<optgroup label="People">{people}</optgroup>{channel}</select></label>'
         '<label>Or another channel <input name="channel" placeholder="#channel or its id, like C0123456789" '
@@ -299,12 +473,11 @@ def render_share_page(config: Config, path: str, page: SharedPage) -> str:
         '<button type="submit">Send</button><div id="share-result" role="status"></div></form>'
         f"{dry_run}<p>It goes out from your Slack account, as your message.</p>"
     )
-    # A refused page's text may hold the secret, and this screen may be shared.
     preview = (
         ""
-        if refusal
+        if plan.refusal
         else "<h2>What they get</h2><p>Bridge refuses a page that looks like it holds a secret, but its check can miss "
-        f'one: read the text before Send.</p><div class="share-preview">{escape(page.text)}</div>'
+        f'one: read the text before Send.</p><div id="share-plan">{render_share_plan(page, plan, None)}</div>'
     )
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'

@@ -11,7 +11,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, cast
@@ -77,6 +77,25 @@ def _record_live_access(event: str, args: tuple[object, ...]) -> None:
 
 
 sys.addaudithook(_record_live_access)
+
+REAL_CLAUDE = shutil.which("claude", path=os.environ.get("PATH"))
+
+
+def _refuse_real_claude(event: str, args: tuple[object, ...]) -> None:
+    """The Slack sender runs claude -p with the owner's own login: from a test it would really post or upload."""
+    if event != "subprocess.Popen" or REAL_CLAUDE is None:
+        return
+    argv: object = args[1]
+    program: object = argv
+    if isinstance(argv, (list, tuple)) and argv:
+        program = cast("Sequence[object]", argv)[0]
+    if isinstance(program, (str, os.PathLike)) and os.path.realpath(os.fspath(program)) == os.path.realpath(
+        REAL_CLAUDE
+    ):
+        raise RuntimeError(f"a test started the real {REAL_CLAUDE}, whose connectors act as the owner: stub it")
+
+
+sys.addaudithook(_refuse_real_claude)
 
 
 def pytest_configure(config: pytest.Config) -> None:

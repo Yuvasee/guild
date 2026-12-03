@@ -34,7 +34,7 @@ from bridge.review_worktree import (
     map_row_to_doc_behind,
     map_row_to_doc_heads,
 )
-from bridge.send_gate import APPROVED_ENV, ONCE_ENV, map_send_to_digest
+from bridge.send_gate import APPROVED_ENV, ONCE_ENV, map_call_to_digest
 
 SEND_TOOL = "mcp__claude_ai_Slack__slack_send_message"
 REVIEW_POST_MODEL = "haiku"
@@ -48,6 +48,7 @@ DESCRIPTION_MAX_WORDS = 7
 NEVER_CALLED = "the send tool was never called"
 LINK_UNKNOWN = "sent; its link could not be read"
 ANSWER_LOST = "the send tool gave no answer, so it may not have gone out"
+NO_ANSWER = "the tool gave no answer"
 
 WAITING_SENTENCE = "waiting-sentence"
 WAITING_STACK = "waiting-stack"
@@ -62,7 +63,7 @@ EXTERNAL = "external"
 _WAITING = (None, WAITING_SENTENCE, WAITING_STACK, WAITING_DRAFT)
 _DONE = (POSTED, POSTED_NO_LINK, DRY_RUN)
 
-_LINK_RE = re.compile(r"https://[\w.-]+\.slack\.com/archives/[A-Z0-9]+/p\d+[^\s\"'<>)\]\\]*")
+SLACK_MESSAGE_LINK = re.compile(r"https://[\w.-]+\.slack\.com/archives/[A-Z0-9]+/p\d+[^\s\"'<>)\]\\]*")
 
 
 class ReviewError(Exception):
@@ -729,7 +730,7 @@ def map_events_to_outcome(stdout: str, channel_id: str, text: str) -> SendOutcom
     if sent.get("channel_id") != channel_id or sent.get("message") != text:
         notes.append("the text or channel sent differs from what was asked")
     answers = " ".join(str((results.get(call_id) or {}).get("content")) for call_id in sent_ids)
-    link = _LINK_RE.search(answers.replace("\\\\/", "/").replace("\\/", "/"))
+    link = SLACK_MESSAGE_LINK.search(answers.replace("\\\\/", "/").replace("\\/", "/"))
     if link is None:
         return SendOutcome(POSTED_NO_LINK, None, "; ".join(notes) or LINK_UNKNOWN)
     return SendOutcome(POSTED, link.group(0), "; ".join(notes) or None)
@@ -748,16 +749,16 @@ def read_event_blocks(stdout: str) -> Iterator[dict[str, Any]]:
                 yield cast(dict[str, Any], block)
 
 
-def build_send_command(channel_id: str, text: str) -> list[str]:
-    """The send tool is not pre-allowed: in dontAsk mode only the send gate's "allow" lets it run, and the gate allows
-    one call with exactly this channel and text, whatever the text asks the model to do. No setting source is read, so
-    the user's own hooks stay off while the gate's runs."""
+def build_send_command(tool: str, tool_input: dict[str, object]) -> list[str]:
+    """The tool is not pre-allowed: in dontAsk mode only the send gate's "allow" lets it run, and the gate allows one
+    call with exactly this input, whatever the text asks the model to do. No setting source is read, so the user's own
+    hooks stay off while the gate's runs."""
     prompt = (
-        f"Call {SEND_TOOL} exactly once with exactly this JSON as its input, changing nothing, then stop:\n"
-        + json.dumps({"channel_id": channel_id, "message": text}, ensure_ascii=False)
+        f"Call {tool} exactly once with exactly this JSON as its input, changing nothing, then stop:\n"
+        + json.dumps(tool_input, ensure_ascii=False)
     )
     gate = {"type": "command", "command": f"{shlex.quote(sys.executable)} -m bridge.send_gate"}
-    settings = {"hooks": {"PreToolUse": [{"matcher": SEND_TOOL, "hooks": [gate]}]}}
+    settings = {"hooks": {"PreToolUse": [{"matcher": tool, "hooks": [gate]}]}}
     return [
         shutil.which("claude") or "claude", "-p", prompt,
         "--model", REVIEW_POST_MODEL,
@@ -789,41 +790,71 @@ def send_to_slack(
         return SendOutcome(
             FAILED, None, "no channel to send to" if channel_id is not None else "review_channel_id is not set"
         )
+    try:
+        stdout = run_approved_call(SEND_TOOL, {"channel_id": channel, "message": text}, still_claimed)
+    except OSError as exc:
+        return SendOutcome(FAILED, None, f"claude did not start: {type(exc).__name__}")
+    return map_events_to_outcome(stdout, channel, text)
+
+
+def run_approved_call(
+    tool: str, tool_input: dict[str, object], still_claimed: Callable[[], bool] = lambda: True
+) -> str:
+    """The events of a claude -p run that may make one call: this tool with exactly this input. A second run only if
+    the first never called the tool: the connector can still be connecting at start, and such a run did nothing."""
     with tempfile.TemporaryDirectory(prefix="bridge-send-") as gate_dir:
-        # One once-file for every attempt: a retry is only for an attempt that never reached the tool.
-        approved = {APPROVED_ENV: map_send_to_digest(channel, text), ONCE_ENV: str(Path(gate_dir) / "sent")}
-        return _send_attempts(channel, text, still_claimed, build_send_env(approved))
+        # One once-file for every run: the call goes through at most once.
+        approved = {APPROVED_ENV: map_call_to_digest(tool, tool_input), ONCE_ENV: str(Path(gate_dir) / "sent")}
+        env = build_send_env(approved)
+        stdout = ""
+        for attempt in range(SEND_ATTEMPTS):
+            if attempt:
+                time.sleep(CONNECTOR_RETRY_S)
+                if not still_claimed():
+                    return stdout
+            try:
+                done = subprocess.run(
+                    build_send_command(tool, tool_input),
+                    capture_output=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env,
+                    cwd=state_dir(),
+                    stdin=subprocess.DEVNULL,
+                    timeout=SEND_TIMEOUT_S,
+                    check=False,
+                )
+                stdout = done.stdout
+            except subprocess.TimeoutExpired as exc:
+                stdout = (exc.stdout or b"").decode("utf-8", "replace")
+            blocks = read_event_blocks(stdout)
+            if any(block.get("type") == "tool_use" and block.get("name") == tool for block in blocks):
+                return stdout
+        return stdout
 
 
-def _send_attempts(channel: str, text: str, still_claimed: Callable[[], bool], env: dict[str, str]) -> SendOutcome:
-    outcome = SendOutcome(FAILED, None, "not attempted")
-    for attempt in range(SEND_ATTEMPTS):
-        if attempt:
-            # The connector can still be connecting at start; an attempt that never called the tool posted nothing.
-            time.sleep(CONNECTOR_RETRY_S)
-            if not still_claimed():
-                return outcome
-        try:
-            done = subprocess.run(
-                build_send_command(channel, text),
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                cwd=state_dir(),
-                stdin=subprocess.DEVNULL,
-                timeout=SEND_TIMEOUT_S,
-                check=False,
-            )
-            stdout = done.stdout
-        except subprocess.TimeoutExpired as exc:
-            stdout = (exc.stdout or b"").decode("utf-8", "replace")
-        except OSError as exc:
-            return SendOutcome(FAILED, None, f"claude did not start: {type(exc).__name__}")
-        outcome = map_events_to_outcome(stdout, channel, text)
-        if outcome.state != FAILED or NEVER_CALLED not in (outcome.detail or ""):
-            return outcome
-    return outcome
+def read_tool_answer(stdout: str, tool: str) -> tuple[str | None, str | None]:
+    """(the tool's answer, None) or (None, why there is none). Only tool events count, as for a send."""
+    calls: list[object] = []
+    results: dict[object, dict[str, Any]] = {}
+    for block in read_event_blocks(stdout):
+        if block.get("type") == "tool_use" and block.get("name") == tool:
+            calls.append(block.get("id"))
+        elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
+            results[block.get("tool_use_id")] = block
+    if not calls:
+        return None, NEVER_CALLED
+    result = results.get(calls[0])
+    if result is None:
+        return None, NO_ANSWER
+    content: Any = result.get("content")
+    parts = cast(list[Any], content) if isinstance(content, list) else [content]
+    text = "".join(
+        str(cast(dict[str, Any], part).get("text", "")) if isinstance(part, dict) else str(part) for part in parts
+    )
+    if result.get("is_error"):
+        return None, f"the tool returned an error: {text[:200]}"
+    return text, None
 
 
 def run_review_post(conn: sqlite3.Connection, config: Config, ref: str, claim: int | None = None) -> SendOutcome | None:
