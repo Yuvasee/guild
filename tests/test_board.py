@@ -164,6 +164,25 @@ def test_inbox_acknowledges_only_what_it_shows(bridge_env: BridgeEnv, spawn_proc
     assert unacked == 1
 
 
+def test_inbox_read_between_turns_leaves_the_mail_unread(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
+    pair = Pair(bridge_env, spawn_process)
+    bridge_env.hook("Stop", {"session_id": "conv-b", "cwd": str(bridge_env.root)}, pair.b)
+    bridge_env.cli("send", "b", "go ahead", pid=pair.a)
+
+    between_turns = bridge_env.cli("inbox", pid=pair.b)
+    with bridge_env.connect() as conn:
+        unread = conn.execute("SELECT acked_at, offered_at FROM message_recipients WHERE message_id = 1").fetchone()
+    pair.prompt(pair.b, "conv-b", "next")
+    in_turn = bridge_env.cli("inbox", pid=pair.b)
+    with bridge_env.connect() as conn:
+        read = conn.execute("SELECT acked_at FROM message_recipients WHERE message_id = 1").fetchone()
+
+    assert "go ahead" in between_turns.stdout
+    assert tuple(unread) == (None, None)
+    assert "go ahead" in in_turn.stdout or in_turn.stdout.strip() == "inbox empty"
+    assert read["acked_at"] is not None
+
+
 def test_obligations_stay_within_budget_and_reply_acknowledges(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:

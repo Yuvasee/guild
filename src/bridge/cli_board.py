@@ -317,7 +317,14 @@ def cmd_inbox(args: argparse.Namespace, conn: sqlite3.Connection, config: Config
     with transaction(conn):
         flag_overdue(conn, at, batch_grace_ms(config))
         rows = list_inbox(conn, me.conversation_id, bool(args.all))
-        mark_seen_in_inbox(conn, me.conversation_id, [int(r["id"]) for r in rows], at)
+        session = conn.execute(
+            "SELECT status FROM instances WHERE conversation_id = ? AND ended_at IS NULL"
+            " ORDER BY proc_start_ms DESC LIMIT 1",
+            (me.conversation_id,),
+        ).fetchone()
+        # Between turns only a background loop reads it, and such loops drop the text: bridge must still type it in.
+        if session is None or session["status"] != "idle":
+            mark_seen_in_inbox(conn, me.conversation_id, [int(r["id"]) for r in rows], at)
     if not rows:
         print("inbox empty")
         return 0
