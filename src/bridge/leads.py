@@ -91,9 +91,8 @@ ROLE_TEMPLATE = "\n".join(
         "{owner}'s screen is shared.",
         "- `{assistant}, relaying {user}'s answer` (`guild answer`) is {owner}'s OK for that question only, prod "
         "writes too.",
-        '- Main chunks on the page, one per issue: `guild work set "<chunk>" <refs> --about "<what and why>"` at '
-        "start, again to update it, `guild work done` at end; bridge closes one whose refs all ended, or untouched "
-        "7 days with no open PR.",
+        '- Main chunks on the page: `guild work set "<chunk>" <refs> --about "<what and why>"` at start, '
+        "`guild work done` at end.",
         "- Typing in your tab is {owner}: answer there; send {assistant} one line per decision.",
         "- {owner}'s asks (typed here or relayed): `guild ask add` at once, verbatim; {verify}",
         "- No PR review request as a decision: the page lists open PRs. For {owner}: essence "
