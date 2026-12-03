@@ -25,11 +25,11 @@ from typing import Any, Literal, TextIO, cast
 from bridge.activity import SessionActivity, read_session_activity
 from bridge.asks import (
     ASK_AUTOCLOSE_HOURS,
+    WORDS_MAX_CHARS,
     AskError,
     add_ask,
     close_ask,
     close_settled_asks,
-    find_open_duplicate,
     map_db_to_asks_page,
     map_words_to_sendable,
     reopen_ask,
@@ -962,11 +962,12 @@ class DashboardState:
         user, assistant = self.config.user_alias or "user", self.config.assistant_handle
         try:
             words = check_user_words(text)
+            if len(words) > WORDS_MAX_CHARS:
+                return False, f"the ask is {len(words):,} characters; the most is {WORDS_MAX_CHARS:,}"
             with self._connection() as conn, transaction(conn):
-                if (same := find_open_duplicate(conn, words, [])) is not None:
-                    return False, f"ask #{same.id} ({same.owner}, {same.state.replace('_', ' ')}) has the same words"
                 ask = add_ask(conn, assistant, user, words, "page", [], now_ms())
-                body = f"Ask #{ask.id}, typed on the page, recorded with you as its owner: {words}"
+                sendable = map_words_to_sendable(conn, words)
+                body = f"Ask #{ask.id}, typed on the page, recorded with you as its owner: {sendable}"
                 try:
                     result, typed = send_from_user(conn, self.config, user, [assistant], body, now_ms())
                 except AddressError as exc:

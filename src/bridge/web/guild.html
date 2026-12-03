@@ -557,7 +557,7 @@ details td.what { color: var(--faint); font-weight: 400; }
   <section id="asks" class="section">
     <details id="asks-list"><summary><h2>Asks</h2><span id="asks-count"></span><span id="asks-status"></span></summary><div class="body"></div></details>
     <form class="compose" id="ask-compose">
-      <textarea id="ask-text" rows="1" placeholder="A new ask, any size; ⌘/Ctrl+Enter sends"></textarea>
+      <textarea id="ask-text" rows="1" placeholder="A new ask, up to 4,000 characters; ⌘/Ctrl+Enter sends"></textarea>
       <button type="submit">Send</button>
     </form>
     <div class="input-error" data-error-for="ask-compose" role="alert" hidden></div>
@@ -3471,7 +3471,8 @@ function fitAskText() {
 document.getElementById("ask-compose").addEventListener("submit", async (event) => {
   event.preventDefault();
   const send = event.target.querySelector("button");
-  const text = askText.value.trim();
+  const typed = askText.value;
+  const text = typed.trim();
   if (!text || send.disabled) return;
   send.disabled = true;
   const done = await post("/api/asks", { text });
@@ -3479,7 +3480,8 @@ document.getElementById("ask-compose").addEventListener("submit", async (event) 
   setInputError("ask-compose", done.ok ? "" : refusal(done, "not recorded"));
   askRecorded.textContent = done.ok ? done.detail : "";
   if (!done.ok) return;
-  askText.value = "";
+  // Text typed while it was sending is the next ask, not this one.
+  if (askText.value === typed) askText.value = "";
   fitAskText();
   refresh();
 });

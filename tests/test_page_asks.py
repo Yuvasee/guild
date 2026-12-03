@@ -76,6 +76,17 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   eq(JSON.stringify(sent), JSON.stringify(["/api/asks", { text: "Keep every word\\n of a long ask" }]));
   eq(inputErrors.get("ask-compose"), "empty text");
   eq(field.value, "  Keep every word\\n of a long ask  ");
+  let accept;
+  let calls = 0;
+  answer = () => { calls += 1; return new Promise((resolve) => { accept = resolve; }); };
+  const sending = submit();
+  eq(send.disabled, true);
+  await submit();
+  eq(calls, 1);
+  field.value = "The next ask, typed while the first one is sending";
+  accept({ status: 200, json: async () => ({ ok: true, detail: "Ask #8 recorded and sent to aide" }) });
+  await sending;
+  eq(field.value, "The next ask, typed while the first one is sending");
   answer = async () => ({ status: 200, json: async () => ({ ok: true, detail: "Ask #9 recorded and sent to aide" }) });
   await submit();
   eq(askNodes["ask-recorded"].textContent, "Ask #9 recorded and sent to aide");

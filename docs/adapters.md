@@ -240,7 +240,6 @@ host_sync_dirs = ["~/.claude/skills/slides"]  # more folders each deploy copies 
 people_dir = "~/.config/bridge/people"    # your people file, below
 ask_autoclose_decision = "Q#12"           # your decision that verified asks close, cited when they do
 verifier_lead = "dana"                    # verifies claims first (empty: the least loaded live lead) and gets new dreams
-asks_panel_max = 10                       # asks the page lists as needing attention (the default); the rest are counted
 auto_merge = "off"                        # off (the default), dry-run or on: merge queue PRs under the standing rule
 auto_merge_decision = "Q#41"              # your decision that set that rule, cited in each merge's feed line
 auto_merge_failures_to = "lead-x"         # told of a failed auto-merge, a failing review poll, a review stalled by bridge itself (not one only waiting on its owner) or a serve loop; default: the assistant

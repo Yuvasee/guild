@@ -755,20 +755,27 @@ def test_an_ask_typed_on_the_page_is_recorded_verbatim_and_sent_to_the_assistant
     page = json.loads(http_request(dashboard + "/api/guild"))
     assert [(a["id"], a["owner"], a["state"]) for a in page["asks"]["active"]] == [(1, "old-b", "open")]
 
-    again = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": words}, expect=409))
-    assert again["detail"] == "ask #1 (old-b, open) has the same words"
     empty = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "  \n"}, expect=409))
     assert empty["detail"] == "empty text"
+    long = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "w" * 4_001}, expect=409))
+    assert long["detail"] == "the ask is 4,001 characters; the most is 4,000"
     http_request(dashboard + "/api/asks", post=True, data={"text": 3}, expect=400)
     for header in ({"Origin": "http://evil.example"}, {"Sec-Fetch-Site": "cross-site"}, {"X-Bridge": ""}):
         http_request(dashboard + "/api/asks", post=True, data={"text": "Delete the export"}, headers=header, expect=403)
     assert [a.id for a in list_asks(conn)] == [1]
 
+    unready = "Write the export plan as /p/export-plan"
+    cited = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": unready}))
+    assert cited["detail"] == "Ask #2 recorded and sent to old-b"
+    assert get_ask(conn, 2).words == unready
+    told = conn.execute("SELECT body FROM messages WHERE id = ?", (int(get_ask(conn, 2).source[1:]),)).fetchone()
+    assert told[0].endswith("Write the export plan as (page export-plan, no local file)")
+
     bridge_env.hook("SessionEnd", {"session_id": "conv-b", "cwd": str(bridge_env.root), "reason": "other"}, team.b)
     alone = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "Rename the export button"}))
     assert alone["ok"] is True
-    assert alone["detail"].startswith("Ask #2 recorded; old-b was not told: no live session with handle 'old-b'")
-    assert (get_ask(conn, 2).owner, get_ask(conn, 2).source) == ("old-b", "page")
+    assert alone["detail"].startswith("Ask #3 recorded; old-b was not told: no live session with handle 'old-b'")
+    assert (get_ask(conn, 3).owner, get_ask(conn, 3).source) == ("old-b", "page")
 
 
 def test_a_note_on_a_claim_counts_as_an_update(conn: sqlite3.Connection) -> None:
