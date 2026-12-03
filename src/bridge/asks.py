@@ -1609,7 +1609,7 @@ def map_asks_to_owner_waits(
     conn: sqlite3.Connection, config: Config, asks: list[Ask], now: int
 ) -> dict[int, list[dict[str, str]]]:
     """For each ask waiting on the owner, what it waits for, as links: the owner's review of a PR open in the review
-    queue that its refs or wait reason name, and the owner's answer to a question card the Questions column shows
+    queue that its wait reason names, and the owner's answer to a question card the Questions column shows
     that stands for it."""
     waiting = {ask.id: ask for ask in asks if is_waiting_on_owner(ask, config.owner_name)}
     if not waiting:
@@ -1625,8 +1625,10 @@ def map_asks_to_owner_waits(
             continue
         url = f"/reviews/{row['repo']}/{row['number']}/doc" if row["doc_file"] else str(row["url"])
         name = f"{str(row['repo']).rpartition('/')[2]}#{row['number']}"
+        # A PR only in its refs may be context: the review is what it waits for only when the reason names it.
+        named = re.compile(rf"#{row['number']}\b|/pull/{row['number']}\b")
         for ask_id in ask_ids:
-            if ask_id in waiting:
+            if ask_id in waiting and named.search(waiting[ask_id].wait_why or ""):
                 found.setdefault(ask_id, []).append({"text": f"your review of {name}", "url": url})
     from bridge.guildview import STALE_QUESTION_MS  # the page's module; hooks never run this
 

@@ -68,7 +68,8 @@ def test_an_ask_waiting_on_the_owner_names_the_review_or_card_it_waits_for(conn:
     now = 4 * DAY
     queue_pr(conn, "Acme/Web", 12, "web-12.html")
     queue_pr(conn, "Acme/Infra", 3, None)
-    reviews = waiting("Delete the old gate", "Theo reviews it", ["https://github.com/Acme/Web/pull/12"])
+    reviews = waiting("Delete the old gate", "Theo reviews #12", ["https://github.com/Acme/Web/pull/12"])
+    context = waiting("Open the bucket", "Theo grants the bot access", ["https://github.com/Acme/Web/pull/12"])
     both = waiting("Move the cron", "Theo reviews https://github.com/Acme/Infra/pull/3, then #12")
     tied = waiting("Pick the export format", "Theo picks one")
     card = question("Which format?", now - HOUR)
@@ -86,10 +87,10 @@ def test_an_ask_waiting_on_the_owner_names_the_review_or_card_it_waits_for(conn:
     infra = {"text": "your review of Infra#3", "url": "https://github.com/Acme/Infra/pull/3"}
     answer = {"text": f"your answer to Q#{card}", "url": f"#q-{card}"}
     assert {a["id"]: a["waits_for"] for a in active} == {
-        reviews: [web], both: [web, infra], tied: [answer], named: [answer], approval: [answer], hidden: [],
-        said: [], other: [],
+        reviews: [web], context: [], both: [web, infra], tied: [answer], named: [answer], approval: [answer],
+        hidden: [], said: [], other: [],
     }  # fmt: skip
-    assert [a["id"] for a in active if a["on_you"]] == [reviews, both, tied, named, approval, hidden, said]
+    assert [a["id"] for a in active if a["on_you"]] == [reviews, context, both, tied, named, approval, hidden, said]
 
 
 def test_a_lead_records_an_ask_only_with_a_summary_and_can_fix_it_later(
