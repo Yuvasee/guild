@@ -156,7 +156,10 @@ folded blocks, not `h3`s.
 
 **Above In short** go the title and at most two paragraphs, nothing else (markup below):
 
-1. `Lines changed: <n> production · <n> tests`, always: two counts of lines added or changed, as numbers.
+1. `Lines changed: <n> production · <n> tests`, always. Each count is the lines added plus the lines removed (as
+   `git diff --numstat` gives them for the PR), leaving out docs, images, lockfiles and generated files. **Tests** are
+   files in a `tests`, `test`, `__tests__`, `e2e` or `__snapshots__` folder or named as tests (`test_*`, `*_test.*`,
+   `*.test.*`, `*.spec.*`); **production** is every other file. The author counts; the checker checks only the form.
 2. `You decide: …`, only when the owner has something to decide: what it is, in plain sentences. No decision, no line.
 
 No test or pass counts, risk or "could break" summary there: **What else could break**, **Costs and risks** and
