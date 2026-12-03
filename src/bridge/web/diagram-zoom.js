@@ -35,7 +35,8 @@
     "outline-offset:2px}" +
     ".bdz-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:" +
     "calc(100% - 24px);box-sizing:border-box;text-align:center;padding:4px 10px;border-radius:6px;" +
-    "background:rgba(0,0,0,.6);color:#fff;font:13px system-ui,sans-serif;pointer-events:none}";
+    "background:rgba(0,0,0,.6);color:#fff;font:13px system-ui,sans-serif;pointer-events:none}" +
+    "@media print{.bdz-btn,.bdz-overlay{display:none}}";
   (document.head || document.documentElement).appendChild(css);
 
   function isCandidate(el) {
