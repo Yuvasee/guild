@@ -9,6 +9,7 @@ import urllib.request
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from bridge.classifier import find_secret_kinds
@@ -61,6 +62,10 @@ class ShareError(Exception):
 class SharedFile:
     name: str
     data: bytes
+    checked_text: str
+    """What the secret check reads for the file: the page's own HTML with its scripts, comments and attributes, and a
+    page folder's text files, without data: URLs. Not bridge's own inlined scripts, which read as long tokens, nor
+    images."""
 
 
 @dataclass(frozen=True)
@@ -185,7 +190,7 @@ def plan_share(page: SharedPage, note: str, channel_id: str = "") -> SharePlan:
     if len(message) <= SHARE_MAX_CHARS or page.file is None:
         return SharePlan(message, None, find_share_refusal(page, message))
     comment = note or page.file.name
-    refusal = find_share_refusal(page, build_share_message(note, page.text), as_file=True)
+    refusal = find_share_refusal(page, f"{note}\n\n{page.file.checked_text}", as_file=True)
     if refusal is None and channel_id.startswith("#"):
         refusal = "a file goes to a channel by its id, like C0123456789, not by its #name"
     return SharePlan(comment, page.file, refusal)
@@ -209,6 +214,43 @@ def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) ->
     where = "; ".join(f"{place}: what looks like {kind}" for place, kind in found[:3])
     more = f" and {len(found) - 3} more lines" if len(found) > 3 else ""
     return f"a page with a secret is never shared: {where}{more}"
+
+
+_DATA_URL = re.compile(r"data:[\w/+.-]+(?:;[\w=-]+)*,[^\"')\s]*")
+
+
+def map_source_to_checked_text(sources: list[str]) -> str:
+    return "\n".join(_DATA_URL.sub("data:", source) for source in sources)
+
+
+_FOLDER_TEXT_SUFFIXES = (
+    ".html",
+    ".htm",
+    ".js",
+    ".mjs",
+    ".css",
+    ".json",
+    ".svg",
+    ".md",
+    ".txt",
+    ".csv",
+    ".yaml",
+    ".yml",
+)
+_FOLDER_TEXT_MAX_BYTES = 2_000_000
+
+
+def read_folder_texts(folder: Path) -> list[str]:
+    """A page folder's text files, which its download may inline: the secret check reads them too."""
+    found: list[str] = []
+    for path in sorted(folder.rglob("*"))[:500]:
+        if (
+            path.suffix.lower() in _FOLDER_TEXT_SUFFIXES
+            and path.is_file()
+            and path.stat().st_size <= _FOLDER_TEXT_MAX_BYTES
+        ):
+            found.append(path.read_text(encoding="utf-8", errors="replace"))
+    return found
 
 
 def map_page_to_digest(page: SharedPage) -> str:
@@ -368,6 +410,8 @@ const form = document.getElementById("share-form");
 const result = document.getElementById("share-result");
 const recipient = () => form.channel.value.trim() || form.to.value;
 let previewAsked = 0;
+// "sending", "done" or "unknown" keep Send off whatever a preview answers later: a share goes once per page load.
+let sendState = "idle";
 // What goes out depends on the note and, for a file, on who gets it: the server builds it as Send would.
 async function showPlan() {
   const asked = ++previewAsked;
@@ -379,7 +423,7 @@ async function showPlan() {
   const answer = await response.json();
   if (asked !== previewAsked) return;
   document.getElementById("share-plan").innerHTML = answer.html;
-  form.querySelector("button").disabled = !answer.ok;
+  if (sendState === "idle") form.querySelector("button").disabled = !answer.ok;
 }
 let previewTimer = 0;
 if (form) {
@@ -395,6 +439,7 @@ if (form) {
     const to = recipient();
     if (!to) { result.textContent = "Pick a colleague or a channel first."; return; }
     button.disabled = true;
+    sendState = "sending";
     result.textContent = "Sending…";
     try {
       const response = await fetch("/api/share", {
@@ -405,12 +450,14 @@ if (form) {
       const answer = await response.json();
       result.textContent = (answer.ok ? "" : "Not sent: ") + answer.detail;
       // ok means it went out or may have; Send stays off so it does not go twice. A reload turns it on.
-      if (answer.ok) return;
+      if (answer.ok) { sendState = "done"; return; }
     } catch (error) {
       // The send may have gone out with its answer lost; Send stays off so it does not go twice. A reload turns it on.
       result.textContent = "Not known whether it was sent (" + error + "): check Slack before sending again.";
+      sendState = "unknown";
       return;
     }
+    sendState = "idle";
     button.disabled = false;
   });
 }

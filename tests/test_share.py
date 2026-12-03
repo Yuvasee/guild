@@ -1,6 +1,8 @@
 import http.client
 import json
 import re
+import shutil
+import subprocess
 import threading
 from collections.abc import Generator
 from dataclasses import replace
@@ -22,11 +24,13 @@ from bridge.pages import add_page
 from bridge.review_post import (
     ANSWER_LOST,
     LINK_UNKNOWN,
+    NO_ANSWER,
     POSTED,
     POSTED_NO_LINK,
     SEND_TOOL,
     SendOutcome,
     map_events_to_outcome,
+    read_tool_answer,
 )
 from bridge.reviews import store_open_prs
 from bridge.send_gate import decide_call, map_call_to_digest
@@ -668,3 +672,92 @@ def test_with_dry_run_on_the_share_is_recorded_and_not_sent(
 
     assert status == 200 and "it was only logged" in json.loads(body)["detail"]
     assert dry.sent == [] and [entry["state"] for entry in read_shares(bridge_env)] == ["dry-run"]
+
+
+@pytest.mark.parametrize("where", ["script", "comment", "attribute", "folder file"])
+def test_a_long_page_with_a_secret_outside_its_text_is_not_sent_as_a_file(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path, where: str
+) -> None:
+    token = "ghp_" + "a1B2" * 9
+    hidden = {
+        "script": f"<script>const key = '{token}';</script>",
+        "comment": f"<!-- {token} -->",
+        "attribute": f'<div data-key="{token}"></div>',
+        "folder file": '<script src="app.js"></script>',
+    }[where]
+    add_plan_page(bridge_env, tmp_path, LONG_PAGE + hidden)
+    if where == "folder file":
+        (tmp_path / "plan" / "app.js").write_text(f"const key = '{token}';\n")
+
+    preview = server.preview("/p/plan/", CHANNEL_ID)
+    status, body = server.share("/p/plan/", CHANNEL_ID)
+
+    assert not preview["ok"] and "a page with a secret is never shared" in preview["html"]
+    assert status == 409 and "a page with a secret is never shared" in json.loads(body)["detail"]
+    assert token not in preview["html"] + body
+    assert server.slack.calls == []
+
+
+def test_a_call_the_gate_refused_before_the_one_that_went_through_does_not_hide_its_answer() -> None:
+    def event(block: dict[str, object]) -> str:
+        return json.dumps({"message": {"content": [block]}})
+
+    use: dict[str, object] = {"type": "tool_use", "name": COMPLETE_UPLOAD_TOOL, "input": {}}
+    stdout = "\n".join(
+        [
+            event({**use, "id": "t1"}),
+            event({"type": "tool_result", "tool_use_id": "t1", "content": "denied by the gate", "is_error": True}),
+            event({**use, "id": "t2"}),
+            event({"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": FILE_LINK}]}),
+        ]
+    )
+    refused_only = "\n".join(stdout.splitlines()[:2])
+    unanswered = "\n".join(stdout.splitlines()[:3])
+
+    assert read_tool_answer(stdout, COMPLETE_UPLOAD_TOOL) == (FILE_LINK, None)
+    assert read_tool_answer(refused_only, COMPLETE_UPLOAD_TOOL) == (
+        None,
+        "the tool returned an error: denied by the gate",
+    )
+    assert read_tool_answer(unanswered, COMPLETE_UPLOAD_TOOL) == (None, NO_ANSWER)
+
+
+SEND_STATE_CHECK = """
+const listeners = {};
+const button = { disabled: false };
+const field = (name) => ({ value: name === "to" ? "Ana" : "", addEventListener: (t, f) => (listeners[name] = f) });
+const shareForm = {
+  dataset: { page: "/p/plan/", digest: "d" }, to: field("to"), channel: field("channel"), note: field("note"),
+  querySelector: () => button, addEventListener: (type, f) => (listeners[type] = f),
+};
+const plan = { innerHTML: "" };
+const shown = { "share-form": shareForm, "share-result": { textContent: "" }, "share-plan": plan };
+globalThis.document = { getElementById: (id) => shown[id] };
+const pending = [];
+globalThis.fetch = (url) => new Promise((resolve) => pending.push({ url, resolve }));
+globalThis.setTimeout = (f) => { f(); return 0; };
+globalThis.clearTimeout = () => {};
+const answer = (body) => ({ json: async () => body });
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+SCRIPT
+(async () => {
+  listeners.note();
+  const preview = pending.shift();
+  listeners.submit({ preventDefault() {} });
+  const send = pending.shift();
+  send.resolve(answer({ ok: true, detail: "Sent to Ana." }));
+  await tick();
+  preview.resolve(answer({ ok: true, html: "<p>One message:</p>" }));
+  await tick(); await tick();
+  if (!button.disabled) throw new Error("a preview answered after the send turned Send back on");
+  if (plan.innerHTML !== "<p>One message:</p>") throw new Error("the preview did not show");
+})().catch((error) => { console.error(error.message); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the share page's script")
+def test_a_preview_that_answers_after_a_send_does_not_turn_send_back_on(tmp_path: Path) -> None:
+    path = tmp_path / "share.js"
+    path.write_text(SEND_STATE_CHECK.replace("SCRIPT", share.SHARE_PAGE_SCRIPT))
+    done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
+    assert done.returncode == 0, done.stderr

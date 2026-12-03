@@ -242,7 +242,9 @@ from bridge.share import (
     map_page_to_digest,
     map_recipient_to_channel,
     map_shared_path_to_key,
+    map_source_to_checked_text,
     plan_share,
+    read_folder_texts,
     record_share,
     render_share_page,
     render_share_plan,
@@ -1384,6 +1386,7 @@ class DashboardState:
         if kind == "sandbox":
             found = self._read_card(repo, int(number))
             return map_card_to_shared_page(found[0]) if found is not None else None
+        folder_texts: list[str] = []
         with self._connection() as conn:
             if kind == "doc":
                 html = read_registered_doc(conn, repo, int(number))
@@ -1392,11 +1395,15 @@ class DashboardState:
                 live = page is not None and page.archived_at is None
                 html_file = find_html_file(Path(page.source_dir).expanduser()) if live and page else None
                 html = html_file.read_bytes() if html_file is not None else None
+                if html_file is not None:
+                    folder_texts = read_folder_texts(html_file.parent)
         if html is None:
             return None
+        text = html.decode("utf-8", "replace")
         one_file = self.review_doc_download(repo, int(number)) if kind == "doc" else self.page_download(slug)
-        file = SharedFile(*one_file) if one_file is not None else None
-        return SharedPage(map_html_to_slack_text(html.decode("utf-8", "replace")), file=file)
+        checked = map_source_to_checked_text([text, *folder_texts])
+        file = SharedFile(one_file[0], one_file[1], checked) if one_file is not None else None
+        return SharedPage(map_html_to_slack_text(text), file=file)
 
     def share_page(self, path: str) -> str | None:
         page = self.read_shared_page(path)

@@ -834,7 +834,8 @@ def run_approved_call(
 
 
 def read_tool_answer(stdout: str, tool: str) -> tuple[str | None, str | None]:
-    """(the tool's answer, None) or (None, why there is none). Only tool events count, as for a send."""
+    """(the tool's answer, None) or (None, why there is none). Only tool events count, as for a send, and as there,
+    a call the gate refused may come before the one that went through: only an error on every call means it failed."""
     calls: list[object] = []
     results: dict[object, dict[str, Any]] = {}
     for block in read_event_blocks(stdout):
@@ -844,17 +845,20 @@ def read_tool_answer(stdout: str, tool: str) -> tuple[str | None, str | None]:
             results[block.get("tool_use_id")] = block
     if not calls:
         return None, NEVER_CALLED
-    result = results.get(calls[0])
-    if result is None:
+    answered = [results[call] for call in calls if call in results and not results[call].get("is_error")]
+    if answered:
+        return _map_result_to_text(answered[0]), None
+    if any(call not in results for call in calls):
         return None, NO_ANSWER
+    return None, f"the tool returned an error: {_map_result_to_text(results[calls[-1]])[:200]}"
+
+
+def _map_result_to_text(result: dict[str, Any]) -> str:
     content: Any = result.get("content")
     parts = cast(list[Any], content) if isinstance(content, list) else [content]
-    text = "".join(
+    return "".join(
         str(cast(dict[str, Any], part).get("text", "")) if isinstance(part, dict) else str(part) for part in parts
     )
-    if result.get("is_error"):
-        return None, f"the tool returned an error: {text[:200]}"
-    return text, None
 
 
 def run_review_post(conn: sqlite3.Connection, config: Config, ref: str, claim: int | None = None) -> SendOutcome | None:
