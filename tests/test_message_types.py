@@ -150,6 +150,11 @@ def test_an_answer_a_late_reply_brings_back_stays_marked_by_its_kept_correction(
         "the OK'd correction still marks it; the withdrawn one, back for its reply, marks nothing"
     )
 
+    late_fix = post(conn, "done", "Weekly export: no extra file", 8000, corrects_id=withdrawn)
+    assert next(a for a in page(conn)["answers"] if a["id"] == late_fix)["corrects"]["refs"] == [f"A#{withdrawn}"]
+    press_ok(late_fix, 8500)
+    assert [a["id"] for a in page(conn)["answers"]] == [wrong], "OK down a chain stops at the withdrawn correction"
+
 
 def test_an_opened_correction_stays_on_the_page_past_the_answers_cut(conn: sqlite3.Connection) -> None:
     add_session(conn, ALEX.conversation_id, ALEX.handle)

@@ -1060,7 +1060,7 @@ def _load_corrected_chain(
     conn: sqlite3.Connection, config: Config, corrects_id: int | None
 ) -> dict[str, object] | None:
     """The answer a correction corrects, by its title, and the earlier answers that one corrected in turn; a locked
-    session's answer gives its number only."""
+    session's answer gives its number only. The chain stops at a withdrawn correction, as one OK does."""
     if corrects_id is None:
         return None
     refs: list[str] = []
@@ -1068,14 +1068,14 @@ def _load_corrected_chain(
     next_id: int | None = corrects_id
     while next_id is not None and len(refs) < CORRECTED_CHAIN_MAX:
         row = conn.execute(
-            "SELECT text, corrects_id, from_conversation FROM user_items WHERE id = ?", (next_id,)
+            "SELECT text, corrects_id, from_conversation, resolved_why FROM user_items WHERE id = ?", (next_id,)
         ).fetchone()
         if row is None:
             break
         refs.append(convert_item_id_to_answer_ref(next_id))
         if len(refs) == 1 and not is_conversation_locked(conn, config, str(row["from_conversation"])):
             title = str(row["text"])
-        next_id = row["corrects_id"]
+        next_id = row["corrects_id"] if row["resolved_why"] != WITHDRAWN else None
     return {"id": corrects_id, "refs": refs, "title": title}
 
 

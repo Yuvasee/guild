@@ -275,16 +275,18 @@ def add_post(
 
 
 def resolve_corrected_answers(conn: sqlite3.Connection, item_id: int, at_ms: int) -> None:
-    """The owner's OK on a correction takes off the answers it corrects, down its chain, too."""
+    """The owner's OK on a correction takes off the answers it corrects, down its chain, too; a withdrawn correction
+    corrects nothing, so the chain stops there."""
     conn.execute(
         """
         WITH RECURSIVE chain(id) AS (
-            SELECT corrects_id FROM user_items WHERE id = ?1 AND corrects_id IS NOT NULL
-            UNION SELECT u.corrects_id FROM user_items u JOIN chain c ON u.id = c.id WHERE u.corrects_id IS NOT NULL
+            SELECT corrects_id FROM user_items WHERE id = ?1 AND corrects_id IS NOT NULL AND resolved_why IS NOT ?3
+            UNION SELECT u.corrects_id FROM user_items u JOIN chain c ON u.id = c.id
+                  WHERE u.corrects_id IS NOT NULL AND u.resolved_why IS NOT ?3
         )
         UPDATE user_items SET resolved_at = ?2 WHERE id IN (SELECT id FROM chain) AND resolved_at IS NULL
         """,
-        (item_id, at_ms),
+        (item_id, at_ms, WITHDRAWN),
     )
 
 
