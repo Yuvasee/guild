@@ -1415,7 +1415,7 @@ def test_lead_row_leaves_out_answered_locked_and_cancelled_requests_and_stale_wo
         )[0]
 
     assert (lead["state"], lead["why"]) == ("waiting", "waiting on old-b")
-    assert "last_report" not in lead and "unread" not in lead and "focus" not in lead
+    assert "last_report" not in lead and "unread" not in lead and lead["focus"] is None
     assert "old-b" not in json.dumps(locked)
     workers = {w["task"]: w for w in lead["workers"]}
     assert "Old" not in workers, "a worker that rested over 2h is gone from the row"
@@ -1492,7 +1492,7 @@ def test_lead_row_shows_declared_work_with_state_and_names_whom_it_waits_on(
     lead = cast(list[dict[str, Any]], state["leads"])[0]
 
     assert lead["asks_you"] is True
-    assert "focus" not in lead
+    assert lead["focus"] == "Restoring the workspace", "the focus is shown beside the declared work, not as work"
     assert [c["name"] for c in lead["work"]] == ["Export worker"]
     assert lead["work"][0]["lead"] == "alex" and lead["work"][0]["from_queue"] is False
     assert isinstance(lead["work"][0]["set_at"], int)
