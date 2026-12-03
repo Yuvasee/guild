@@ -105,7 +105,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #sections a:hover { color: var(--ink); }
 #sections a.current { background: var(--row); color: var(--ink); font-weight: 600; }
 /* Light, dark or the system's, kept at the bar's right end even when a narrow bar scrolls. */
-#theme-switch { position: sticky; right: 0; flex: none; display: flex; gap: 2px; margin-left: auto; padding: 2px 0 2px 8px; background: var(--bg); }
+/* Chrome sticks it inside the bar's padding; the shadow covers that strip, so no tab shows past it. */
+#theme-switch { position: sticky; right: 0; flex: none; display: flex; gap: 2px; margin-left: auto; padding: 2px 0 2px 8px; background: var(--bg); box-shadow: var(--gutter) 0 0 var(--bg); }
 #theme-switch button { min-width: 30px; padding: 2px 8px; border-radius: 8px; font-size: 13px; color: var(--soft); }
 #theme-switch button:hover { color: var(--ink); }
 #theme-switch button[aria-pressed="true"] { background: var(--row); color: var(--ink); font-weight: 600; }
