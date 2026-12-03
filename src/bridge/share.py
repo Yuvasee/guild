@@ -224,6 +224,7 @@ def record_share(page: str, to: str, channel_id: str, by: str, at: int, outcome:
 
 
 SHARE_PAGE_STYLE = """
+body{font-family:var(--ds-sans,system-ui,-apple-system,"Segoe UI",sans-serif)}
 form{display:grid;gap:.8rem;max-width:36rem;margin:1rem 0}
 label{display:grid;gap:.25rem;font-weight:600}
 select,input,button{font:inherit;font-weight:400;padding:.45rem .6rem;
