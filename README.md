@@ -551,7 +551,7 @@ Python 3.12+ and [uv](https://docs.astral.sh/uv/). A signed-in `gh` is needed on
 git clone https://github.com/Yuvasee/guild ~/.local/share/guild
 uv tool install ~/.local/share/guild    # puts bridge, bridge-hook and guild on your PATH
 bridge install-hooks                    # adds bridge's hooks to ~/.claude/settings.json
-mkdir -p ~/.claude/skills && cp -R ~/.local/share/guild/agent/skills/bridge ~/.claude/skills/
+mkdir -p ~/.claude/skills && cp -RL ~/.local/share/guild/agent/skills/bridge ~/.claude/skills/
 bridge install-service                  # the dashboard under launchd, on http://127.0.0.1:8765/
                                         # or run it in the foreground: bridge serve
 ```

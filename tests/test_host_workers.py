@@ -383,6 +383,7 @@ def test_host_rule_files_are_the_skill_and_overlay_text_files_under_home(
     skill = tmp_path / "checkout/agent/skills/bridge"
     skill.mkdir(parents=True)
     (skill / "review-doc.md").write_text("spec\n")
+    (skill / "review_doc_check.py").write_text("an older checkout's checks\n")
     (tmp_path / ".claude/skills").mkdir(parents=True)
     (tmp_path / ".claude/skills/bridge").symlink_to(skill)
     overlay = tmp_path / ".team/overlay"
@@ -571,6 +572,24 @@ def test_sync_rules_with_no_remotes_reaches_none(monkeypatch: pytest.MonkeyPatch
 
     assert sync_rules_to_remotes(Config()) == (["no remotes configured"], True)
     assert reached == []
+
+
+@pytest.mark.parametrize("installed_by", ["link", "copy"])
+def test_an_installed_skill_folder_holds_the_review_doc_checker(tmp_path: Path, installed_by: str) -> None:
+    repo = Path(__file__).resolve().parents[1]
+    skill = repo / "agent/skills/bridge"
+    installed = tmp_path / "bridge"
+    if installed_by == "link":
+        installed.symlink_to(skill)
+    else:
+        [command] = [line for line in (repo / "SETUP.md").read_text().splitlines() if "agent/skills/bridge ~/" in line]
+        subprocess.run(["cp", command.split("cp ", 1)[1].split()[0], str(skill), str(installed)], check=True)
+
+    checker = installed / "review_doc_check.py"
+
+    assert checker.read_text() == (repo / "src/bridge/review_doc_check.py").read_text()
+    assert installed_by == "link" or not checker.is_symlink()
+    subprocess.run([sys.executable, str(checker), "--help"], check=True, capture_output=True)
 
 
 def test_host_rule_files_over_the_cap_send_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -41,7 +41,7 @@ ls ~/.claude/skills/bridge 2>/dev/null    # an existing skill of that name would
 git clone https://github.com/Yuvasee/guild ~/.local/share/guild
 uv tool install ~/.local/share/guild
 bridge install-hooks          # adds bridge's hooks to ~/.claude/settings.json; other hooks stay
-mkdir -p ~/.claude/skills && cp -R ~/.local/share/guild/agent/skills/bridge ~/.claude/skills/
+mkdir -p ~/.claude/skills && cp -RL ~/.local/share/guild/agent/skills/bridge ~/.claude/skills/
 ```
 
 If `~/.local/share/guild` is already a Guild checkout, upgrade it instead of the clone and `uv tool install`:

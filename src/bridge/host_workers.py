@@ -344,7 +344,8 @@ def read_host_rule_files(config: Config) -> tuple[list[dict[str, Any]], list[str
         for path in paths:
             try:
                 skipped = any(_SKIPPED_RULE_FILE_RE.search(part) for part in path.relative_to(folder).parts)
-                if skipped or not path.is_file():
+                # The skill folder's own checker is a link to this code; the package's copy below is the one sent.
+                if skipped or path.name == REVIEW_DOC_CHECKER or not path.is_file():
                     continue
                 size += path.stat().st_size
                 if size > RULE_FILES_MAX_BYTES:
