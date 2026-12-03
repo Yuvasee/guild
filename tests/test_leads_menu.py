@@ -108,6 +108,9 @@ eq(all(list.children[0], "work")[0].open, false);
 placeLeadsPanel();
 eq(panel.style.top, "46px");
 eq(panel.style.maxHeight, "742px");
+window.innerHeight = 30;
+placeLeadsPanel();
+eq(panel.style.maxHeight, "0px");
 """
 
 

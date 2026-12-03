@@ -471,6 +471,8 @@ details td.what { color: var(--faint); font-weight: 400; }
   #top .end, #pages { column-gap: 8px; }
   /* Beside the name, so it never wraps onto a line of its own. */
   #top .alive { position: absolute; right: 0; top: 12px; }
+  /* The bar's pinned end leaves room for the section tabs; a stuck lead still shows. */
+  #leads > summary .working { display: none; }
   th.what { width: 40%; } th.why, td.why { display: none; }
   /* Each PR is a card: number and title; who, size, CI, review and merge; then doc, review checkout and Slack. */
   .tablewrap { overflow: visible; }
@@ -1689,8 +1691,8 @@ function renderLeads() {
   const panel = menu.children[1];
   const working = state.leads.filter((lead) => lead.state === "working").length;
   const stuck = state.leads.filter((lead) => lead.state === "stuck").length;
-  summary.replaceChildren("Leads · " + working + " working");
-  if (stuck) summary.append(" · ", el("span", "stuck", stuck + " stuck"));
+  summary.replaceChildren("Leads", el("span", "working", " · " + working + " working"));
+  if (stuck) summary.append(el("span", "stuck", " · " + stuck + " stuck"));
   summary.append(" ▾");
   summary.title = plural(state.leads.length, "team lead") + "; click for what each does now";
   const scrolled = panel.scrollTop;
@@ -1706,9 +1708,10 @@ function placeLeadsPanel() {
   const top = document.getElementById("sections").getBoundingClientRect().bottom + 6;
   const panel = menu.children[1];
   panel.style.top = top + "px";
-  panel.style.maxHeight = Math.max(160, window.innerHeight - top - 12) + "px";
+  panel.style.maxHeight = Math.max(0, window.innerHeight - top - 12) + "px";
 }
 document.getElementById("leads").addEventListener("toggle", placeLeadsPanel);
+globalThis.addEventListener?.("resize", placeLeadsPanel);
 
 function renderChips() {
   const box = document.getElementById("chips");

@@ -247,7 +247,8 @@ def test_lead_without_work_says_so_and_a_retired_lead_takes_none(
     retired = team.guild("work", "set", "Late", "--lead", "alex", pid=team.b)
 
     assert lead["work"] == []
-    assert "Something technical" not in json.dumps(state["leads"])
+    assert lead["focus"] == "Something technical"
+    assert "Something technical" not in json.dumps(lead["work"]), "a focus line is no work"
     assert retired.returncode == 2
 
 
