@@ -757,8 +757,9 @@ def test_an_ask_typed_on_the_page_is_recorded_verbatim_and_sent_to_the_assistant
 
     empty = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "  \n"}, expect=409))
     assert empty["detail"] == "empty text"
-    long = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "w" * 4_001}, expect=409))
-    assert long["detail"] == "the ask is 4,001 characters; the most is 4,000"
+    for size in (4_001, 8_001):
+        long = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "w" * size}, expect=409))
+        assert long["detail"] == f"the ask is {size:,} characters; the most is 4,000"
     http_request(dashboard + "/api/asks", post=True, data={"text": 3}, expect=400)
     for header in ({"Origin": "http://evil.example"}, {"Sec-Fetch-Site": "cross-site"}, {"X-Bridge": ""}):
         http_request(dashboard + "/api/asks", post=True, data={"text": "Delete the export"}, headers=header, expect=403)

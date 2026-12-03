@@ -3493,7 +3493,10 @@ askText.addEventListener("input", () => {
 });
 
 askText.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) document.getElementById("ask-compose").requestSubmit();
+  if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+  // Chrome on Linux and Windows adds a newline on Ctrl+Enter, which would make the sent text look changed.
+  event.preventDefault();
+  document.getElementById("ask-compose").requestSubmit();
 });
 
 // Folded unless this browser left it open.

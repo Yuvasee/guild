@@ -93,6 +93,14 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   eq(inputErrors.has("ask-compose"), false);
   eq(field.value, "");
   eq(send.disabled, false);
+
+  let submitted = 0;
+  let prevented = false;
+  askNodes["ask-compose"].requestSubmit = () => { submitted += 1; };
+  field.handlers.keydown({ key: "Enter", ctrlKey: true, preventDefault: () => { prevented = true; } });
+  eq([submitted, prevented].join(), "1,true");
+  field.handlers.keydown({ key: "Enter", preventDefault: () => { prevented = false; } });
+  eq([submitted, prevented].join(), "1,true");
   console.log("asks checks done");
 })().catch((error) => { console.error(error.stack); process.exit(1); });
 """

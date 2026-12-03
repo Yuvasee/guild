@@ -961,9 +961,9 @@ class DashboardState:
         An assistant with no live tab still gets the ask through its reminders."""
         user, assistant = self.config.user_alias or "user", self.config.assistant_handle
         try:
+            if len(text.strip()) > WORDS_MAX_CHARS:
+                return False, f"the ask is {len(text.strip()):,} characters; the most is {WORDS_MAX_CHARS:,}"
             words = check_user_words(text)
-            if len(words) > WORDS_MAX_CHARS:
-                return False, f"the ask is {len(words):,} characters; the most is {WORDS_MAX_CHARS:,}"
             with self._connection() as conn, transaction(conn):
                 ask = add_ask(conn, assistant, user, words, "page", [], now_ms())
                 sendable = map_words_to_sendable(conn, words)
