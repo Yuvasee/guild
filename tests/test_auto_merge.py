@@ -157,6 +157,9 @@ def test_a_backport_keeps_its_rule_and_waits_for_the_owner_only_where_merge_is_h
     held = with_autonomy(config, {"repo": {"org/APP": {"merge": "hold"}}})
     assert map_row_to_auto_merge_block(held, row(conn)) == "waits for Theo to publish it or press Merge"
     assert run(conn, held, live).merges == []
+    retargeted = find_standing_rule_block(config, row(conn), replace(live, base="main"))
+    assert retargeted is not None and NOT_OWNER_REVIEWED in retargeted.waits, "moved onto main since the poll"
+    assert run(conn, config, replace(live, base="main")).merges == []
     assert len(run(conn, config, live).merges) == 1
 
 

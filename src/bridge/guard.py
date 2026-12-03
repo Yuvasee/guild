@@ -1119,15 +1119,16 @@ def is_owner_reviewed_row(row: sqlite3.Row) -> bool:
     return row["reviewed_at"] is not None or row["approval_waived_at"] is not None or has_merge_ok_at_head(row)
 
 
-def is_waiting_for_owner_review(config: Config, row: sqlite3.Row) -> bool:
+def is_waiting_for_owner_review(config: Config, row: sqlite3.Row, base: str | None = None) -> bool:
     """The automatic merger waits for the owner's Publish, Merge press or waiver, as a lead's merge does, unless its
-    repo's autonomy merge setting is alone. A backport, which gets no Publish, waits for it only where it is hold."""
+    repo's autonomy merge setting is alone. A backport, which gets no Publish, waits for it only where it is hold.
+    `base`: the base just read from GitHub, as a PR retargeted since the poll is no longer what the queue read."""
     from bridge.backport import is_backport_base
 
     setting = config.autonomy_for("merge", str(row["repo"]))
     if setting == "alone" or is_owner_reviewed_row(row):
         return False
-    return setting == "hold" or not is_backport_base(config.backport_bases, str(row["base"]))
+    return setting == "hold" or not is_backport_base(config.backport_bases, base or str(row["base"]))
 
 
 def map_row_to_merge_facts(
@@ -1510,7 +1511,7 @@ def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeF
         live.checks,
         live.merge_state,
         block,
-        owner_reviewed=not is_waiting_for_owner_review(config, row),
+        owner_reviewed=not is_waiting_for_owner_review(config, row, live.base),
         colleague_block=colleague,
     )
     waits = list(list_merge_waits(facts))
