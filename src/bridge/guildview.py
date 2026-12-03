@@ -226,6 +226,8 @@ def map_db_to_guild(
     needs = [{**need, "message_type": NOW if _is_now(need) else DECIDE} for need in needs]
     needs.sort(key=lambda need: need["message_type"] != NOW)
     answers = _load_answers(conn, config, url_of)
+    # An opened correction loses its place on top, so the cut must not drop it while the owner reads it.
+    shown_answers = [a for i, a in enumerate(answers) if i < ANSWERS_MAX or a["message_type"] == CORRECTION]
     return {
         "now": now,
         "tabs_at": tree_at,
@@ -233,8 +235,8 @@ def map_db_to_guild(
         "user": config.user_alias or "user",
         "review_bot": config.review_bot_name,
         "needs": needs,
-        "answers": answers[:ANSWERS_MAX],
-        "answers_more": max(0, len(answers) - ANSWERS_MAX),
+        "answers": shown_answers,
+        "answers_more": len(answers) - len(shown_answers),
         "leads": leads,
         "room": _load_room(conn, config, now, url_of, active, authors, worker_tasks),
         "colleague_comments": map_db_to_colleague_feed(conn, config, now),
@@ -983,9 +985,7 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
         f"""
         SELECT u.id, u.created_at, u.from_conversation, u.from_handle, u.kind, u.text, u.body, u.links, u.opened_at,
                u.ask_id, a.words AS ask_words, a.state AS ask_state, a.evidence_by, a.verified_at, u.thread_id,
-               u.corrects_id, u.fyi,
-               (SELECT max(c.id) FROM user_items c WHERE c.corrects_id = u.id AND c.resolved_at IS NULL)
-                   AS corrected_by_id
+               u.corrects_id, u.fyi
         FROM user_items u LEFT JOIN asks a ON a.id = u.ask_id
         WHERE u.source = 'agent' AND u.kind IN ({marks}) AND u.resolved_at IS NULL
         ORDER BY max(u.created_at, coalesce((
@@ -1005,9 +1005,7 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 "ref": convert_item_id_to_answer_ref(int(row["id"])),
                 "message_type": message_type,
                 "corrects": _load_corrected_chain(conn, config, row["corrects_id"]),
-                "corrected_by": convert_item_id_to_answer_ref(int(row["corrected_by_id"]))
-                if row["corrected_by_id"] is not None
-                else None,
+                "corrected_by": None,
                 "at": row["created_at"],
                 "kind": row["kind"],
                 "from": row["from_handle"],
@@ -1029,6 +1027,11 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 "thread": _load_answer_thread(conn, config, row["thread_id"]),
             }
         )
+    # Only a correction the owner can see marks its answer, so a locked one never strikes a visible answer.
+    by_id = {a["id"]: a for a in answers}
+    for correction in sorted((a for a in answers if a["message_type"] == CORRECTION), key=lambda a: cast(int, a["id"])):
+        if corrected := by_id.get(cast(dict[str, object], correction["corrects"])["id"]):
+            corrected["corrected_by"] = correction["ref"]
     answers.sort(
         key=lambda a: 0 if a["message_type"] == CORRECTION and a["unread"] else 2 if a["message_type"] == FYI else 1
     )

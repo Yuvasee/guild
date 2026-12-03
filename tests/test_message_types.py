@@ -23,7 +23,7 @@ from bridge.board import MessageStateError, Party
 from bridge.config import Config
 from bridge.db import connect
 from bridge.feed import add_post, answer_post
-from bridge.guildview import map_db_to_guild
+from bridge.guildview import ANSWERS_MAX, map_db_to_guild
 
 PAGE = Path(__file__).parent.parent / "src/bridge/web/guild.html"
 ALEX = Party("conv-alex", "alex")
@@ -116,6 +116,25 @@ def test_a_withdrawn_correction_leaves_the_answer_plain_and_a_locked_answer_lend
     conn.execute("UPDATE surfaces SET tab_name = '\U0001f512 private' WHERE handle = 'alex'")
     [card] = page(conn)["answers"]
     assert (card["id"], card["corrects"]) == (fix, {"id": wrong, "refs": [f"A#{wrong}"], "title": ""})
+
+    conn.execute("UPDATE surfaces SET tab_name = 'alex' WHERE handle = 'alex'")
+    conn.execute("UPDATE surfaces SET tab_name = '\U0001f512 private' WHERE handle = 'aide'")
+    assert [(a["id"], a["corrected_by"]) for a in page(conn)["answers"]] == [(wrong, None)], (
+        "a hidden fix strikes nothing"
+    )
+
+
+def test_an_opened_correction_stays_on_the_page_past_the_answers_cut(conn: sqlite3.Connection) -> None:
+    add_session(conn, ALEX.conversation_id, ALEX.handle)
+    wrong = post(conn, "done", "Export fixed", 1000)
+    fix = post(conn, "done", "Export fixed: daily only", 2000, corrects_id=wrong)
+    for n in range(ANSWERS_MAX):
+        post(conn, "done", f"Result {n}", 3000 + n)
+    conn.execute("UPDATE user_items SET opened_at = 9000 WHERE id = ?", (fix,))
+
+    shown = page(conn)
+    assert fix in [a["id"] for a in shown["answers"]]
+    assert (len(shown["answers"]), shown["answers_more"]) == (ANSWERS_MAX + 1, 1)
 
 
 def test_corrects_and_fyi_are_for_news_and_corrects_names_an_answer(conn: sqlite3.Connection) -> None:
