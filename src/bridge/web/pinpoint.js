@@ -22,6 +22,11 @@
   };
   keyImages();
   window.bridgePinpoint = "loading";
+  const printStyle = document.createElement("style");
+  // The library styles its host inline.
+  printStyle.textContent = "@media print{pinpoint-widget{display:none!important}}";
+  printStyle.setAttribute("data-bridge-added", "pinpoint");
+  (document.head || document.documentElement).appendChild(printStyle);
   const lib = document.createElement("script");
   lib.src = "/pinpoint/lib.js";
   lib.onload = () => {
