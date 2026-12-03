@@ -286,6 +286,21 @@ def resolve_corrected_answers(conn: sqlite3.Connection, item_id: int, at_ms: int
     )
 
 
+def reopen_corrections_resolved_with(conn: sqlite3.Connection, item_id: int, resolved_at: int) -> None:
+    """An answer a correction's OK took off comes back with that correction, up its chain, so it never returns
+    looking right; one resolved at another moment (withdrawn by its author) stays off."""
+    conn.execute(
+        """
+        WITH RECURSIVE chain(id) AS (
+            SELECT ?1
+            UNION SELECT u.id FROM user_items u JOIN chain c ON u.corrects_id = c.id WHERE u.resolved_at = ?2
+        )
+        UPDATE user_items SET opened_at = NULL, resolved_at = NULL WHERE id IN (SELECT id FROM chain) AND id != ?1
+        """,
+        (item_id, resolved_at),
+    )
+
+
 def check_correction_and_fyi(conn: sqlite3.Connection, kind: str, corrects_id: int | None, fyi: bool) -> None:
     """--corrects names an answer that exists; both flags are for news, and a correction is never folded away."""
     if corrects_id is None and not fyi:
@@ -478,10 +493,13 @@ def add_reply_to_answer_card(conn: sqlite3.Connection, message_id: int, at_ms: i
     ).fetchone()
     thread_id = int(reply["thread_id"])
     card = conn.execute(
-        "SELECT id FROM user_items WHERE thread_id = ? AND source = 'agent' ORDER BY id LIMIT 1", (thread_id,)
+        "SELECT id, resolved_at FROM user_items WHERE thread_id = ? AND source = 'agent' ORDER BY id LIMIT 1",
+        (thread_id,),
     ).fetchone()
     if card is not None:
         conn.execute("UPDATE user_items SET opened_at = NULL, resolved_at = NULL WHERE id = ?", (card["id"],))
+        if card["resolved_at"] is not None:
+            reopen_corrections_resolved_with(conn, int(card["id"]), int(card["resolved_at"]))
         return int(card["id"])
     root = conn.execute("SELECT from_conversation, board, body FROM messages WHERE id = ?", (thread_id,)).fetchone()
     if root is None or root["from_conversation"] != USER_CONVERSATION or not root["board"]:
