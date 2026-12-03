@@ -234,11 +234,24 @@ def test_cli_records_quotes_and_verifies_across_sessions(bridge_env: BridgeEnv, 
     with bridge_env.connect() as db:
         message_id = int(db.execute("SELECT max(id) FROM messages").fetchone()[0])
 
-    bad_owner = team.guild("ask", "add", "nobody", "--words", "x", pid=team.b)
+    bad_owner = team.guild("ask", "add", "nobody", "--summary", "One line", "--words", "x", pid=team.b)
     assert bad_owner.returncode == 2 and "is neither" in bad_owner.stderr
-    added = team.guild("ask", "add", "Alex", "--from", str(message_id), "--ref", "https://x.example/1", pid=team.b)
+    added = team.guild(
+        "ask",
+        "add",
+        "Alex",
+        "--summary",
+        "One line",
+        "--from",
+        str(message_id),
+        "--ref",
+        "https://x.example/1",
+        pid=team.b,
+    )
     assert added.returncode == 0, added.stderr
-    from_stdin = team.guild("ask", "add", "old-b", pid=team.a, stdin="Check the nightly report\n")
+    from_stdin = team.guild(
+        "ask", "add", "old-b", "--summary", "One line", pid=team.a, stdin="Check the nightly report\n"
+    )
     assert from_stdin.returncode == 0, from_stdin.stderr
 
     listed = json.loads(team.guild("ask", "list", "--json").stdout)
@@ -274,31 +287,69 @@ def test_cli_refuses_an_ask_an_open_one_already_holds_unless_again(
     assert team.enroll().returncode == 0
     write_assistant(bridge_env, "old-b")
     first = team.guild(
-        "ask", "add", "Alex", "--words", "Need a sandbox to play", "--ref", "https://x.example/1", pid=team.b
+        "ask",
+        "add",
+        "Alex",
+        "--summary",
+        "One line",
+        "--words",
+        "Need a sandbox to play",
+        "--ref",
+        "https://x.example/1",
+        pid=team.b,
     )
     assert first.returncode == 0, first.stderr
 
-    same_words = team.guild("ask", "add", "old-b", "--words", "  “need a   SANDBOX to play” ", pid=team.a)
+    same_words = team.guild(
+        "ask", "add", "old-b", "--summary", "One line", "--words", "  “need a   SANDBOX to play” ", pid=team.a
+    )
     assert same_words.returncode == 2
     assert "ask #1 (owner alex, open)" in same_words.stderr and "guild ask note 1" in same_words.stderr
-    same_ref = team.guild("ask", "add", "old-b", "--words", "Other words", "--ref", "https://x.example/1", pid=team.a)
+    same_ref = team.guild(
+        "ask",
+        "add",
+        "old-b",
+        "--summary",
+        "One line",
+        "--words",
+        "Other words",
+        "--ref",
+        "https://x.example/1",
+        pid=team.a,
+    )
     assert same_ref.returncode == 2 and "ask #1" in same_ref.stderr
-    paraphrase = team.guild("ask", "add", "old-b", "--words", "Give me a sandbox", pid=team.a)
+    paraphrase = team.guild("ask", "add", "old-b", "--summary", "One line", "--words", "Give me a sandbox", pid=team.a)
     assert paraphrase.returncode == 0, paraphrase.stderr
-    brief = team.guild("ask", "add", "Alex", "--words", "Do X. Brief: brief-x.md", pid=team.b)
+    brief = team.guild("ask", "add", "Alex", "--summary", "One line", "--words", "Do X. Brief: brief-x.md", pid=team.b)
     assert brief.returncode == 0, brief.stderr
-    same_brief = team.guild("ask", "add", "old-b", "--words", "Redo X (brief-x.md)", pid=team.a)
+    same_brief = team.guild(
+        "ask", "add", "old-b", "--summary", "One line", "--words", "Redo X (brief-x.md)", pid=team.a
+    )
     assert same_brief.returncode == 2 and "ask #3" in same_brief.stderr
-    again = team.guild("ask", "add", "old-b", "--words", "Need a sandbox to play", "--again", pid=team.a)
+    again = team.guild(
+        "ask", "add", "old-b", "--summary", "One line", "--words", "Need a sandbox to play", "--again", pid=team.a
+    )
     assert again.returncode == 0, again.stderr
 
     assert team.guild("ask", "drop", "1", "obsolete", pid=team.b).returncode == 0
     assert (
-        team.guild("ask", "add", "old-b", "--words", "Need a sandbox to play", pid=team.a).returncode == 2
+        team.guild(
+            "ask", "add", "old-b", "--summary", "One line", "--words", "Need a sandbox to play", pid=team.a
+        ).returncode
+        == 2
     )  # #4 holds it
     assert team.guild("ask", "drop", "4", "obsolete", pid=team.b).returncode == 0
     closed_only = team.guild(
-        "ask", "add", "Alex", "--words", "Need a sandbox to play", "--ref", "https://x.example/1", pid=team.b
+        "ask",
+        "add",
+        "Alex",
+        "--summary",
+        "One line",
+        "--words",
+        "Need a sandbox to play",
+        "--ref",
+        "https://x.example/1",
+        pid=team.b,
     )
     assert closed_only.returncode == 0, closed_only.stderr
 
@@ -543,7 +594,10 @@ def test_an_owner_session_drops_its_obsolete_ask_with_the_reason_in_history(conn
 
 def test_cli_drop_closes_and_show_says_so(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.b).returncode
+        == 0
+    )
     dropped = team.guild("ask", "drop", "1", "the export was removed from the product", pid=team.a)
     assert dropped.returncode == 0, dropped.stderr
     assert dropped.stdout.strip() == "#1 closed as dropped; old-b is told at its next turn"
@@ -596,7 +650,10 @@ def make_lead_and_assistant(bridge_env: BridgeEnv, spawn_process: SpawnProcess) 
 
 def test_nags_reach_the_lead_and_the_assistant_as_messages(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.b).returncode
+        == 0
+    )
     conn = bridge_env.connect()
     created = get_ask(conn, 1).created_at
     config = Config(assistant_handle="old-b", owner_name="Theo")
@@ -640,7 +697,10 @@ def test_split_text_keeps_lines_whole_under_the_limit() -> None:
 
 def test_a_locked_tab_cannot_touch_asks(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.a).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.a).returncode
+        == 0
+    )
     team.write_tree(workspace_b="🔒 Misc")
     bridge_env.cli("sessions")
     for args in (("add", "alex", "--words", "x y z"), ("start", "1"), ("note", "1", "some news")):
@@ -651,7 +711,10 @@ def test_a_locked_tab_cannot_touch_asks(bridge_env: BridgeEnv, spawn_process: Sp
 
 def test_a_locked_owner_is_neither_shown_nor_nagged(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.b).returncode
+        == 0
+    )
     team.write_tree(workspace_a="🔒 Private")
     bridge_env.cli("sessions")
     conn = bridge_env.connect()
@@ -665,7 +728,7 @@ def test_page_shows_asks_and_closes_or_reopens_them(
 ) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
     for words in ("Make the status page show the new copy", "Fix the export", "Answer the vendor"):
-        assert team.guild("ask", "add", "alex", "--words", words, pid=team.b).returncode == 0
+        assert team.guild("ask", "add", "alex", "--summary", "One line", "--words", words, pid=team.b).returncode == 0
     for ask_id in ("1", "2"):
         assert (
             team.guild("ask", "done", ask_id, "--claim", "Deployed it to the status page", pid=team.a).returncode == 0
@@ -701,7 +764,10 @@ def test_a_reopen_reason_reaches_the_asks_owner_whole_as_the_owners_words(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.b).returncode
+        == 0
+    )
     assert team.guild("ask", "done", "1", "--claim", "Deployed it to the status page", pid=team.a).returncode == 0
     assert team.guild("ask", "verify", "1", "--evidence", EVIDENCE, "--how", HOW, pid=team.b).returncode == 0
     conn = bridge_env.connect()
@@ -721,7 +787,10 @@ def test_a_reopen_nobody_could_be_told_of_says_so_in_its_answer(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, dashboard: str
 ) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.b).returncode
+        == 0
+    )
     assert team.guild("ask", "done", "1", "--claim", "Deployed it to the status page", pid=team.a).returncode == 0
     assert team.guild("ask", "verify", "1", "--evidence", EVIDENCE, "--how", HOW, pid=team.b).returncode == 0
     bridge_env.hook("SessionEnd", {"session_id": "conv-a", "cwd": str(bridge_env.root), "reason": "other"}, team.a)
@@ -748,7 +817,11 @@ def test_an_ask_typed_on_the_page_is_recorded_verbatim_and_sent_to_the_assistant
     message = conn.execute(
         "SELECT from_conversation, body FROM messages WHERE id = ?", (int(ask.source.removeprefix("#")),)
     ).fetchone()
-    assert message["body"] == f"Ask #1, typed on the page, recorded with you as its owner: {words}"
+    assert message["body"] == (
+        f"Ask #1, typed on the page, recorded with you as its owner (its one-sentence summary: "
+        f"`guild ask note 1 --summary '…'`): {words}"
+    )
+    assert ask.summary is None
     assert message["from_conversation"] == "user"
     [to] = conn.execute("SELECT conversation_id FROM message_recipients WHERE message_id = ?", (ask.source[1:],))
     assert to[0] == "conv-b"
@@ -801,13 +874,15 @@ def test_a_waiting_ask_is_not_nagged_until_it_moves(conn: sqlite3.Connection) ->
         {
             "id": open_id, "owner": "alex", "words": "Add the bot to the org", "state": "open", "overdue": False,
             "claim": None, "by": None, "verifier": None, "at": 0, "done_at": None, "updated_at": HOUR,
-            "wait": {"on": "owner", "why": WAIT_WHY, "by": "alex", "at": HOUR},
+            "wait": {"on": "owner", "why": WAIT_WHY, "by": "alex", "at": HOUR}, "summary": None, "refs": (),
+            "waits_for": [],
         },
         {
             "id": claimed_id, "owner": "alex", "words": "Reload the status page copy", "state": "done_claimed",
             "overdue": False, "claim": "Deployed the new copy to the status page", "by": "alex", "verifier": None,
             "at": 0, "done_at": 0, "updated_at": HOUR,
             "wait": {"on": "verifier", "why": "boris verifies once the worktree is back", "by": "alex", "at": HOUR},
+            "summary": None, "refs": (), "waits_for": [],
         },
     ]  # fmt: skip
     assert list_ask_events(conn, open_id)[-1]["note"] == f"waiting on owner: {WAIT_WHY}"
@@ -898,7 +973,12 @@ def test_cli_wait_shows_in_list_and_show(bridge_env: BridgeEnv, spawn_process: S
     team = make_lead_and_assistant(bridge_env, spawn_process)
     config = bridge_env.root / "config.toml"
     config.write_text(config.read_text() + 'owner_name = "Theo"\n')
-    assert team.guild("ask", "add", "alex", "--words", "Add the bot to the org", pid=team.b).returncode == 0
+    assert (
+        team.guild(
+            "ask", "add", "alex", "--summary", "One line", "--words", "Add the bot to the org", pid=team.b
+        ).returncode
+        == 0
+    )
     assert "--on theo: waiting on Theo" in " ".join(team.guild("ask", "wait", "-h").stdout.split())
     bad = team.guild("ask", "wait", "1", "--on", "nobody", WAIT_WHY, pid=team.a)
     assert bad.returncode == 2 and "invalid choice" in bad.stderr
@@ -921,7 +1001,12 @@ def test_cli_note_adds_and_drops_refs_alone_or_with_its_text(
 ) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
     pr, page = "https://github.com/acme/web/pull/12", "https://x.example/spec"
-    assert team.guild("ask", "add", "alex", "--words", "Ship it", "--ref", page, pid=team.b).returncode == 0
+    assert (
+        team.guild(
+            "ask", "add", "alex", "--summary", "One line", "--words", "Ship it", "--ref", page, pid=team.b
+        ).returncode
+        == 0
+    )
 
     added = team.guild("ask", "note", "1", "--ref", pr, pid=team.a)
     swapped = team.guild("ask", "note", "1", "PR 12 replaces the spec", "--drop-ref", page, pid=team.a)
@@ -936,7 +1021,10 @@ def test_cli_note_adds_and_drops_refs_alone_or_with_its_text(
 
 def test_cli_pause_until_a_day(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Sweep the weekend", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Sweep the weekend", pid=team.b).returncode
+        == 0
+    )
     both = team.guild("ask", "wait", "1", "--on", "owner", "--until", "2099-01-04", WAIT_WHY, pid=team.a)
     assert both.returncode == 2 and "not allowed with" in both.stderr
     bad = team.guild("ask", "wait", "1", "--until", "Sunday", WAIT_WHY, pid=team.a)
@@ -1208,7 +1296,10 @@ def test_a_reminder_for_a_reopened_ask_says_who_reopened_it_when_and_why_until_s
 
 def test_a_verifiers_reopen_tells_the_asks_owner_at_once(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.b).returncode
+        == 0
+    )
     assert team.guild("ask", "done", "1", "--claim", "Deployed it to the status page", pid=team.a).returncode == 0
 
     reopened = team.guild("ask", "reopen", "1", "--why", "The status page still shows the old copy", pid=team.b)
@@ -1222,7 +1313,10 @@ def test_a_verifiers_reopen_tells_the_asks_owner_at_once(bridge_env: BridgeEnv, 
 
 def test_an_owner_reopening_its_own_ask_is_not_told_of_it(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = make_lead_and_assistant(bridge_env, spawn_process)
-    assert team.guild("ask", "add", "alex", "--words", "Fix the export", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the export", pid=team.b).returncode
+        == 0
+    )
     assert team.guild("ask", "done", "1", "--claim", "Deployed it to the status page", pid=team.a).returncode == 0
 
     reopened = team.guild("ask", "reopen", "1", "--why", "My claim was early, more to do", pid=team.a)

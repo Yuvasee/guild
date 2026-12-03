@@ -454,7 +454,7 @@ def test_cli_done_tells_the_verifier_and_assign_verifiers_takes_the_rest(
     assert team.enroll().returncode == 0
     assert team.enroll("Boris", "old-b").returncode == 0
     for words in ("Fix the export", "Answer the vendor"):
-        assert team.guild("ask", "add", "alex", "--words", words, pid=team.a).returncode == 0
+        assert team.guild("ask", "add", "alex", "--summary", "One line", "--words", words, pid=team.a).returncode == 0
     with bridge_env.connect() as db:
         claim_ask_done(db, 2, Actor("alex", "conv-a", "lead"), "Sent the vendor the answer", 0)
 

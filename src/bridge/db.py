@@ -1070,6 +1070,8 @@ MIGRATIONS: tuple[str, ...] = (
         dismissed_at INTEGER NOT NULL
     );
     """,
+    # One plain sentence of what an ask is about, for the owner's list; the owner's words stay as recorded.
+    "ALTER TABLE asks ADD COLUMN summary TEXT;",
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

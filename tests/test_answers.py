@@ -253,7 +253,10 @@ def test_cli_verify_never_posts_to_answers_and_the_summary_goes_to_the_assistant
     assert team.enroll().returncode == 0
     write_assistant(bridge_env, "old-b")
     for words, extra in (("Why does the export stall?", ("--question",)), ("Rename the export button", ())):
-        assert team.guild("ask", "add", "alex", "--words", words, *extra, pid=team.b).returncode == 0
+        assert (
+            team.guild("ask", "add", "alex", "--summary", "One line", "--words", words, *extra, pid=team.b).returncode
+            == 0
+        )
     for ask_id in ("1", "2"):
         team.guild("ask", "start", ask_id, pid=team.a)
         team.guild("ask", "done", ask_id, "--claim", "Deployed PR 1 to the status page", pid=team.a)

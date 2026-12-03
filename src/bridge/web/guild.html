@@ -274,7 +274,11 @@ header .end { margin-left: auto; }
 .ask .meta { font-size: 12px; color: var(--soft); margin-top: 2px; }
 .ask.late .meta { color: var(--stuck); }
 /* Closed, an ask is one line: its words cut short and its state beside them; a click opens the claim and evidence. */
-.ask:not(.open) { display: flex; gap: 10px; align-items: baseline; }
+.ask:not(.open) { display: flex; flex-wrap: wrap; column-gap: 10px; align-items: baseline; }
+.ask .nosummary { color: var(--soft); }
+.ask .waits { flex-basis: 100%; font-size: 13px; color: var(--you); font-weight: 600; margin-top: 2px; }
+.ask .waits a { color: inherit; text-decoration: underline; }
+.ask .waits.unknown { color: var(--stuck); }
 .askgroup { cursor: pointer; user-select: none; }
 .ask:not(.open) .words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
 .ask:not(.open) .meta { margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1076,6 +1080,7 @@ function renderNeedCard(need) {
   if (need.delivering) return renderDeliveringCard(need);
   if (need.colleague) return renderColleagueDraftCard(need);
   const card = el("div", "card" + (need.message_type === "now" ? " now" : ""));
+  card.id = "q-" + need.id;
   const title = el("div", "title");
   title.append(el("span", "attention-slot"), typeChip(need.message_type));
   if (need.kind === "blocked") title.append(el("span", "work-waits", "work waits"));
@@ -1655,6 +1660,31 @@ function renderAskWait(wait) {
   return part;
 }
 
+// A waiting-on-you ask says at once what it waits for: a review or a card the server found, else its wait reason.
+function renderAskWaitsFor(ask) {
+  const line = el("div", "waits");
+  if (ask.waits_for && ask.waits_for.length) {
+    line.append("Waits for ", ...ask.waits_for.flatMap((item, i) => [...(i ? [", "] : []), askWaitLink(item)]));
+  } else if (ask.wait.why) {
+    line.append("Waits for: " + (ask.wait.why.length > 160 ? ask.wait.why.slice(0, 159) + "…" : ask.wait.why));
+  } else {
+    line.classList.add("unknown");
+    line.append("Waiting on you: reason not given");
+  }
+  return line;
+}
+
+function askWaitLink(item) {
+  if (!/^(https:\/\/|\/reviews\/[\w.-]+\/[\w.-]+\/\d+\/doc$|#q-\d+$)/.test(item.url)) return el("span", "", item.text);
+  const link = el("a", "", item.text);
+  link.href = item.url;
+  if (!item.url.startsWith("#")) {
+    link.target = "_blank";
+    link.rel = "noreferrer";
+  }
+  return link;
+}
+
 function askOwnerName(owner) {
   const lead = state.leads.find((item) => item.name === owner);
   return lead ? lead.display_name : owner;
@@ -1719,10 +1749,19 @@ function renderAskCard(ask, verified) {
     card.classList.toggle("open");
     if (card.classList.contains("open")) askOpen.add(ask.id); else askOpen.delete(ask.id);
   };
-  card.append(el("div", "words", ask.words));
+  const summary = el("div", "words");
+  if (ask.summary) summary.append(ask.summary);
+  else summary.append(el("span", "nosummary", "No summary yet: " + (ask.words.length > 80 ? ask.words.slice(0, 79) + "…" : ask.words)));
   const line = el("div", "meta");
   line.title = fullTime(ask.at);
-  card.append(line);
+  card.append(summary, line);
+  if (ask.wait && ask.wait.on === "owner") card.append(renderAskWaitsFor(ask));
+  card.append(renderAskPart("Your words", ask.words));
+  if (ask.refs && ask.refs.length) {
+    const refs = renderAskPart("Refs", "");
+    refs.append(...ask.refs.flatMap((url, i) => [...(i ? [" "] : []), linkTo(url, shortUrl(url))]));
+    card.append(refs);
+  }
   if (ask.claim) card.append(renderAskPart("Claim", ask.claim));
   if (ask.wait) card.append(renderAskWait(ask.wait));
   if (!verified) return card;

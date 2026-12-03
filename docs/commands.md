@@ -1225,17 +1225,20 @@ options:
 record an ask in the owner's own words
 
 ```text
-usage: guild ask add [-h] [--words WORDS] [--from N] [--ref REF] [--question] owner
+usage: guild ask add [-h] [--words WORDS] [--summary SUMMARY] [--from N] [--ref REF] [--question] [--again] owner
 
 positional arguments:
-  owner          the lead that answers for it, or the assistant's handle
+  owner              the lead that answers for it, or the assistant's handle
 
 options:
-  -h, --help     show this help message and exit
-  --words WORDS  the owner's words verbatim; default: stdin
-  --from N       quote message N's body as the words
-  --ref REF      a PR, issue or page URL; repeat
-  --question     the owner asked it as a question; kept in the ledger
+  -h, --help         show this help message and exit
+  --words WORDS      the owner's words verbatim; default: stdin
+  --summary SUMMARY  one plain sentence of what the ask is about, shown in the owner's asks list (required for a lead
+                     or the assistant)
+  --from N           quote message N's body as the words
+  --ref REF          a PR, issue or page URL; repeat
+  --question         the owner asked it as a question; kept in the ledger
+  --again            a real second ask, though an open one has the same words or ref
 ```
 
 ### guild ask list
@@ -1285,14 +1288,17 @@ options:
 news on an ask not done yet or not verified yet; it counts as an update
 
 ```text
-usage: guild ask note [-h] id text
+usage: guild ask note [-h] [--ref REF] [--drop-ref URL] [--summary SUMMARY] id [text]
 
 positional arguments:
   id
   text
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help         show this help message and exit
+  --ref REF          a PR, issue or page URL to add; repeat
+  --drop-ref URL     a ref to remove; repeat
+  --summary SUMMARY  set or fix its one-sentence summary; not an update
 ```
 
 ### guild ask wait

@@ -7,6 +7,7 @@ from dataclasses import asdict
 from datetime import datetime
 
 from bridge.asks import (
+    SUMMARY_HINT,
     WAIT_ON,
     Actor,
     Ask,
@@ -29,6 +30,7 @@ from bridge.asks import (
     note_ask,
     post_verified_batch,
     reopen_ask,
+    set_ask_summary,
     start_ask,
     tell_assistant_of_drop,
     tell_owner_of_verifier_reopen,
@@ -54,6 +56,11 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
     p = ask_sub.add_parser("add", help="record an ask in the owner's own words")
     p.add_argument("owner", help="the lead that answers for it, or the assistant's handle")
     p.add_argument("--words", help="the owner's words verbatim; default: stdin")
+    p.add_argument(
+        "--summary",
+        help="one plain sentence of what the ask is about, shown in the owner's asks list (required for a lead or the "
+        "assistant)",
+    )
     p.add_argument("--from", dest="from_id", type=int, metavar="N", help="quote message N's body as the words")
     p.add_argument("--ref", action="append", default=[], help="a PR, issue or page URL; repeat")
     p.add_argument("--question", action="store_true", help="the owner asked it as a question; kept in the ledger")
@@ -81,6 +88,7 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
     p.add_argument("text", nargs="?")
     p.add_argument("--ref", action="append", default=[], help="a PR, issue or page URL to add; repeat")
     p.add_argument("--drop-ref", action="append", default=[], metavar="URL", help="a ref to remove; repeat")
+    p.add_argument("--summary", help="set or fix its one-sentence summary; not an update")
     p.set_defaults(func=cmd_ask_note)
     p = ask_sub.add_parser(
         "wait",
@@ -155,6 +163,8 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
 
 def cmd_ask_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     me = current_actor(conn, config)
+    if args.summary is None and me.role != "other":
+        raise AskError(f"give --summary '…': {SUMMARY_HINT}")
     owner = resolve_ask_owner(conn, config, str(args.owner))
     if args.from_id is not None:
         if args.words is not None:
@@ -179,7 +189,7 @@ def cmd_ask_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Conf
                 f"ask #{same.id} (owner {same.owner}, {same.state}) is open with the same words or ref: add news "
                 f"with `guild ask note {same.id}`; `--again` only for a real second ask"
             )
-        ask = add_ask(conn, owner, me.handle, words, source, refs, now_ms(), bool(args.question))
+        ask = add_ask(conn, owner, me.handle, words, source, refs, now_ms(), bool(args.question), args.summary)
     print(f"#{ask.id} open, owner {ask.owner}")
     return 0
 
@@ -194,7 +204,7 @@ def cmd_ask_list(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
         print("no asks" if args.all else "no open asks")
     now = now_ms()
     for ask in asks:
-        words = " ".join(ask.words.split())
+        words = ask.summary or "(no summary: `guild ask note N --summary '…'`) " + " ".join(ask.words.split())
         words = words if len(words) <= WORDS_SHOWN_CHARS else words[: WORDS_SHOWN_CHARS - 1] + "…"
         idle = convert_ms_to_age(now - ask.updated_at)
         on = convert_wait_to_text(ask, config.owner_name, now)
@@ -226,14 +236,18 @@ def cmd_ask_start(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
 def cmd_ask_note(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     actor = current_actor(conn, config)
     added, dropped = [str(r) for r in args.ref], [str(r) for r in args.drop_ref]
-    if args.text is None and not added and not dropped:
-        raise AskError("a note says what changed, or --ref / --drop-ref change its refs")
+    if args.text is None and not added and not dropped and args.summary is None:
+        raise AskError("a note says what changed, or --ref / --drop-ref change its refs, or --summary sets its summary")
     with transaction(conn):
+        if args.summary is not None:
+            set_ask_summary(conn, int(args.id), actor, str(args.summary), now_ms())
         if added or dropped:
             change_ask_refs(conn, int(args.id), actor, added, dropped, now_ms())
         if args.text is not None:
             note_ask(conn, int(args.id), actor, str(args.text), now_ms())
     ask = get_ask(conn, int(args.id))
+    if args.summary is not None:
+        print(f"#{ask.id} summary: {ask.summary}")
     if added or dropped:
         print(f"#{ask.id} refs: {' '.join(ask.refs) or 'none'}")
     if args.text is not None:
@@ -411,6 +425,7 @@ def convert_ask_to_text(ask: Ask, now: int, owner_name: str) -> str:
     lines = [
         f"#{ask.id} {ask.state}, owner {ask.owner}, recorded by {ask.recorded_by} from {ask.source}, "
         f"{convert_ms_to_age(now - ask.created_at)} old",
+        "  summary: " + (ask.summary or "none yet"),
         "  words: " + ask.words.replace("\n", "\n    "),
     ]
     if ask.refs:

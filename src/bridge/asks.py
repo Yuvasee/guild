@@ -60,6 +60,10 @@ CLAIM_MIN_CHARS = 15
 EVIDENCE_MIN_CHARS = 40
 HOW_MIN_CHARS = 20
 WHY_MIN_CHARS = 5
+SUMMARY_MAX_CHARS = 200
+SUMMARY_HINT = (
+    "the summary is one plain sentence of what the ask is about, so the owner knows it at a glance in the asks list"
+)
 REFS_MAX = 10
 EVIDENCE_HINT = (
     "Evidence says what the owner would see, and where (the page, the PR, the channel), as it is now. "
@@ -109,6 +113,8 @@ class Ask:
     verifier: str | None = None
     reopened_by: str | None = None
     """Who reopened it, set by find_overdue_asks while that reopen is still the ask's last event."""
+    summary: str | None = None
+    """One plain sentence of what it is about; none yet for an ask typed on the page."""
 
 
 @dataclass(frozen=True)
@@ -151,6 +157,7 @@ def map_row_to_ask(row: sqlite3.Row) -> Ask:
         question=bool(row["question"]),
         told_at=row["told_at"],
         verifier=row["verifier"],
+        summary=row["summary"],
     )
 
 
@@ -182,6 +189,7 @@ def add_ask(
     refs: list[str],
     at_ms: int,
     question: bool = False,
+    summary: str | None = None,
 ) -> Ask:
     words = words.strip()
     if not words:
@@ -190,16 +198,46 @@ def add_ask(
         raise AskError(f"the words are over {WORDS_MAX_CHARS} characters; quote the ask, not the whole thread")
     if len(refs) > REFS_MAX:
         raise AskError(f"at most {REFS_MAX} refs")
+    summary = None if summary is None else check_summary(summary)
     _check_not_recorded(conn, source, words)
     cursor = conn.execute(
         """
-        INSERT INTO asks (owner, recorded_by, words, source, refs, state, created_at, updated_at, question)
-        VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)
+        INSERT INTO asks (owner, recorded_by, words, source, refs, state, created_at, updated_at, question, summary)
+        VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)
         """,
-        (owner, recorded_by, words, source, json.dumps(list(dict.fromkeys(refs))), at_ms, at_ms, int(question)),
+        (
+            owner,
+            recorded_by,
+            words,
+            source,
+            json.dumps(list(dict.fromkeys(refs))),
+            at_ms,
+            at_ms,
+            int(question),
+            summary,
+        ),
     )
     ask_id = int(cursor.lastrowid or 0)
     _log(conn, ask_id, at_ms, recorded_by, "open", None)
+    return get_ask(conn, ask_id)
+
+
+def check_summary(summary: str) -> str:
+    summary = " ".join(summary.split())
+    if not summary:
+        raise AskError(SUMMARY_HINT)
+    if len(summary) > SUMMARY_MAX_CHARS:
+        raise AskError(f"the summary is over {SUMMARY_MAX_CHARS} characters: {SUMMARY_HINT}")
+    return summary
+
+
+def set_ask_summary(conn: sqlite3.Connection, ask_id: int, by: Actor, summary: str, at_ms: int) -> Ask:
+    """Not an update: a summary says nothing new about the work, so its reminders keep their times."""
+    summary = check_summary(summary)
+    ask = get_ask(conn, ask_id)
+    _require(ask, ("open", "in_progress", "done_claimed", "verified"), "get a summary")
+    conn.execute("UPDATE asks SET summary = ? WHERE id = ?", (summary, ask_id))
+    _log(conn, ask_id, at_ms, by.handle, None, f"summary: {summary}")
     return get_ask(conn, ask_id)
 
 
@@ -1534,6 +1572,7 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
     verified: list[dict[str, object]] = []
     asks = list_asks(conn)
     locked = {owner for owner in {a.owner for a in asks} if is_owner_locked(conn, config, owner)}
+    waits_for = map_asks_to_owner_waits(conn, config, asks)
     for ask in asks:
         if ask.owner in locked:
             continue
@@ -1541,8 +1580,8 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
         if ask.state == "verified":
             verified.append(
                 {
-                    "id": ask.id, "owner": ask.owner, "words": ask.words, "claim": ask.claim,
-                    "evidence": ask.evidence, "how": ask.evidence_how, "by": ask.evidence_by,
+                    "id": ask.id, "owner": ask.owner, "words": ask.words, "summary": ask.summary, "refs": ask.refs,
+                    "claim": ask.claim, "evidence": ask.evidence, "how": ask.evidence_how, "by": ask.evidence_by,
                     "at": ask.verified_at, "closes_at": (ask.verified_at or now) + ASK_AUTOCLOSE_HOURS * hour,
                 }
             )  # fmt: skip
@@ -1550,9 +1589,10 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
         wait = _map_ask_to_page_wait(ask, now)
         active.append(
             {
-                "id": ask.id, "owner": ask.owner, "words": ask.words, "state": ask.state, "overdue": overdue,
-                "claim": ask.claim, "by": ask.claim_by, "verifier": ask.verifier, "at": ask.created_at,
-                "done_at": ask.done_at, "updated_at": ask.updated_at, "wait": wait,
+                "id": ask.id, "owner": ask.owner, "words": ask.words, "summary": ask.summary, "refs": ask.refs,
+                "state": ask.state, "overdue": overdue, "claim": ask.claim, "by": ask.claim_by,
+                "verifier": ask.verifier, "at": ask.created_at, "done_at": ask.done_at, "updated_at": ask.updated_at,
+                "wait": wait, "waits_for": waits_for.get(ask.id, []),
             }
         )  # fmt: skip
         entry = by_owner.setdefault(ask.owner, {"open": 0, "oldest_at": ask.created_at, "overdue": False, "items": []})
@@ -1562,6 +1602,46 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
         item = {"id": ask.id, "state": ask.state, "words": ask.words, "at": ask.created_at, "overdue": overdue}
         cast(list[dict[str, object]], entry["items"]).append({**item, "wait": wait})
     return {"by_owner": by_owner, "active": active, "verified": verified}
+
+
+def map_asks_to_owner_waits(
+    conn: sqlite3.Connection, config: Config, asks: list[Ask]
+) -> dict[int, list[dict[str, str]]]:
+    """For each ask waiting on the owner, what it waits for, as links: the owner's review of a PR open in the review
+    queue that its refs or wait reason name, and the owner's answer to an open question card that stands for it."""
+    waiting = {ask.id: ask for ask in asks if ask.wait_on == "owner" and ask.state in WAITABLE}
+    if not waiting:
+        return {}
+    found: dict[int, list[dict[str, str]]] = {}
+    open_prs = {
+        str(row["ref"]).lower(): row
+        for row in conn.execute("SELECT ref, repo, number, url, doc_file FROM review_prs WHERE closed_at IS NULL")
+    }
+    for ref, ask_ids in map_asks_to_waited_prs(conn, config).items():
+        row = open_prs.get(ref)
+        if row is None:  # named by its URL, but not in the review queue
+            continue
+        url = f"/reviews/{row['repo']}/{row['number']}/doc" if row["doc_file"] else str(row["url"])
+        name = f"{str(row['repo']).rpartition('/')[2]}#{row['number']}"
+        for ask_id in ask_ids:
+            if ask_id in waiting:
+                found.setdefault(ask_id, []).append({"text": f"your review of {name}", "url": url})
+    cards: dict[int, set[int]] = {}
+    for card in conn.execute(
+        "SELECT id, text, body, ask_id FROM user_items WHERE kind IN ('blocked', 'decision') AND resolved_at IS NULL"
+    ):
+        named = {int(n) for n in _CARD_ASK.findall(f"{card['text']}\n{card['body'] or ''}")}
+        if card["ask_id"] is not None:
+            named.add(int(card["ask_id"]))
+        for ask_id in named:
+            cards.setdefault(ask_id, set()).add(int(card["id"]))
+        for ask in waiting.values():
+            if str(card["id"]) in _WAIT_CARD.findall(ask.wait_why or ""):
+                cards.setdefault(ask.id, set()).add(int(card["id"]))
+    for ask_id in sorted(set(cards) & set(waiting)):
+        for card_id in sorted(cards[ask_id]):
+            found.setdefault(ask_id, []).append({"text": f"your answer to Q#{card_id}", "url": f"#q-{card_id}"})
+    return found
 
 
 def _map_ask_to_page_wait(ask: Ask, now: int) -> dict[str, object] | None:

@@ -39,8 +39,9 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   const ask = (id, words, state, more) => ({ id, owner: "alex", words, state, overdue: false, claim: null, by: null,
     verifier: null, at: 0, done_at: null, updated_at: 0, wait: null, ...more });
   state.asks = { verified: [], active: [
-    ask(1, "Answer the vendor", "open", { overdue: true }),
-    ask(2, "Grant the bot org rights", "in_progress", { wait: { on: "owner", why: "admin only", by: "alex", at: 0 } }),
+    ask(1, "Answer the vendor", "open", { overdue: true, summary: "Reply to the vendor about the contract" }),
+    ask(2, "Grant the bot org rights", "in_progress", { wait: { on: "owner", why: "admin only", by: "alex", at: 0 },
+      waits_for: [{ text: "your review of Web#12", url: "/reviews/Acme/Web/12/doc" }, { text: "your answer to Q#7", url: "#q-7" }] }),
     ask(3, "Move the export button", "in_progress"),
     ask(4, "Show totals on the status page", "done_claimed", { claim: "Deployed it", by: "mira", done_at: 0 }),
   ] };
@@ -55,6 +56,21 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   eq(cards[3].className, "ask late");
   eq(cards[3].querySelector(".meta").textContent, "#1 · alex · open · 16m old, updated 16m ago · late");
   eq(cards[1].querySelector(".meta").textContent, "#4 · alex · claimed done by mira 16m ago, no verifier yet");
+  eq(text(cards[3].querySelector(".words")), "Reply to the vendor about the contract");
+  eq(text(cards[2].querySelector(".words")), "No summary yet: Move the export button");
+  const waits = cards[0].querySelector(".waits");
+  eq(text(waits), "Waits for your review of Web#12, your answer to Q#7");
+  eq(waits.children.filter((n) => n.tag === "a").map((n) => n.href + " " + (n.target || "")).join(" | "),
+    "/reviews/Acme/Web/12/doc _blank | #q-7 ");
+  eq(cards[2].querySelector(".waits"), undefined);
+  state.asks = { verified: [], active: [
+    ask(5, "Rename the bucket", "open", { wait: { on: "owner", why: "Theo picks the name", by: "alex", at: 0 } }),
+    ask(6, "Rotate the key", "open", { wait: { on: "owner", why: "", by: "alex", at: 0 } }),
+  ] };
+  renderAsks();
+  const [said, unknown] = askBody.children.filter((n) => n.tag === "div").map((c) => c.querySelector(".waits"));
+  eq(text(said), "Waits for: Theo picks the name");
+  eq([text(unknown), unknown.className].join(" / "), "Waiting on you: reason not given / waits unknown");
 
   state.asks = { active: [], verified: [] };
   renderAsks();

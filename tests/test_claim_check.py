@@ -166,7 +166,10 @@ def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_p
     _owner(bridge_env)
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0
-    assert team.guild("ask", "add", "alex", "--words", "Fix the alarms", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the alarms", pid=team.b).returncode
+        == 0
+    )
     assert team.guild("ask", "start", "1", pid=team.a).returncode == 0
 
     claim = team.guild("ask", "done", "1", "--claim", "Alarm fix chart applied to prod", pid=team.a)
@@ -282,7 +285,10 @@ def test_post_links_and_ask_count_as_the_titles_line(bridge_env: BridgeEnv, spaw
     assert team.enroll().returncode == 0
     down = bridge_env.cli("post", "done", "Sandbox ready", "--link", "Sandbox=http://127.0.0.1:9/app", pid=team.a)
     assert down.returncode == 2 and "http://127.0.0.1:9/app is called ready, but answered nothing" in down.stderr
-    assert team.guild("ask", "add", "alex", "--words", "Fix the alarms", pid=team.b).returncode == 0
+    assert (
+        team.guild("ask", "add", "alex", "--summary", "One line", "--words", "Fix the alarms", pid=team.b).returncode
+        == 0
+    )
     covered = bridge_env.cli(
         "post",
         "done",

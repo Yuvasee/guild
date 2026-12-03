@@ -248,9 +248,10 @@ Every ask the owner gives, typed into your tab or relayed by the assistant, goes
 own words, and stays there until it is verified, so an ask outlives the session that recorded it.
 
 ```bash
-guild ask add <lead or assistant> --words '<their words, verbatim>' [--ref URL] [--question]   # or --from N, or stdin
+guild ask add <lead or assistant> --summary '<one plain sentence: what it is about>' --words '<their words, verbatim>' [--ref URL] [--question]   # or --from N, or stdin
 guild ask start N                                    # open → in_progress; ends the wait of one in progress
 guild ask note N 'what changed'                      # news, done_claimed too; counts as an update
+guild ask note N --summary '<one sentence>'          # set or fix the summary the owner's asks list shows; not an update
 guild ask wait N --on owner|approval|release|verifier 'who, for what'   # cannot move: no reminders until it does
 guild ask wait N --until YYYY-MM-DD[THH:MM] 'why'  # its owner pauses it (local time); --on <owner's name> is --on owner
 guild ask done N --claim 'what was done, where it lives'

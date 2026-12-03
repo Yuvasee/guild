@@ -998,7 +998,10 @@ class DashboardState:
             with self._connection() as conn, transaction(conn):
                 ask = add_ask(conn, assistant, user, words, "page", [], now_ms())
                 sendable = map_words_to_sendable(conn, words)
-                body = f"Ask #{ask.id}, typed on the page, recorded with you as its owner: {sendable}"
+                body = (
+                    f"Ask #{ask.id}, typed on the page, recorded with you as its owner (its one-sentence summary: "
+                    f"`guild ask note {ask.id} --summary '…'`): {sendable}"
+                )
                 try:
                     result, typed = send_from_user(conn, self.config, user, [assistant], body, now_ms())
                 except AddressError as exc:
