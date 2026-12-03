@@ -15,11 +15,13 @@ from bridge.config import Config
 from bridge.db import transaction
 from bridge.review_merge import store_merge_blocks
 from bridge.review_post import (
+    ANSWER_LOST,
     COMMENT_MAX_CHARS,
     DRY_RUN,
     EXTERNAL,
     FAILED,
     INTERRUPTED,
+    LINK_UNKNOWN,
     POSTED,
     POSTED_NO_LINK,
     SEND_TOOL,
@@ -168,7 +170,9 @@ def test_a_permalink_is_read_from_the_tool_result() -> None:
 def test_a_called_tool_with_no_readable_link_is_sent_and_never_retried() -> None:
     outcome = map_events_to_outcome("\n".join([tool_use(), tool_result("ok")]), "C1", TEXT)
     assert (outcome.state, outcome.link) == (POSTED_NO_LINK, None)
-    assert map_events_to_outcome(tool_use(), "C1", TEXT).state == POSTED_NO_LINK
+    unanswered = map_events_to_outcome(tool_use(), "C1", TEXT)
+    assert (unanswered.state, unanswered.detail) == (POSTED_NO_LINK, ANSWER_LOST)
+    assert outcome.detail == LINK_UNKNOWN
 
 
 def test_invented_results_in_the_models_text_count_for_nothing() -> None:

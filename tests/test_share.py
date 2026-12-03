@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from conftest import BridgeEnv
+from test_review_post import tool_use
 from test_reviews import make_pr
 from test_sandbox_card import COMMENT, PASSWORD, fake_comment
 
@@ -17,7 +18,7 @@ from bridge.config import load_config
 from bridge.db import transaction
 from bridge.doc_nav import convert_doc_to_viewable
 from bridge.pages import add_page
-from bridge.review_post import LINK_UNKNOWN, POSTED, POSTED_NO_LINK, SendOutcome
+from bridge.review_post import ANSWER_LOST, LINK_UNKNOWN, POSTED, POSTED_NO_LINK, SendOutcome, map_events_to_outcome
 from bridge.reviews import store_open_prs
 from bridge.serve import DashboardHandler, DashboardState
 from bridge.share import SHARE_MAX_CHARS, SHARES_LOG, map_html_to_slack_text
@@ -246,6 +247,25 @@ def test_a_send_whose_link_could_not_be_read_is_no_warning(
     assert json.loads(server.share("/p/plan/", "Ana")[1])["detail"] == "Sent to Ana. Its link could not be read."
 
 
+def test_a_send_the_tool_never_answered_is_reported_as_not_known(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_plan_page(bridge_env, tmp_path)
+
+    def send(_config: object, text: str, still_claimed: object = None, channel_id: str | None = None) -> SendOutcome:
+        return map_events_to_outcome(tool_use(channel=channel_id or "", text=text), channel_id or "", text)
+
+    monkeypatch.setattr(share, "send_to_slack", send)
+
+    status, body = server.share("/p/plan/", "Ana")
+
+    assert status == 200 and json.loads(body) == {
+        "ok": True,
+        "detail": f"Not known whether it was sent to Ana: {ANSWER_LOST}. Check Slack before sending again.",
+    }
+    assert read_shares(bridge_env)[0]["state"] == POSTED_NO_LINK
+
+
 def test_the_review_channel_and_a_typed_channel_are_recipients_and_anything_else_is_refused(
     bridge_env: BridgeEnv, server: Server, tmp_path: Path
 ) -> None:
@@ -271,6 +291,22 @@ def test_a_long_page_is_refused_until_sending_it_as_a_file_is_built(
     assert "This page is not shared" in picker and 'id="share-form"' not in picker
     assert status == 409 and "sending it as a file is not built yet" in json.loads(body)["detail"]
     assert server.sent == [] and read_shares(bridge_env) == []
+
+
+def test_the_size_limit_counts_the_message_as_sent_with_its_escaping_and_note(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    add_plan_page(bridge_env, tmp_path, "<p>" + "&amp; " * 1900 + "</p>")
+    add_plan_page(bridge_env, tmp_path, "<p>" + "word " * 780 + "</p>", slug="short")
+
+    picker = server.request("GET", "/share?page=/p/plan/")[1]
+    status, body = server.share("/p/plan/", "Ana")
+    note_status, note_body = server.share("/p/short/", "Ana", "n" * 300)
+
+    assert "This page is not shared" in picker and "the message is 11,399 characters as sent" in picker
+    assert status == note_status == 409 and server.sent == []
+    assert "sending it as a file is not built yet" in json.loads(body)["detail"]
+    assert "the message is 4,201 characters as sent" in json.loads(note_body)["detail"]
 
 
 def test_a_page_or_note_holding_a_secret_is_refused_without_naming_it(
@@ -323,18 +359,20 @@ def test_a_secret_split_by_blank_lines_or_in_a_links_login_is_refused(
     assert "hunter22" not in blank_body + link_body
 
 
-def test_text_that_reads_as_slack_markup_goes_out_escaped_and_the_note_as_typed(
+def test_text_that_reads_as_slack_markup_goes_out_escaped_and_code_and_the_note_as_written(
     bridge_env: BridgeEnv, server: Server, tmp_path: Path
 ) -> None:
-    add_plan_page(bridge_env, tmp_path, "<p>Ping &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;</p>")
+    page = "<p>Ping &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;</p><pre>make &amp;&amp; ./run &lt; in.txt</pre>"
+    add_plan_page(bridge_env, tmp_path, page)
 
     picker = server.request("GET", "/share?page=/p/plan/")[1]
     status, _ = server.share("/p/plan/", "Ana", "<@U01CCCC0003> have a look")
 
     assert status == 200 and server.sent[0]["text"] == (
-        "<@U01CCCC0003> have a look\n\nPing &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;"
+        "<@U01CCCC0003> have a look\n\nPing &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;\n"
+        "```\nmake && ./run < in.txt\n```"
     )
-    assert "Ping &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;</div>" in picker
+    assert "Ping &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;\n```\nmake &amp;&amp; ./run &lt; in.txt" in picker
 
 
 def test_a_page_that_changed_after_its_share_page_opened_is_not_sent(
@@ -376,7 +414,7 @@ def test_a_pr_sandbox_card_goes_out_with_its_test_logins(
     assert "https://github.com/Org/app/pull/7" in sent["text"] and "/reviews/" not in sent["text"]
 
 
-def test_a_pr_sandbox_card_with_an_image_digest_and_a_login_slack_escapes_is_shared(
+def test_a_pr_sandbox_card_with_an_image_digest_and_a_password_with_an_ampersand_goes_out_as_written(
     bridge_env: BridgeEnv, server: Server, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     image = "registry.example.test/app@sha256:" + "0f" * 32
@@ -388,7 +426,7 @@ def test_a_pr_sandbox_card_with_an_image_digest_and_a_login_slack_escapes_is_sha
 
     [sent] = server.sent
     assert status == 200 and f"Image: `{image}`" in sent["text"]
-    assert f"`{password.replace('&', '&amp;')}`" in sent["text"]
+    assert f"`{password}`" in sent["text"]
 
 
 def test_logins_of_a_sandbox_outside_a_pr_namespace_are_never_shared(

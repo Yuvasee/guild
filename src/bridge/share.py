@@ -24,6 +24,7 @@ _TYPED_CHANNEL = re.compile(r"#[a-z0-9][a-z0-9._-]{0,79}|[CG][A-Z0-9]{6,20}")
 _TEST_NAMESPACE = re.compile(r"pr-\d{1,9}")
 # A content digest, as an image reference carries, is a hash anyone may read; as a long token it would be refused.
 _CONTENT_DIGEST = re.compile(r"\bsha256:[0-9a-f]{64}\b")
+_SLACK_CODE = re.compile(r"((?s:```.*?```)|`[^`\n]*`)")
 _HIDDEN_TAGS = ("script", "style", "template", "title", "noscript")
 # Control characters no page text holds: they carry a <pre> block's lines through the per-line whitespace clean-up.
 _CODE_MARK = "\x1e"
@@ -142,14 +143,15 @@ def find_share_refusal(page: SharedPage, message: str) -> str | None:
     """Why the message may not go out, or None."""
     if page.refusal is not None:
         return page.refusal
-    if len(page.text) > SHARE_MAX_CHARS:
+    if len(message) > SHARE_MAX_CHARS:
         return (
-            f"the page's text is {len(page.text):,} characters and one Slack message holds {SHARE_MAX_CHARS:,}; "
-            "sending it as a file is not built yet, so download it with ⤓ HTML and attach it by hand"
+            f"the message is {len(message):,} characters as sent, with Slack's escaping and the note, and one Slack "
+            f"message holds {SHARE_MAX_CHARS:,}; sending it as a file is not built yet, so download it with ⤓ HTML "
+            "and attach it by hand"
         )
     scanned = _CONTENT_DIGEST.sub("sha256:", message)
     for value in page.test_logins:
-        scanned = scanned.replace(f"`{escape_slack_text(value)}`", "``")
+        scanned = scanned.replace(f"`{value}`", "``")
     found = find_secret_kinds(scanned)
     if not found:
         return None
@@ -169,8 +171,12 @@ def map_shared_path_to_key(path: str) -> tuple[str | None, ...]:
 
 
 def escape_slack_text(text: str) -> str:
-    """Slack's own escaping, so text a page shows as <!channel> or <@U…> reads as written and pings nobody."""
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    """Slack's own escaping, so text a page shows as <!channel> or <@U…> reads as written and pings nobody. Code in
+    backticks or a fence stays as written: a password or a command there must arrive byte for byte."""
+    return "".join(
+        part if index % 2 else part.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        for index, part in enumerate(_SLACK_CODE.split(text))
+    )
 
 
 def build_share_message(note: str, page_text: str) -> str:
@@ -249,6 +255,8 @@ form.addEventListener("submit", async (event) => {
     });
     const answer = await response.json();
     result.textContent = (answer.ok ? "" : "Not sent: ") + answer.detail;
+    // ok means it went out or may have; Send stays off so it does not go twice. A reload turns it on.
+    if (answer.ok) return;
   } catch (error) {
     // The send may have gone out with its answer lost; Send stays off so it does not go twice. A reload turns it on.
     result.textContent = "Not known whether it was sent (" + error + "): check Slack before sending again.";

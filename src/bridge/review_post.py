@@ -47,6 +47,7 @@ HOLD_WHY_MAX_CHARS = 300
 DESCRIPTION_MAX_WORDS = 7
 NEVER_CALLED = "the send tool was never called"
 LINK_UNKNOWN = "sent; its link could not be read"
+ANSWER_LOST = "the send tool gave no answer, so it may not have gone out"
 
 WAITING_SENTENCE = "waiting-sentence"
 WAITING_STACK = "waiting-stack"
@@ -722,6 +723,8 @@ def map_events_to_outcome(stdout: str, channel_id: str, text: str) -> SendOutcom
     notes: list[str] = []
     if len(sent_ids) > 1:
         notes.append(f"the send tool went through {len(sent_ids)} times")
+    if all(call_id not in results for call_id in sent_ids):
+        notes.append(ANSWER_LOST)
     sent: Any = calls[sent_ids[0]].get("input") or {}
     if sent.get("channel_id") != channel_id or sent.get("message") != text:
         notes.append("the text or channel sent differs from what was asked")

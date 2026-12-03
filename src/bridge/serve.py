@@ -188,6 +188,7 @@ from bridge.review_merge import MergeOkRefused, record_merge_ok
 from bridge.review_notices import send_to_handle
 from bridge.review_owner import find_issue_lead, find_owner_of_ref
 from bridge.review_post import (
+    ANSWER_LOST,
     DRY_RUN,
     FAILED,
     LINK_UNKNOWN,
@@ -1430,6 +1431,10 @@ class DashboardState:
             return False, (outcome.detail or "the send failed") + unrecorded
         if outcome.state == DRY_RUN:
             return True, f"Not sent: {outcome.detail}." + unrecorded
+        if ANSWER_LOST in (outcome.detail or ""):
+            return True, f"Not known whether it was sent to {to}: {ANSWER_LOST}. Check Slack before sending again." + (
+                unrecorded
+            )
         link = outcome.link or "Its link could not be read."
         # The sender's notes say what went out differs from what was asked: the page's text may have steered it.
         notes = outcome.detail if outcome.detail not in (None, LINK_UNKNOWN) else None
