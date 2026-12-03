@@ -297,7 +297,7 @@ header .end { margin-left: auto; }
 .lead .who .refs { display: flex; gap: 0 8px; font-size: 12px; }
 .lead .who .ref a { font-weight: 500; }
 /* One line per worker: the PRs it holds never shrink, so their numbers stay findable; a long focus is cut instead. */
-.lead .worker { display: flex; align-items: baseline; gap: 0 10px; padding: 1px 12px 1px 28px; font-size: 12px; line-height: 20px; color: var(--soft); white-space: nowrap; min-width: 0; }
+.lead .worker { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; padding: 1px 12px 1px 28px; font-size: 12px; line-height: 20px; color: var(--soft); white-space: nowrap; min-width: 0; }
 .lead .worker .task { display: flex; align-items: center; gap: 6px; flex: none; color: var(--ink); }
 .lead .worker .task:hover { text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--faint); }
 .lead .worker .refs { display: flex; gap: 0 8px; flex: none; }
@@ -3320,7 +3320,7 @@ function renderColleagueComments() {
   box.replaceChildren(...nodes);
 }
 
-const RENDERERS = [renderNeeds, renderAnswers, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderBatching, renderLinks, renderLaptop, renderVerdict, renderSectionNav];
+const RENDERERS = [renderNeeds, renderAnswers, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderBatching, renderLinks, renderLaptop, renderVerdict, renderSectionNav, placeLeadsPanel];
 
 let refreshing = false;
 async function refresh() {
