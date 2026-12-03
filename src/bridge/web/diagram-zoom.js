@@ -1,5 +1,6 @@
 /* Bridge adds this to /p pages and review docs: each large diagram or image gets a button that opens it full-window,
-   to drag, wheel or pinch-zoom; double-click fits it again, Esc closes. The page's author adds nothing. */
+   to drag, wheel or pinch-zoom; double-click fits it again, ‹ › or ← → show the page's other ones, Esc closes. The
+   page's author adds nothing. */
 (function () {
   "use strict";
   if (window.bridgeDiagramZoom) return;
@@ -24,8 +25,14 @@
     ".bdz-stage>*{display:block;max-width:none!important;max-height:none!important;margin:0!important}" +
     ".bdz-close{position:absolute;top:12px;right:12px;width:36px;height:36px;border:1px solid rgba(0,0,0,.25);" +
     "border-radius:8px;background:rgba(255,255,255,.95);color:#1a1a1a;font:22px/1 system-ui,sans-serif;cursor:pointer}" +
-    ".bdz-close:focus-visible{outline:2px solid #2563eb;outline-offset:2px}" +
-    ".bdz-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);padding:4px 10px;border-radius:6px;" +
+    ".bdz-prev,.bdz-next{position:absolute;top:50%;margin-top:-18px;width:36px;height:36px;border:1px solid " +
+    "rgba(0,0,0,.25);border-radius:8px;background:rgba(255,255,255,.95);color:#1a1a1a;font:22px/1 system-ui,sans-serif;" +
+    "cursor:pointer}" +
+    ".bdz-prev{left:12px}.bdz-next{right:12px}.bdz-prev:disabled,.bdz-next:disabled{opacity:.35;cursor:default}" +
+    ".bdz-close:focus-visible,.bdz-prev:focus-visible,.bdz-next:focus-visible{outline:2px solid #2563eb;" +
+    "outline-offset:2px}" +
+    ".bdz-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:" +
+    "calc(100% - 24px);box-sizing:border-box;text-align:center;padding:4px 10px;border-radius:6px;" +
     "background:rgba(0,0,0,.6);color:#fff;font:13px system-ui,sans-serif;pointer-events:none}";
   (document.head || document.documentElement).appendChild(css);
 
@@ -129,7 +136,14 @@
     for (var c = 0; c < from.children.length; c++) copyRenderedStyle(from.children[c], to.children[c]);
   }
 
-  function openOverlay(el, btn) {
+  function listShownDiagrams() {
+    return Array.from(document.querySelectorAll("svg,img")).filter(function (el) {
+      var r = el.getBoundingClientRect();
+      return buttons.has(el) && r.width && r.height;
+    });
+  }
+
+  function openOverlay(el, btn, cameBy) {
     if (isOpen) return;
     var r = el.getBoundingClientRect();
     var isImg = el.tagName.toLowerCase() === "img";
@@ -165,9 +179,22 @@
     closeButton.textContent = "×";
     var hint = document.createElement("div");
     hint.className = "bdz-hint";
-    hint.textContent = "Drag to pan · wheel or pinch to zoom · double-click to fit · Esc to close";
+    var shown = listShownDiagrams(), at = shown.indexOf(el), many = shown.length > 1;
+    hint.textContent = (many ? at + 1 + " / " + shown.length + " · ← → previous, next · " : "") +
+      "Drag to pan · wheel or pinch to zoom · double-click to fit · Esc to close";
     overlay.appendChild(stage);
     overlay.appendChild(closeButton);
+    var stepButtons = {};
+    if (many) [-1, 1].forEach(function (by) {
+      var button = stepButtons[by] = document.createElement("button");
+      button.type = "button";
+      button.className = by < 0 ? "bdz-prev" : "bdz-next";
+      button.setAttribute("aria-label", by < 0 ? "Previous diagram" : "Next diagram");
+      button.textContent = by < 0 ? "‹" : "›";
+      button.disabled = !shown[at + by];
+      button.addEventListener("click", function () { step(by); });
+      overlay.appendChild(button);
+    });
     overlay.appendChild(hint);
 
     var view = { x: 0, y: 0, s: 1 };
@@ -176,7 +203,7 @@
     }
     function fit() {
       var W = overlay.clientWidth || window.innerWidth, H = overlay.clientHeight || window.innerHeight;
-      view.s = Math.min((W - 48) / w, (H - 72) / h) || 1;
+      view.s = Math.min((W - (many ? 120 : 48)) / w, (H - 72) / h) || 1;
       view.x = (W - w * view.s) / 2;
       view.y = (H - h * view.s) / 2;
       draw();
@@ -196,7 +223,7 @@
       return { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 };
     }
     overlay.addEventListener("pointerdown", function (e) {
-      if (e.target === closeButton) return;
+      if (e.target.closest("button")) return;
       overlay.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 2) pinch = measurePinch();
@@ -235,12 +262,21 @@
     overlay.addEventListener("dblclick", fit);
     overlay.addEventListener("dragstart", function (e) { e.preventDefault(); });
 
-    function closeView() {
+    function removeView() {
       document.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", fit);
       overlay.remove();
       isOpen = false;
+    }
+    function closeView() {
+      removeView();
       btn.focus();
+    }
+    function step(by) {
+      var now = listShownDiagrams(), to = now[now.indexOf(el) + by];
+      if (!to) return;
+      removeView();
+      openOverlay(to, buttons.get(to), by);
     }
     function onKey(e) {
       if (window.bridgePinpointOpen) return;
@@ -250,7 +286,14 @@
         closeView();
       } else if (e.key === "Tab") {
         e.preventDefault();
-        closeButton.focus();
+        var reachable = [closeButton, stepButtons[-1], stepButtons[1]].filter(function (b) { return b && !b.disabled; });
+        var move = e.shiftKey ? reachable.length - 1 : 1;
+        reachable[(reachable.indexOf(document.activeElement) + move) % reachable.length].focus();
+      } else if (many && (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+          !(e.altKey || e.ctrlKey || e.metaKey || e.shiftKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+        step(e.key === "ArrowLeft" ? -1 : 1);
       }
     }
     closeButton.addEventListener("click", closeView);
@@ -259,7 +302,8 @@
     document.body.appendChild(overlay);
     isOpen = true;
     fit();
-    closeButton.focus();
+    var stayOn = stepButtons[cameBy];
+    (stayOn && !stayOn.disabled ? stayOn : closeButton).focus();
   }
 
   function start() {

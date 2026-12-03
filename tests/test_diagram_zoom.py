@@ -79,7 +79,7 @@ class El {
     for (const c of this.children) copy.appendChild(c.cloneNode());
     return copy;
   }
-  focus() { focused = this; }
+  focus() { focused = this; document.activeElement = this; }
   setPointerCapture() {}
 }
 let focused = null;
@@ -245,8 +245,66 @@ eq(Math.round(x1 - x0), 100);
 eq(Math.round(s1 * 1000), Math.round(s0 * 1000));
 """
 
+STEP_CHECKS = """
+const images = [1, 2, 3].map(() => body.appendChild(new El("img", [400, 300])));
+new Function(SCRIPT)();
+const view = () => all().filter((n) => n.className === "bdz-overlay");
+const part = (name) => view()[0].children.find((n) => n.className === name);
+const shownCopy = () => part("bdz-stage").children[0];
+images.forEach((img, i) => { img.computed = {}; img.naturalWidth = 400 + i; img.naturalHeight = 300; });
+const key = (name, extra) => {
+  for (const fn of [...docListeners.keydown]) fn({ key: name, preventDefault() {}, stopPropagation() {}, ...extra });
+};
+const check = (n) => {
+  eq(view().length, 1);
+  eq(shownCopy().style.width, 399 + n + "px");
+  eq(part("bdz-hint").textContent.startsWith(n + " / 3 · "), true);
+  eq(part("bdz-prev").disabled, n === 1);
+  eq(part("bdz-next").disabled, n === 3);
+};
+buttons()[1].fire("click");
+check(2);
+part("bdz-next").fire("click");
+check(3);
+key("ArrowRight");
+check(3);
+key("ArrowLeft");
+check(2);
+key("ArrowLeft", { altKey: true });
+check(2);
+key("ArrowLeft");
+check(1);
+key("Tab");
+eq(focused.className, "bdz-next");
+eq(docListeners.keydown.length, 1);
+key("Escape");
+eq(view().length, 0);
+eq(focused, buttons()[0]);
 
-def test_a_large_diagram_gets_a_button_that_opens_and_closes_the_full_window_view(tmp_path: Path) -> None:
+// A hidden diagram is skipped, and the only one left has nothing to step to.
+images[1].size = [0, 0];
+buttons()[0].fire("click");
+part("bdz-next").fire("click");
+eq(shownCopy().style.width, "402px");
+eq(part("bdz-hint").textContent.startsWith("2 / 2 · "), true);
+key("Escape");
+images[2].size = [0, 0];
+buttons()[0].fire("click");
+eq(part("bdz-prev"), undefined);
+eq(part("bdz-next"), undefined);
+eq(part("bdz-hint").textContent.startsWith("Drag to pan"), true);
+"""
+
+
+def run_zoom_checks(tmp_path: Path, checks: str) -> None:
     script = json.dumps((WEB / "diagram-zoom.js").read_text())
     tail = "})().catch((e) => { console.error(e.stack); process.exit(1); });"
-    run_node(tmp_path, f"const SCRIPT = {script};\n{DOM}\n(async () => {{\n{CHECKS}\n{tail}")
+    run_node(tmp_path, f"const SCRIPT = {script};\n{DOM}\n(async () => {{\n{checks}\n{tail}")
+
+
+def test_the_full_window_view_steps_through_the_shown_diagrams_in_page_order(tmp_path: Path) -> None:
+    run_zoom_checks(tmp_path, STEP_CHECKS)
+
+
+def test_a_large_diagram_gets_a_button_that_opens_and_closes_the_full_window_view(tmp_path: Path) -> None:
+    run_zoom_checks(tmp_path, CHECKS)
