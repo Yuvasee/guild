@@ -64,18 +64,24 @@ def test_a_held_approved_green_pr_waits_for_the_owner_and_its_lead_hears_once_th
     assert view["merge_path"] == READY and len(sent) == 1
 
 
-@pytest.mark.parametrize(("publish", "group"), [("page", READY), ("post", "published")])
-def test_publishing_after_a_hold_ends_it(tmp_path: Path, publish: str, group: str) -> None:
+def test_the_owners_publish_after_a_hold_ends_it(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, approved_by=("mira",))
     hold(conn)
     with transaction(conn):
-        if publish == "page":
-            record_publish(conn, Config(), REF, "theo", 1600)
-        else:
-            record_published_elsewhere(conn, Config(), REF, "https://x.slack.com/archives/C1/p1", 1600)
-
+        record_publish(conn, Config(), REF, "theo", 1700)
     view, _ = ready_view(conn)
-    assert view["held"] is None and view["group"] == group, "only the owner's Publish, not a post, makes it ready"
+    assert view["held"] is None and view["group"] == READY
+
+
+def test_a_post_in_the_channel_ends_no_hold_and_the_owners_comment_does(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, approved_by=("mira",))
+    hold(conn)
+    with transaction(conn):
+        record_published_elsewhere(conn, Config(), REF, "https://x.slack.com/archives/C1/p1", 1600)
+    view, _ = ready_view(conn)
+    assert view["held"] is not None and view["group"] == "published", "anyone's post, found at any time later"
+    store(conn, comment("p1", at=2000, body="Read it, fine"))
+    assert ready_view(conn)[0]["held"] is None
 
 
 @pytest.mark.parametrize("publish", ["page", "post"])
@@ -93,7 +99,8 @@ def test_a_published_pr_held_stays_held_on_every_merge_path_until_unheld(tmp_pat
     assert view["held"] == "held for the owner" and view["merge_path"] is None and sent == []
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (REF,)).fetchone()
     assert map_row_to_auto_merge_block(CONFIG, row) == "held for the owner's review"
-    with pytest.raises(MergeOkRefused, match="is held for the owner's review"), transaction(conn):
+    assert view["can_ok_merge"] is False and view["merge_ok_needs"].startswith("held for your review (wants")
+    with pytest.raises(MergeOkRefused, match="held for your review"), transaction(conn):
         record_merge_ok(conn, CONFIG, REF, "a1", "theo", 1700)
     with transaction(conn):
         conn.execute("INSERT OR REPLACE INTO review_poll (id, ok_at) VALUES (1, 1000)")

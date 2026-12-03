@@ -36,6 +36,7 @@ HIS_QUOTE_MAX_CHARS = 80
 ANSWERED_SHOWN_MS = 24 * HOUR_MS
 """How long an agent's answer to one of the owner's threads stays on the page: the day the owner looks back on."""
 THREADS_PAGE = 100
+HELD_FOR_REVIEW = "held for your review"
 _SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
@@ -199,13 +200,13 @@ def store_merge_blocks(conn: sqlite3.Connection, config: Config) -> None:
 
 
 def end_reviewed_holds(conn: sqlite3.Connection) -> None:
-    """A hold waits for the owner's review given after it: their comment or review on GitHub, or the PR published. A
-    PR published before the hold stays held."""
+    """A hold waits for the owner's word given after it: their comment or review on GitHub, or their Publish. A post
+    in the channel is no one's word in particular, and its time is when it was found, so it ends no hold."""
     conn.execute(
         """
         UPDATE review_prs SET held_at = NULL, held_by = NULL, held_why = NULL
         WHERE held_at IS NOT NULL AND (
-            reviewed_at >= held_at OR (post_state = 'external' AND post_at >= held_at)
+            reviewed_at >= held_at
             OR EXISTS (SELECT 1 FROM review_comments c
                        WHERE c.ref = review_prs.ref AND c.verdict = ? AND c.created_at >= review_prs.held_at)
         )
@@ -279,6 +280,8 @@ def map_row_to_own_merge_ok_needs(row: sqlite3.Row, with_siblings: bool = True) 
         return "GitHub would refuse it: branch protection wants an approval it does not have yet"
     if block := map_row_to_colleague_block(row):
         return f"a colleague's comments are not processed: {block}"
+    if row["held_at"] is not None:
+        return f"{HELD_FOR_REVIEW} ({row['held_why']}): no merge until you comment on GitHub or it is unheld"
     return None
 
 
@@ -333,11 +336,6 @@ def record_merge_ok(
     siblings = load_open_siblings(conn, row)
     if not can_ok_merge(config, row, siblings):
         raise MergeOkRefused(f"{ref} cannot get a merge OK: {map_row_to_merge_ok_needs(row, siblings)}")
-    if row["held_at"] is not None:
-        raise MergeOkRefused(
-            f"{ref} is held for {config.owner_name}'s review ({row['held_why']}); comment or review on GitHub, or run "
-            "guild review unhold, first"
-        )
     if head_oid != row["head_oid"]:
         raise MergeOkRefused(f"{ref} has new commits since the page showed it; look at them first")
     if conn.execute("SELECT 1 FROM review_merge_oks WHERE ref = ? AND head_oid = ?", (ref, head_oid)).fetchone():
