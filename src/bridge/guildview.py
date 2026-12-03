@@ -223,9 +223,7 @@ def map_db_to_guild(
     needs.extend(_load_undelivered_to_needs(conn, config))
     needs.extend(_load_assistant_undelivered_to_needs(conn, config))
     needs.extend(find_owner_needs(config.watchers, now))
-    needs = [
-        {**need, "message_type": NOW if need.get("urgent") or need["type"] == "lead-down" else DECIDE} for need in needs
-    ]
+    needs = [{**need, "message_type": NOW if _is_now(need) else DECIDE} for need in needs]
     needs.sort(key=lambda need: need["message_type"] != NOW)
     answers = _load_answers(conn, config, url_of)
     return {
@@ -243,6 +241,11 @@ def map_db_to_guild(
         "claims": _load_active_claims(conn, config, now, url_of),
         "hotspots": _load_hotspots(conn, config, now, url_of),
     }
+
+
+def _is_now(need: dict[str, object]) -> bool:
+    """An urgent question still waiting for the owner, or a lead with no live session; an answer on its way is not."""
+    return (bool(need.get("urgent")) and not need.get("delivering")) or need["type"] == "lead-down"
 
 
 def map_evidence_to_state(evidence: Evidence) -> dict[str, object]:

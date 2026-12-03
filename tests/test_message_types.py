@@ -22,7 +22,7 @@ from bridge.attention import Question, map_page_to_ranked_page, map_streams_to_r
 from bridge.board import MessageStateError, Party
 from bridge.config import Config
 from bridge.db import connect
-from bridge.feed import add_post
+from bridge.feed import add_post, answer_post
 from bridge.guildview import map_db_to_guild
 
 PAGE = Path(__file__).parent.parent / "src/bridge/web/guild.html"
@@ -56,6 +56,11 @@ def test_questions_are_now_or_decide_and_work_that_waits_comes_before_older_deci
         ("Stuck on access", "decide"),
         ("Old decision", "decide"),
     ]
+
+    add_session(conn, ALEX.conversation_id, ALEX.handle)
+    answer_post(conn, int(cast(int, needs[0]["id"])), "Roll back", "owner", 4000)
+    delivering = [n for n in page(conn)["needs"] if n.get("delivering")]
+    assert [(n["text"], n["message_type"]) for n in delivering] == [("Prod is down", "decide")], "answered: not Now"
 
 
 def test_answers_put_an_unopened_correction_first_results_newest_first_and_fyi_last(conn: sqlite3.Connection) -> None:
@@ -348,6 +353,22 @@ const lines = find(row, (n) => n.tag === "ul").children;
 eq(lines.map((li) => li.children[0].text).join(" | "), "pushed abc1234 | merged the scan stage");
 eq(text(find(lines[1], (n) => n.className === "md")).includes("Merged, not deployed"), true);
 eq(find(lines[1], (n) => n.tag === "a").href, "https://github.com/Org/app/commit/c0ffee1");
+
+const shown = new Node("div");
+shown.insertBefore = (node) => shown.children.push(node);
+Node.prototype.remove = function () { shown.children = shown.children.filter((n) => n !== this); };
+showSection = () => shown;
+const fyiFix = { ...correction, corrects: { id: 8, refs: ["A#8"], title: "pushed abc1234" } };
+state.answers = [fyiFix, { ...fyi(8, "pushed abc1234", 41), corrected_by: "A#5" }, mergedNotice];
+renderAnswers();
+eq(shown.children.map((n) => n.className).join(), "card answer correction,card answer fyi corrected,fyi");
+eq(shown.children[1].id, "answer-8");
+const linkedCard = shown.children[0];
+eq(find(linkedCard, (n) => n.tag === "a").href, "#answer-8");
+state.answers = [fyiFix, mergedNotice];
+renderAnswers();
+eq(shown.children[0] === linkedCard, false);
+eq(find(shown.children[0], (n) => n.tag === "a" && n.href === "#answer-8"), undefined);
 const resolved = [];
 answer = async (path) => { resolved.push(path); return { json: async () => ({ ok: true }) }; };
 (async () => {

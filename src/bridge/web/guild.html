@@ -1377,11 +1377,15 @@ function renderAnswers() {
   const more = state.answers_more || 0;
   document.getElementById("answers-more").textContent = more ? plural(more, "older answer") + " wait below these; OK some to see them" : "";
   const keep = new Map([...box.children].map((node) => [node.dataset.key, node]));
-  const cards = state.answers.filter((answer) => answer.message_type !== "fyi");
-  const fyis = state.answers.filter((answer) => answer.message_type === "fyi");
+  // A corrected status line leaves the fold, so it shows struck through and its correction's link has a target.
+  const isFolded = (answer) => answer.message_type === "fyi" && !answer.corrected_by;
+  const cards = state.answers.filter((answer) => !isFolded(answer));
+  const fyis = state.answers.filter(isFolded);
   const wanted = cards.map((answer) => {
     // Opening one only drops its dot, so the read state is left out of the key.
-    const key = JSON.stringify({ ...answer, unread: undefined });
+    // Whether the answer a correction names is still on the page decides its link, so it is part of the key.
+    const linked = answer.corrects ? state.answers.some((other) => other.id === answer.corrects.id) : null;
+    const key = JSON.stringify({ ...answer, unread: undefined, linked });
     let node = keep.get(key);
     if (!node) {
       node = renderAnswerCard(answer);
