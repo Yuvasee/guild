@@ -115,6 +115,7 @@ def test_the_owner_card_is_among_the_pages_needs_while_failed_and_gone_once_ok(
         "text": "Claude · devbox: login needed",
         "at": FAILED_AT,
         "message_type": "decide",
+        "dismiss_key": f"watcher:{watcher.path}\nClaude · devbox: login needed",
     }
     assert card in needs  # type: ignore[operator]
     _write(tmp_path, name="Claude · devbox", status="ok", summary="ok", last_run_utc="2026-11-04T11:59:00Z")

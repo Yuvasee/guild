@@ -1018,13 +1018,6 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX message_recipients_typing ON message_recipients (conversation_id)
         WHERE typing_started_at IS NOT NULL;
     """,
-    # Question cards with no post behind them that the owner dismissed; the key names the one notice.
-    """
-    CREATE TABLE dismissed_needs (
-        key TEXT PRIMARY KEY,
-        dismissed_at INTEGER NOT NULL
-    );
-    """,
     # Who of the colleagues has an open request for changes, as the review poll last read it: a dismissal clears it.
     """
     ALTER TABLE review_prs ADD COLUMN changes_requested_by TEXT NOT NULL DEFAULT '[]';
@@ -1070,6 +1063,13 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN force_approved_url TEXT;
     """,
     "ALTER TABLE leads ADD COLUMN tool_calls_since_worker INTEGER NOT NULL DEFAULT 0;",
+    # Question cards with no post behind them that the owner dismissed; the key names the one notice.
+    """
+    CREATE TABLE dismissed_needs (
+        key TEXT PRIMARY KEY,
+        dismissed_at INTEGER NOT NULL
+    );
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200
