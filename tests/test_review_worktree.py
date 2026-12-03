@@ -14,7 +14,7 @@ from test_reviews import REF, add_session, make_pr, setup_pr
 from bridge.board import BODY_MAX_CHARS
 from bridge.config import Config
 from bridge.db import connect, transaction
-from bridge.doc_nav import convert_doc_to_viewable, convert_page_to_zoomable
+from bridge.doc_nav import convert_page_to_zoomable, remove_injected_parts
 from bridge.review_github import DocDiff
 from bridge.review_post import ask_for_doc_updates, ask_for_docs
 from bridge.review_queue import map_db_to_reviews
@@ -780,7 +780,9 @@ def test_a_doc_whose_head_marker_matches_the_pr_is_current_however_it_was_regist
         store_open_prs(conn, [make_pr(head_oid=head, **large())], NOW)
     views = map_db_to_reviews(conn, config, NOW)["prs"]
     assert views[0]["doc_stale"] is False
-    assert map_doc_to_served(conn, "Org/app", 7) == convert_doc_to_viewable(source.read_bytes())
+    current = map_doc_to_served(conn, "Org/app", 7)
+    assert current is not None
+    assert b'data-bridge-added="pr"' in current and b'data-bridge-added="behind"' not in current
 
 
 def test_a_served_doc_gets_its_contents_bar_under_the_stale_line(
@@ -797,6 +799,31 @@ def test_a_served_doc_gets_its_contents_bar_under_the_stale_line(
     assert served is not None and source.read_bytes() == original
     assert served.index(b"PR at a1)</div>") < served.index(b'<nav id="bridge-doc-nav"') < served.index(b"<h2 id=")
     assert b'<a href="#in-short">In short</a>' in served and b'<h3 id="reviews">Reviews</h3>' in served
+
+
+@pytest.mark.parametrize(
+    ("page", "before", "after"),
+    [
+        ("<body><main><h1>Title</h1><h2>A</h2></main></body>", "<main>", "<h1>Title"),
+        ("<body><h2>A</h2><h1>Late</h1></body>", "<body>", "<h2"),
+    ],
+)
+def test_a_served_doc_links_its_own_pr_above_its_title(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str, before: str, after: str
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path, title='Show <b> & "totals"')
+    (tmp_path / "state" / "review-docs").mkdir(parents=True)
+    (tmp_path / "state" / "review-docs" / "doc.html").write_text(page)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET doc_file = 'doc.html', doc_oid = head_oid")
+
+    served = (map_doc_to_served(conn, "Org/app", 7) or b"").decode()
+
+    url = conn.execute("SELECT url FROM review_prs").fetchone()[0]
+    link = f'<a href="{url}">PR #7: Show &lt;b&gt; &amp; &quot;totals&quot;</a></div>'
+    assert served.index(before) < served.index('<div data-bridge-added="pr"') < served.index(link) < served.index(after)
+    assert 'data-bridge-added="pr"' not in remove_injected_parts(served)[0], "a saved copy registers without it"
 
 
 def test_a_doc_registered_before_markers_were_read_gets_its_marker_once(

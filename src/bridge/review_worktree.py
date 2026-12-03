@@ -17,7 +17,13 @@ from typing import cast
 from bridge.backport import is_backport_base
 from bridge.config import Config, state_dir
 from bridge.db import now_ms, transaction
-from bridge.doc_nav import ADDED, BEHIND_BANNER_STYLE, convert_doc_to_viewable, remove_injected_parts
+from bridge.doc_nav import (
+    ADDED,
+    BEHIND_BANNER_STYLE,
+    add_pr_line,
+    convert_doc_to_viewable,
+    remove_injected_parts,
+)
 from bridge.leads import REVIEW_DOC_SPEC
 from bridge.review_doc_check import (
     DOC_IMAGE_TYPES,
@@ -1169,13 +1175,15 @@ def map_row_to_doc_behind(row: sqlite3.Row) -> str:
 
 
 def map_doc_to_served(conn: sqlite3.Connection, repo: str, number: int) -> bytes | None:
-    """The registered doc with a contents bar from its headings, and a line on top when it is behind the PR."""
+    """The registered doc with a contents bar from its headings, a line naming its PR, and one on top when it is behind
+    the PR."""
     doc = read_registered_doc(conn, repo, number)
     if doc is not None:
         doc = convert_doc_to_viewable(doc)
     row = conn.execute("SELECT * FROM review_prs WHERE repo = ? AND number = ?", (repo, number)).fetchone()
     if doc is None or row is None:
         return doc
+    doc = add_pr_line(doc, str(row["url"]), f"PR #{number}: {row['title']}")
     _, current = map_row_to_doc_heads(row)
     if current:
         return doc

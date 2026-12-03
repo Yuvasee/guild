@@ -41,6 +41,7 @@ _PARTS = {
     "highlighter": "the code highlighter",
     "fields": "the Fields buttons",
     "behind": "the behind-the-PR line",
+    "pr": "the PR line",
     "pinpoint": "the pinpoint widget",
     "zoom": "the diagram zoom",
     "times": "the created and updated line",
@@ -264,6 +265,8 @@ class _DocScanner(HTMLParser):
         self.line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
         self.headings: list[_Heading] = []
         self.ids: set[str] = set()
+        self.title_at: int | None = None
+        """Where the first h1 starts, if it comes before any h2 or h3."""
         self.after_body: int | None = None
         self.after_head: int | None = None
         self.after_doctype: int | None = None
@@ -289,6 +292,8 @@ class _DocScanner(HTMLParser):
             self.inert += 1
         elif tag in _RAW_TAGS:
             self.raw = True
+        elif tag == "h1" and not (self.inert or self.headings or self.open or self.title_at is not None):
+            self.title_at = at
         elif tag in ("h2", "h3") and not self.inert and self.open is None:
             self.open = _Heading(int(tag[1]), at, anchor, [])
 
@@ -591,6 +596,25 @@ def convert_doc_to_viewable(doc: bytes) -> bytes:
     for at, piece in sorted(edits, key=lambda edit: edit[0], reverse=True):
         text = text[:at] + piece + text[at:]
     return text.encode("utf-8", "surrogateescape")
+
+
+def add_pr_line(page: bytes, url: str, label: str) -> bytes:
+    """The page with a link to its PR above its title, in the title's column; without a title, at the top of the
+    body."""
+    text = page.decode("utf-8", "surrogateescape")
+    scanner = _DocScanner(text)
+    try:
+        scanner.feed(text)
+        scanner.close()
+    except (AssertionError, ValueError):
+        return page
+    points = (scanner.title_at, scanner.after_body, scanner.after_head, scanner.after_doctype)
+    at = next((at for at in points if at is not None), 0)
+    line = (
+        f'<div {ADDED}="pr" style="font:600 14px/1.4 system-ui,sans-serif;margin:8px 0;overflow-wrap:anywhere">'
+        f'<a href="{html.escape(url)}">{html.escape(label)}</a></div>'
+    )
+    return (text[:at] + line + text[at:]).encode("utf-8", "surrogateescape")
 
 
 def find_insert_point_after_body(text: str) -> int | None:
