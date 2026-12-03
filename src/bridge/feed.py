@@ -585,6 +585,10 @@ def dismiss_undelivered_answer(conn: sqlite3.Connection, item_id: int, at_ms: in
     return cursor.rowcount > 0
 
 
+def dismiss_need(conn: sqlite3.Connection, dismiss_key: str, at_ms: int) -> None:
+    conn.execute("INSERT OR REPLACE INTO dismissed_needs (key, dismissed_at) VALUES (?, ?)", (dismiss_key, at_ms))
+
+
 def send_from_user(
     conn: sqlite3.Connection,
     config: Config,
@@ -1632,6 +1636,21 @@ _PENDING_SQL = """
 for the next hook by design, such as a board post naming nobody, is not overdue; nor is one the stuck alert told of."""
 
 
+_NOTICE_PENDING_SQL = f"""EXISTS (
+    SELECT 1 FROM message_recipients r JOIN messages m ON m.id = r.message_id
+    WHERE r.conversation_id = u.conversation_id AND r.message_id = u.oldest_message_id AND {_PENDING_SQL})"""
+"""Of an undelivered_tabs row u: the message its notice names has still not reached the tab."""
+
+
+def find_assistant_undelivered_notices(conn: sqlite3.Connection, handle: str) -> list[sqlite3.Row]:
+    """Read against the message itself, as maintenance drops the row only on its next round."""
+    return conn.execute(
+        "SELECT conversation_id, handle, surface, oldest_message_id, detail FROM undelivered_tabs u"
+        f" WHERE handle = ? AND detail IS NOT NULL AND {_NOTICE_PENDING_SQL}",
+        (handle,),
+    ).fetchall()
+
+
 @dataclass(frozen=True)
 class UndeliveredTab:
     conversation_id: str
@@ -1718,6 +1737,10 @@ def take_new_undelivered_tabs(
             counted_from=counted_from,
             cut=cut.group(0) if cut else None,
         )
+    # The assistant's notice is only a card, so it starts over to name what still waits; a lead's is a sent message.
+    conn.execute(
+        f"DELETE FROM undelivered_tabs AS u WHERE handle = ? AND NOT {_NOTICE_PENDING_SQL}", (config.assistant_handle,)
+    )
     known = {str(r[0]): r[1] for r in conn.execute("SELECT conversation_id, told_at FROM undelivered_tabs")}
     for gone in known.keys() - current.keys():
         conn.execute("DELETE FROM undelivered_tabs WHERE conversation_id = ?", (gone,))
@@ -1835,8 +1858,8 @@ def tell_of_undelivered_tab(
     )
     detail = f"{name} has not received #{tab.oldest_message_id}{more} for {minutes} min{since}.{stuck} {reason}."
     conn.execute(
-        "UPDATE undelivered_tabs SET detail = ?, told_at = ? WHERE conversation_id = ?",
-        (detail, at_ms, tab.conversation_id),
+        "UPDATE undelivered_tabs SET detail = ?, told_at = ?, oldest_message_id = ? WHERE conversation_id = ?",
+        (detail, at_ms, tab.oldest_message_id, tab.conversation_id),
     )
     if assistant is None:
         return None

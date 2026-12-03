@@ -147,6 +147,7 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
     for (key,) in conn.execute("SELECT key FROM signal_posts WHERE substr(key, 1, 8) = 'watcher:'").fetchall():
         if str(key).split("\n", 1)[0].removeprefix("watcher:") not in paths:
             conn.execute("DELETE FROM signal_posts WHERE key = ?", (key,))
+    _forget_dismissals_of_ok_watchers(conn, config.watchers, now)
     if not config.watcher_alert_to:
         return []
     sent: list[tuple[int, Recipient]] = []
@@ -224,6 +225,17 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
             )
             sent += _send_once(conn, config, f"{spell}\n{escalation_key}", config.assistant_handle, text, now)
     return sent
+
+
+def _forget_dismissals_of_ok_watchers(conn: sqlite3.Connection, watchers: tuple[Watcher, ...], now: int) -> None:
+    """So the same failure after a recovery shows its card again."""
+    dismissed = [
+        str(r[0]) for r in conn.execute("SELECT key FROM dismissed_needs WHERE substr(key, 1, 8) = 'watcher:'")
+    ]
+    for watcher in watchers:
+        prefix = f"watcher:{watcher.path}\n"
+        if any(k.startswith(prefix) for k in dismissed) and read_watcher(watcher, now)["state"] == "ok":
+            conn.execute("DELETE FROM dismissed_needs WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
 
 
 def _send_once(

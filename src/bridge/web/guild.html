@@ -1039,6 +1039,19 @@ function renderDeliveringCard(need) {
   return card;
 }
 
+function needDismissActions(need, actions) {
+  const errorKey = "n:" + need.dismiss_key;
+  const dismiss = el("button", "dismiss", "Dismiss");
+  dismiss.title = "Take this notice off the page";
+  dismiss.onclick = async () => {
+    const done = await post("/api/needs/dismiss", { key: need.dismiss_key });
+    setInputError(errorKey, done.ok ? "" : refusal(done, "not dismissed"));
+    refresh();
+  };
+  actions.append(dismiss);
+  return [actions, errorLine(errorKey)];
+}
+
 function renderNeedCard(need) {
   if (need.type !== "post") {
     const card = el("div", "card" + (need.message_type === "now" ? " now" : ""));
@@ -1051,12 +1064,13 @@ function renderNeedCard(need) {
       meta.append(need.type === "watcher" ? "failed " : "last active ", shortWhen(need.at));
       card.append(meta);
     }
-    if (need.type === "watcher") return card;
     const actions = el("div", "actions");
-    const go = el("button", "", "Go to tab");
-    go.onclick = () => jump(need.surface);
-    actions.append(go);
-    card.append(actions);
+    if (need.type !== "watcher") {
+      const go = el("button", "", "Go to tab");
+      go.onclick = () => jump(need.surface);
+      actions.append(go);
+    }
+    card.append(...needDismissActions(need, actions));
     return card;
   }
   if (need.delivering) return renderDeliveringCard(need);
@@ -1171,6 +1185,7 @@ function renderColleagueDraftCard(need) {
   if (c.reply_error) card.append(colleagueCardPart("Not posted", c.reply_error, "bad"));
   if (c.status === "posting") {
     card.append(el("div", "delivery", "Your choice is in. bridge finishes it, or looks the reply up on GitHub within minutes; it never posts it twice."));
+    card.append(...needDismissActions(need, el("div", "actions")));
     return card;
   }
   const send = async (choice, text) => {

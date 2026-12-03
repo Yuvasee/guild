@@ -22,7 +22,7 @@ from bridge.board import (
     send_message,
 )
 from bridge.claims import list_claims, load_hotspots
-from bridge.colleague_comments import load_draft_entry, map_db_to_colleague_feed
+from bridge.colleague_comments import POSTING, load_draft_entry, map_db_to_colleague_feed
 from bridge.compaction import read_context_death
 from bridge.config import Config
 from bridge.enrich import is_ref_ended, load_enrichment
@@ -36,6 +36,7 @@ from bridge.feed import (
     USER_CONVERSATION,
     WITHDRAWN,
     convert_owner_message_to_own_words,
+    find_assistant_undelivered_notices,
     resolve_tab,
 )
 from bridge.host_workers import HOST_KIND_PREFIX
@@ -192,6 +193,7 @@ def map_db_to_guild(
             needs.append(
                 {
                     "type": "lead-down",
+                    "dismiss_key": f"lead-down:{lead.name}:{conversation}:{session and session.last_activity_at}",
                     "lead": lead.display_name,
                     "surface": lead.surface,
                     "text": f"{lead.display_name} has no live session",
@@ -227,7 +229,12 @@ def map_db_to_guild(
         )
     needs.extend(_load_undelivered_to_needs(conn, config))
     needs.extend(_load_assistant_undelivered_to_needs(conn, config))
-    needs.extend(find_owner_needs(config.watchers, now))
+    needs.extend(
+        {**need, "dismiss_key": f"watcher:{need['path']}\n{need['text']}"}
+        for need in find_owner_needs(config.watchers, now)
+    )
+    dismissed = {str(r[0]) for r in conn.execute("SELECT key FROM dismissed_needs")}
+    needs = [need for need in needs if need.get("dismiss_key") not in dismissed]
     needs = [{**need, "message_type": NOW if _is_now(need) else DECIDE} for need in needs]
     needs.sort(key=lambda need: need["message_type"] != NOW)
     answers = _load_answers(conn, config, url_of)
@@ -977,6 +984,12 @@ def _map_open_posts_to_needs(
                 "options": options,
                 "command": row["command"],
                 **({"colleague": colleague} if colleague is not None else {}),
+                # While its reply posts, the card offers no choice that would close it.
+                **(
+                    {"dismiss_key": f"colleague-posting:{row['id']}"}
+                    if colleague is not None and colleague["status"] == POSTING
+                    else {}
+                ),
                 **(
                     {
                         "delivering": True,
@@ -1153,7 +1166,7 @@ def _load_undelivered_to_needs(conn: sqlite3.Connection, config: Config) -> list
     needs: list[dict[str, object]] = []
     for row in conn.execute(
         """
-        SELECT m.body, r.handle, r.conversation_id,
+        SELECT m.id, m.body, r.handle, r.conversation_id,
                (SELECT i.surface FROM instances i WHERE i.conversation_id = r.conversation_id AND i.ended_at IS NULL
                 ORDER BY i.proc_start_ms DESC LIMIT 1) AS surface
         FROM message_recipients r JOIN messages m ON m.id = r.message_id
@@ -1168,6 +1181,7 @@ def _load_undelivered_to_needs(conn: sqlite3.Connection, config: Config) -> list
         needs.append(
             {
                 "type": "undelivered",
+                "dismiss_key": f"undelivered:{row['conversation_id']}:{row['id']}",
                 "lead": row["handle"],
                 "surface": row["surface"],
                 "text": f"Your message has not reached {row['handle']}'s tab yet; it may hold a draft. Retrying.",
@@ -1180,11 +1194,14 @@ def _load_undelivered_to_needs(conn: sqlite3.Connection, config: Config) -> list
 def _load_assistant_undelivered_to_needs(conn: sqlite3.Connection, config: Config) -> list[dict[str, object]]:
     """Its tab cannot be told through itself."""
     return [
-        {"type": "undelivered", "lead": row["handle"], "surface": row["surface"], "text": row["detail"]}
-        for row in conn.execute(
-            "SELECT handle, surface, detail FROM undelivered_tabs WHERE handle = ? AND detail IS NOT NULL",
-            (config.assistant_handle,),
-        )
+        {
+            "type": "undelivered",
+            "dismiss_key": f"undelivered-tab:{row['conversation_id']}:{row['oldest_message_id']}",
+            "lead": row["handle"],
+            "surface": row["surface"],
+            "text": row["detail"],
+        }
+        for row in find_assistant_undelivered_notices(conn, config.assistant_handle)
     ]
 
 

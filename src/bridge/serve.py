@@ -109,6 +109,7 @@ from bridge.feed import (
     StuckDelivery,
     UndeliveredTab,
     batch_grace_ms,
+    dismiss_need,
     dismiss_undelivered_answer,
     find_stuck_deliveries,
     mark_answer_opened,
@@ -1507,6 +1508,10 @@ class DashboardState:
             scan_transcripts(conn, self.config.remotes, started)
             self._scanned_from = started
 
+    def dismiss_need_card(self, dismiss_key: str) -> None:
+        with self._connection() as conn, transaction(conn):
+            dismiss_need(conn, dismiss_key, now_ms())
+
     def set_item_resolved(self, item_id: int, resolved: bool) -> bool:
         with self._connection() as conn, transaction(conn):
             if resolved and dismiss_undelivered_answer(conn, item_id, now_ms()):
@@ -2072,6 +2077,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if match := re.fullmatch(r"/api/items/(\d+)/(resolve|unresolve)", self.path):
             ok = self.state.set_item_resolved(int(match.group(1)), match.group(2) == "resolve")
             self._json(200 if ok else 409, {"ok": ok})
+        elif self.path == "/api/needs/dismiss":
+            key = (self._read_json() or {}).get("key")
+            if not isinstance(key, str) or not 0 < len(key) <= 1000:
+                self._json(400, {"ok": False, "detail": "expected {key: string}"})
+                return
+            self.state.dismiss_need_card(key)
+            self._json(200, {"ok": True})
         elif match := re.fullmatch(r"/api/items/(\d{1,12})/answer", self.path):
             data = self._read_json()
             if data is None or not isinstance(data.get("answer"), str):

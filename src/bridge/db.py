@@ -1018,6 +1018,13 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX message_recipients_typing ON message_recipients (conversation_id)
         WHERE typing_started_at IS NOT NULL;
     """,
+    # Question cards with no post behind them that the owner dismissed; the key names the one notice.
+    """
+    CREATE TABLE dismissed_needs (
+        key TEXT PRIMARY KEY,
+        dismissed_at INTEGER NOT NULL
+    );
+    """,
     # Who of the colleagues has an open request for changes, as the review poll last read it: a dismissal clears it.
     """
     ALTER TABLE review_prs ADD COLUMN changes_requested_by TEXT NOT NULL DEFAULT '[]';
