@@ -1586,7 +1586,7 @@ def map_wait_to_reason(wait: str, refusal: MergeRefusal, owner: str) -> str:
     if wait == HELD:
         return (
             f"held for {owner}'s review ({refusal.held_why}); the hold ends once {owner} comments or reviews on "
-            "GitHub or it is published, or its lead runs guild review unhold"
+            "GitHub or publishes it after the hold, or its lead runs guild review unhold"
         )
     return wait
 
@@ -1670,8 +1670,8 @@ def map_held_writes_to_lines(held: list[HeldWrite], owner: str, now: int) -> lis
             f"bridge: {write.head} is the branch of {pr}, held for {owner}'s review{by} "
             f"{_convert_ms_to_age(now - write.held_at)} ago{why}. Nothing is pushed to it while {owner} reads it "
             f"({write.action} would change it). Keep the fix in a local commit or on a local branch, and push it once "
-            f"the hold ends: when {owner} comments or reviews on GitHub, or it is published, or its lead runs "
-            f"`guild review unhold {pr}`."
+            f"the hold ends: when {owner} comments or reviews on GitHub or publishes it after the hold, or its lead "
+            f"runs `guild review unhold {pr}`."
         )
     return lines
 

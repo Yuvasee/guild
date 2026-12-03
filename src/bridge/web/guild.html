@@ -2582,7 +2582,7 @@ function queueReviewHistory(pr) {
 }
 
 const QUEUE_APPROVAL_LEFT = {
-  "held for your review": "its lead holds it for your own review, so it waits in Open until you comment or review on GitHub or it is published",
+  "held for your review": "its lead holds it for your own review: no merge until you comment or review on GitHub, publish it after the hold, or it is unheld",
   "ready: publish or press Merge": "CI green, no conflicts, nothing open: its lead and the automatic merger wait for you to publish it or press Merge",
   "ready: press Merge": "a backport, CI green, nothing open: its lead waits for your Merge press; with auto_merge on, the automatic merger waits for it only where its repo's merge setting is hold",
   "ready to merge (lead)": "you published it or pressed Merge (or its repo's merge setting is alone), CI green, no conflicts, nothing of yours open: its lead may merge it, and is told so",

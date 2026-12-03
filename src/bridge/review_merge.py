@@ -281,7 +281,10 @@ def map_row_to_own_merge_ok_needs(row: sqlite3.Row, with_siblings: bool = True) 
     if block := map_row_to_colleague_block(row):
         return f"a colleague's comments are not processed: {block}"
     if row["held_at"] is not None:
-        return f"{HELD_FOR_REVIEW} ({row['held_why']}): no merge until you comment on GitHub or it is unheld"
+        return (
+            f"{HELD_FOR_REVIEW} ({row['held_why']}): no merge until you comment or review on GitHub, publish it after "
+            "the hold, or it is unheld"
+        )
     return None
 
 

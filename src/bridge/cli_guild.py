@@ -1707,8 +1707,9 @@ def cmd_review_hold(args: argparse.Namespace, conn: sqlite3.Connection, config: 
     with transaction(conn):
         record_hold(conn, config, ref, str(args.why), me, now_ms())
     print(
-        f"{ref}: held for {config.owner_name}'s review; it waits in Open and its merge is refused until "
-        f"{config.owner_name} comments or reviews on GitHub or it is published, or guild review unhold {args.pr}"
+        f"{ref}: held for {config.owner_name}'s review; its merge and pushes to it are refused until "
+        f"{config.owner_name} comments or reviews on GitHub or publishes it after the hold, or guild review unhold "
+        f"{args.pr}"
     )
     return 0
 
