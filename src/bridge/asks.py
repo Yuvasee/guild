@@ -1281,10 +1281,6 @@ def map_asks_to_waited_prs(conn: sqlite3.Connection, config: Config) -> dict[str
     that only one open review PR carries. A short ref counts only when it is an open review PR; `ask #N` and `Q#N`
     never do."""
     open_prs = [str(r[0]).lower() for r in conn.execute("SELECT ref FROM review_prs WHERE closed_at IS NULL")]
-    by_number: dict[str, list[str]] = {}
-    for ref in open_prs:
-        by_number.setdefault(ref.rpartition("#")[2], []).append(ref)
-    org = config.review_org.lower()
     waited: dict[str, list[int]] = {}
     for row in conn.execute(
         f"SELECT id, refs, wait_on, wait_why FROM asks WHERE wait_on IN ('owner', 'approval') "
@@ -1294,16 +1290,25 @@ def map_asks_to_waited_prs(conn: sqlite3.Connection, config: Config) -> dict[str
         if is_waiting_on_other_approver(row["wait_on"], row["wait_why"] or "", config.owner_names):
             continue
         text = " ".join([*json.loads(row["refs"]), row["wait_why"] or ""])
-        found = {f"pr:{repo.lower()}#{number}" for repo, number in _PR_URL.findall(text)}
-        for owner_repo, name, number in _SHORT_PR.findall(_CARD_ASK.sub("", _WAIT_CARD.sub("", text))):
-            if name or owner_repo:
-                ref = f"pr:{owner_repo or f'{org}/{name}'}#{number}".lower()
-                found.update(r for r in open_prs if r == ref)
-            elif len(by_number.get(number, [])) == 1:
-                found.add(by_number[number][0])
-        for ref in sorted(found):
+        for ref in sorted(find_named_prs(text, open_prs, config.review_org)):
             waited.setdefault(ref, []).append(int(row["id"]))
     return waited
+
+
+def find_named_prs(text: str, open_prs: list[str], review_org: str) -> set[str]:
+    """The PR refs, in lower case, that the text names: every URL, and a short ref only when it is an open review PR
+    (see map_asks_to_waited_prs)."""
+    by_number: dict[str, list[str]] = {}
+    for ref in open_prs:
+        by_number.setdefault(ref.rpartition("#")[2], []).append(ref)
+    found = {f"pr:{repo.lower()}#{number}" for repo, number in _PR_URL.findall(text)}
+    for owner_repo, name, number in _SHORT_PR.findall(_CARD_ASK.sub("", _WAIT_CARD.sub("", text))):
+        if name or owner_repo:
+            ref = f"pr:{owner_repo or f'{review_org}/{name}'}#{number}".lower()
+            found.update(r for r in open_prs if r == ref)
+        elif len(by_number.get(number, [])) == 1:
+            found.add(by_number[number][0])
+    return found
 
 
 def is_review_queued(conn: sqlite3.Connection, ask: Ask) -> bool:
@@ -1619,17 +1624,15 @@ def map_asks_to_owner_waits(
         str(row["ref"]).lower(): row
         for row in conn.execute("SELECT ref, repo, number, url, doc_file FROM review_prs WHERE closed_at IS NULL")
     }
-    for ref, ask_ids in map_asks_to_waited_prs(conn, config).items():
-        row = open_prs.get(ref)
-        if row is None:  # named by its URL, but not in the review queue
-            continue
-        url = f"/reviews/{row['repo']}/{row['number']}/doc" if row["doc_file"] else str(row["url"])
-        name = f"{str(row['repo']).rpartition('/')[2]}#{row['number']}"
-        # A PR only in its refs may be context: the review is what it waits for only when the reason names it.
-        named = re.compile(rf"#{row['number']}\b|/pull/{row['number']}\b")
-        for ask_id in ask_ids:
-            if ask_id in waiting and named.search(waiting[ask_id].wait_why or ""):
-                found.setdefault(ask_id, []).append({"text": f"your review of {name}", "url": url})
+    # Only the reason: a PR kept in the refs may be context, not what the ask waits for.
+    for ask in waiting.values():
+        for ref in sorted(find_named_prs(ask.wait_why or "", list(open_prs), config.review_org)):
+            row = open_prs.get(ref)
+            if row is None:  # named by its URL, but not in the review queue
+                continue
+            url = f"/reviews/{row['repo']}/{row['number']}/doc" if row["doc_file"] else str(row["url"])
+            name = f"{str(row['repo']).rpartition('/')[2]}#{row['number']}"
+            found.setdefault(ask.id, []).append({"text": f"your review of {name}", "url": url})
     from bridge.guildview import STALE_QUESTION_MS  # the page's module; hooks never run this
 
     cards: dict[int, set[int]] = {}
