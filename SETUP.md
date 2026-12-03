@@ -167,7 +167,7 @@ agtermctl session type --target <id> "Guild: you are <Name>, a team lead now. Yo
 agtermctl session type --target <id> $'\r'
 ```
 
-Check: `guild leads` lists the team lead; the dashboard shows it under **Team Leads**.
+Check: `guild leads` lists the team lead; the dashboard lists it in the **Leads** menu of its top bar.
 
 ## 8. Open the dashboard and hand over
 
