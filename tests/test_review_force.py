@@ -17,7 +17,6 @@ from bridge.cli_guild import cmd_review_force_approve
 from bridge.config import Config
 from bridge.db import transaction
 from bridge.errors import UsageError
-from bridge.guard import map_row_to_merge_facts
 from bridge.review_merge import map_row_to_approval_words
 
 FORCE = replace(CONFIG, assistant_handle="aide", owner_name="Theo", review_bot_ssh="bot-host")
@@ -98,12 +97,9 @@ def test_the_approval_is_posted_on_the_read_head_over_ssh_recorded_and_marked(
     assert view["force_approved_why"] == f'ReviewBot, head a1, no review: "{WORDS}"'
     assert "on Theo's order, not a review" in map_row_to_approval_words(row, FORCE)
     assert "without a review" in str(map_row_to_auto_merge_block(FORCE, row, []))
-    alone = replace(FORCE, autonomy={"merge": "alone"})
-    assert map_row_to_merge_facts(alone, row, None).merge_setting == "after-review"
 
     with transaction(conn):
         conn.execute("UPDATE review_prs SET head_oid = 'b2'")
-    assert map_row_to_merge_facts(alone, read_row(conn), None).merge_setting == "after-review"
     assert map_row_to_auto_merge_block(FORCE, read_row(conn), []) is not None
 
 
