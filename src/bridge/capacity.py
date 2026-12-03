@@ -598,10 +598,15 @@ class ClosedChunk:
 def close_ended_chunks(conn: sqlite3.Connection, config: Config, now: int) -> list[ClosedChunk]:
     """Keeps the page's chunks true without the leads: chunks of a lead that share an issue are merged; a chunk is
     closed once every ref of it has ended, or once it was not set for CHUNK_EXPIRE_MS with none of its PRs open. Only
-    fresh states count, so a ref GitHub or Linear did not answer for keeps its chunk. A lead hears of its closes in
-    one message, a line each, and not of a merge. A chunk its lead set back after a close for ended refs, with the
-    same refs, stays until it expires: setting it back says the work goes on."""
-    enrichment = {ref: data for ref, data in load_enrichment(conn, now).items() if not data.get("stale")}
+    fresh states of a successful read count, so a ref GitHub or Linear did not answer for keeps its chunk. A lead
+    hears of its closes in one message, a line each, and not of a merge. A chunk its lead set back after a close for
+    ended refs, with the same refs, stays until it expires: setting it back says the work goes on."""
+    # Polling fetches one spelling per PR, so a PR is looked up case-blind; a failed refresh keeps its last state.
+    fresh = {
+        _map_ref_to_lookup_key(ref): data
+        for ref, data in load_enrichment(conn, now).items()
+        if not data.get("stale") and "error" not in data
+    }
     closed: list[ClosedChunk] = []
     for lead in list_leads(conn):
         if is_surface_locked(conn, config, lead.surface):
@@ -611,7 +616,7 @@ def close_ended_chunks(conn: sqlite3.Connection, config: Config, now: int) -> li
         lines: list[str] = []
         ended_keys: list[str] = []
         for chunk in list_lead_work(conn, lead.name):
-            ended = {ref: ref in enrichment and is_ref_ended(enrichment[ref]) for ref in chunk.refs}
+            ended = {ref: is_ref_ended(fresh.get(_map_ref_to_lookup_key(ref)) or {}) for ref in chunk.refs}
             ended_key = f"chunk-ended:{lead.name}:{chunk.name.lower()}:" + " ".join(sorted(chunk.refs))
             if (
                 chunk.refs
@@ -637,6 +642,10 @@ def close_ended_chunks(conn: sqlite3.Connection, config: Config, now: int) -> li
             for key in ended_keys:
                 record_signal_post(conn, key, sent[0][0] if sent else 0, now)
     return closed
+
+
+def _map_ref_to_lookup_key(ref: str) -> str:
+    return ref.casefold() if ref.startswith("pr:") else ref
 
 
 def send_stale_focus_nudges(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:

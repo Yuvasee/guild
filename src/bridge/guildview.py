@@ -530,15 +530,18 @@ def _map_ref_to_link(
 def add_queue_prs_to_leads(
     conn: sqlite3.Connection, guild: dict[str, object], queue_prs: list[dict[str, object]]
 ) -> None:
-    """A review queue PR that no open chunk names is listed among its owning lead's work, marked from_queue, so the
-    work matches the queue; derived on each read, never stored. One whose owner is no lead on the page goes to
-    queue_prs_without_lead. set_at is when the queue first saw it."""
+    """A review queue PR that no open chunk on the page names is listed among its owning lead's work, marked
+    from_queue, so the work matches the queue; derived on each read, never stored. One whose owner is no lead on the
+    page goes to queue_prs_without_lead. set_at is when the queue first saw it."""
+    leads = cast(list[dict[str, object]], guild["leads"])
+    shown = [str(lead["name"]) for lead in leads]
     named = {
         str(ref).lower()
-        for (refs,) in conn.execute("SELECT refs FROM lead_work WHERE done_at IS NULL")
+        for (refs,) in conn.execute(
+            f"SELECT refs FROM lead_work WHERE done_at IS NULL AND lead IN ({','.join('?' * len(shown))})", shown
+        )
         for ref in cast(list[object], json.loads(str(refs)))
     }
-    leads = cast(list[dict[str, object]], guild["leads"])
     by_name = {str(lead["display_name"]).lower(): lead for lead in leads} | {
         str(lead["name"]).lower(): lead for lead in leads
     }

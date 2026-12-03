@@ -25,10 +25,12 @@ def conn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[sqlite3.C
     c.close()
 
 
-def add_state(conn: sqlite3.Connection, ref: str, data: dict[str, object], ok_at: int = NOW) -> None:
+def add_state(
+    conn: sqlite3.Connection, ref: str, data: dict[str, object], ok_at: int = NOW, error: str | None = None
+) -> None:
     conn.execute(
-        "INSERT OR REPLACE INTO enrichment (ref, data, fetched_at, ok_at) VALUES (?, ?, ?, ?)",
-        (ref, json.dumps(data), ok_at, ok_at),
+        "INSERT OR REPLACE INTO enrichment (ref, data, fetched_at, ok_at, error) VALUES (?, ?, ?, ?, ?)",
+        (ref, json.dumps(data), ok_at, ok_at, error),
     )
 
 
@@ -58,6 +60,19 @@ def test_a_chunk_whose_refs_all_ended_is_closed_once_and_its_lead_told_in_one_li
     assert open_names(conn) == []
     assert told(conn) == ["Closed your chunk 'Export': all its refs ended; `guild work set` brings it back."]
     assert close(conn) == [] and len(told(conn)) == 1, "told once"
+
+
+def test_a_failed_refresh_keeps_the_chunk(conn: sqlite3.Connection) -> None:
+    set_lead_work(conn, "alex", "Reopened", ["pr:o/r#5"], NOW - HOUR)
+    add_state(conn, "pr:o/r#5", {"state": "CLOSED"}, ok_at=NOW - 3 * 60_000, error="gh failed: timeout")
+    assert close(conn) == [], "the last read failed: the PR may have been reopened"
+
+
+def test_a_pr_is_found_in_any_case(conn: sqlite3.Connection) -> None:
+    set_lead_work(conn, "alex", "Spelled twice", ["issue:ABC-1", "pr:Acme/Web#7", "pr:acme/web#7"], NOW - HOUR)
+    add_state(conn, "pr:Acme/Web#7", {"state": "MERGED"})
+    add_state(conn, "issue:ABC-1", {"state": "Done", "state_type": "completed"})
+    assert [name for name, _ in close(conn)] == ["Spelled twice"], "polling fetches one spelling of a PR"
 
 
 def test_a_chunk_set_back_after_its_refs_ended_stays_until_it_expires(conn: sqlite3.Connection) -> None:
@@ -149,6 +164,9 @@ def test_a_queue_pr_no_chunk_names_is_listed_under_its_lead_and_one_with_no_lead
     conn: sqlite3.Connection,
 ) -> None:
     set_lead_work(conn, "alex", "Export", ["pr:o/r#1"], NOW)
+    add_lead(conn, "old", [])
+    set_lead_work(conn, "old", "Left behind", ["pr:o/r#2"], NOW)
+    conn.execute("UPDATE leads SET retired_at = ? WHERE name = 'old'", (NOW,))
     guild: dict[str, object] = {"leads": [{"name": "alex", "display_name": "Alex", "work": []}]}
 
     def pr(number: int, lead: str | None) -> dict[str, object]:
@@ -162,5 +180,5 @@ def test_a_queue_pr_no_chunk_names_is_listed_under_its_lead_and_one_with_no_lead
     link = {"kind": "pr", "label": "r#2", "url": "u/2", "state": None, "title": "T2", "finished": False}
     assert lead["work"] == [
         {"lead": "alex", "name": "T2", "about": None, "links": [link], "set_at": NOW - 2, "from_queue": True}
-    ], "a PR a chunk names is not listed twice"
+    ], "a PR a chunk on the page names is not listed twice; a retired lead's chunk does not hide one"
     assert [p["label"] for p in cast(list[dict[str, object]], guild["queue_prs_without_lead"])] == ["r#3", "r#4"]
