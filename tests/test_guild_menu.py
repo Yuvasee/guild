@@ -16,6 +16,8 @@ class Node {
   addEventListener() {}
   prepend() {}
   getBoundingClientRect() { return { top: 0, bottom: 40, right: 0 }; }
+  matches(selector) { return selector === "details.pop" && this.tag === "details"; }
+  closest() { return null; }
   querySelector(selector) { return selector === ".items" ? items : null; }
   querySelectorAll(selector) { return selector === ".items button" ? buttons : []; }
 }
@@ -35,10 +37,14 @@ const nodes = { "more-sections": new Node("details"), spend: new Node("section")
                 hotspots: new Node("div"), sections: new Node("nav") };
 nodes["more-sections"].children = [new Node("summary"), new Node("div")];
 nodes.hotspots.offsetTop = 300;
+const documentListeners = {};
 globalThis.document = new Proxy({
+  addEventListener: (type, listener) => { (documentListeners[type] ||= []).push(listener); },
+  querySelectorAll: (selector) => selector === "#more-sections .items button" ? buttons
+    : selector === "details.pop[open]" ? Object.values(nodes).filter((node) => node.tag === "details" && node.open)
+    : [],
   createElement: (tag) => new Node(tag),
   getElementById: (id) => nodes[id] || stub(),
-  querySelectorAll: (selector) => selector === "#more-sections .items button" ? buttons : [],
 }, { get: (target, key) => key in target ? target[key] : stub() });
 globalThis.window = { innerHeight: 800, scrollY: 0 };
 globalThis.localStorage = { getItem: () => null, setItem: () => {} };
@@ -83,6 +89,15 @@ nodes["more-sections"].open = true;
 placeBarPanels();
 eq(panel.style.top, "46px");
 eq(panel.style.maxHeight, "742px");
+
+// A chat control that rerenders on click is already detached (closest finds nothing), yet the menu stays open.
+const click = (path) => {
+  for (const listener of documentListeners.click) listener({ target: path[0], composedPath: () => path });
+};
+click([new Node("button"), panel, nodes["more-sections"]]);
+eq(nodes["more-sections"].open, true);
+click([new Node("main")]);
+eq(nodes["more-sections"].open, false);
 """
 
 
