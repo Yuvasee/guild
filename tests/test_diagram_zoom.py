@@ -81,7 +81,8 @@ class El {
   }
   focus() { focused = this; document.activeElement = this; }
   setPointerCapture() {}
-  checkVisibility() { return !this.folded; }
+  checkVisibility(options) { return !this.folded && !(options?.visibilityProperty && this.invisible) &&
+    !(options?.opacityProperty && this.transparent); }
 }
 let focused = null;
 const head = new El("head"), body = new El("body", [2000, 5000]), root = new El("html");
@@ -282,12 +283,14 @@ key("Escape");
 eq(view().length, 0);
 eq(focused, buttons()[0]);
 
-// A diagram in a closed fold keeps its size in Chrome and is skipped too.
-images[1].folded = true;
-buttons()[0].fire("click");
-eq(part("bdz-hint").textContent.startsWith("1 / 2 · "), true);
-key("Escape");
-images[1].folded = false;
+// A diagram in a closed fold keeps its size in Chrome, as an invisible one does, and each is skipped.
+for (const why of ["folded", "invisible", "transparent"]) {
+  images[1][why] = true;
+  buttons()[0].fire("click");
+  eq(part("bdz-hint").textContent.startsWith("1 / 2 · "), true);
+  key("Escape");
+  images[1][why] = false;
+}
 
 // A hidden diagram is skipped, and the only one left has nothing to step to.
 images[1].size = [0, 0];

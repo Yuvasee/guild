@@ -142,8 +142,9 @@
   function listShownDiagrams() {
     return Array.from(document.querySelectorAll("svg,img")).filter(function (el) {
       var r = el.getBoundingClientRect();
-      // Chrome keeps the size of what a closed fold holds, so the size alone does not tell.
-      return buttons.has(el) && r.width && r.height && (!el.checkVisibility || el.checkVisibility());
+      // Chrome keeps the size of what a closed fold holds, and an invisible diagram has one too.
+      return buttons.has(el) && r.width && r.height &&
+        (!el.checkVisibility || el.checkVisibility({ visibilityProperty: true, opacityProperty: true }));
     });
   }
 
