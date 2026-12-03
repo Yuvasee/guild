@@ -116,6 +116,12 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #top-pair > .section { flex: 1 1 0; min-width: 0; }
 #top-pair:has(> .section[hidden]) > .section { max-width: 90ch; margin-left: auto; margin-right: auto; }
 @media (max-width: 960px) { #top-pair { flex-direction: column; } #top-pair > .section { width: 100%; } }
+/* Each scrolls in a box of limited height unless "Show all" is on; the page scrolls on past either end of a box. */
+#top-pair > .section:not(.full) > .body { position: relative; max-height: 45vh; overflow-y: auto; }
+#top-pair > .section.below:not(.full) > .body { -webkit-mask-image: linear-gradient(to bottom, #000 85%, transparent); mask-image: linear-gradient(to bottom, #000 85%, transparent); }
+.box-more { color: var(--you); font-weight: 600; }
+.box-toggle { font-size: 12px; color: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 1px 10px; }
+.box-toggle:hover { color: var(--ink); border-color: var(--soft); }
 .section > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin-bottom: 12px; }
 h2 { font-size: 19px; font-weight: 650; letter-spacing: .005em; margin: 0; color: var(--ink); }
 .note { font-size: 12px; color: var(--faint); }
@@ -551,8 +557,8 @@ details td.what { color: var(--faint); font-weight: 400; }
     filled by a render function added to RENDERERS. showSection() unhides it.
   -->
   <div id="top-pair">
-    <section id="needs" class="section" hidden><header><h2>Questions</h2><span class="note">Now first, then Decide; work that waits first, then oldest</span></header><div class="body"></div></section>
-    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">corrections first, then results, newest first; status lines folded at the bottom; OK takes one off</span><span class="note end" id="answers-more"></span></header><div class="body"></div></section>
+    <section id="needs" class="section" hidden><header><h2>Questions</h2><span class="note">Now first, then Decide; work that waits first, then oldest</span><span class="end"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
+    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">corrections first, then results, newest first; status lines folded at the bottom; OK takes one off</span><span class="note end" id="answers-more"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
   </div>
   <section id="asks" class="section">
     <details id="asks-list"><summary><h2>Asks</h2><span id="asks-count"></span><span id="asks-status"></span></summary><div class="body"></div></details>
@@ -1407,6 +1413,41 @@ function renderAnswerThread(answer) {
   thread.append(...lines);
   return thread;
 }
+
+const BOX_SECTIONS = ["needs", "answers"];
+const FULL_BOXES_STORE = "bridge-full-boxes";
+const fullBoxes = new Set();
+try { for (const id of JSON.parse(localStorage.getItem(FULL_BOXES_STORE)) || []) fullBoxes.add(id); } catch (e) { /* none saved */ }
+
+// Says how many cards start below a box's visible part, so a scrolled-off question is not missed.
+function renderBoxes() {
+  for (const id of BOX_SECTIONS) {
+    const section = document.getElementById(id);
+    const box = section.querySelector(".body");
+    const full = fullBoxes.has(id);
+    section.classList.toggle("full", full);
+    const toggle = section.querySelector(".box-toggle");
+    toggle.textContent = full ? "Fit" : "Show all";
+    toggle.setAttribute("aria-pressed", String(full));
+    const bottom = box.scrollTop + box.clientHeight;
+    const below = full ? 0 : [...box.children].filter((card) => card.offsetTop >= bottom).length;
+    section.classList.toggle("below", !full && box.scrollHeight - bottom > 2);
+    section.querySelector(".box-more").textContent = below ? below + " more below" : "";
+  }
+}
+
+function toggleFullBox(id) {
+  if (fullBoxes.has(id)) fullBoxes.delete(id); else fullBoxes.add(id);
+  try { localStorage.setItem(FULL_BOXES_STORE, JSON.stringify([...fullBoxes])); } catch (e) { /* private window */ }
+  renderBoxes();
+}
+
+for (const id of BOX_SECTIONS) {
+  const section = document.getElementById(id);
+  section.querySelector(".box-toggle").addEventListener("click", () => toggleFullBox(id));
+  section.querySelector(".body").addEventListener("scroll", renderBoxes, { passive: true });
+}
+globalThis.addEventListener?.("resize", renderBoxes);
 
 function renderAnswers() {
   // As with questions: an unchanged card keeps its node, so a reply being typed keeps focus.
@@ -3386,7 +3427,7 @@ function renderColleagueComments() {
   box.replaceChildren(...nodes);
 }
 
-const RENDERERS = [renderNeeds, renderAnswers, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderBatching, renderLinks, renderLaptop, renderVerdict, renderSectionNav, placeLeadsPanel];
+const RENDERERS = [renderNeeds, renderAnswers, renderBoxes, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderBatching, renderLinks, renderLaptop, renderVerdict, renderSectionNav, placeLeadsPanel];
 
 let refreshing = false;
 async function refresh() {
