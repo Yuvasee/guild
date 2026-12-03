@@ -9,7 +9,7 @@ import re
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
-from html import escape
+from html import escape, unescape
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
@@ -216,15 +216,23 @@ def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) ->
     return f"a page with a secret is never shared: {where}{more}"
 
 
-_DATA_URL = re.compile(r"data:([\w/+.-]*)((?:;[\w=-]+)*),([^\"')\s]*)")
-_BRIDGE_ADDED_BLOCK = re.compile(rf"<(script|style)\b[^>]*\b{ADDED}=[^>]*>.*?</\1\s*>", re.S | re.I)
+_DATA_URL = re.compile(r"data:([\w/+.-]*)((?:;[\w=-]+)*),([^\"'()<>\s]*)")
+_ATTRIBUTE = r"""\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?"""
+_SCRIPT_OR_STYLE = re.compile(rf"<(script|style)((?:{_ATTRIBUTE})*)\s*>(.*?)</\1\s*>", re.S | re.I)
+
+
+def _drop_bridge_added_block(found: re.Match[str]) -> str:
+    names = {name.lower() for name in re.findall(_ATTRIBUTE, found.group(2))}
+    return "" if ADDED in names else found.group(0)
 
 
 def map_download_to_checked_text(source: str, embedded: list[tuple[str, bytes]]) -> str:
     """The page's own HTML and every file its download writes into it, with each data: URL decoded: all the text the
     file carries. Without bridge's own style blocks, whose hashes read as long tokens, and without images, audio,
     video and fonts, which a text check cannot read."""
-    texts = [_BRIDGE_ADDED_BLOCK.sub("", source)]
+    own = _SCRIPT_OR_STYLE.sub(_drop_bridge_added_block, source)
+    # Attributes reach the reader decoded, and the page's text, read apart, leaves them out.
+    texts = [own, unescape(own)]
     texts += [data.decode("utf-8", "replace") for kind, data in embedded if not _is_media(kind)]
     return "\n".join(_DATA_URL.sub(_decode_data_url, text) for text in texts)
 
@@ -426,7 +434,9 @@ let previewTimer = 0;
 if (form) {
   for (const name of ["to", "channel", "note"]) {
     form[name].addEventListener("input", () => {
-      // An edit can turn one message into a file: Send waits for the preview of what is now in the form.
+      // An edit can turn one message into a file: Send waits for the preview of what is now in the form, and a
+      // preview of an earlier form that answers meanwhile is dropped.
+      previewAsked++;
       if (sendState === "idle") form.querySelector("button").disabled = true;
       clearTimeout(previewTimer);
       previewTimer = setTimeout(showPlan, 250);

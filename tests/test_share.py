@@ -681,6 +681,12 @@ TOKEN_PLACES: dict[str, tuple[str, dict[str, str]]] = {
     "script": (f"<script>const key = '{HIDDEN_TOKEN}';</script>", {}),
     "comment": (f"<!-- {HIDDEN_TOKEN} -->", {}),
     "attribute": (f'<div data-key="{HIDDEN_TOKEN}"></div>', {}),
+    "escaped attribute": (f'<div data-key="{HIDDEN_TOKEN.replace("_", "&#95;")}"></div>', {}),
+    "after an unquoted image data url": (f"<img src=data:image/png;base64,aGVsbG8=><!--{HIDDEN_TOKEN}-->", {}),
+    "script that names bridge's mark in a value": (
+        f'<script title="data-bridge-added=x">const key = "{HIDDEN_TOKEN}";</script>',
+        {},
+    ),
     "escaped text": ("<p>" + HIDDEN_TOKEN.replace("_", "&#95;") + "</p>", {}),
     "split text": ("<p>ghp_" + "<span>a1B2</span>" * 9 + "</p>", {}),
     "text data url": (f'<a href="data:text/plain,{HIDDEN_TOKEN}">key</a>', {}),
@@ -784,6 +790,22 @@ if (!button.disabled) throw new Error("a preview answered after the send turned 
 if (plan.innerHTML !== "<p>One message:</p>") throw new Error("the preview did not show");
 """
 
+A_PREVIEW_OF_AN_EARLIER_FORM = """
+listeners.note();
+const earlier = pending.shift();
+const timers = [];
+globalThis.setTimeout = (f) => { timers.push(f); return 0; };
+listeners.note();
+earlier.resolve(answer({ ok: true, html: "<p>One message:</p>" }));
+await tick(); await tick();
+if (!button.disabled) throw new Error("a preview of the form before the edit turned Send on");
+if (plan.innerHTML) throw new Error("a preview of the form before the edit showed");
+timers.shift()();
+pending.shift().resolve(answer({ ok: true, html: "<p>It goes as a file</p>" }));
+await tick(); await tick();
+if (button.disabled || plan.innerHTML !== "<p>It goes as a file</p>") throw new Error("no edit preview");
+"""
+
 AN_EDIT_BEFORE_ITS_PREVIEW = """
 listeners.note();
 if (!button.disabled) throw new Error("Send stayed on before the preview of the edit answered");
@@ -798,7 +820,11 @@ if (!button.disabled) throw new Error("Send came on though the preview did not l
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the share page's script")
-@pytest.mark.parametrize("steps", [A_PREVIEW_AFTER_A_SEND, AN_EDIT_BEFORE_ITS_PREVIEW], ids=["late preview", "edit"])
+@pytest.mark.parametrize(
+    "steps",
+    [A_PREVIEW_AFTER_A_SEND, AN_EDIT_BEFORE_ITS_PREVIEW, A_PREVIEW_OF_AN_EARLIER_FORM],
+    ids=["late preview", "edit", "earlier form"],
+)
 def test_send_is_on_only_when_the_preview_shows_the_form_as_it_is_and_nothing_was_sent(
     tmp_path: Path, steps: str
 ) -> None:
