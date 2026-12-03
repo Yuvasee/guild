@@ -103,6 +103,9 @@ bridge post decision "Ship the export worker behind a flag, or wait for the load
   Reply there reaches you as the user's own words ("Reply to your done post A#N …"; the page names these posts A#N) and the post stays.
   `--ask N` names the ask it answers (shown on the card; the ask then counts as told), `--pin` also pins the
   first `--link` to the Pinned page (an artifact); OK never unpins.
+- `--corrects A#N` (done/insight) marks a post that fixes an earlier answer: it shows first in Answers until opened,
+  names A#N, greys that answer, and one OK takes both off. `--fyi` (done/insight) is a status line that needs nothing
+  (pushed, merged, lined up): it folds into one row at the bottom of Answers. A draft to your lead carries both flags.
 - A question becomes a card: `--what` and `--why` as its facts, each `--option` a row with the `--cost` given right
   after it, `--pick N` marks the answer you recommend (1 = the first option) with `--pick-why` in one line, links as
   lines in the card. They are written into the body as labelled lines (What:, Why now:, "<answer> cost:", My pick:), so every

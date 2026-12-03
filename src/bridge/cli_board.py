@@ -16,6 +16,7 @@ from bridge.board import (
     MessageStateError,
     Party,
     Recipient,
+    convert_answer_ref_to_item_id,
     convert_item_id_to_answer_ref,
     flag_overdue,
     list_board,
@@ -45,6 +46,7 @@ from bridge.feed import (
     add_reply_to_answer_card,
     batch_grace_ms,
     build_decision_body,
+    check_correction_and_fyi,
     convert_command_to_waiver_text,
     find_card_number_lines,
     find_leads_to_wake,
@@ -147,6 +149,14 @@ def add_board_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]
     p.add_argument("--ask", type=lambda s: int(s.lstrip("#")), metavar="N", help="done/insight: the ask it answers")
     p.add_argument(
         "--pin", action="store_true", help="done/insight: also pin the first --link (an artifact) to the Pinned page"
+    )
+    p.add_argument(
+        "--corrects",
+        metavar="A#N",
+        help="done/insight: the earlier answer this one corrects; the dashboard marks both and one OK clears both",
+    )
+    p.add_argument(
+        "--fyi", action="store_true", help="done/insight: a status line that needs nothing; folded on the dashboard"
     )
     p.add_argument(NO_LINK_FLAG, action="store_true", help=NO_LINK_HELP)
     p.set_defaults(func=cmd_post)
@@ -353,6 +363,7 @@ def cmd_show(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     return 0
 
 
+_CORRECTION_TITLE_RE = re.compile(r"\s*(?:second\s+)?correction\b", re.I)
 CARD_LINE_MAX_CHARS = 160
 CARD_LINE_MAX_SENTENCES = 2
 _SENTENCE_END_RE = re.compile(r"[.!?](?:\s+|$)")
@@ -401,6 +412,13 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         if args.option and [o.strip() for o in args.option] != list(COMMAND_OPTIONS):
             raise UsageError(f"a post with --command has the options {' and '.join(COMMAND_OPTIONS)}; drop --option")
         args.option = list(COMMAND_OPTIONS)
+    try:
+        corrects_id = convert_answer_ref_to_item_id(str(args.corrects)) if args.corrects else None
+        check_correction_and_fyi(conn, str(args.kind), corrects_id, bool(args.fyi))
+    except MessageStateError as exc:
+        raise UsageError(str(exc)) from exc
+    if corrects_id is None and _CORRECTION_TITLE_RE.match(str(args.title)):
+        print("warning: the title reads as a correction; add --corrects A#N so the dashboard shows it", file=sys.stderr)
     body = sys.stdin.read() if args.body == "-" else str(args.body)
     shown = "\n".join([str(args.title), body, args.what or "", args.why or ""])
     in_buttons = [*args.option, *(c for c in args.cost if c), args.pick_why or ""]
@@ -429,8 +447,13 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     )
     if unlabeled:
         print(f"warning: {map_numbers_to_warning(unlabeled)}", file=sys.stderr)
+    flags = [
+        *(["urgent"] if args.urgent else []),
+        *(["pin its link"] if args.pin else []),
+        *([f"corrects {convert_item_id_to_answer_ref(corrects_id)}"] if corrects_id is not None else []),
+        *(["fyi"] if args.fyi else []),
+    ]
     if to := find_post_route(conn, config, me, str(args.kind), args.ask, bool(args.pin)):
-        flags = [*(["urgent"] if args.urgent else []), *(["pin its link"] if args.pin else [])]
         fields = [
             *(f"Answer {n}: {option}" for n, option in enumerate(args.option, 1)),
             *([f"{COMMAND_FIELD}{convert_command_to_waiver_text(args.command)}"] if args.command else []),
@@ -445,7 +468,7 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         with transaction(conn):
             item_id = add_post(
                 conn, me, str(args.kind), str(args.title), body, links, list(args.option), at, bool(args.urgent),
-                args.ask, str(args.command),
+                args.ask, str(args.command), corrects_id, bool(args.fyi),
             )  # fmt: skip
             if args.ask is not None and args.kind in ANSWER_KINDS:
                 mark_ask_told(conn, int(args.ask), at)
@@ -455,9 +478,9 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     except MessageStateError as exc:
         raise UsageError(str(exc)) from exc
     waits = " until the user answers; the answer comes back to this session" if args.kind in OPEN_KINDS else ""
-    urgent = ", urgent" if args.urgent else ""
+    marks = "".join(f", {flag}" for flag in flags if flag != "pin its link")
     pin = (f"; pinned as #{pinned.id}" if pinned else "; its link was already pinned") if args.pin else ""
-    print(f"post #{item_id} ({args.kind}{urgent}) is in the user's feed{waits}{pin}")
+    print(f"post #{item_id} ({args.kind}{marks}) is in the user's feed{waits}{pin}")
     return 0
 
 

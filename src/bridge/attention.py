@@ -36,6 +36,7 @@ class Question:
     asked_at: int
     urgent: bool
     asked_by: str
+    work_waits: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,11 +82,11 @@ def map_streams_to_ranking(
     short_names: Mapping[str, str] = _NO_SHORT_NAMES,
 ) -> list[Ranked]:
     """PRs only the owner's own answered threads keep from merging, in any group but backports, then urgent
-    questions, other questions, PRs with fixes after the owner's comments, other PRs waiting for the owner. A PR with
-    the owner's comments still open waits on the lead that owns it, so it is not ranked, like a PR whose reviews are
-    missing or that CI or the review bot has not cleared, published PRs and drafts in progress. A PR whose parent,
-    its stack base or the PR it merges after, is listed in its group follows that parent, and is not ranked while
-    that parent is not."""
+    questions, other questions (those work waits on first), PRs with fixes after the owner's comments, other PRs
+    waiting for the owner. A PR with the owner's comments still open waits on the lead that owns it, so it is not
+    ranked, like a PR whose reviews are missing or that CI or the review bot has not cleared, published PRs and drafts
+    in progress. A PR whose parent, its stack base or the PR it merges after, is listed in its group follows that
+    parent, and is not ranked while that parent is not."""
     parents = map_prs_to_parents(prs)
     blocked_by_each = _map_prs_to_stack_children(prs)
     by_ref = {pr.ref: pr for pr in prs}
@@ -93,7 +94,7 @@ def map_streams_to_ranking(
     prs = [pr for pr in prs if pr.ref in rankable]
     to_resolve = sorted((pr for pr in prs if pr.resolve_threads), key=lambda pr: (pr.first_seen_at, pr.ref))
     urgent = sorted((q for q in questions if q.urgent), key=lambda q: (q.asked_at, q.id))
-    others = sorted((q for q in questions if not q.urgent), key=lambda q: (q.asked_at, q.id))
+    others = sorted((q for q in questions if not q.urgent), key=lambda q: (not q.work_waits, q.asked_at, q.id))
     waiting = [pr for pr in prs if pr.group == WAITING_FOR_YOU and not pr.resolve_threads and not pr.not_ready]
     fixed = sorted((pr for pr in waiting if pr.state == FIXED), key=lambda pr: (-(pr.fixed_at or 0), pr.loc, pr.ref))
     position = _map_projects_to_positions(projects, short_names)
@@ -423,6 +424,8 @@ def _is_open_question(need: dict[str, object]) -> bool:
 def _map_need_to_place(need: dict[str, object], place: dict[str, int]) -> int:
     if _is_open_question(need):
         return place[f"question:{need['id']}"]
+    if need.get("message_type") == "now":
+        return -1
     return len(place) + (1 if need.get("delivering") else 0)
 
 
@@ -432,6 +435,7 @@ def _map_need_to_question(need: dict[str, object]) -> Question:
         asked_at=int(str(need["at"])),
         urgent=bool(need.get("urgent")),
         asked_by=str(need["from"]),
+        work_waits=need.get("kind") == "blocked",
     )
 
 

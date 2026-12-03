@@ -311,6 +311,14 @@ def convert_item_id_to_answer_ref(item_id: int) -> str:
     return f"A#{item_id}"
 
 
+def convert_answer_ref_to_item_id(ref: str) -> int:
+    """A#N, #N or N as the post's number."""
+    number = ref.strip().removeprefix("A#").removeprefix("a#").removeprefix("#")
+    if not number.isdecimal():
+        raise MessageStateError(f"not an answer's number: {ref!r}; use A#N")
+    return int(number)
+
+
 def add_user_item(conn: sqlite3.Connection, sender: Party, severity: str, text: str, at_ms: int) -> int:
     if len(text) > USER_ITEM_MAX_CHARS:
         raise MessageStateError(f"keep it to one line under {USER_ITEM_MAX_CHARS} chars (got {len(text)})")

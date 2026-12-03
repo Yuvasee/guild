@@ -77,6 +77,8 @@ _SIGNATURE_RE = re.compile(r"\s*([^:()\n]{1,60}?)\s*(?:\(([^:()\n]{1,60})\))?\s*
 _UNNAMED_TASK_RE = re.compile(r"worker brief|your brief", re.I)
 _HOST_STATUS_TO_TAB = {"active": "active", "idle": "completed"}
 NOTHING_FOR_ME = "nothing for me"
+NOW, DECIDE, CORRECTION, RESULT, FYI = "now", "decide", "correction", "result", "fyi"
+"""The message types the dashboard shows, by what the owner has to do: act now, answer, re-read, read, nothing."""
 _SECTION_LABELS = rf"What|Why now|{PICK_LABEL}|Cost|Cost of [\w' -]{{1,40}}|[A-Z][\w'-]*(?: [\w'-]+){{0,2}} cost"
 _ROLLUP_ORDER = ("stuck", "working", "waiting", "unknown", "rest")
 
@@ -221,6 +223,9 @@ def map_db_to_guild(
     needs.extend(_load_undelivered_to_needs(conn, config))
     needs.extend(_load_assistant_undelivered_to_needs(conn, config))
     needs.extend(find_owner_needs(config.watchers, now))
+    for need in needs:
+        need["message_type"] = NOW if need.get("urgent") or need["type"] == "lead-down" else DECIDE
+    needs.sort(key=lambda need: need["message_type"] != NOW)
     answers = _load_answers(conn, config, url_of)
     return {
         "now": now,
@@ -920,7 +925,7 @@ def _map_open_posts_to_needs(
                OR (answer_message_id IS NOT NULL AND answer_dismissed_at IS NULL AND NOT EXISTS (
                    SELECT 1 FROM message_recipients r WHERE r.message_id = answer_message_id
                      AND (r.offered_at IS NOT NULL OR r.acked_at IS NOT NULL) AND r.typing_started_at IS NULL)))
-        ORDER BY urgent DESC, created_at
+        ORDER BY urgent DESC, kind = 'blocked' DESC, created_at
         """,
         (*OPEN_KINDS, now - STALE_QUESTION_MS),
     ):
@@ -964,15 +969,18 @@ def _map_open_posts_to_needs(
 
 
 def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[str], str]) -> list[dict[str, object]]:
-    """Done and insight posts the owner has not OK'd yet, newest first by their own time or their thread's last
-    message, however old; past ANSWERS_MAX, the page says how many more wait."""
+    """Done and insight posts the owner has not OK'd yet: a correction not yet opened first, then the rest newest
+    first by their own time or their thread's last message, however old, and the FYI ones last; past ANSWERS_MAX, the
+    page says how many more wait."""
     marks = ",".join("?" * len(ANSWER_KINDS))
     titles = {page.slug: page.title for page in list_pages(conn)}
     answers: list[dict[str, object]] = []
     for row in conn.execute(
         f"""
         SELECT u.id, u.created_at, u.from_conversation, u.from_handle, u.kind, u.text, u.body, u.links, u.opened_at,
-               u.ask_id, a.words AS ask_words, u.thread_id
+               u.ask_id, a.words AS ask_words, a.state AS ask_state, a.evidence_by, a.verified_at, u.thread_id,
+               u.corrects_id, u.fyi,
+               (SELECT max(c.id) FROM user_items c WHERE c.corrects_id = u.id) AS corrected_by_id
         FROM user_items u LEFT JOIN asks a ON a.id = u.ask_id
         WHERE u.source = 'agent' AND u.kind IN ({marks}) AND u.resolved_at IS NULL
         ORDER BY max(u.created_at, coalesce((
@@ -985,10 +993,16 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
     ):
         if is_conversation_locked(conn, config, str(row["from_conversation"])):
             continue
+        message_type = CORRECTION if row["corrects_id"] is not None else FYI if row["fyi"] else RESULT
         answers.append(
             {
                 "id": row["id"],
                 "ref": convert_item_id_to_answer_ref(int(row["id"])),
+                "message_type": message_type,
+                "corrects": _load_corrected_chain(conn, row["corrects_id"]),
+                "corrected_by": convert_item_id_to_answer_ref(int(row["corrected_by_id"]))
+                if row["corrected_by_id"] is not None
+                else None,
                 "at": row["created_at"],
                 "kind": row["kind"],
                 "from": row["from_handle"],
@@ -997,12 +1011,43 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 "links": map_stored_links_to_card_links(row["links"], titles),
                 "refs": find_text_links(config, url_of, titles, f"{row['text']}\n{row['body'] or ''}"),
                 "unread": row["opened_at"] is None,
-                "ask": {"id": row["ask_id"], "words": row["ask_words"]} if row["ask_id"] is not None else None,
+                "ask": {
+                    "id": row["ask_id"],
+                    "words": row["ask_words"],
+                    "claimed_not_checked": row["ask_state"] == "done_claimed",
+                    "checked_by": row["evidence_by"] if row["verified_at"] is not None else None,
+                    "checked_at": row["verified_at"],
+                }
+                if row["ask_id"] is not None
+                else None,
                 "can_reply": True,
                 "thread": _load_answer_thread(conn, config, row["thread_id"]),
             }
         )
+    answers.sort(
+        key=lambda a: 0 if a["message_type"] == CORRECTION and a["unread"] else 2 if a["message_type"] == FYI else 1
+    )
     return answers
+
+
+CORRECTED_CHAIN_MAX = 5
+
+
+def _load_corrected_chain(conn: sqlite3.Connection, corrects_id: int | None) -> dict[str, object] | None:
+    """The answer a correction corrects, by its title, and the earlier answers that one corrected in turn."""
+    if corrects_id is None:
+        return None
+    refs: list[str] = []
+    title = ""
+    next_id: int | None = corrects_id
+    while next_id is not None and len(refs) < CORRECTED_CHAIN_MAX:
+        row = conn.execute("SELECT text, corrects_id FROM user_items WHERE id = ?", (next_id,)).fetchone()
+        if row is None:
+            break
+        refs.append(convert_item_id_to_answer_ref(next_id))
+        title = title or str(row["text"])
+        next_id = row["corrects_id"]
+    return {"id": corrects_id, "refs": refs, "title": title}
 
 
 def _load_answer_thread(conn: sqlite3.Connection, config: Config, thread_id: int | None) -> list[dict[str, object]]:

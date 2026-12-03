@@ -5,24 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Guild</title>
 <link id="favicon" rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z' fill='%23e8590c'/%3E%3Ccircle cx='8' cy='8' r='3.3' fill='%23f5a000'/%3E%3Cellipse cx='8' cy='8' rx='0.9' ry='3' fill='%231b1b1b'/%3E%3Ccircle cx='13' cy='13' r='2.6' fill='%23888' stroke='%23fff' stroke-width='.8'/%3E%3C/svg%3E">
+<script id="theme-first">
+// Before the first paint, so the page never shows the other theme for a moment. One choice for every page bridge
+// serves: bridge keeps it and says it in window.bridgeTheme, the browser keeps a copy; with neither, light.
+function applyThemeChoice(choice) {
+  choice = choice === "dark" || choice === "auto" ? choice : "light";
+  const dark = choice === "dark" || (choice === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.themeChoice = choice;
+}
+(() => {
+  let saved = window.bridgeTheme;
+  if (!saved) try { saved = localStorage.getItem("bridge-theme"); } catch (e) { /* private window: light */ }
+  applyThemeChoice(saved);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyThemeChoice(document.documentElement.dataset.themeChoice));
+})();
+</script>
 <style>
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #fbfbf9; --raise: #ffffff; --ink: #1c1c1a; --soft: #6e6e68; --faint: #a6a69f; --line: #ecebe6;
   --row: #f3f2ed; --you: #2456d6; --you-wash: #f0f4fe;
   --working: #3f9a6b; --waiting: #c9993a; --stuck: #d92d20; --unknown: #a6a69f;
+  /* Message types: a filled chip (icon and word) carries the type, the card's wash only supports it. */
+  --now-wash: #fdf0ee; --now-chip: #c4261a; --now-chip-ink: #ffffff; --decide-chip: #2456d6; --decide-chip-ink: #ffffff;
+  --correction-wash: #fdf4dc; --correction-chip: #f0b400; --correction-chip-ink: #2b1d00;
+  --result-chip: #6e6e68; --result-chip-ink: #ffffff; --checked: #1a7f37;
   /* agterm's sidebar tints are AppKit's dynamic system colors; these are NSColor.system* resolved in sRGB for aqua. */
   --tint-red: #ff383c; --tint-orange: #ff8d28; --tint-yellow: #ffcc00; --tint-green: #34c759;
   --tint-blue: #0088ff; --tint-purple: #cb30e0; --tint-gray: #8e8e93;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141413; --raise: #1b1b1a; --ink: #ecece8; --soft: #9d9d97; --faint: #65655f; --line: #282826;
-    --row: #1e1e1c; --you: #86a8ff; --you-wash: #1a2138;
-    --working: #55b482; --waiting: #d7ae56; --stuck: #ff5a4d; --unknown: #65655f;
-    --tint-red: #ff4245; --tint-orange: #ff9230; --tint-yellow: #ffd600; --tint-green: #30d158;
-    --tint-blue: #0091ff; --tint-purple: #db34f2; --tint-gray: #98989d;
-  }
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --raise: #1b1b1a; --ink: #ecece8; --soft: #9d9d97; --faint: #65655f; --line: #282826;
+  --row: #1e1e1c; --you: #86a8ff; --you-wash: #1a2138;
+  --working: #55b482; --waiting: #d7ae56; --stuck: #ff5a4d; --unknown: #65655f;
+  --tint-red: #ff4245; --tint-orange: #ff9230; --tint-yellow: #ffd600; --tint-green: #30d158;
+  --tint-blue: #0091ff; --tint-purple: #db34f2; --tint-gray: #98989d;
+  --now-wash: #2c1715; --now-chip: #ff5a4d; --now-chip-ink: #141413; --decide-chip: #86a8ff; --decide-chip-ink: #141413;
+  --correction-wash: #2a2213; --correction-chip: #e9b44c; --correction-chip-ink: #141413;
+  --result-chip: #6e6e68; --result-chip-ink: #ffffff; --checked: #4cc26d;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -82,6 +104,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #sections a { flex: none; padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); text-decoration: none; white-space: nowrap; }
 #sections a:hover { color: var(--ink); }
 #sections a.current { background: var(--row); color: var(--ink); font-weight: 600; }
+/* Light, dark or the system's, kept at the bar's right end even when a narrow bar scrolls. */
+#theme-switch { position: sticky; right: 0; flex: none; display: flex; gap: 2px; margin-left: auto; padding: 2px 0 2px 8px; background: var(--bg); }
+#theme-switch button { min-width: 30px; padding: 2px 8px; border-radius: 8px; font-size: 13px; color: var(--soft); }
+#theme-switch button:hover { color: var(--ink); }
+#theme-switch button[aria-pressed="true"] { background: var(--row); color: var(--ink); font-weight: 600; }
 /* Under the bar after a jump; renderSectionNav counts a section current once its top is within 24px under the bar. */
 .section { margin-bottom: 44px; scroll-margin-top: 52px; }
 #chat { max-width: 90ch; margin-left: auto; margin-right: auto; }
@@ -119,12 +146,19 @@ header .end { margin-left: auto; }
 
 /* Question cards: no lines anywhere; blocks differ by background, every corner is rounded. */
 .card { background: var(--you-wash); border-radius: 16px; padding: 16px 18px; margin-bottom: 12px; }
-.card.stuck { background: color-mix(in srgb, var(--stuck) 9%, transparent); }
+.card.now { background: var(--now-wash); }
 .card.delivering { background: var(--row); }
 .card.delivering .title { font-size: 14px; font-weight: 500; color: var(--soft); }
 .card .delivery { font-size: 12px; color: var(--faint); margin-top: 6px; }
 .input-error { font-size: 12px; color: var(--stuck); font-weight: 600; margin-top: 4px; white-space: pre-wrap; }
-.card .urgent { color: var(--stuck); font-weight: 700; font-size: 12px; letter-spacing: .04em; margin-right: 8px; }
+.type { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px 4px 0; padding: 0 8px; border-radius: 999px; font: 700 11px/1.75 -apple-system, BlinkMacSystemFont, sans-serif; letter-spacing: .04em; text-transform: uppercase; vertical-align: 2px; white-space: nowrap; }
+.type .icon { font-size: 12px; letter-spacing: 0; }
+.type.now { background: var(--now-chip); color: var(--now-chip-ink); }
+.type.decide { background: var(--decide-chip); color: var(--decide-chip-ink); }
+.type.correction { background: var(--correction-chip); color: var(--correction-chip-ink); }
+.type.result { background: var(--result-chip); color: var(--result-chip-ink); }
+.type.fyi { background: none; color: var(--soft); padding: 0; }
+.card .work-waits { font-size: 12px; font-weight: 600; color: var(--soft); margin-right: 8px; }
 .attention-mark { display: inline-block; min-width: 16px; font-size: 12px; font-weight: 600; line-height: 16px; text-align: center; color: var(--you); border: 1px solid var(--you); border-radius: 50%; cursor: help; font-variant-numeric: tabular-nums; }
 .card .attention-mark { margin-right: 8px; vertical-align: 1px; border: 0; padding: 0 4px; border-radius: 999px; background: color-mix(in srgb, var(--you) 16%, var(--raise)); }
 .card .title { font-size: 16px; font-weight: 650; line-height: 1.35; letter-spacing: -.005em; overflow-wrap: anywhere; }
@@ -184,6 +218,20 @@ header .end { margin-left: auto; }
 .card.answer .title { font-size: 15px; }
 .card.answer .unread-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--you); vertical-align: 2px; }
 .card.answer .source { font-size: 12.5px; color: var(--soft); margin-top: 4px; overflow-wrap: anywhere; }
+.card.answer .source a { color: var(--you); font-weight: 600; text-decoration: none; }
+.card.answer.correction { background: var(--correction-wash); }
+.card.answer.corrected { opacity: .62; }
+.card.answer.corrected > .title { text-decoration: line-through; text-decoration-thickness: 1px; text-decoration-color: var(--soft); }
+.card.answer .checked { font-size: 12.5px; font-weight: 600; color: var(--checked); margin-top: 6px; }
+.card.answer .unchecked { font-size: 12.5px; font-style: italic; color: var(--soft); margin-top: 6px; }
+/* FYI: status lines that need nothing, one folded row under the answers; one OK takes them all. */
+.fyi { border-radius: 12px; padding: 8px 14px; font-size: 13px; color: var(--soft); }
+.fyi > summary { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; cursor: pointer; }
+.fyi > summary::-webkit-details-marker { display: none; }
+.fyi > summary b { color: var(--ink); font-weight: 600; }
+.fyi > summary .ok { margin-left: auto; color: var(--you); font-weight: 600; }
+.fyi ul { margin: 6px 0 0; padding-left: 1.1em; }
+.fyi li { overflow-wrap: anywhere; }
 .card.answer .delivered:empty { display: none; }
 .card.answer .md.folded { max-height: calc(1.5em * 6); overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
 .card.answer .more { margin-top: 4px; font-size: 12px; color: var(--you); }
@@ -462,15 +510,15 @@ details td.what { color: var(--faint); font-weight: 400; }
 <body>
 <main>
   <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="pages"><a href="/pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a><details id="links" class="pop" hidden><summary>Links ▾</summary><div class="panel"></div></details></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
-  <nav id="sections" aria-label="Sections"></nav>
+  <nav id="sections" aria-label="Sections"><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></nav>
 
   <!--
     A section: <section id=X class=section hidden><header><h2>…</h2></header><div class=body></div></section>,
     filled by a render function added to RENDERERS. showSection() unhides it.
   -->
   <div id="top-pair">
-    <section id="needs" class="section" hidden><header><h2>Questions</h2></header><div class="body"></div></section>
-    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">results, checks and artifacts for you, newest first; OK takes one off</span><span class="note end" id="answers-more"></span></header><div class="body"></div></section>
+    <section id="needs" class="section" hidden><header><h2>Questions</h2><span class="note">Now first, then Decide; work that waits first, then oldest</span></header><div class="body"></div></section>
+    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">corrections first, then results, newest first; status lines folded at the bottom; OK takes one off</span><span class="note end" id="answers-more"></span></header><div class="body"></div></section>
   </div>
   <section id="queue" class="section" data-tab="PRs" hidden><header><h2>PRs</h2><span class="note" id="priority"></span><span class="note end" id="queue-fresh"></span></header><div class="body"></div></section>
   <section id="colleagues" class="section" data-tab="Comments" hidden><header><h2>Colleague comments</h2><span class="note">on our PRs, only what waits for a reply, a draft or your choice</span></header><div class="body"></div></section>
@@ -549,6 +597,18 @@ function fullTime(ms) {
 
 function clock(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+
+const MESSAGE_TYPES = {
+  now: ["!", "Now"], decide: ["?", "Decide"], correction: ["\u21ba", "Correction"], result: ["\u2713", "Result"], fyi: ["\u24d8", "FYI"],
+};
+
+// Colour never carries the type alone: the chip has an icon and a word.
+function typeChip(messageType) {
+  const [icon, word] = MESSAGE_TYPES[messageType] || MESSAGE_TYPES.decide;
+  const chip = el("span", "type " + messageType);
+  chip.append(el("span", "icon", icon), word);
+  return chip;
 }
 
 function dayName(ms) {
@@ -894,7 +954,9 @@ function isWaitingOnYou(need) {
 
 function renderDeliveringCard(need) {
   const card = el("div", "card delivering");
-  card.append(el("div", "title", need.text));
+  const title = el("div", "title");
+  title.append(typeChip(need.message_type), need.text);
+  card.append(title);
   const meta = el("div", "meta");
   meta.append(need.question_ref + " · " + need.from + " · " + need.kind + " · ", shortWhen(need.at));
   card.append(meta);
@@ -923,8 +985,10 @@ function renderDeliveringCard(need) {
 
 function renderNeedCard(need) {
   if (need.type !== "post") {
-    const card = el("div", "card" + (need.type === "lead-down" ? " stuck" : ""));
-    card.append(el("div", "title", need.text));
+    const card = el("div", "card" + (need.message_type === "now" ? " now" : ""));
+    const title = el("div", "title");
+    title.append(typeChip(need.message_type), need.text);
+    card.append(title);
     if (need.body) card.append(el("div", "body", need.body));
     if (need.at) {
       const meta = el("div", "meta");
@@ -941,10 +1005,10 @@ function renderNeedCard(need) {
   }
   if (need.delivering) return renderDeliveringCard(need);
   if (need.colleague) return renderColleagueDraftCard(need);
-  const card = el("div", "card" + (need.urgent ? " stuck" : ""));
+  const card = el("div", "card" + (need.message_type === "now" ? " now" : ""));
   const title = el("div", "title");
-  title.append(el("span", "attention-slot"));
-  if (need.urgent) title.append(el("span", "urgent", "URGENT"));
+  title.append(el("span", "attention-slot"), typeChip(need.message_type));
+  if (need.kind === "blocked") title.append(el("span", "work-waits", "work waits"));
   title.append(...withUrls(need.text, need.refs));
   card.append(title);
   if (need.command) {
@@ -1032,7 +1096,7 @@ function renderColleagueDraftCard(need) {
   const key = "cc:" + need.id;
   const card = el("div", "card");
   const title = el("div", "title");
-  title.append(el("span", "attention-slot"), need.text);
+  title.append(el("span", "attention-slot"), typeChip(need.message_type), need.text);
   card.append(title);
   const meta = el("div", "meta");
   meta.append(need.question_ref + " · " + need.from + " drafted this ", shortWhen(need.at), " · reply and push wait for your choice · ");
@@ -1142,20 +1206,28 @@ function foldAfterTable(body) {
 }
 
 function renderAnswerCard(answer) {
-  const card = el("div", "card answer" + (answer.unread ? " unread" : ""));
+  const card = el("div", "card answer " + answer.message_type + (answer.corrected_by ? " corrected" : "") + (answer.unread ? " unread" : ""));
+  card.id = "answer-" + answer.id;
   const title = el("div", "title");
   if (answer.unread) {
     const dot = el("span", "unread-dot");
     dot.title = "new: not opened yet";
     title.append(dot);
   }
+  if (!answer.corrected_by) title.append(typeChip(answer.message_type));
   title.append(...withUrls(answer.text, answer.refs));
   card.append(title);
+  if (answer.corrects) card.append(renderCorrectsLine(answer.corrects));
+  if (answer.corrected_by) {
+    card.append(el("div", "source", "\u21ba Corrected by " + answer.corrected_by + " \u00b7 OK on the correction takes this off too"));
+  }
   if (answer.ask) {
     const source = el("div", "source");
     source.append("Answers ask #" + answer.ask.id + (answer.ask.words ? ": " : ""));
     if (answer.ask.words) source.append(...renderInline(answer.ask.words.length > 200 ? answer.ask.words.slice(0, 199) + "…" : answer.ask.words, true));
     card.append(source);
+    if (answer.ask.checked_by) card.append(el("div", "checked", "\u2713 Checked by " + answer.ask.checked_by + " at " + clock(answer.ask.checked_at)));
+    else if (answer.ask.claimed_not_checked) card.append(el("div", "unchecked", "Claimed done, not checked yet"));
   }
   if (answer.body) {
     const body = renderMarkdown(answer.body, answer.refs);
@@ -1230,6 +1302,45 @@ function renderAnswerCard(answer) {
   return card;
 }
 
+// "Corrects A#5, which corrected A#2: <A#5's title>", the first number a link to its card while it is on the page.
+function renderCorrectsLine(corrects) {
+  const line = el("div", "source");
+  const [first, ...earlier] = corrects.refs;
+  const onPage = state.answers.some((other) => other.id === corrects.id);
+  const ref = onPage ? el("a", "", first) : el("span", "", first);
+  if (onPage) ref.href = "#answer-" + corrects.id;
+  line.append("Corrects ", ref, earlier.map((r) => ", which corrected " + r).join("") + ": \u201c" + corrects.title + "\u201d");
+  return line;
+}
+
+let fyiOpen = false;
+
+function renderFyiRow(fyis) {
+  const row = el("details", "fyi");
+  row.open = fyiOpen;
+  row.addEventListener("toggle", () => { fyiOpen = row.open; });
+  const summary = el("summary");
+  const ok = el("button", "ok", "OK all");
+  ok.title = "Take all " + fyis.length + " off Answers; they stay in history";
+  ok.onclick = async (event) => {
+    event.preventDefault();
+    const done = await Promise.all(fyis.map((fyi) => post("/api/items/" + fyi.id + "/resolve")));
+    setInputError("fyi", done.every((one) => one.ok) ? "" : refusal(done.find((one) => !one.ok), "not all taken off"));
+    refresh();
+  };
+  const since = shortWhen(Math.min(...fyis.map((fyi) => fyi.at)));
+  summary.append(typeChip("fyi"), el("b", "", plural(fyis.length, "status line")), "since ", since, ok);
+  const list = el("ul");
+  for (const fyi of fyis) {
+    const item = el("li");
+    item.title = fyi.ref + " from " + fyi.from + ", " + fullTime(fyi.at);
+    item.append(...withUrls(fyi.text, fyi.refs));
+    list.append(item);
+  }
+  row.append(summary, list, errorLine("fyi"));
+  return row;
+}
+
 function renderAnswerThread(answer) {
   const thread = el("div", "thread");
   const lines = answer.thread.map((message) => {
@@ -1258,7 +1369,9 @@ function renderAnswers() {
   const more = state.answers_more || 0;
   document.getElementById("answers-more").textContent = more ? plural(more, "older answer") + " wait below these; OK some to see them" : "";
   const keep = new Map([...box.children].map((node) => [node.dataset.key, node]));
-  const wanted = state.answers.map((answer) => {
+  const cards = state.answers.filter((answer) => answer.message_type !== "fyi");
+  const fyis = state.answers.filter((answer) => answer.message_type === "fyi");
+  const wanted = cards.map((answer) => {
     // Opening one only drops its dot, so the read state is left out of the key.
     const key = JSON.stringify({ ...answer, unread: undefined });
     let node = keep.get(key);
@@ -1268,10 +1381,19 @@ function renderAnswers() {
     }
     return node;
   });
+  if (fyis.length) {
+    const key = "fyi:" + JSON.stringify(fyis.map((fyi) => ({ ...fyi, unread: undefined })));
+    let row = keep.get(key);
+    if (!row) {
+      row = renderFyiRow(fyis);
+      row.dataset.key = key;
+    }
+    wanted.push(row);
+  }
   for (const node of [...box.children]) if (!wanted.includes(node)) node.remove();
   wanted.forEach((node, i) => {
     if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
-    if (!state.answers[i].unread) node.querySelector(".unread-dot")?.remove();
+    if (cards[i] && !cards[i].unread) node.querySelector(".unread-dot")?.remove();
   });
 }
 
@@ -3020,7 +3142,7 @@ function renderSectionTabs() {
     tab.href = "#" + section.id;
     return tab;
   });
-  document.getElementById("sections").replaceChildren(...tabs);
+  document.getElementById("sections").prepend(...tabs);
 }
 
 // A section the page hides has no tab; the current one is the last whose top has passed under the bar.
@@ -3199,6 +3321,22 @@ document.getElementById("text").addEventListener("keydown", (event) => {
   }
 });
 
+function showThemeChoice() {
+  for (const button of document.querySelectorAll("#theme-switch button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.themeChoice === document.documentElement.dataset.themeChoice));
+  }
+}
+
+// The same stored choice the doc pages read: bridge keeps it, this browser keeps a copy.
+function chooseTheme(choice) {
+  try { localStorage.setItem("bridge-theme", choice); } catch (e) { /* private window: bridge still keeps it */ }
+  fetch("/theme", { method: "POST", mode: "no-cors", credentials: "omit", body: choice }).catch(() => {});
+  applyThemeChoice(choice);
+  showThemeChoice();
+}
+
+for (const button of document.querySelectorAll("#theme-switch button")) button.onclick = () => chooseTheme(button.dataset.themeChoice);
+showThemeChoice();
 renderSectionTabs();
 refresh();
 setInterval(refresh, POLL_MS);

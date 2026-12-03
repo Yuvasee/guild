@@ -314,7 +314,9 @@ def post_merged(conn: sqlite3.Connection, config: Config, row: sqlite3.Row, comm
         f"Approved by {', '.join(json.loads(str(row['approved_by'])))}; CI green or none; {config.review_bot_name} "
         f"cleared the head; no PR it merges after is open. Merged, not deployed: its lead was told."
     )
-    return add_post(conn, Party(SYSTEM_CONVERSATION, "bridge"), "done", f"{head}{title}{tail}", body, links, [], now)
+    return add_post(
+        conn, Party(SYSTEM_CONVERSATION, "bridge"), "done", f"{head}{title}{tail}", body, links, [], now, fyi=True
+    )
 
 
 def tell_merged(

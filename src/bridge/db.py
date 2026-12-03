@@ -1049,6 +1049,11 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE pins ADD COLUMN starred_at INTEGER;
     ALTER TABLE pages ADD COLUMN starred_at INTEGER;
     """,
+    # A done or insight post that corrects an earlier answer names it; an fyi one folds into the Answers' status row.
+    """
+    ALTER TABLE user_items ADD COLUMN corrects_id INTEGER;
+    ALTER TABLE user_items ADD COLUMN fyi INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

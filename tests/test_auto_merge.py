@@ -98,8 +98,9 @@ def test_a_clean_pr_merges_once_with_a_feed_line_and_its_lead_told_merged_not_de
     assert map_row_to_auto_merge_block(ON, row(conn)) is None
     gh = run(conn)
     assert gh.merges == [["pr", "merge", "https://github.com/Org/app/pull/7", "--squash", "--match-head-commit", "a1"]]
-    item = conn.execute("SELECT kind, text, links FROM user_items").fetchone()
+    item = conn.execute("SELECT kind, text, links, fyi FROM user_items").fetchone()
     assert (item["kind"], item["text"]) == ("done", "merged Org/app#7 T as c0ffee1 (rule Q#41)")
+    assert item["fyi"] == 1, "a merged notice folds into the dashboard's FYI row"
     assert "https://github.com/Org/app/commit/c0ffee1234" in item["links"]
     told = conn.execute("SELECT m.body, r.handle FROM messages m JOIN message_recipients r ON r.message_id = m.id")
     body, handle = told.fetchone()

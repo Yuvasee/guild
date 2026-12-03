@@ -674,6 +674,17 @@ def convert_page_to_themed(page: bytes, theme: str | None) -> bytes:
     return page[:at] + f'<script {ADDED}="theme">window.bridgeTheme="{theme}";</script>'.encode() + page[at:]
 
 
+DASHBOARD_THEME_SCRIPT = b'<script id="theme-first">'
+
+
+def convert_dashboard_to_themed(page: bytes, theme: str | None) -> bytes:
+    """The dashboard told the reader's saved theme ahead of its first script, which applies it before first paint."""
+    if theme not in THEMES:
+        return page
+    told = f'<script {ADDED}="theme">window.bridgeTheme="{theme}";</script>'.encode()
+    return page.replace(DASHBOARD_THEME_SCRIPT, told + DASHBOARD_THEME_SCRIPT, 1)
+
+
 @cache
 def build_doc_style() -> str:
     """The shared doc style: colours code by language and gives links, paths, names and evidence words their roles,

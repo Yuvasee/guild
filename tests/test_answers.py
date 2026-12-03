@@ -135,7 +135,13 @@ def test_a_result_post_shows_in_answers_until_ok_and_a_reply_reaches_the_assista
 
     newest, older = answers(dashboard)
     assert (newest["text"], older["text"]) == ("Export fixed", "Older news")
-    assert newest["ask"] == {"id": 1, "words": "Is the nightly export fixed?"}
+    assert newest["ask"] == {
+        "id": 1,
+        "words": "Is the nightly export fixed?",
+        "claimed_not_checked": False,
+        "checked_by": None,
+        "checked_at": None,
+    }
     assert (newest["ref"], newest["unread"], newest["can_reply"]) == ("A#2", True, True)
     assert newest["links"] == [{"label": "Report", "url": "https://x.example/r/1"}]
     with bridge_env.connect() as db:

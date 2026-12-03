@@ -79,6 +79,7 @@ from bridge.db import connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
 from bridge.doc_nav import (
     THEMES,
+    convert_dashboard_to_themed,
     convert_doc_to_viewable,
     convert_page_to_themed,
     convert_page_to_zoomable,
@@ -114,6 +115,7 @@ from bridge.feed import (
     release_dead_typing_claims,
     reply_on_answer,
     reply_on_card,
+    resolve_corrected_answers,
     send_from_user,
     spawn_queued_retries,
     spawn_typed_delivery,
@@ -1379,10 +1381,13 @@ class DashboardState:
         with self._connection() as conn, transaction(conn):
             if resolved and dismiss_undelivered_answer(conn, item_id, now_ms()):
                 return True
+            at = now_ms()
             cursor = conn.execute(
                 "UPDATE user_items SET resolved_at = ?1 WHERE id = ?2 AND (resolved_at IS NULL) = ?3",
-                (now_ms() if resolved else None, item_id, resolved),
+                (at if resolved else None, item_id, resolved),
             )
+            if resolved and cursor.rowcount:
+                resolve_corrected_answers(conn, item_id, at)
             return cursor.rowcount > 0
 
     def answer_item(self, item_id: int, answer: str, ask: bool = False) -> tuple[bool, str]:
@@ -1828,7 +1833,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if not self._trusted_request():
             return
         if self.path in ("/", "/guild"):
-            body = convert_page_to_pinpointed(files("bridge").joinpath("web/guild.html").read_bytes())
+            page = files("bridge").joinpath("web/guild.html").read_bytes()
+            body = convert_page_to_pinpointed(convert_dashboard_to_themed(page, self.state.read_theme()))
             self._send(200, "text/html; charset=utf-8", body)
         elif self.path in ("/pinpoint.js", "/pinpoint/lib.js"):
             script = bundle_file() if self.path == "/pinpoint/lib.js" else files("bridge").joinpath("web/pinpoint.js")

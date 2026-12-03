@@ -208,6 +208,8 @@ def add_post(
     urgent: bool = False,
     ask_id: int | None = None,
     command: str = "",
+    corrects_id: int | None = None,
+    fyi: bool = False,
 ) -> int:
     if kind not in FEED_KINDS:
         raise MessageStateError(f"kind must be one of {', '.join(FEED_KINDS)}")
@@ -242,11 +244,12 @@ def add_post(
         raise MessageStateError(f"up to {LINKS_MAX} links")
     if ask_id is not None and conn.execute("SELECT 1 FROM asks WHERE id = ?", (ask_id,)).fetchone() is None:
         raise MessageStateError(f"no ask #{ask_id}")
+    check_correction_and_fyi(conn, kind, corrects_id, fyi)
     cursor = conn.execute(
         """
         INSERT INTO user_items (created_at, from_conversation, from_handle, severity, text, source, kind, body, links,
-                                options, urgent, ask_id, command, command_conversation)
-        VALUES (?, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, ?, ?, ?, ?)
+                                options, urgent, ask_id, command, command_conversation, corrects_id, fyi)
+        VALUES (?, ?, ?, ?, ?, 'agent', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             at_ms,
@@ -262,9 +265,44 @@ def add_post(
             ask_id,
             command or None,
             find_command_asker(conn, sender.conversation_id, command) if command else None,
+            corrects_id,
+            int(fyi),
         ),
     )
     return int(cursor.lastrowid or 0)
+
+
+def resolve_corrected_answers(conn: sqlite3.Connection, item_id: int, at_ms: int) -> None:
+    """The owner's OK on a correction takes off the answers it corrects, down its chain, too."""
+    conn.execute(
+        """
+        WITH RECURSIVE chain(id) AS (
+            SELECT corrects_id FROM user_items WHERE id = ?1 AND corrects_id IS NOT NULL
+            UNION SELECT u.corrects_id FROM user_items u JOIN chain c ON u.id = c.id WHERE u.corrects_id IS NOT NULL
+        )
+        UPDATE user_items SET resolved_at = ?2 WHERE id IN (SELECT id FROM chain) AND resolved_at IS NULL
+        """,
+        (item_id, at_ms),
+    )
+
+
+def check_correction_and_fyi(conn: sqlite3.Connection, kind: str, corrects_id: int | None, fyi: bool) -> None:
+    """--corrects names an answer that exists; both flags are for news, and a correction is never folded away."""
+    if corrects_id is None and not fyi:
+        return
+    if kind not in ANSWER_KINDS:
+        raise MessageStateError("--corrects and --fyi are for done and insight posts")
+    if corrects_id is not None and fyi:
+        raise MessageStateError("a correction is never FYI: drop --fyi")
+    if corrects_id is None:
+        return
+    marks = ",".join("?" * len(ANSWER_KINDS))
+    found = conn.execute(
+        f"SELECT 1 FROM user_items WHERE id = ? AND source = 'agent' AND kind IN ({marks})",
+        (corrects_id, *sorted(ANSWER_KINDS)),
+    ).fetchone()
+    if found is None:
+        raise MessageStateError(f"no answer {convert_item_id_to_answer_ref(corrects_id)} to correct")
 
 
 def find_command_asker(conn: sqlite3.Connection, poster: str, command: str) -> str:
