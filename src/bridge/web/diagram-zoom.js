@@ -9,6 +9,7 @@
   var MARK = "data-bridge-added";
   var buttons = new Map();
   var isOpen = false;
+  var updateOpenView = null;
 
   var css = document.createElement("style");
   css.setAttribute(MARK, "zoom");
@@ -29,6 +30,7 @@
     "rgba(0,0,0,.25);border-radius:8px;background:rgba(255,255,255,.95);color:#1a1a1a;font:22px/1 system-ui,sans-serif;" +
     "cursor:pointer}" +
     ".bdz-prev{left:12px}.bdz-next{right:12px}.bdz-prev:disabled,.bdz-next:disabled{opacity:.35;cursor:default}" +
+    ".bdz-prev[hidden],.bdz-next[hidden]{display:none}" +
     ".bdz-close:focus-visible,.bdz-prev:focus-visible,.bdz-next:focus-visible{outline:2px solid #2563eb;" +
     "outline-offset:2px}" +
     ".bdz-hint{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:max-content;max-width:" +
@@ -109,6 +111,7 @@
     }
     // Content above may have moved the diagrams: an opened fold, a loaded image.
     placeAll();
+    if (updateOpenView) updateOpenView();
   }
 
   var pending = 0;
@@ -179,23 +182,32 @@
     closeButton.textContent = "×";
     var hint = document.createElement("div");
     hint.className = "bdz-hint";
-    var shown = listShownDiagrams(), at = shown.indexOf(el), many = shown.length > 1;
-    hint.textContent = (many ? at + 1 + " / " + shown.length + " · ← → previous, next · " : "") +
-      "Drag to pan · wheel or pinch to zoom · double-click to fit · Esc to close";
     overlay.appendChild(stage);
     overlay.appendChild(closeButton);
     var stepButtons = {};
-    if (many) [-1, 1].forEach(function (by) {
+    [-1, 1].forEach(function (by) {
       var button = stepButtons[by] = document.createElement("button");
       button.type = "button";
       button.className = by < 0 ? "bdz-prev" : "bdz-next";
       button.setAttribute("aria-label", by < 0 ? "Previous diagram" : "Next diagram");
       button.textContent = by < 0 ? "‹" : "›";
-      button.disabled = !shown[at + by];
       button.addEventListener("click", function () { step(by); });
       overlay.appendChild(button);
     });
     overlay.appendChild(hint);
+    var many = false;
+    // Again after every page scan: an image may load, or a diagram be drawn, while the view is open.
+    function showPosition() {
+      var shown = listShownDiagrams(), at = shown.indexOf(el);
+      many = at >= 0 && shown.length > 1;
+      hint.textContent = (many ? at + 1 + " / " + shown.length + " · ← → previous, next · " : "") +
+        "Drag to pan · wheel or pinch to zoom · double-click to fit · Esc to close";
+      [-1, 1].forEach(function (by) {
+        stepButtons[by].hidden = !many;
+        stepButtons[by].disabled = !shown[at + by];
+      });
+    }
+    showPosition();
 
     var view = { x: 0, y: 0, s: 1 };
     function draw() {
@@ -267,13 +279,14 @@
       window.removeEventListener("resize", fit);
       overlay.remove();
       isOpen = false;
+      updateOpenView = null;
     }
     function closeView() {
       removeView();
       btn.focus();
     }
     function step(by) {
-      var now = listShownDiagrams(), to = now[now.indexOf(el) + by];
+      var shown = listShownDiagrams(), at = shown.indexOf(el), to = at >= 0 && shown[at + by];
       if (!to) return;
       removeView();
       openOverlay(to, buttons.get(to), by);
@@ -286,7 +299,9 @@
         closeView();
       } else if (e.key === "Tab") {
         e.preventDefault();
-        var reachable = [closeButton, stepButtons[-1], stepButtons[1]].filter(function (b) { return b && !b.disabled; });
+        var reachable = [closeButton, stepButtons[-1], stepButtons[1]].filter(function (b) {
+          return !b.hidden && !b.disabled;
+        });
         var move = e.shiftKey ? reachable.length - 1 : 1;
         reachable[(reachable.indexOf(document.activeElement) + move) % reachable.length].focus();
       } else if (many && (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
@@ -304,6 +319,11 @@
     fit();
     var stayOn = stepButtons[cameBy];
     (stayOn && !stayOn.disabled ? stayOn : closeButton).focus();
+    updateOpenView = function () {
+      var hadMany = many;
+      showPosition();
+      if (many !== hadMany) fit();
+    };
   }
 
   function start() {

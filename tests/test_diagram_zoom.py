@@ -290,9 +290,17 @@ eq(part("bdz-hint").textContent.startsWith("2 / 2 · "), true);
 key("Escape");
 images[2].size = [0, 0];
 buttons()[0].fire("click");
-eq(part("bdz-prev"), undefined);
-eq(part("bdz-next"), undefined);
+eq(part("bdz-prev").hidden, true);
+eq(part("bdz-next").hidden, true);
 eq(part("bdz-hint").textContent.startsWith("Drag to pan"), true);
+
+// An image that loads while the view is open joins the count and can be stepped to.
+images[2].size = [400, 300];
+observed([{ target: body }]);
+await new Promise((done) => setTimeout(done, 200));
+eq(part("bdz-next").hidden, false);
+eq(part("bdz-next").disabled, false);
+eq(part("bdz-hint").textContent.startsWith("1 / 2 · "), true);
 """
 
 
