@@ -34,9 +34,11 @@ def force_approve(conn: sqlite3.Connection, config: Config, ref: str, owner_said
         raise UsageError(f"{ref} is not an open PR in the queue")
     path = f"repos/{row['repo']}/pulls/{int(row['number'])}"
     try:
-        head_oid = _fetch_open_head(path)
+        head_oid, is_auto_merge_on = _fetch_open_head(path)
     except GitHubError as exc:
         raise UsageError(f"nothing was posted: the PR's head could not be read ({exc})") from exc
+    if is_auto_merge_on:
+        raise UsageError(f"nothing was posted: {ref} has GitHub auto-merge on, so this approval could merge it")
     # Recorded before the post: an approval GitHub took whose answer got lost must never read as a review.
     with transaction(conn):
         conn.execute(
@@ -48,7 +50,7 @@ def force_approve(conn: sqlite3.Connection, config: Config, ref: str, owner_said
     with transaction(conn):
         conn.execute("UPDATE review_prs SET force_approved_url = ? WHERE ref = ?", (url, ref))
     try:
-        head_after = _fetch_open_head(path)
+        head_after, _ = _fetch_open_head(path)
     except GitHubError:
         head_after = None
     return ForcedApproval(url, login, head_oid, head_after)
@@ -62,7 +64,8 @@ def map_words_to_approval_body(config: Config, owner_said: str, head_oid: str) -
     )
 
 
-def _fetch_open_head(path: str) -> str:
+def _fetch_open_head(path: str) -> tuple[str, bool]:
+    """(head commit, whether GitHub's own auto-merge is on) of an open PR."""
     try:
         pr: Any = json.loads(run_gh(["api", path]))
         state, head_oid = str(pr["state"]), str(pr["head"]["sha"])
@@ -70,7 +73,7 @@ def _fetch_open_head(path: str) -> str:
         raise GitHubError(f"unexpected answer from GitHub: {type(exc).__name__}") from exc
     if state != "open":
         raise GitHubError(f"the PR is {state}")
-    return head_oid
+    return head_oid, bool(pr.get("auto_merge"))
 
 
 def _post_approval(config: Config, path: str, head_oid: str, body: str) -> tuple[str, str]:

@@ -127,6 +127,20 @@ def test_an_order_recorded_while_the_automatic_merger_reads_github_stops_its_mer
     assert not merge.called
 
 
+def test_a_pr_with_github_auto_merge_on_is_not_approved(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+    armed = json.dumps({"state": "open", "head": {"sha": "a1"}, "auto_merge": {"merge_method": "squash"}})
+    me = Party(conversation_id="c", handle="aide")
+    with (
+        mock.patch("bridge.cli_guild.current_party", return_value=me),
+        mock.patch("bridge.review_force.run_gh", return_value=armed),
+        mock.patch("bridge.review_force.subprocess.run") as ssh,
+        pytest.raises(UsageError, match="auto-merge on"),
+    ):
+        cmd_review_force_approve(ORDER, conn, FORCE)
+    assert not ssh.called and read_row(conn)["force_approved_at"] is None
+
+
 def test_a_pr_outside_the_queue_is_refused(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
