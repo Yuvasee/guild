@@ -122,12 +122,14 @@ def test_chunks_untouched_7_days_expire_only_with_no_open_pr_and_their_lead_hear
 def test_setting_a_chunk_that_names_an_issue_of_another_open_chunk_merges_them(conn: sqlite3.Connection) -> None:
     set_lead_work(conn, "alex", "Step 1", ["issue:ABC-1", "pr:o/r#1"], NOW - 3 * HOUR, about="first step")
     set_lead_work(conn, "alex", "Other issue", ["issue:ABC-9"], NOW - 2 * HOUR)
+    set_lead_work(conn, "alex", "Other issue, again", ["issue:ABC-9"], NOW - HOUR)
+    conn.execute("UPDATE lead_work SET done_at = NULL WHERE name = 'Other issue'")
 
     merged = set_lead_work(conn, "alex", "Step 2", ["issue:abc-1", "pr:o/r#2"], NOW)
 
     assert merged == ["Step 1"]
     chunks = {chunk.name: chunk for chunk in list_lead_work(conn, "alex")}
-    assert sorted(chunks) == ["Other issue", "Step 2"], "one open chunk per issue"
+    assert sorted(chunks) == ["Other issue", "Other issue, again", "Step 2"], "only the chunks of the one set merge"
     assert chunks["Step 2"].refs == ("issue:abc-1", "pr:o/r#2", "issue:ABC-1", "pr:o/r#1")
     assert chunks["Step 2"].about == "first step", "no about given keeps the merged chunk's"
     assert chunks["Step 2"].set_at == NOW

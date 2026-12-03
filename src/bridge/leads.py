@@ -312,8 +312,9 @@ def merge_chunks_by_issue(
     conn: sqlite3.Connection, lead: str, at_ms: int, keep: str | None = None
 ) -> list[tuple[str, str]]:
     """One open chunk per issue per lead: chunks that share an issue, directly or through another chunk, become the
-    one named keep, else the one set last. It keeps its name, its about (else the newest one given) and its set time,
-    and gets every ref of them all; the others are closed. Returns (merged name, kept name) pairs."""
+    one set last. It keeps its name, its about (else the newest one given) and its set time, and gets every ref of
+    them all; the others are closed. With keep, only the chunks that join the one named keep. Returns (merged name,
+    kept name) pairs."""
     rows = conn.execute(
         """
         SELECT name, refs, about FROM lead_work WHERE lead = ? AND done_at IS NULL
@@ -330,7 +331,7 @@ def merge_chunks_by_issue(
         groups.append((issues.union(*(g[0] for g in joined)), sorted([index, *(i for g in joined for i in g[1])])))
     merged: list[tuple[str, str]] = []
     for _, indexes in groups:
-        if len(indexes) < 2:
+        if len(indexes) < 2 or (keep is not None and indexes[0] != 0):
             continue
         kept = rows[indexes[0]]
         refs = list(dict.fromkeys(ref for i in indexes for ref in chunk_refs[i]))
