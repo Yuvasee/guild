@@ -190,6 +190,7 @@ from bridge.review_owner import find_issue_lead, find_owner_of_ref
 from bridge.review_post import (
     DRY_RUN,
     FAILED,
+    LINK_UNKNOWN,
     ReviewError,
     advance_posts,
     ask_for_doc_updates,
@@ -1417,9 +1418,10 @@ class DashboardState:
             return False, outcome.detail or "the send failed"
         if outcome.state == DRY_RUN:
             return True, f"Not sent: {outcome.detail}."
+        link = outcome.link or "Its link could not be read."
         # The sender's notes say what went out differs from what was asked: the page's text may have steered it.
-        warning = f" Check it: {outcome.detail}." if outcome.detail else ""
-        return True, f"Sent to {to}." + (f" {outcome.link}" if outcome.link else "") + warning
+        notes = outcome.detail if outcome.detail not in (None, LINK_UNKNOWN) else None
+        return True, f"Sent to {to}. {link}" + (f" Check it: {notes}." if notes else "")
 
     def read_review_image(self, repo: str, number: int, name: str) -> tuple[str, bytes] | None:
         with self._connection() as conn:

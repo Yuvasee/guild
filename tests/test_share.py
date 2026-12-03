@@ -16,7 +16,7 @@ from bridge.config import load_config
 from bridge.db import transaction
 from bridge.doc_nav import convert_doc_to_viewable
 from bridge.pages import add_page
-from bridge.review_post import POSTED, SendOutcome
+from bridge.review_post import LINK_UNKNOWN, POSTED, POSTED_NO_LINK, SendOutcome
 from bridge.reviews import store_open_prs
 from bridge.serve import DashboardHandler, DashboardState
 from bridge.share import SHARE_MAX_CHARS, SHARES_LOG, map_html_to_slack_text
@@ -221,6 +221,19 @@ def test_a_send_that_went_out_changed_is_reported_and_a_second_send_meanwhile_is
         f"Sent to Ana. {LINK} Check it: the text or channel sent differs from what was asked."
     )
     assert len(read_shares(bridge_env)) == 1
+
+
+def test_a_send_whose_link_could_not_be_read_is_no_warning(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    add_plan_page(bridge_env, tmp_path)
+
+    def send(_config: object, text: str, still_claimed: object = None, channel_id: str | None = None) -> SendOutcome:
+        return SendOutcome(POSTED_NO_LINK, None, LINK_UNKNOWN)
+
+    monkeypatch.setattr(share, "send_to_slack", send)
+
+    assert json.loads(server.share("/p/plan/", "Ana")[1])["detail"] == "Sent to Ana. Its link could not be read."
 
 
 def test_the_review_channel_and_a_typed_channel_are_recipients_and_anything_else_is_refused(

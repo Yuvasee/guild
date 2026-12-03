@@ -42,6 +42,7 @@ SENTENCE_MAX_CHARS = 300
 HOLD_WHY_MAX_CHARS = 300
 DESCRIPTION_MAX_WORDS = 7
 NEVER_CALLED = "the send tool was never called"
+LINK_UNKNOWN = "sent; its link could not be read"
 
 WAITING_SENTENCE = "waiting-sentence"
 WAITING_STACK = "waiting-stack"
@@ -723,7 +724,7 @@ def map_events_to_outcome(stdout: str, channel_id: str, text: str) -> SendOutcom
     answers = " ".join(str((results.get(call_id) or {}).get("content")) for call_id in sent_ids)
     link = _LINK_RE.search(answers.replace("\\\\/", "/").replace("\\/", "/"))
     if link is None:
-        return SendOutcome(POSTED_NO_LINK, None, "; ".join(notes) or "sent; its link could not be read")
+        return SendOutcome(POSTED_NO_LINK, None, "; ".join(notes) or LINK_UNKNOWN)
     return SendOutcome(POSTED, link.group(0), "; ".join(notes) or None)
 
 
