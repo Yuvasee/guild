@@ -489,7 +489,9 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
 
     work = sub.add_parser("work", help="the main chunks of work a lead declares; the page shows these")
     work_sub = work.add_subparsers(dest="work_command", required=True)
-    p = work_sub.add_parser("set", help="add a chunk, or update it by name; given refs replace its refs")
+    p = work_sub.add_parser(
+        "set", help="add a chunk, or update it by name; given refs replace its refs; one open chunk per issue"
+    )
     p.add_argument("name", help="a few plain words, e.g. 'Nightly export worker'")
     p.add_argument("refs", nargs="*", help="PROJ-34, Acme-Org/monorepo#45, #45 (your repo), or a URL")
     p.add_argument("--about", help="what the chunk is and why, one line; the page shows it beside the name")
@@ -1849,9 +1851,11 @@ def cmd_work_set(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
             raise UsageError(f"not an issue or PR: {text!r}; use PROJ-12, owner/repo#12 or a URL")
         refs.append(ref)
     with transaction(conn):
-        set_lead_work(
+        merged = set_lead_work(
             conn, lead.name, str(args.name), list(dict.fromkeys(refs)) if refs else None, now_ms(), args.about
         )
+    for name in merged:
+        print(f"merged '{name}' into this chunk: one chunk per issue")
     warn_on_taken_issues(conn, config, lead, refs)
     return _print_work(conn, lead)
 

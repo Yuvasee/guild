@@ -218,6 +218,8 @@ def test_work_chunks_are_declared_updated_finished_and_watched(
     with bridge_env.connect() as conn:
         after = collect_watched_refs(conn)
     back = team.guild("work", "set", "Export worker", pid=team.a)
+    team.guild("work", "set", "Seeded step 2", "ABC-8", "--lead", "alex", pid=team.b)
+    step = team.guild("work", "set", "Seeded step 3", "ABC-8", "acme/web#10", pid=team.a)
 
     assert first.returncode == renamed.returncode == keep_refs.returncode == by_name.returncode == 0
     assert bad.returncode == 2 and "not-a-ref" in bad.stderr
@@ -227,6 +229,8 @@ def test_work_chunks_are_declared_updated_finished_and_watched(
     assert done.returncode == 0 and again.returncode == 2
     assert "pr:acme/web#9" not in after, "a finished chunk stops being polled"
     assert "acme/web#9" in back.stdout, "setting a finished chunk brings it back"
+    assert "merged 'Seeded step 2' into this chunk: one chunk per issue" in step.stdout
+    assert "Seeded step 2" not in step.stdout.split("one chunk per issue")[1], "one open chunk per issue"
 
 
 def test_lead_without_work_says_so_and_a_retired_lead_takes_none(

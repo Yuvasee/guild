@@ -489,7 +489,7 @@ Full usage and flags: [docs/commands.md](docs/commands.md), or `<command> --help
 | [`guild worker reopen`](docs/commands.md#guild-worker-reopen) | resume a closed worker in a tab nested under yours (its lead or the assistant) |
 | [`guild worker attach`](docs/commands.md#guild-worker-attach) | a host worker whose tab was closed: open it again under yours |
 | **`guild` · What team leads show and keep** | |
-| [`guild work set`](docs/commands.md#guild-work-set) | add a chunk, or update it by name; given refs replace its refs |
+| [`guild work set`](docs/commands.md#guild-work-set) | add a chunk, or update it by name; given refs replace its refs; one open chunk per issue |
 | [`guild work done`](docs/commands.md#guild-work-done) | a chunk ended; it leaves the page |
 | [`guild work list`](docs/commands.md#guild-work-list) | the open chunks |
 | [`guild notes`](docs/commands.md#guild-notes) | a lead's or the assistant's notes that outlive conversations |

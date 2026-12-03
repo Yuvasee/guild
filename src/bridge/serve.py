@@ -55,6 +55,7 @@ from bridge.board import (
 )
 from bridge.capacity import (
     assess_leads,
+    close_ended_chunks,
     read_owner_presence,
     send_capacity_signals,
     send_idle_work_nudges,
@@ -124,7 +125,7 @@ from bridge.feed import (
 )
 from bridge.gh_quota import post_quota_alert, read_core_quota
 from bridge.guard import sync_claims_flag
-from bridge.guildview import TABS_STALE_MS, map_db_to_guild, post_signals_to_leads
+from bridge.guildview import TABS_STALE_MS, add_queue_prs_to_leads, map_db_to_guild, post_signals_to_leads
 from bridge.health import check_hooks
 from bridge.hooks import spawn_compact_drive
 from bridge.issue_sync import LinearError, run_issue_sync
@@ -565,6 +566,7 @@ class DashboardState:
                 **map_db_to_reviews(conn, self.config, now_ms()),
                 "slack": map_db_to_slack_freshness(conn, self.config),
             }
+            add_queue_prs_to_leads(conn, guild, cast(list[dict[str, object]], reviews["prs"]))
             guild["watchers"] = read_watchers(self.config.watchers, now_ms())
             guild["batching"] = map_config_to_batching(self.config)
             guild["page_version"] = GUILD_PAGE_VERSION
@@ -1069,6 +1071,10 @@ class DashboardState:
         """GitHub and Linear are polled here, never from hooks."""
         with self._connection() as conn:
             enrich_due(conn, self.config, now_ms())
+            with transaction(conn):
+                closed = close_ended_chunks(conn, self.config, now_ms())
+        for chunk in closed:
+            print(f"closed {chunk.lead}'s chunk '{chunk.name}': {chunk.why}", flush=True)
 
     def collect_remotes_once(self) -> None:
         """One collection per host at a time; ssh runs outside any database transaction."""

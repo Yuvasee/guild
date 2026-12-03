@@ -11,10 +11,20 @@ from bridge.attention import Project, load_projects
 from bridge.board import AddressError, Recipient, convert_text_to_preview, resolve_handle
 from bridge.compaction import read_context_full
 from bridge.config import Config
-from bridge.enrich import load_enrichment
+from bridge.enrich import is_ref_ended, load_enrichment
 from bridge.feed import LEAD_TO_WORKER
 from bridge.guard import READY
-from bridge.leads import Lead, LeadWork, is_surface_locked, lead_dir, list_lead_work, list_leads, read_notes
+from bridge.leads import (
+    Lead,
+    LeadWork,
+    finish_lead_work,
+    is_surface_locked,
+    lead_dir,
+    list_lead_work,
+    list_leads,
+    merge_chunks_by_issue,
+    read_notes,
+)
 from bridge.procinfo import read_process_table
 from bridge.refs import map_ref_to_label, map_text_to_ref
 from bridge.review_notices import record_signal_post
@@ -50,6 +60,8 @@ BACKLOG_MAX_CHARS = 300
 _BACKLOG_RE = re.compile(r"^\s*(?:[-*]\s*)?QUEUE\b")
 _FINISHED_ISSUE = ("completed", "canceled")
 BUSY, WAITS, FINISHED = "busy", "waits", "finished"
+CHUNK_EXPIRE_MS = 7 * 24 * 3_600_000
+"""A chunk its lead has not set for this long, with no open PR, is closed."""
 
 
 @dataclass(frozen=True)
@@ -574,6 +586,57 @@ def is_waiting_on_own_run(conn: sqlite3.Connection, surface: str | None) -> bool
     session = conn.execute("SELECT agterm_session FROM surfaces WHERE surface = ?", (surface,)).fetchone()
     tab = str(session["agterm_session"]) if session is not None and session["agterm_session"] else ""
     return bool(map_processes_to_live_work(rows, pids, tab))
+
+
+@dataclass(frozen=True)
+class ClosedChunk:
+    lead: str
+    name: str
+    why: str
+
+
+def close_ended_chunks(conn: sqlite3.Connection, config: Config, now: int) -> list[ClosedChunk]:
+    """Keeps the page's chunks true without the leads: chunks of a lead that share an issue are merged; a chunk is
+    closed once every ref of it has ended, or once it was not set for CHUNK_EXPIRE_MS with none of its PRs open. Only
+    fresh states count, so a ref GitHub or Linear did not answer for keeps its chunk. A lead hears of its closes in
+    one message, a line each, and not of a merge. A chunk its lead set back after a close for ended refs, with the
+    same refs, stays until it expires: setting it back says the work goes on."""
+    enrichment = {ref: data for ref, data in load_enrichment(conn, now).items() if not data.get("stale")}
+    closed: list[ClosedChunk] = []
+    for lead in list_leads(conn):
+        if is_surface_locked(conn, config, lead.surface):
+            continue
+        for merged, kept in merge_chunks_by_issue(conn, lead.name, now):
+            closed.append(ClosedChunk(lead.name, merged, f"merged into '{kept}', which names the same issue"))
+        lines: list[str] = []
+        ended_keys: list[str] = []
+        for chunk in list_lead_work(conn, lead.name):
+            ended = {ref: ref in enrichment and is_ref_ended(enrichment[ref]) for ref in chunk.refs}
+            ended_key = f"chunk-ended:{lead.name}:{chunk.name.lower()}:" + " ".join(sorted(chunk.refs))
+            if (
+                chunk.refs
+                and all(ended.values())
+                and not conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (ended_key,)).fetchone()
+            ):
+                why = "all its refs ended; `guild work set` brings it back"
+                ended_keys.append(ended_key)
+            elif now - (chunk.set_at or now) >= CHUNK_EXPIRE_MS and all(
+                done for ref, done in ended.items() if ref.startswith("pr:")
+            ):
+                why = (
+                    f"untouched {CHUNK_EXPIRE_MS // 86_400_000} days and no open PR; set it again if the work is "
+                    "only waiting"
+                )
+            else:
+                continue
+            finish_lead_work(conn, lead.name, chunk.name, now)
+            lines.append(f"Closed your chunk '{chunk.name}': {why}.")
+            closed.append(ClosedChunk(lead.name, chunk.name, why))
+        if lines:
+            sent = send_from_bridge(conn, config, lead.name, "\n".join(lines), now, wakes=False)
+            for key in ended_keys:
+                record_signal_post(conn, key, sent[0][0] if sent else 0, now)
+    return closed
 
 
 def send_stale_focus_nudges(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:

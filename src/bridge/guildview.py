@@ -24,7 +24,7 @@ from bridge.claims import list_claims, load_hotspots
 from bridge.colleague_comments import load_draft_entry, map_db_to_colleague_feed
 from bridge.compaction import read_context_death
 from bridge.config import Config
-from bridge.enrich import load_enrichment
+from bridge.enrich import is_ref_ended, load_enrichment
 from bridge.errlog import log_error
 from bridge.feed import (
     ANSWER_KINDS,
@@ -207,9 +207,12 @@ def map_db_to_guild(
                 "asks_you": _has_open_post(conn, conversation, now),
                 "work": [
                     {
+                        "lead": lead.name,
                         "name": c.name,
                         "about": c.about,
                         "links": [_map_ref_to_link(r, enrichment, url_of) for r in c.refs],
+                        "set_at": c.set_at,
+                        "from_queue": False,
                     }
                     for c in chunks
                 ],
@@ -513,9 +516,7 @@ def _map_ref_to_link(
     data = enrichment.get(ref)
     # A state past its refresh is left out: an old "CI running" on the page would be a guess.
     status = map_enrichment_to_status(ref, data) if data and "state" in data and not data.get("stale") else None
-    finished = bool(data) and (
-        data.get("state") in ("MERGED", "CLOSED") or data.get("state_type") in ("completed", "canceled")
-    )
+    finished = bool(data) and is_ref_ended(data)
     return {
         "kind": ref.partition(":")[0],
         "label": map_ref_to_label(ref),
@@ -524,6 +525,44 @@ def _map_ref_to_link(
         "title": str(data.get("title") or "") if data else "",
         "finished": finished,
     }
+
+
+def add_queue_prs_to_leads(
+    conn: sqlite3.Connection, guild: dict[str, object], queue_prs: list[dict[str, object]]
+) -> None:
+    """A review queue PR that no open chunk names is listed among its owning lead's work, marked from_queue, so the
+    work matches the queue; derived on each read, never stored. One whose owner is no lead on the page goes to
+    queue_prs_without_lead. set_at is when the queue first saw it."""
+    named = {
+        str(ref).lower()
+        for (refs,) in conn.execute("SELECT refs FROM lead_work WHERE done_at IS NULL")
+        for ref in cast(list[object], json.loads(str(refs)))
+    }
+    leads = cast(list[dict[str, object]], guild["leads"])
+    by_name = {str(lead["display_name"]).lower(): lead for lead in leads} | {
+        str(lead["name"]).lower(): lead for lead in leads
+    }
+    without_lead: list[dict[str, object]] = []
+    for pr in queue_prs:
+        if str(pr["ref"]).lower() in named:
+            continue
+        link = {"kind": "pr", "label": pr["label"], "url": pr["url"], "state": None, "title": pr["title"],
+                "finished": False}  # fmt: skip
+        lead = by_name.get(str(pr.get("lead") or "").lower())
+        if lead is None:
+            without_lead.append(link)
+            continue
+        cast(list[dict[str, object]], lead["work"]).append(
+            {
+                "lead": lead["name"],
+                "name": pr["title"],
+                "about": None,
+                "links": [link],
+                "set_at": pr["first_seen_at"],
+                "from_queue": True,
+            }
+        )
+    guild["queue_prs_without_lead"] = without_lead
 
 
 def post_signals_to_leads(

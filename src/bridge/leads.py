@@ -91,8 +91,9 @@ ROLE_TEMPLATE = "\n".join(
         "{owner}'s screen is shared.",
         "- `{assistant}, relaying {user}'s answer` (`guild answer`) is {owner}'s OK for that question only, prod "
         "writes too.",
-        '- Main chunks on the page: `guild work set "<chunk>" <refs> --about "<what and why>"` at start, '
-        "`guild work done` at end.",
+        '- Main chunks on the page, one per issue: `guild work set "<chunk>" <refs> --about "<what and why>"` at '
+        "start, again to update it, `guild work done` at end; bridge closes one whose refs all ended, or untouched "
+        "7 days with no open PR.",
         "- Typing in your tab is {owner}: answer there; send {assistant} one line per decision.",
         "- {owner}'s asks (typed here or relayed): `guild ask add` at once, verbatim; {verify}",
         "- No PR review request as a decision: the page lists open PRs. For {owner}: essence "
@@ -280,12 +281,15 @@ class LeadWork:
     name: str
     refs: tuple[str, ...]
     about: str | None = None
+    set_at: int | None = None
+    """When its lead last set it with `guild work set`."""
 
 
 def set_lead_work(
     conn: sqlite3.Connection, lead: str, name: str, refs: list[str] | None, at_ms: int, about: str | None = None
-) -> None:
-    """Refs and about replace the chunk's when given; a chunk finished earlier comes back when set again."""
+) -> list[str]:
+    """Refs and about replace the chunk's when given; a chunk finished earlier comes back when set again. Another open
+    chunk of the lead that names one of its issues is merged into it; their names are returned."""
     clean = " ".join(name.split())
     if not clean or len(clean) > WORK_NAME_MAX_CHARS:
         raise LeadError(f"a chunk's name is one line of 1 to {WORK_NAME_MAX_CHARS} characters")
@@ -302,6 +306,44 @@ def set_lead_work(
         """,
         (lead, clean, json.dumps(refs or []), at_ms, refs is not None, about),
     )
+    return [merged for merged, _ in merge_chunks_by_issue(conn, lead, at_ms, keep=clean)]
+
+
+def merge_chunks_by_issue(
+    conn: sqlite3.Connection, lead: str, at_ms: int, keep: str | None = None
+) -> list[tuple[str, str]]:
+    """One open chunk per issue per lead: chunks that share an issue, directly or through another chunk, become the
+    one named keep, else the one set last. It keeps its name, its about (else the newest one given) and its set time,
+    and gets every ref of them all; the others are closed. Returns (merged name, kept name) pairs."""
+    rows = conn.execute(
+        """
+        SELECT name, refs, about FROM lead_work WHERE lead = ? AND done_at IS NULL
+        ORDER BY name = ? DESC, updated_at DESC, created_at DESC, rowid DESC
+        """,
+        (lead, keep),
+    ).fetchall()
+    chunk_refs = [cast(list[str], json.loads(str(row["refs"]))) for row in rows]
+    groups: list[tuple[set[str], list[int]]] = []
+    for index, refs in enumerate(chunk_refs):
+        issues = {ref.lower() for ref in refs if ref.startswith("issue:")}
+        joined = [group for group in groups if group[0] & issues]
+        groups = [group for group in groups if not group[0] & issues]
+        groups.append((issues.union(*(g[0] for g in joined)), sorted([index, *(i for g in joined for i in g[1])])))
+    merged: list[tuple[str, str]] = []
+    for _, indexes in groups:
+        if len(indexes) < 2:
+            continue
+        kept = rows[indexes[0]]
+        refs = list(dict.fromkeys(ref for i in indexes for ref in chunk_refs[i]))
+        about = next((rows[i]["about"] for i in indexes if rows[i]["about"]), None)
+        conn.execute(
+            "UPDATE lead_work SET refs = ?, about = ? WHERE lead = ? AND name = ?",
+            (json.dumps(refs), about, lead, kept["name"]),
+        )
+        for i in indexes[1:]:
+            finish_lead_work(conn, lead, str(rows[i]["name"]), at_ms)
+            merged.append((str(rows[i]["name"]), str(kept["name"])))
+    return merged
 
 
 def finish_lead_work(conn: sqlite3.Connection, lead: str, name: str, at_ms: int) -> None:
@@ -315,9 +357,10 @@ def finish_lead_work(conn: sqlite3.Connection, lead: str, name: str, at_ms: int)
 
 def list_lead_work(conn: sqlite3.Connection, lead: str) -> list[LeadWork]:
     return [
-        LeadWork(str(r["name"]), tuple(cast(list[str], json.loads(str(r["refs"])))), r["about"])
+        LeadWork(str(r["name"]), tuple(cast(list[str], json.loads(str(r["refs"])))), r["about"], r["updated_at"])
         for r in conn.execute(
-            "SELECT name, refs, about FROM lead_work WHERE lead = ? AND done_at IS NULL ORDER BY created_at, name",
+            "SELECT name, refs, about, updated_at FROM lead_work WHERE lead = ? AND done_at IS NULL "
+            "ORDER BY created_at, name",
             (lead,),
         )
     ]

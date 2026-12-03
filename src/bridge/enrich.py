@@ -407,6 +407,11 @@ def load_enrichment(conn: sqlite3.Connection, at_ms: int) -> dict[str, dict[str,
     return result
 
 
+def is_ref_ended(data: dict[str, object]) -> bool:
+    """A PR merged or closed, an issue done or canceled, by its last known state."""
+    return data.get("state") in ("MERGED", "CLOSED") or data.get("state_type") in ("completed", "canceled")
+
+
 def provider_freshness(enrichment: dict[str, dict[str, object]], watched: list[str]) -> dict[str, object]:
     """Per provider: the latest success (is the provider reachable at all) and how many refs fail on their own.
 

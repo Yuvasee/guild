@@ -927,7 +927,7 @@ usage: guild work [-h] {set,done,list} ...
 
 positional arguments:
   {set,done,list}
-    set            add a chunk, or update it by name; given refs replace its refs
+    set            add a chunk, or update it by name; given refs replace its refs; one open chunk per issue
     done           a chunk ended; it leaves the page
     list           the open chunks
 
@@ -937,7 +937,7 @@ options:
 
 ### guild work set
 
-add a chunk, or update it by name; given refs replace its refs
+add a chunk, or update it by name; given refs replace its refs; one open chunk per issue
 
 ```text
 usage: guild work set [-h] [--about ABOUT] [--lead LEAD] name [refs ...]

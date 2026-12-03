@@ -1494,6 +1494,8 @@ def test_lead_row_shows_declared_work_with_state_and_names_whom_it_waits_on(
     assert lead["asks_you"] is True
     assert "focus" not in lead
     assert [c["name"] for c in lead["work"]] == ["Export worker"]
+    assert lead["work"][0]["lead"] == "alex" and lead["work"][0]["from_queue"] is False
+    assert isinstance(lead["work"][0]["set_at"], int)
     links = lead["work"][0]["links"]
     assert [(k["kind"], k["label"], k["state"]) for k in links] == [
         ("issue", "ABC-7", None),
