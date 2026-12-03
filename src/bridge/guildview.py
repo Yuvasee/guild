@@ -98,9 +98,9 @@ class Evidence:
     remote_unsure: tuple[str, ...]
     waits: tuple[str, ...]
     context_dead: str | None = None
+    """Why its tab can take no turn, if so."""
     hook_status: str | None = None
     """active or idle, as the hooks of an agent that writes no session file (Codex) last said; None for Claude."""
-    """Why its tab can take no turn, if so."""
 
 
 def map_db_to_guild(
