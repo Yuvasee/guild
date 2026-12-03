@@ -304,6 +304,39 @@ def test_a_secret_wrapped_over_two_lines_is_refused_too(bridge_env: BridgeEnv, s
     assert "a password, secret or key after its label" in json.loads(label_body)["detail"]
 
 
+def test_a_secret_split_by_blank_lines_or_in_a_links_login_is_refused(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    add_plan_page(bridge_env, tmp_path, "<pre>Admin password:\n\n\nhunter22</pre>")
+    add_plan_page(
+        bridge_env, tmp_path, '<p>Clone <a href="https://deploy:hunter22@git.example.test/app">it</a></p>', "link"
+    )
+
+    blank_status, blank_body = server.share("/p/plan/", "Ana")
+    link_status, link_body = server.share("/p/link/", "Ana")
+
+    assert blank_status == link_status == 409 and server.sent == []
+    assert (
+        "read together: what looks like a password, secret or key after its label" in json.loads(blank_body)["detail"]
+    )
+    assert "what looks like a login in a link" in json.loads(link_body)["detail"]
+    assert "hunter22" not in blank_body + link_body
+
+
+def test_text_that_reads_as_slack_markup_goes_out_escaped_and_the_note_as_typed(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    add_plan_page(bridge_env, tmp_path, "<p>Ping &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;</p>")
+
+    picker = server.request("GET", "/share?page=/p/plan/")[1]
+    status, _ = server.share("/p/plan/", "Ana", "<@U01CCCC0003> have a look")
+
+    assert status == 200 and server.sent[0]["text"] == (
+        "<@U01CCCC0003> have a look\n\nPing &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;"
+    )
+    assert "Ping &lt;!channel&gt; &amp; &lt;@U01BBBB0002&gt;</div>" in picker
+
+
 def test_a_page_that_changed_after_its_share_page_opened_is_not_sent(
     bridge_env: BridgeEnv, server: Server, tmp_path: Path
 ) -> None:
@@ -341,6 +374,21 @@ def test_a_pr_sandbox_card_goes_out_with_its_test_logins(
     assert f"Admin: `admin@example.test` / `{PASSWORD}`" in sent["text"]
     assert "Sandbox: https://pr-7.sandbox.example.test" in sent["text"]
     assert "https://github.com/Org/app/pull/7" in sent["text"] and "/reviews/" not in sent["text"]
+
+
+def test_a_pr_sandbox_card_with_an_image_digest_and_a_login_slack_escapes_is_shared(
+    bridge_env: BridgeEnv, server: Server, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    image = "registry.example.test/app@sha256:" + "0f" * 32
+    password = "Zx9" * 15 + "&"
+    comment = COMMENT.replace("registry.example.test/app:abc123", image).replace("fake-pass-beta", password)
+    add_sandbox_pr(bridge_env, monkeypatch, comment)
+
+    status, _ = server.share("/reviews/Org/app/7/sandbox", "Ana")
+
+    [sent] = server.sent
+    assert status == 200 and f"Image: `{image}`" in sent["text"]
+    assert f"`{password.replace('&', '&amp;')}`" in sent["text"]
 
 
 def test_logins_of_a_sandbox_outside_a_pr_namespace_are_never_shared(

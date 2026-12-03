@@ -36,6 +36,7 @@ _SECRET_RES: tuple[tuple[str | None, re.Pattern[str], str | Callable[[re.Match[s
         re.compile(r"(?i)\b(mongodb(\+srv)?|postgres(ql)?|mysql|redis|amqp)://\S+"),
         "[connection-string]",
     ),
+    ("a login in a link", re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/?#@]+@"), r"\1[login]@"),
     (None, re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[email]"),
     (
         "a long token",
@@ -58,14 +59,17 @@ def scrub(text: str) -> str:
 
 def find_secret_kinds(text: str) -> list[tuple[str, str]]:
     """(where, kind) for each line holding what scrub hides as a secret, never the secret itself; where none does, for
-    each two lines that hold one read together, as a label above its value or a token wrapped in two."""
-    lines = text.splitlines()
-    found = [(f"line {n}", kind) for n, line in enumerate(lines, 1) if (kind := _find_secret_kind(line))]
+    each two lines with text that hold one read together, as a label above its value or a token wrapped in two, even
+    with blank lines between them; and last, for the whole text read as one line."""
+    numbered = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
+    found = [(f"line {n}", kind) for n, line in numbered if (kind := _find_secret_kind(line))]
     if found:
         return found
-    for n, (first, second) in enumerate(itertools.pairwise(lines), 1):
+    for (n, first), (m, second) in itertools.pairwise(numbered):
         if kind := _find_secret_kind(f"{first} {second}") or _find_secret_kind(first + second):
-            found.append((f"lines {n} and {n + 1} read together", kind))
+            found.append((f"lines {n} and {m} read together", kind))
+    if not found and (kind := _find_secret_kind(" ".join(text.split()))):
+        found.append(("the whole text read as one line", kind))
     return found
 
 
