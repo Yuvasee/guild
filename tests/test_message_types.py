@@ -201,6 +201,21 @@ def test_a_result_shows_whether_its_ask_was_checked(conn: sqlite3.Connection) ->
     assert (tables["ask"]["claimed_not_checked"], tables["ask"]["checked_by"]) == (False, LEAD.handle)
     assert tables["ask"]["checked_at"] == 4000
 
+    add_session(conn, LEAD.conversation_id, "lead-l")
+    conn.execute("UPDATE surfaces SET tab_name = '\U0001f512 private' WHERE handle = 'lead-l'")
+    tables, _ = page(conn)["answers"]
+    assert (tables["ask"]["checked_by"], tables["ask"]["checked_at"]) == (None, None), "a locked verifier is not named"
+
+
+def test_a_status_line_with_a_reply_thread_keeps_a_card(conn: sqlite3.Connection) -> None:
+    add_session(conn, ALEX.conversation_id, ALEX.handle)
+    status = post(conn, "insight", "Pushed abc1234", 1000, fyi=True)
+    assert [a["message_type"] for a in page(conn)["answers"]] == ["fyi"]
+
+    reply_on_answer(conn, status, "Did CI pass?", "owner", "alex", 2000)
+
+    assert [a["message_type"] for a in page(conn)["answers"]] == ["result"]
+
 
 def test_work_that_waits_ranks_first_among_plain_questions_and_a_down_lead_tops_the_page() -> None:
     questions = [Question(1, 100, False, "boris"), Question(2, 200, False, "boris", work_waits=True)]

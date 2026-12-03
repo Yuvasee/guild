@@ -9,6 +9,7 @@ from typing import TypedDict, cast
 from urllib.parse import urlsplit
 
 from bridge.activity import RunningShell, SessionActivity
+from bridge.asks import is_verification_locked
 from bridge.board import (
     ACK_POST,
     SYSTEM_CONVERSATION,
@@ -1001,7 +1002,10 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
             continue
         # A withdrawn correction that a later reply brought back is only a result now.
         corrects_id = row["corrects_id"] if row["resolved_why"] != WITHDRAWN else None
-        message_type = CORRECTION if corrects_id is not None else FYI if row["fyi"] else RESULT
+        # A status line someone replied on is a conversation now, so it keeps a card with its thread.
+        is_fyi = bool(row["fyi"]) and row["thread_id"] is None
+        message_type = CORRECTION if corrects_id is not None else FYI if is_fyi else RESULT
+        is_checked = row["verified_at"] is not None and not is_verification_locked(conn, config, int(row["ask_id"]))
         answers.append(
             {
                 "id": row["id"],
@@ -1021,8 +1025,8 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                     "id": row["ask_id"],
                     "words": row["ask_words"],
                     "claimed_not_checked": row["ask_state"] == "done_claimed",
-                    "checked_by": row["evidence_by"] if row["verified_at"] is not None else None,
-                    "checked_at": row["verified_at"],
+                    "checked_by": row["evidence_by"] if is_checked else None,
+                    "checked_at": row["verified_at"] if is_checked else None,
                 }
                 if row["ask_id"] is not None
                 else None,
@@ -1043,10 +1047,10 @@ def _mark_corrected_answers(conn: sqlite3.Connection, config: Config, answers: l
     by_id = {a["id"]: a for a in answers}
     for row in conn.execute(
         """
-        SELECT c.id, c.corrects_id, c.from_conversation FROM user_items c JOIN user_items u ON u.id = c.corrects_id
-        WHERE u.resolved_at IS NULL AND c.resolved_why IS NOT ? ORDER BY c.id
+        SELECT id, corrects_id, from_conversation FROM user_items
+        WHERE corrects_id IN (SELECT value FROM json_each(?)) AND resolved_why IS NOT ? ORDER BY id
         """,
-        (WITHDRAWN,),
+        (json.dumps(list(by_id)), WITHDRAWN),
     ):
         corrected = by_id.get(row["corrects_id"])
         if corrected is not None and not is_conversation_locked(conn, config, str(row["from_conversation"])):

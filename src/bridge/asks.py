@@ -1145,9 +1145,13 @@ def is_claim_locked(conn: sqlite3.Connection, config: Config, ask_id: int) -> bo
 
 
 def _is_evidence_locked(conn: sqlite3.Connection, config: Config, ask: Ask) -> bool:
+    return is_verification_locked(conn, config, ask.id)
+
+
+def is_verification_locked(conn: sqlite3.Connection, config: Config, ask_id: int) -> bool:
     """By the verifying conversation; one not stored (verified before it was) counts as locked, since a retired
     verifier's handle no longer leads to its tab."""
-    return _is_conversation_column_locked(conn, config, ask.id, "evidence_conversation")
+    return _is_conversation_column_locked(conn, config, ask_id, "evidence_conversation")
 
 
 def _is_conversation_column_locked(conn: sqlite3.Connection, config: Config, ask_id: int, column: str) -> bool:
