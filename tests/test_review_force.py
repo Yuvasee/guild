@@ -76,6 +76,7 @@ def test_the_approval_is_posted_on_the_read_head_over_ssh_recorded_and_marked(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     conn = setup_pr(tmp_path, bot_approved=True, bot_cleared=True, approved_by=("mira",), merge_state="CLEAN")
+    conn.execute("UPDATE review_prs SET reviewed_at = 1")  # the owner published it, so only the order stops a merge
     assert map_row_to_auto_merge_block(FORCE, read_row(conn), []) is None
 
     ssh = run_command(conn, heads=("a1", "b2"))
