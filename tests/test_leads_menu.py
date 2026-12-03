@@ -108,7 +108,7 @@ renderLeads();
 eq(all(list.children[0], "work")[0].open, false);
 
 // Opened, the panel sits under the bar and never runs past the window's bottom.
-placeLeadsPanel();
+placeBarPanels();
 eq(panel.style.top, "46px");
 eq(panel.style.maxHeight, "742px");
 // A low disk warning sits in the closed menu, so the menu's button carries it.
@@ -120,7 +120,7 @@ renderLaptop();
 eq(menu.classList.contains("laptop-bad"), false);
 
 window.innerHeight = 30;
-placeLeadsPanel();
+placeBarPanels();
 eq(panel.style.maxHeight, "0px");
 """
 

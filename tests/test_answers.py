@@ -243,7 +243,7 @@ def test_the_page_puts_answers_beside_questions_and_calls_them_questions() -> No
     assert '<div id="top-pair">' in page and "<h2>Questions</h2>" in page and "<h2>Answers</h2>" in page
     assert page.index('id="needs"') < page.index('id="answers"') < page.index('id="queue"')
     assert "Needs you" not in page
-    assert 'querySelectorAll("main section.section")' in page, "both columns keep their section tabs"
+    assert 'querySelectorAll("main section.section:not(#bar-end *)")' in page, "both columns keep their section tabs"
 
 
 def test_cli_verify_never_posts_to_answers_and_the_summary_goes_to_the_assistant(

@@ -293,14 +293,25 @@ header .end { margin-left: auto; }
 .lead .asks { font-size: 12px; color: var(--soft); white-space: nowrap; cursor: help; }
 .lead .asks.late { color: var(--stuck); font-weight: 600; }
 
-/* The Leads menu sits in the bar, which scrolls sideways on a narrow screen and would clip a panel inside it, so the
-   panel is fixed to the window and placeLeadsPanel puts it under the bar. */
-#leads > summary { padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); white-space: nowrap; }
-#leads > summary:hover, #leads[open] > summary { color: var(--ink); }
-#leads[open] > summary { background: var(--row); }
+/* The Leads and Menu menus sit in the bar, which scrolls sideways on a narrow screen and would clip a panel inside it,
+   so each panel is fixed to the window and placeBarPanels puts it under the bar. */
+/* Inline-block, not the pop's flex: a flex box drops the spaces between its text and spans ("Leads· 2 working"). */
+#bar-end > details > summary { display: inline-block; padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); white-space: nowrap; }
+#bar-end > details > summary:hover, #bar-end > details[open] > summary { color: var(--ink); }
+#bar-end > details[open] > summary { background: var(--row); }
 #leads > summary .stuck, #leads.laptop-bad > summary { color: var(--stuck); font-weight: 600; }
 /* Right-aligned with the page's text column: main is at most 1680px wide and centred, with --gutter inside. */
-#leads > .menu { position: fixed; z-index: 10; top: 48px; right: calc(max(0px, (100vw - 1680px) / 2) + var(--gutter)); width: min(640px, calc(100vw - 2 * var(--gutter))); overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 4px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); font-size: 13px; line-height: 1.5; }
+#bar-end > details > .menu { position: fixed; z-index: 10; top: 48px; right: calc(max(0px, (100vw - 1680px) / 2) + var(--gutter)); width: min(640px, calc(100vw - 2 * var(--gutter))); overflow-y: auto; overscroll-behavior: contain; padding: 8px 0 4px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); font-size: 13px; line-height: 1.5; color: var(--ink); }
+/* The rest of the page, one part at a time: the chat needs the width, so this panel is wider. */
+#bar-end > #more-sections > .menu { width: min(860px, calc(100vw - 2 * var(--gutter))); padding: 0 16px 12px; }
+#more-sections .items { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -16px 12px; padding: 8px 12px; background: var(--raise); border-bottom: 1px solid var(--line); }
+#more-sections .items button { padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); }
+#more-sections .items button:hover { color: var(--ink); }
+#more-sections .items button[aria-pressed="true"] { background: var(--row); color: var(--ink); font-weight: 600; }
+#more-sections .items button:disabled { color: var(--faint); cursor: default; }
+#more-sections .section { display: none; margin: 0; max-width: none; }
+#more-sections .menu[data-shown="spend"] #spend, #more-sections .menu[data-shown="resources"] #resources,
+#more-sections .menu[data-shown="chat"] #chat { display: block; }
 #laptop { margin: 0; padding: 0 12px 6px; font-size: 12px; color: var(--soft); }
 #laptop > summary { cursor: pointer; }
 #laptop.bad > summary { color: var(--stuck); font-weight: 600; }
@@ -486,8 +497,8 @@ th.what { width: 32%; } th.who { width: 22%; } th.since { width: 44px; padding-r
 details { margin-top: 6px; font-size: 12px; color: var(--faint); }
 details summary { cursor: pointer; }
 details summary:hover { color: var(--soft); }
-details table { margin-top: 4px; color: var(--faint); }
-details td.what { color: var(--faint); font-weight: 400; }
+details:not(.pop) table { margin-top: 4px; color: var(--faint); }
+details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
 
 @media (max-width: 560px) {
   main { --gutter: 16px; padding: 18px var(--gutter) 64px; }
@@ -550,7 +561,23 @@ details td.what { color: var(--faint); font-weight: 400; }
 <body>
 <main>
   <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="pages"><a href="/pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a><details id="links" class="pop" hidden><summary>Links ▾</summary><div class="panel"></div></details></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
-  <nav id="sections" aria-label="Sections"><span id="bar-end"><details id="leads" class="pop"><summary>Leads ▾</summary><div class="menu"><details id="laptop" hidden><summary></summary><div></div></details><div id="leads-list"></div></div></details><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
+  <nav id="sections" aria-label="Sections"><span id="bar-end"><details id="more-sections" class="pop"><summary>Menu ▾</summary><div class="menu" data-shown="chat"><div class="items"><button type="button" data-show="spend">Spend</button><button type="button" data-show="resources">Resources</button><button type="button" data-show="hotspots">Hotspots</button><button type="button" data-show="chat" aria-pressed="true">Team chat</button></div>
+  <section id="spend" class="section" hidden><header><h2>Spend this week</h2><span class="note" id="spend-note"></span></header><div class="body"></div></section>
+  <section id="resources" class="section" hidden><header><h2>Resources in use</h2></header><div class="body"></div></section>
+  <section id="chat" class="section"><header>
+    <h2>Team chat</h2>
+    <span class="note">newest first</span>
+    <span class="chips end" id="chips" style="margin-left:auto"></span>
+  </header>
+    <form class="compose" id="compose">
+      <textarea id="text" rows="1" placeholder="Write to the team; @name reaches a lead now"></textarea>
+      <button type="submit">Send</button>
+    </form>
+    <div class="input-error" id="compose-error" data-error-for="compose" role="alert" hidden></div>
+    <div id="replying" hidden></div>
+    <div class="body" id="room"></div>
+  </section>
+</div></details><details id="leads" class="pop"><summary>Leads ▾</summary><div class="menu"><details id="laptop" hidden><summary></summary><div></div></details><div id="leads-list"></div></div></details><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
 
   <!--
     A section: <section id=X class=section hidden><header><h2>…</h2></header><div class=body></div></section>,
@@ -571,21 +598,6 @@ details td.what { color: var(--faint); font-weight: 400; }
   </section>
   <section id="queue" class="section" data-tab="PRs" hidden><header><h2>PRs</h2><span class="note" id="priority"></span><span class="note end" id="queue-fresh"></span></header><div class="body"></div></section>
   <section id="colleagues" class="section" data-tab="Comments" hidden><header><h2>Colleague comments</h2><span class="note">on our PRs, only what waits for a reply, a draft or your choice</span></header><div class="body"></div></section>
-  <section id="spend" class="section" data-tab="Spend" hidden><header><h2>Spend this week</h2><span class="note" id="spend-note"></span></header><div class="body"></div></section>
-  <section id="resources" class="section" data-tab="Resources" hidden><header><h2>Resources in use</h2></header><div class="body"></div></section>
-  <section id="chat" class="section" data-tab="Chat"><header>
-    <h2>Team chat</h2>
-    <span class="note">newest first</span>
-    <span class="chips end" id="chips" style="margin-left:auto"></span>
-  </header>
-    <form class="compose" id="compose">
-      <textarea id="text" rows="1" placeholder="Write to the team; @name reaches a lead now"></textarea>
-      <button type="submit">Send</button>
-    </form>
-    <div class="input-error" id="compose-error" data-error-for="compose" role="alert" hidden></div>
-    <div id="replying" hidden></div>
-    <div class="body" id="room"></div>
-  </section>
 </main>
 <script>
 "use strict";
@@ -1801,16 +1813,39 @@ function renderLeads() {
   panel.scrollTop = scrolled;
 }
 
-function placeLeadsPanel() {
-  const menu = document.getElementById("leads");
-  if (!menu.open) return;
-  const top = document.getElementById("sections").getBoundingClientRect().bottom + 6;
-  const panel = menu.children[1];
-  panel.style.top = top + "px";
-  panel.style.maxHeight = Math.max(0, window.innerHeight - top - 12) + "px";
+function placeBarPanels() {
+  for (const menu of [document.getElementById("leads"), document.getElementById("more-sections")]) {
+    if (!menu.open) continue;
+    const top = document.getElementById("sections").getBoundingClientRect().bottom + 6;
+    const panel = menu.children[1];
+    panel.style.top = top + "px";
+    panel.style.maxHeight = Math.max(0, window.innerHeight - top - 12) + "px";
+  }
 }
-document.getElementById("leads").addEventListener("toggle", placeLeadsPanel);
-globalThis.addEventListener?.("resize", placeLeadsPanel);
+document.getElementById("leads").addEventListener("toggle", placeBarPanels);
+document.getElementById("more-sections").addEventListener("toggle", placeBarPanels);
+globalThis.addEventListener?.("resize", placeBarPanels);
+
+// Hotspots live at the end of Resources, so their item shows Resources and scrolls to them.
+function showMoreSection(item) {
+  const panel = document.getElementById("more-sections").children[1];
+  panel.dataset.shown = item === "hotspots" ? "resources" : item;
+  for (const button of panel.querySelectorAll(".items button")) button.setAttribute("aria-pressed", String(button.dataset.show === item));
+  const hotspots = document.getElementById("hotspots");
+  panel.scrollTop = item === "hotspots" && hotspots ? hotspots.offsetTop - panel.querySelector(".items").offsetHeight : 0;
+}
+for (const button of document.querySelectorAll("#more-sections .items button")) button.onclick = () => showMoreSection(button.dataset.show);
+
+// An item whose part has nothing to show is greyed out.
+function renderMoreSectionItems() {
+  const empty = {
+    spend: document.getElementById("spend").hidden,
+    resources: document.getElementById("resources").hidden,
+    hotspots: !(state.hotspots && state.hotspots.resources.length),
+    chat: false,
+  };
+  for (const button of document.querySelectorAll("#more-sections .items button")) button.disabled = empty[button.dataset.show];
+}
 
 function renderChips() {
   const box = document.getElementById("chips");
@@ -2018,16 +2053,18 @@ function renderDay(name, items) {
   return day;
 }
 
-// What arrives above a reader moves the page, so their place is a chat item and not a pixel offset.
+// What arrives above a reader moves the chat in its panel, so their place is a chat item and not a pixel offset.
 function keepReaderInPlace(render) {
+  const panel = document.getElementById("more-sections").children[1];
   const items = () => [...document.querySelectorAll("#room [data-key]")];
-  const reading = document.getElementById("room").getBoundingClientRect().top < 0;
-  const visible = reading ? items().find((node) => node.getBoundingClientRect().bottom > 0) : null;
+  const edge = panel.getBoundingClientRect().top + panel.querySelector(".items").offsetHeight;
+  const reading = panel.scrollTop > 0 && document.getElementById("room").getBoundingClientRect().top < edge;
+  const visible = reading ? items().find((node) => node.getBoundingClientRect().bottom > edge) : null;
   const top = visible ? visible.getBoundingClientRect().top : 0;
   const key = visible ? visible.dataset.key : null;
   render();
   const again = key && items().find((node) => node.dataset.key === key);
-  if (again) window.scrollBy(0, again.getBoundingClientRect().top - top);
+  if (again) panel.scrollTop += again.getBoundingClientRect().top - top;
 }
 
 function claimTable(claims) {
@@ -2064,6 +2101,7 @@ function countTable(label, rows, cell) {
 // Claims refused, or taken by force, in the last 7 days: where sessions keep meeting, and which teams.
 function hotspotsBlock(hotspots) {
   const block = el("div");
+  block.id = "hotspots";
   block.append(el("h3", "", "Hotspots, last 7 days"));
   block.append(countTable("Resource", hotspots.resources, (row) => {
     const link = linkTo(row.url, row.label);
@@ -3322,7 +3360,7 @@ document.addEventListener("keydown", (event) => {
 
 // Tabs come from the sections themselves, so the bar follows the page's own order and list.
 function renderSectionTabs() {
-  const tabs = [...document.querySelectorAll("main section.section")].map((section) => {
+  const tabs = [...document.querySelectorAll("main section.section:not(#bar-end *)")].map((section) => {
     const tab = el("a", null, section.dataset.tab || section.querySelector("h2").textContent);
     tab.href = "#" + section.id;
     return tab;
@@ -3348,7 +3386,7 @@ document.addEventListener("scroll", () => {
   requestAnimationFrame(() => {
     sectionNavQueued = false;
     renderSectionNav();
-    placeLeadsPanel();
+    placeBarPanels();
   });
 }, { passive: true });
 
@@ -3427,7 +3465,7 @@ function renderColleagueComments() {
   box.replaceChildren(...nodes);
 }
 
-const RENDERERS = [renderNeeds, renderAnswers, renderBoxes, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderBatching, renderLinks, renderLaptop, renderVerdict, renderSectionNav, placeLeadsPanel];
+const RENDERERS = [renderNeeds, renderAnswers, renderBoxes, renderAsks, renderQueue, renderColleagueComments, renderLeads, renderRoom, renderResources, renderSpend, renderWatchers, renderBatching, renderLinks, renderLaptop, renderVerdict, renderSectionNav, renderMoreSectionItems, placeBarPanels];
 
 let refreshing = false;
 async function refresh() {
