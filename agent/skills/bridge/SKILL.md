@@ -293,10 +293,11 @@ guild ask list [--owner X] [--all] [--json]; guild ask show N    # show has the 
 
 ## Published pages (`bridge page`)
 
-A page published as a claude.ai artifact lives on one Anthropic account; its source and its bridge link outlive it.
-Keep the source in `<pages folder>/<slug>/`, the folder your role names (never /tmp), register it with
-`bridge page add <slug> --title "…" --source <pages folder>/<slug> [--url <claude.ai artifact url>]`, and after
-each publish run `bridge page set-url <slug> <url>`. `page add` writes the shared doc style (a magazine look:
+/p/<slug> serves the page from its local source files only, never a hosted copy; sharing a page in bridge only marks
+it shared. A claude.ai artifact copy is optional and lives on one Anthropic account; the source and the bridge link
+outlive it. Keep the source in `<pages folder>/<slug>/`, the folder your role names (never /tmp), register it with
+`bridge page add <slug> --title "…" --source <pages folder>/<slug> [--url <claude.ai artifact url>]`, and if you
+publish such a copy, run `bridge page set-url <slug> <url>` after each publish. `page add` writes the shared doc style (a magazine look:
 h1 band, numbered h2s, zebra tables, code highlighting, link, path and evidence roles, no borders) into the page's HTML
 file, and /p/<slug> serves the page with the current one; publish the file after it, or republish. It also removes
 what bridge adds when serving (contents bar, viewer, theme choice) from a copy saved off a served page, and renders the
