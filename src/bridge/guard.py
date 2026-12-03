@@ -1119,9 +1119,15 @@ def is_owner_reviewed_row(row: sqlite3.Row) -> bool:
     return row["reviewed_at"] is not None or row["approval_waived_at"] is not None or has_merge_ok_at_head(row)
 
 
-def is_held_by_repo_setting(config: Config, row: sqlite3.Row) -> bool:
-    """Its repo's autonomy merge setting is hold and the owner has not reviewed it: no merge stands in for them."""
-    return config.autonomy_for("merge", str(row["repo"])) == "hold" and not is_owner_reviewed_row(row)
+def is_waiting_for_owner_review(config: Config, row: sqlite3.Row) -> bool:
+    """The automatic merger waits for the owner's Publish, Merge press or waiver, as a lead's merge does, unless its
+    repo's autonomy merge setting is alone. A backport, which gets no Publish, waits for it only where it is hold."""
+    from bridge.backport import is_backport_base
+
+    setting = config.autonomy_for("merge", str(row["repo"]))
+    if setting == "alone" or is_owner_reviewed_row(row):
+        return False
+    return setting == "hold" or not is_backport_base(config.backport_bases, str(row["base"]))
 
 
 def map_row_to_merge_facts(
@@ -1487,11 +1493,10 @@ def map_live_threads_to_merge_block(row: sqlite3.Row, his_threads: int) -> str |
 
 
 def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeFacts") -> MergeRefusal | None:
-    """The guard's check under the owner's standing rule for merging without them, on facts just read from GitHub.
-    Their review is replaced by the rule, unless the repo's autonomy merge setting is "hold": a colleague's approval
-    (the review bot's alone or a waiver does not count), the review bot's review of the head without changes asked,
-    GitHub's CLEAN, the head the queue read, and a base that is the default branch or a backport branch. None: it may
-    merge."""
+    """The guard's check under the owner's standing rule for merging by itself, on facts just read from GitHub: the
+    owner's review (see is_waiting_for_owner_review), a colleague's approval (the review bot's alone or a waiver does
+    not count), the review bot's review of the head without changes asked, GitHub's CLEAN, the head the queue read,
+    and a base that is the default branch or a backport branch. None: it may merge."""
     from bridge.backport import is_backport_base
 
     ref = str(row["ref"])
@@ -1505,7 +1510,7 @@ def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeF
         live.checks,
         live.merge_state,
         block,
-        owner_reviewed=not is_held_by_repo_setting(config, row),
+        owner_reviewed=not is_waiting_for_owner_review(config, row),
         colleague_block=colleague,
     )
     waits = list(list_merge_waits(facts))
@@ -1528,7 +1533,7 @@ def find_ci_blocked_by(row: sqlite3.Row, waits: tuple[str, ...], head_oid: str |
 
 def map_merge_blocks_to_lines(refusals: list[MergeRefusal], owner: str, owner_at_start: str) -> list[str]:
     rule = (
-        f"{owner_at_start}'s rule: a PR merges once {owner} has reviewed it (Publish or a recorded decision; not "
+        f"{owner_at_start}'s rule: a PR merges once {owner} published it or pressed Merge (or waived its approval; not "
         "needed where its repo's autonomy merge setting is alone) and it is approved on GitHub (a colleague or the "
         "review bot), CI is green or absent, it is not a draft and has no conflicts, no comment or thread of "
         f"{owner}'s is open, and every colleague's thread is resolved or answered and their comments answered (an "
@@ -1568,8 +1573,8 @@ def map_wait_to_reason(wait: str, refusal: MergeRefusal, owner: str) -> str:
         )
     if wait == NOT_OWNER_REVIEWED:
         return (
-            f"{owner} has not reviewed it (no Publish, no recorded decision); a colleague's or the bot's approval "
-            "does not stand in"
+            f"it waits for {owner} to publish it or press Merge (or waive its approval); a colleague's or the bot's "
+            "approval does not stand in"
         )
     if wait == WAITS_ON_PR and refusal.waits_on:
         return f"{refusal.waits_on} (the PRs its body names merge first, or together once all are ready)"

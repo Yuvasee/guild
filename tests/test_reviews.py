@@ -2243,7 +2243,8 @@ def test_an_approved_green_pr_waits_for_owners_review_then_is_ready_and_its_owne
         add_session(conn, "c1", "worker", branch="dev/x")
     view, sent = ready_view(conn)
     assert view["merge_path"] is None and view["group"] == "waiting" and sent == []
-    assert view["approvers"] == ["mira"] and view["approval_left"] == "your review" and view["can_publish"]
+    assert view["approvers"] == ["mira"] and view["can_publish"]
+    assert view["approval_left"] == "ready: publish or press Merge"
     with transaction(conn):
         conn.execute("UPDATE review_prs SET reviewed_at = 600, reviewed_by = 'theo'")
     view, sent = ready_view(conn)

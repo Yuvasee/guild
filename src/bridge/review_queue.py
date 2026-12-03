@@ -83,7 +83,7 @@ _GROUP_ORDER = (WAITING_FOR_YOU, READY, BACKPORTS, PUBLISHED, DRAFTS)
 CI_RED_STATES = ("FAILURE", "ERROR")
 _PERMALINK_TS_RE = re.compile(r"/archives/\w+/p(\d{10})(\d{6})(?:\D|$)")
 _APPROVAL_LEFT = {
-    NOT_OWNER_REVIEWED: "your review",
+    NOT_OWNER_REVIEWED: "ready: publish or press Merge",
     HELD: "held for your review",
     OWNER_COMMENTS_OPEN: "your comments open",
     COLLEAGUE_COMMENTS_OPEN: "colleague's comments open",
@@ -132,6 +132,8 @@ def map_row_to_approval_left(
     if threads_to_resolve:
         return "resolve your threads"
     waits = list_merge_waits(map_row_to_merge_facts(config, row, row["merge_block"], waits_on))
+    # The owner's word is the step left once the rest is done, so any other wait shows first.
+    waits = tuple(sorted(waits, key=lambda wait: wait == NOT_OWNER_REVIEWED))
     # A wait this table lacks is shown by its own name: one unknown wait must not take the whole page down.
     return _APPROVAL_LEFT.get(waits[0], waits[0]) if waits else "ready to merge (lead)"
 
@@ -203,8 +205,8 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "Open: not a draft on GitHub, not published and not ready to merge, or held by its lead for your own "
             "review until you comment or review on GitHub or it is published. Ready to merge "
             f"(lead): approved on GitHub (a colleague or {config.review_bot_name}), CI green or none, not a draft, no "
-            "conflicts, and "
-            "no comment of yours open; its lead merges it without your review or a post, and is told once. Published: "
+            "conflicts, no comment of yours open, and you published it or pressed Merge (not needed where its repo's "
+            "merge setting is alone); its lead merges it and is told once. Published: "
             "you pressed Publish, or a post is on record. In progress: drafts on GitHub, whose owners are "
             "asked once to mark them ready there when they are, and PRs not yet past their gates (CI, review bot, "
             "missing reviews).",

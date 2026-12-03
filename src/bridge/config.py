@@ -299,7 +299,8 @@ class Config:
     diagrams and code blocks do not."""
     auto_merge: str = "off"
     """off, dry-run (logs what it would merge) or on: bridge merges a queue PR by itself under the owner's standing
-    rule (a colleague approved, CI green, the review bot cleared the head, no PR it merges after open)."""
+    rule (the owner published it or pressed Merge, a colleague approved, CI green, the review bot cleared the head, no
+    PR it merges after open)."""
     autonomy: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
     """The keys set in [autonomy] except auto_merge, which the table sets in auto_merge above."""
     autonomy_repos: Mapping[str, Mapping[str, str]] = field(default_factory=lambda: MappingProxyType({}))

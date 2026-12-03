@@ -556,7 +556,8 @@ def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     assert "Typing in your tab is Sam: answer there; send aide one line per decision." in role
     assert "run independent pieces in parallel workers, never queued; inline/subagent only for a quick lookup." in role
     assert "approved (ReviewBot too)" in role and "- Pages: source in ~/pages/<slug>/" in role
-    assert "Sam resolved their threads" in role and "Sam's review unless repo autonomy merge is alone" in role
+    assert "Sam's threads resolved" in role
+    assert "Merge your PR only after Sam's Publish or Merge (not if repo autonomy merge is alone)" in role
     assert "\n\n" not in role and "{" not in role
 
 
@@ -574,7 +575,7 @@ def test_overlay_slots_put_the_installs_own_lines_where_the_generic_role_has_non
         "- A second house line.",
     ]
     assert house.index(added[0]) == generic.index(next(g for g in generic if g.startswith("- Linear, your scope"))) + 1
-    merge = next(i for i, g in enumerate(house) if g.startswith("- Merge your own PR"))
+    merge = next(i for i, g in enumerate(house) if g.startswith("- Merge your PR"))
     assert house[merge - 2 : merge] == added[2:]
 
 

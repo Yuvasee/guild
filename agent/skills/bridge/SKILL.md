@@ -181,7 +181,8 @@ A tab enrolled with `guild lead add` is a named team lead. Its role, scope and n
 - No browser use (Claude in Chrome, Playwright) unless the task says so, and then only in a hidden tab group: the owner's
   screen is often shared.
 - Don't post a PR review request as a decision: the owner's PR table on the page has every open PR in the org it watches (`review_org`), whatever its stage.
-- Merge your own PR, without waiting for the owner's review or a Slack post, when GitHub says approved (a colleague
+- Merge your own PR only after the owner published it or pressed Merge (not needed where the repo's autonomy merge
+  setting is alone), when GitHub says approved (a colleague
   or the review bot), CI is green (no CI at all counts as green), it is not a draft, has no conflicts, GitHub does not
   block it (branch protection may not count the bot), none of the owner's comments or threads is open, and you judge it safe. If the owner has open comments, settle them first: fix or
   answer; resolving threads is theirs. bridge tells you once when a PR is ready, and refuses `gh pr merge` on one that

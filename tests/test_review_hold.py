@@ -43,7 +43,7 @@ def test_a_held_approved_green_pr_waits_for_the_owner_and_its_lead_hears_once_th
     conn = setup_pr(tmp_path, approved_by=("mira",))
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
-    assert ready_view(conn)[0]["approval_left"] == "your review"
+    assert ready_view(conn)[0]["approval_left"] == "ready: publish or press Merge"
     hold(conn)
 
     view, sent = ready_view(conn)
@@ -55,7 +55,8 @@ def test_a_held_approved_green_pr_waits_for_the_owner_and_its_lead_hears_once_th
 
     store(conn, comment("p3", at=2000, body="Looks right, merge it"), comment("p4", at=2200, body="🤖 Claude: Ok."))
     view, sent = ready_view(conn)
-    assert view["held"] is None and view["merge_path"] is None and view["approval_left"] == "your review"
+    assert view["held"] is None and view["merge_path"] is None
+    assert view["approval_left"] == "ready: publish or press Merge"
     with transaction(conn):
         record_publish(conn, Config(), REF, "theo", 2200)
     view, sent = ready_view(conn)
@@ -104,7 +105,7 @@ def test_a_hold_needs_a_reason_an_open_pr_and_unhold_needs_a_hold(tmp_path: Path
     assert (row["held_at"], row["held_why"]) == (1500, "second reason")
     with transaction(conn):
         record_unhold(conn, Config(), REF)
-    assert ready_view(conn)[0]["approval_left"] == "your review"
+    assert ready_view(conn)[0]["approval_left"] == "an approval", "the owner's word shows once the rest is done"
 
 
 def test_the_merge_guard_refuses_a_held_pr_without_asking_github(tmp_path: Path) -> None:

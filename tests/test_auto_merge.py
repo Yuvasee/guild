@@ -24,10 +24,12 @@ LIVE = LiveMergeFacts(
 MERGED = json.dumps({"state": "MERGED", "mergeCommit": {"oid": "c0ffee1234"}})
 
 
-def setup(tmp_path: Path, *prs: Any) -> Any:
+def setup(tmp_path: Path, *prs: Any, published: bool = True) -> Any:
     conn = connect(tmp_path / "t.db")
     with transaction(conn):
         store_open_prs(conn, list(prs) or [make_pr(**CLEAN)], 500)
+        if published:
+            conn.execute("UPDATE review_prs SET reviewed_at = 400, reviewed_by = 'theo'")
         add_session(conn, "c1", "worker", branch="dev/x")
         add_session(conn, "c2", "lead-x", surface="s-lead")
     return conn
@@ -108,19 +110,54 @@ def test_a_clean_pr_merges_once_with_a_feed_line_and_its_lead_told_merged_not_de
     assert run(conn).merges == [], "never the same head twice"
 
 
-def test_a_repo_whose_merge_setting_is_hold_merges_only_after_the_owners_review(tmp_path: Path) -> None:
-    conn = setup(tmp_path)
-    held = with_autonomy(ON, {"repo": {"org/APP": {"merge": "hold"}}})
-    assert "its repo's autonomy merge setting is hold" in (map_row_to_auto_merge_block(held, row(conn)) or "")
-    refusal = find_standing_rule_block(held, row(conn), LIVE)
+def test_an_approved_green_pr_the_owner_has_not_published_waits_for_publish_or_merge(tmp_path: Path) -> None:
+    conn = setup(tmp_path, published=False)
+    assert map_row_to_auto_merge_block(ON, row(conn)) == "waits for Theo to publish it or press Merge"
+    refusal = find_standing_rule_block(ON, row(conn), LIVE)
     assert refusal is not None and refusal.waits == (NOT_OWNER_REVIEWED,)
-    assert run(conn, held).merges == []
-    free = with_autonomy(ON, {"merge": "hold", "repo": {"Org/app": {"merge": "after-review"}}})
-    assert map_row_to_auto_merge_block(free, row(conn)) is None
+    assert map_db_to_dry_run(conn, ON) == [(REF, "waits for Theo to publish it or press Merge")]
+    assert run(conn).merges == []
     with transaction(conn):
-        conn.execute("UPDATE review_prs SET reviewed_at = 900")
-    assert map_row_to_auto_merge_block(held, row(conn)) is None
-    assert len(run(conn, held).merges) == 1
+        conn.execute("UPDATE review_prs SET post_state = 'external'")
+    assert run(conn).merges == [], "a post anyone made in the channel is not the owner's word"
+
+
+@pytest.mark.parametrize(
+    "owner_word",
+    ["reviewed_at = 900", "merge_ok_oid = 'a1'"],
+    ids=["published", "merge-pressed"],
+)
+def test_the_owners_publish_or_merge_press_lets_it_merge(tmp_path: Path, owner_word: str) -> None:
+    conn = setup(tmp_path, published=False)
+    with transaction(conn):
+        conn.execute(f"UPDATE review_prs SET {owner_word}")
+    assert map_row_to_auto_merge_block(ON, row(conn)) is None
+    assert len(run(conn).merges) == 1
+
+
+def test_a_merge_press_for_an_older_head_does_not_count(tmp_path: Path) -> None:
+    conn = setup(tmp_path, published=False)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET merge_ok_oid = 'old'")
+    assert run(conn).merges == []
+
+
+def test_a_repo_whose_merge_setting_is_alone_merges_without_the_owners_word(tmp_path: Path) -> None:
+    conn = setup(tmp_path, published=False)
+    alone = with_autonomy(ON, {"repo": {"org/APP": {"merge": "alone"}}})
+    assert map_row_to_auto_merge_block(alone, row(conn)) is None
+    assert len(run(conn, alone).merges) == 1
+
+
+def test_a_backport_keeps_its_rule_and_waits_for_the_owner_only_where_merge_is_hold(tmp_path: Path) -> None:
+    conn = setup(tmp_path, make_pr(**CLEAN, base="release/1"), published=False)
+    config = replace(ON, backport_bases=("release/*",))
+    live = replace(LIVE, base="release/1")
+    assert map_row_to_auto_merge_block(config, row(conn)) is None, "a backport is never published"
+    held = with_autonomy(config, {"repo": {"org/APP": {"merge": "hold"}}})
+    assert map_row_to_auto_merge_block(held, row(conn)) == "waits for Theo to publish it or press Merge"
+    assert run(conn, held, live).merges == []
+    assert len(run(conn, config, live).merges) == 1
 
 
 def test_at_most_one_merge_per_round(tmp_path: Path) -> None:

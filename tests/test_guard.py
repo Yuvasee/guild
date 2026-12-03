@@ -285,8 +285,10 @@ def test_a_merge_waits_for_approval_owners_comments_and_green_ci_by_number_and_b
         store_open_prs(conn, [make_pr(ref="pr:Acme/Web#12", repo="Acme/Web", number=12, head="feat/x")], 500)
         conn.execute("INSERT OR REPLACE INTO review_poll (id, ok_at) VALUES (1, ?)", (now,))
     update("UPDATE review_prs SET merge_block = NULL")
-    assert "Acme/Web#12 is not mergeable yet: the owner has not reviewed it" in refusal("gh pr merge 12")
-    update("""UPDATE review_prs SET approved_by = '["mira"]'""")
+    assert "Acme/Web#12 is not mergeable yet: it waits for the owner to publish it or press Merge" in refusal(
+        "gh pr merge 12"
+    )
+    update("""UPDATE review_prs SET approved_by = '["mira"]', bot_cleared = 1, merge_state = 'CLEAN'""")
     assert "a colleague's or the bot's approval does not stand in" in refusal("gh pr merge 12")
     update("UPDATE review_prs SET approved_by = '[]', reviewed_at = 600")
     assert "Acme/Web#12 is not mergeable yet: not approved." in refusal("gh pr merge 12")
