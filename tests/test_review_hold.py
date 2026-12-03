@@ -10,6 +10,7 @@ from test_leads import Team
 from test_reviews import CONFIG, REF, add_session, comment, make_pr, ready_view, setup_pr, store
 
 from bridge.attention import Project, map_page_to_ranked_page
+from bridge.auto_merge import map_row_to_auto_merge_block
 from bridge.config import Config
 from bridge.db import connect, transaction
 from bridge.gitinfo import RepoFacts
@@ -26,7 +27,7 @@ from bridge.guard import (
     map_merge_blocks_to_lines,
 )
 from bridge.hooks import handle_pre_tool_use
-from bridge.review_merge import store_merge_blocks
+from bridge.review_merge import MergeOkRefused, record_merge_ok, store_merge_blocks
 from bridge.review_post import ReviewError, record_hold, record_publish, record_published_elsewhere, record_unhold
 from bridge.review_queue import WAITING_FOR_YOU, map_db_to_reviews
 from bridge.reviews import store_open_prs
@@ -64,7 +65,7 @@ def test_a_held_approved_green_pr_waits_for_the_owner_and_its_lead_hears_once_th
 
 
 @pytest.mark.parametrize(("publish", "group"), [("page", READY), ("post", "published")])
-def test_publishing_ends_a_hold_and_a_published_pr_cannot_be_held(tmp_path: Path, publish: str, group: str) -> None:
+def test_publishing_after_a_hold_ends_it(tmp_path: Path, publish: str, group: str) -> None:
     conn = setup_pr(tmp_path, approved_by=("mira",))
     hold(conn)
     with transaction(conn):
@@ -75,8 +76,40 @@ def test_publishing_ends_a_hold_and_a_published_pr_cannot_be_held(tmp_path: Path
 
     view, _ = ready_view(conn)
     assert view["held"] is None and view["group"] == group, "only the owner's Publish, not a post, makes it ready"
-    with pytest.raises(ReviewError, match="already published"):
-        hold(conn)
+
+
+@pytest.mark.parametrize("publish", ["page", "post"])
+def test_a_published_pr_held_stays_held_on_every_merge_path_until_unheld(tmp_path: Path, publish: str) -> None:
+    conn = setup_pr(tmp_path, approved_by=("mira",), bot_cleared=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        if publish == "page":
+            record_publish(conn, Config(), REF, "theo", 1400)
+        else:
+            record_published_elsewhere(conn, Config(), REF, "https://x.slack.com/archives/C1/p1", 1400)
+    hold(conn)
+
+    view, sent = ready_view(conn)
+    assert view["held"] == "held for the owner" and view["merge_path"] is None and sent == []
+    row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (REF,)).fetchone()
+    assert map_row_to_auto_merge_block(CONFIG, row) == "held for the owner's review"
+    with pytest.raises(MergeOkRefused, match="is held for the owner's review"), transaction(conn):
+        record_merge_ok(conn, CONFIG, REF, "a1", "theo", 1700)
+    with transaction(conn):
+        conn.execute("INSERT OR REPLACE INTO review_poll (id, ok_at) VALUES (1, 1000)")
+    targets = [Target(REF.lower(), "gh pr merge")]
+    with mock.patch("bridge.review_github.fetch_merge_facts") as fetch:
+        [refused] = find_merge_blocks(conn, CONFIG, targets, 1000)
+    fetch.assert_not_called()
+    assert refused.waits == (HELD,)
+
+    with transaction(conn):
+        record_unhold(conn, Config(), REF)
+    view, sent = ready_view(conn)
+    if publish == "page":
+        assert view["held"] is None and view["merge_path"] == READY and len(sent) == 1
+    else:
+        assert view["held"] is None and view["approval_left"] == "ready: publish or press Merge", "a post is no word"
 
 
 def test_a_published_pr_never_shows_as_waiting_even_with_a_stale_hold(tmp_path: Path) -> None:

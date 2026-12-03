@@ -197,8 +197,9 @@ def record_published_elsewhere(conn: sqlite3.Connection, config: Config, ref: st
 
 
 def record_hold(conn: sqlite3.Connection, config: Config, ref: str, why: str, by: str, now: int) -> None:
-    """Its lead keeps it for the owner's own review: it waits in Open and bridge refuses its merge until the owner
-    reviews it, it is published, or the hold is lifted. Holding it again only changes why."""
+    """Its lead keeps it for the owner's own review, a published PR too: bridge refuses its merge, the automatic one
+    and the Merge button's too, until the owner comments, reviews or publishes it after the hold, or it is lifted.
+    Holding it again only changes why."""
     text = " ".join(why.split())
     if not text:
         raise ReviewError(f"say why {config.owner_name} reviews it")
@@ -207,8 +208,6 @@ def record_hold(conn: sqlite3.Connection, config: Config, ref: str, why: str, by
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ? AND closed_at IS NULL", (ref,)).fetchone()
     if row is None:
         raise ReviewError(f"{ref} is not an open PR in the queue")
-    if row["reviewed_at"] is not None or is_published_elsewhere(row):
-        raise ReviewError(f"already published, so {config.owner_name}'s review is done")
     if row["draft"]:
         raise ReviewError(f"a draft waits for {config.owner_name} only once ready: gh pr ready first, then hold it")
     # Told again once the hold ends, so its lead learns it may merge.

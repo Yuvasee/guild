@@ -199,12 +199,13 @@ def store_merge_blocks(conn: sqlite3.Connection, config: Config) -> None:
 
 
 def end_reviewed_holds(conn: sqlite3.Connection) -> None:
-    """A hold waits for the owner's review: their comment or review on GitHub after it, or the PR published."""
+    """A hold waits for the owner's review given after it: their comment or review on GitHub, or the PR published. A
+    PR published before the hold stays held."""
     conn.execute(
         """
         UPDATE review_prs SET held_at = NULL, held_by = NULL, held_why = NULL
         WHERE held_at IS NOT NULL AND (
-            reviewed_at IS NOT NULL OR post_state = 'external'
+            reviewed_at >= held_at OR (post_state = 'external' AND post_at >= held_at)
             OR EXISTS (SELECT 1 FROM review_comments c
                        WHERE c.ref = review_prs.ref AND c.verdict = ? AND c.created_at >= review_prs.held_at)
         )
@@ -332,6 +333,11 @@ def record_merge_ok(
     siblings = load_open_siblings(conn, row)
     if not can_ok_merge(config, row, siblings):
         raise MergeOkRefused(f"{ref} cannot get a merge OK: {map_row_to_merge_ok_needs(row, siblings)}")
+    if row["held_at"] is not None:
+        raise MergeOkRefused(
+            f"{ref} is held for {config.owner_name}'s review ({row['held_why']}); comment or review on GitHub, or run "
+            "guild review unhold, first"
+        )
     if head_oid != row["head_oid"]:
         raise MergeOkRefused(f"{ref} has new commits since the page showed it; look at them first")
     if conn.execute("SELECT 1 FROM review_merge_oks WHERE ref = ? AND head_oid = ?", (ref, head_oid)).fetchone():
