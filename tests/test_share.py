@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import re
@@ -19,7 +20,7 @@ from test_sandbox_card import COMMENT, PASSWORD, fake_comment
 from bridge import serve, share
 from bridge.config import load_config
 from bridge.db import transaction
-from bridge.doc_nav import convert_doc_to_viewable
+from bridge.doc_nav import convert_doc_to_viewable, convert_page_to_styled
 from bridge.pages import add_page
 from bridge.review_post import (
     ANSWER_LOST,
@@ -674,28 +675,56 @@ def test_with_dry_run_on_the_share_is_recorded_and_not_sent(
     assert dry.sent == [] and [entry["state"] for entry in read_shares(bridge_env)] == ["dry-run"]
 
 
-@pytest.mark.parametrize("where", ["script", "comment", "attribute", "folder file"])
-def test_a_long_page_with_a_secret_outside_its_text_is_not_sent_as_a_file(
+HIDDEN_TOKEN = "ghp_" + "a1B2" * 9
+# Each puts the token in the file but not in the page's text as a plain token, besides the escaped and split ones.
+TOKEN_PLACES: dict[str, tuple[str, dict[str, str]]] = {
+    "script": (f"<script>const key = '{HIDDEN_TOKEN}';</script>", {}),
+    "comment": (f"<!-- {HIDDEN_TOKEN} -->", {}),
+    "attribute": (f'<div data-key="{HIDDEN_TOKEN}"></div>', {}),
+    "escaped text": ("<p>" + HIDDEN_TOKEN.replace("_", "&#95;") + "</p>", {}),
+    "split text": ("<p>ghp_" + "<span>a1B2</span>" * 9 + "</p>", {}),
+    "text data url": (f'<a href="data:text/plain,{HIDDEN_TOKEN}">key</a>', {}),
+    "base64 data url": (
+        f'<script src="data:text/javascript;base64,{base64.b64encode(HIDDEN_TOKEN.encode()).decode()}"></script>',
+        {},
+    ),
+    "folder script": ('<script src="app.js"></script>', {"app.js": f"const key = '{HIDDEN_TOKEN}';"}),
+    "unknown file type": ('<script src="app.cjs"></script>', {"app.cjs": f"const key = '{HIDDEN_TOKEN}';"}),
+    "big script": ('<script src="big.js"></script>', {"big.js": "//" + "x" * 3_000_000 + f"\n'{HIDDEN_TOKEN}'"}),
+    "stylesheet": ('<link rel="stylesheet" href="look.css">', {"look.css": f"/* {HIDDEN_TOKEN} */"}),
+}
+
+
+@pytest.mark.parametrize("where", list(TOKEN_PLACES))
+def test_a_long_page_with_a_secret_anywhere_in_its_file_is_not_sent(
     bridge_env: BridgeEnv, server: Server, tmp_path: Path, where: str
 ) -> None:
-    token = "ghp_" + "a1B2" * 9
-    hidden = {
-        "script": f"<script>const key = '{token}';</script>",
-        "comment": f"<!-- {token} -->",
-        "attribute": f'<div data-key="{token}"></div>',
-        "folder file": '<script src="app.js"></script>',
-    }[where]
+    hidden, files = TOKEN_PLACES[where]
     add_plan_page(bridge_env, tmp_path, LONG_PAGE + hidden)
-    if where == "folder file":
-        (tmp_path / "plan" / "app.js").write_text(f"const key = '{token}';\n")
+    for name, content in files.items():
+        (tmp_path / "plan" / name).write_text(content)
 
     preview = server.preview("/p/plan/", CHANNEL_ID)
     status, body = server.share("/p/plan/", CHANNEL_ID)
 
     assert not preview["ok"] and "a page with a secret is never shared" in preview["html"]
     assert status == 409 and "a page with a secret is never shared" in json.loads(body)["detail"]
-    assert token not in preview["html"] + body
+    assert HIDDEN_TOKEN not in preview["html"] + body
     assert server.slack.calls == []
+
+
+def test_a_long_page_as_bridge_registers_it_with_an_image_goes_as_a_file(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    image = base64.b64encode(bytes(range(256)) * 40).decode()
+    styled = convert_page_to_styled(f'<html><body>{LONG_PAGE}<img src="data:image/png;base64,{image}"></body></html>')
+    assert styled is not None
+    add_plan_page(bridge_env, tmp_path, styled)
+
+    preview = server.preview("/p/plan/", CHANNEL_ID)
+
+    assert preview["ok"], preview["html"]
+    assert "goes as a file" in preview["html"]
 
 
 def test_a_call_the_gate_refused_before_the_one_that_went_through_does_not_hide_its_answer() -> None:
@@ -722,7 +751,7 @@ def test_a_call_the_gate_refused_before_the_one_that_went_through_does_not_hide_
     assert read_tool_answer(unanswered, COMPLETE_UPLOAD_TOOL) == (None, NO_ANSWER)
 
 
-SEND_STATE_CHECK = """
+SHARE_PAGE_STAGE = """
 const listeners = {};
 const button = { disabled: false };
 const field = (name) => ({ value: name === "to" ? "Ana" : "", addEventListener: (t, f) => (listeners[name] = f) });
@@ -740,24 +769,41 @@ globalThis.clearTimeout = () => {};
 const answer = (body) => ({ json: async () => body });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 SCRIPT
-(async () => {
-  listeners.note();
-  const preview = pending.shift();
-  listeners.submit({ preventDefault() {} });
-  const send = pending.shift();
-  send.resolve(answer({ ok: true, detail: "Sent to Ana." }));
-  await tick();
-  preview.resolve(answer({ ok: true, html: "<p>One message:</p>" }));
-  await tick(); await tick();
-  if (!button.disabled) throw new Error("a preview answered after the send turned Send back on");
-  if (plan.innerHTML !== "<p>One message:</p>") throw new Error("the preview did not show");
-})().catch((error) => { console.error(error.message); process.exit(1); });
+"""
+
+A_PREVIEW_AFTER_A_SEND = """
+listeners.note();
+const preview = pending.shift();
+listeners.submit({ preventDefault() {} });
+const send = pending.shift();
+send.resolve(answer({ ok: true, detail: "Sent to Ana." }));
+await tick();
+preview.resolve(answer({ ok: true, html: "<p>One message:</p>" }));
+await tick(); await tick();
+if (!button.disabled) throw new Error("a preview answered after the send turned Send back on");
+if (plan.innerHTML !== "<p>One message:</p>") throw new Error("the preview did not show");
+"""
+
+AN_EDIT_BEFORE_ITS_PREVIEW = """
+listeners.note();
+if (!button.disabled) throw new Error("Send stayed on before the preview of the edit answered");
+pending.shift().resolve(answer({ ok: true, html: "<p>It goes as a file</p>" }));
+await tick(); await tick();
+if (button.disabled) throw new Error("Send stayed off after the preview answered");
+listeners.note();
+pending.shift().resolve(Promise.reject(new Error("offline")));
+await tick(); await tick();
+if (!button.disabled) throw new Error("Send came on though the preview did not load");
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the share page's script")
-def test_a_preview_that_answers_after_a_send_does_not_turn_send_back_on(tmp_path: Path) -> None:
+@pytest.mark.parametrize("steps", [A_PREVIEW_AFTER_A_SEND, AN_EDIT_BEFORE_ITS_PREVIEW], ids=["late preview", "edit"])
+def test_send_is_on_only_when_the_preview_shows_the_form_as_it_is_and_nothing_was_sent(
+    tmp_path: Path, steps: str
+) -> None:
     path = tmp_path / "share.js"
-    path.write_text(SEND_STATE_CHECK.replace("SCRIPT", share.SHARE_PAGE_SCRIPT))
+    run = "(async () => {" + steps + "})().catch((error) => { console.error(error.message); process.exit(1); });"
+    path.write_text(SHARE_PAGE_STAGE.replace("SCRIPT", share.SHARE_PAGE_SCRIPT) + run)
     done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
     assert done.returncode == 0, done.stderr

@@ -2,18 +2,20 @@
 posts: the page's text as one message, or a page too long for one as its one-file HTML with a short message. The
 owner's click on Send is the OK."""
 
+import base64
 import hashlib
 import json
 import re
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from html import escape
 from html.parser import HTMLParser
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from bridge.classifier import find_secret_kinds
 from bridge.config import Config, state_dir
+from bridge.doc_nav import ADDED
 from bridge.page_check import BLOCK_TAGS
 from bridge.page_download import LOCAL_HOSTS
 from bridge.review_post import (
@@ -63,9 +65,7 @@ class SharedFile:
     name: str
     data: bytes
     checked_text: str
-    """What the secret check reads for the file: the page's own HTML with its scripts, comments and attributes, and a
-    page folder's text files, without data: URLs. Not bridge's own inlined scripts, which read as long tokens, nor
-    images."""
+    """What the secret check reads for the file, beside the page's text: see map_download_to_checked_text."""
 
 
 @dataclass(frozen=True)
@@ -190,7 +190,7 @@ def plan_share(page: SharedPage, note: str, channel_id: str = "") -> SharePlan:
     if len(message) <= SHARE_MAX_CHARS or page.file is None:
         return SharePlan(message, None, find_share_refusal(page, message))
     comment = note or page.file.name
-    refusal = find_share_refusal(page, f"{note}\n\n{page.file.checked_text}", as_file=True)
+    refusal = find_share_refusal(page, f"{note}\n\n{page.text}\n\n{page.file.checked_text}", as_file=True)
     if refusal is None and channel_id.startswith("#"):
         refusal = "a file goes to a channel by its id, like C0123456789, not by its #name"
     return SharePlan(comment, page.file, refusal)
@@ -216,41 +216,33 @@ def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) ->
     return f"a page with a secret is never shared: {where}{more}"
 
 
-_DATA_URL = re.compile(r"data:[\w/+.-]+(?:;[\w=-]+)*,[^\"')\s]*")
+_DATA_URL = re.compile(r"data:([\w/+.-]*)((?:;[\w=-]+)*),([^\"')\s]*)")
+_BRIDGE_ADDED_BLOCK = re.compile(rf"<(script|style)\b[^>]*\b{ADDED}=[^>]*>.*?</\1\s*>", re.S | re.I)
 
 
-def map_source_to_checked_text(sources: list[str]) -> str:
-    return "\n".join(_DATA_URL.sub("data:", source) for source in sources)
+def map_download_to_checked_text(source: str, embedded: list[tuple[str, bytes]]) -> str:
+    """The page's own HTML and every file its download writes into it, with each data: URL decoded: all the text the
+    file carries. Without bridge's own style blocks, whose hashes read as long tokens, and without images, audio,
+    video and fonts, which a text check cannot read."""
+    texts = [_BRIDGE_ADDED_BLOCK.sub("", source)]
+    texts += [data.decode("utf-8", "replace") for kind, data in embedded if not _is_media(kind)]
+    return "\n".join(_DATA_URL.sub(_decode_data_url, text) for text in texts)
 
 
-_FOLDER_TEXT_SUFFIXES = (
-    ".html",
-    ".htm",
-    ".js",
-    ".mjs",
-    ".css",
-    ".json",
-    ".svg",
-    ".md",
-    ".txt",
-    ".csv",
-    ".yaml",
-    ".yml",
-)
-_FOLDER_TEXT_MAX_BYTES = 2_000_000
+def _is_media(kind: str) -> bool:
+    kind = kind.lower()
+    return kind.startswith(("image/", "audio/", "video/", "font/")) and not kind.startswith("image/svg")
 
 
-def read_folder_texts(folder: Path) -> list[str]:
-    """A page folder's text files, which its download may inline: the secret check reads them too."""
-    found: list[str] = []
-    for path in sorted(folder.rglob("*"))[:500]:
-        if (
-            path.suffix.lower() in _FOLDER_TEXT_SUFFIXES
-            and path.is_file()
-            and path.stat().st_size <= _FOLDER_TEXT_MAX_BYTES
-        ):
-            found.append(path.read_text(encoding="utf-8", errors="replace"))
-    return found
+def _decode_data_url(found: re.Match[str]) -> str:
+    kind, parameters, payload = found.groups()
+    if _is_media(kind):
+        return "data:"
+    try:
+        data = base64.b64decode(payload) if ";base64" in parameters.lower() else urllib.parse.unquote_to_bytes(payload)
+    except ValueError:
+        return found.group(0)
+    return f"data: {data.decode('utf-8', 'replace')} "
 
 
 def map_page_to_digest(page: SharedPage) -> str:
@@ -415,12 +407,17 @@ let sendState = "idle";
 // What goes out depends on the note and, for a file, on who gets it: the server builds it as Send would.
 async function showPlan() {
   const asked = ++previewAsked;
-  const response = await fetch("/api/share/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Bridge": "1" },
-    body: JSON.stringify({ page: form.dataset.page, to: recipient(), note: form.note.value }),
-  });
-  const answer = await response.json();
+  let answer;
+  try {
+    const response = await fetch("/api/share/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Bridge": "1" },
+      body: JSON.stringify({ page: form.dataset.page, to: recipient(), note: form.note.value }),
+    });
+    answer = await response.json();
+  } catch (error) {
+    answer = { ok: false, html: "<p>The preview did not load (" + error + "): reload the page.</p>" };
+  }
   if (asked !== previewAsked) return;
   document.getElementById("share-plan").innerHTML = answer.html;
   if (sendState === "idle") form.querySelector("button").disabled = !answer.ok;
@@ -429,6 +426,8 @@ let previewTimer = 0;
 if (form) {
   for (const name of ["to", "channel", "note"]) {
     form[name].addEventListener("input", () => {
+      // An edit can turn one message into a file: Send waits for the preview of what is now in the form.
+      if (sendState === "idle") form.querySelector("button").disabled = true;
       clearTimeout(previewTimer);
       previewTimer = setTimeout(showPlan, 250);
     });

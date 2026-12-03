@@ -238,13 +238,12 @@ from bridge.share import (
     SharedPage,
     ShareError,
     map_card_to_shared_page,
+    map_download_to_checked_text,
     map_html_to_slack_text,
     map_page_to_digest,
     map_recipient_to_channel,
     map_shared_path_to_key,
-    map_source_to_checked_text,
     plan_share,
-    read_folder_texts,
     record_share,
     render_share_page,
     render_share_plan,
@@ -551,9 +550,9 @@ class DashboardState:
             ),
         )
 
-    def page_download(self, slug: str) -> tuple[str, bytes] | None:
+    def page_download(self, slug: str, embedded: list[tuple[str, bytes]] | None = None) -> tuple[str, bytes] | None:
         """The page as one file to send by hand, in the reader's theme, and its file name; None when there is no such
-        live page to show."""
+        live page to show. embedded, when given, gets each of the page's files written into it."""
         with self._connection() as conn:
             page = find_page(conn, slug)
         if page is None or page.archived_at is not None:
@@ -566,7 +565,10 @@ class DashboardState:
             found = find_page_file(page, name)
             if found is None:
                 return None
-            return mimetypes.guess_type(found.name)[0] or "application/octet-stream", found.read_bytes()
+            asset = mimetypes.guess_type(found.name)[0] or "application/octet-stream", found.read_bytes()
+            if embedded is not None:
+                embedded.append(asset)
+            return asset
 
         styled = convert_served_page_to_styled(html_file.read_bytes())
         served = convert_page_to_zoomable(convert_page_to_themed(styled, self.read_theme()))
@@ -1306,9 +1308,12 @@ class DashboardState:
         themed = convert_page_to_zoomable(convert_page_to_themed(downloadable, self.read_theme()))
         return convert_doc_to_pinpointed(self._add_doc_times(themed, repo, number), repo, number, key)
 
-    def review_doc_download(self, repo: str, number: int) -> tuple[str, bytes] | None:
+    def review_doc_download(
+        self, repo: str, number: int, embedded: list[tuple[str, bytes]] | None = None
+    ) -> tuple[str, bytes] | None:
         """The review doc as one file to send by hand, in the reader's theme, and its file name: without the line on top
-        that says it is behind the PR, which only this dashboard keeps current."""
+        that says it is behind the PR, which only this dashboard keeps current. embedded, when given, gets each of the
+        doc's images written into it."""
         with self._connection() as conn:
             doc = read_registered_doc(conn, repo, number)
         if doc is None:
@@ -1316,7 +1321,10 @@ class DashboardState:
 
         def read_asset(name: str) -> tuple[str, bytes] | None:
             # A bare name, as the image route takes: read_doc_image joins it to a folder, and '/x' would replace it.
-            return self.read_review_image(repo, number, name) if re.fullmatch(_DOC_IMAGE_NAME, name) else None
+            asset = self.read_review_image(repo, number, name) if re.fullmatch(_DOC_IMAGE_NAME, name) else None
+            if asset is not None and embedded is not None:
+                embedded.append(asset)
+            return asset
 
         viewable = convert_page_to_zoomable(convert_page_to_themed(convert_doc_to_viewable(doc), self.read_theme()))
         one_file = convert_page_to_download(viewable, read_asset)
@@ -1386,7 +1394,6 @@ class DashboardState:
         if kind == "sandbox":
             found = self._read_card(repo, int(number))
             return map_card_to_shared_page(found[0]) if found is not None else None
-        folder_texts: list[str] = []
         with self._connection() as conn:
             if kind == "doc":
                 html = read_registered_doc(conn, repo, int(number))
@@ -1395,13 +1402,15 @@ class DashboardState:
                 live = page is not None and page.archived_at is None
                 html_file = find_html_file(Path(page.source_dir).expanduser()) if live and page else None
                 html = html_file.read_bytes() if html_file is not None else None
-                if html_file is not None:
-                    folder_texts = read_folder_texts(html_file.parent)
         if html is None:
             return None
         text = html.decode("utf-8", "replace")
-        one_file = self.review_doc_download(repo, int(number)) if kind == "doc" else self.page_download(slug)
-        checked = map_source_to_checked_text([text, *folder_texts])
+        embedded: list[tuple[str, bytes]] = []
+        if kind == "doc":
+            one_file = self.review_doc_download(repo, int(number), embedded)
+        else:
+            one_file = self.page_download(slug, embedded)
+        checked = map_download_to_checked_text(text, embedded)
         file = SharedFile(one_file[0], one_file[1], checked) if one_file is not None else None
         return SharedPage(map_html_to_slack_text(text), file=file)
 
