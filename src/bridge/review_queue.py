@@ -27,6 +27,7 @@ from bridge.guard import (
     READY,
     WAITS_ON_PR,
     find_dependency_wait,
+    has_force_approval_at_head,
     list_merge_waits,
     load_open_siblings,
     map_row_to_colleague_block,
@@ -540,6 +541,12 @@ def map_row_to_review(
         "approval_waived": (
             f"waived by {config.owner_name} ({convert_item_id_to_question_ref(row['approval_waived_decision'])})"
             if row["approval_waived_at"] is not None
+            else None
+        ),
+        "force_approved": (
+            f"{config.review_bot_name} approved this head on {config.owner_name}'s order, not a review: "
+            f'"{row["force_approved_words"]}"'
+            if has_force_approval_at_head(row)
             else None
         ),
         "held": f"held for {config.owner_name}" if row["held_at"] is not None else None,

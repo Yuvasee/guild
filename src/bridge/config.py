@@ -221,6 +221,8 @@ class Config:
     """The review bot as people name it: its approval counts, and a review doc's Reviews section may name it."""
     required_reviews: tuple[str, ...] = ()
     """Reviews a large PR's doc must name in its Reviews section before it is ready for the owner."""
+    review_bot_ssh: str = ""
+    """ssh host where gh is logged in as the review bot; its credentials stay there. Empty turns force-approve off."""
     review_stall_status: str = ""
     """Commit status context the review bot sets red on a PR it stalled on; empty watches none."""
     review_channel_name: str = "the review channel"
@@ -497,6 +499,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         weekly_task_to=_str(raw, "weekly_task_to", defaults.weekly_task_to),
         weekly_task_file=_str(raw, "weekly_task_file", defaults.weekly_task_file),
         review_bot_name=_str(raw, "review_bot_name", defaults.review_bot_name),
+        review_bot_ssh=_str(raw, "review_bot_ssh", defaults.review_bot_ssh).strip(),
         required_reviews=_str_list(raw, "required_reviews", defaults.required_reviews),
         review_stall_status=_str(raw, "review_stall_status", defaults.review_stall_status),
         review_channel_name=_str(raw, "review_channel_name", defaults.review_channel_name),

@@ -159,6 +159,7 @@ from bridge.review_doc_check import (
     map_folder_to_secret_refusal,
     map_owner_words_to_refusal,
 )
+from bridge.review_force import force_approve
 from bridge.review_merge import clear_approval_waiver, record_approval_waiver
 from bridge.review_owner import find_owner
 from bridge.review_post import (
@@ -437,6 +438,14 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = review_sub.add_parser("unwaive", help="take the waiver back: the PR needs a GitHub approval again")
     p.add_argument("pr")
     p.set_defaults(func=cmd_review_unwaive)
+    p = review_sub.add_parser(
+        "force-approve",
+        help=f"post {config.review_bot_name}'s approval without a review, on {config.owner_name}'s direct order "
+        "(the assistant only); merges nothing",
+    )
+    p.add_argument("pr", help="owner/repo#n or URL")
+    p.add_argument("--owner-said", required=True, metavar="WORDS", help="the order, quoted verbatim; posted on the PR")
+    p.set_defaults(func=cmd_review_force_approve)
     p = review_sub.add_parser(
         "repost",
         help="send again a post whose sender stopped (look in the channel first) or that a dry run only logged",
@@ -1744,6 +1753,26 @@ def cmd_review_unwaive(args: argparse.Namespace, conn: sqlite3.Connection, confi
     with transaction(conn):
         clear_approval_waiver(conn, ref)
     print(f"{ref}: the waiver is gone; it needs a GitHub approval again")
+    return 0
+
+
+def cmd_review_force_approve(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    me = current_party(conn)
+    if me.handle != config.assistant_handle:
+        raise UsageError(f"force-approve is {config.assistant_handle}'s: ask {config.assistant_handle} to run it")
+    owner_said = str(args.owner_said).strip()
+    if not owner_said:
+        raise UsageError(f"--owner-said needs {config.owner_name}'s own words ordering this approval")
+    ref = map_arg_to_ref(conn, str(args.pr))
+    approval = force_approve(conn, config, ref, owner_said, me.handle)
+    print(f"{ref}: {approval.login} approved head {approval.head_oid} on {config.owner_name}'s order\n{approval.url}")
+    print("nothing was merged; merging still follows the usual rule")
+    if approval.head_after is None:
+        print("warning: the head could not be read again; check that no commit arrived meanwhile", file=sys.stderr)
+    elif approval.head_after != approval.head_oid:
+        print(f"warning: the head moved to {approval.head_after}; the approval is of the older one", file=sys.stderr)
+    if approval.login.casefold() not in {login.casefold() for login in config.review_bot_logins}:
+        print(f"warning: {approval.login} is not in review_bot_logins", file=sys.stderr)
     return 0
 
 

@@ -2755,6 +2755,11 @@ function renderQueueTableRow(pr) {
     mark.title = pr.held_why + " (" + pr.held_by + ", " + fullTime(pr.held_at) + ")";
     name.append(mark);
   }
+  if (pr.force_approved) {
+    const mark = el("span", "mark", "approved on your order");
+    mark.title = pr.force_approved;
+    name.append(mark);
+  }
   if (pr.issue_missing) {
     const mark = el("span", "mark", "no Linear issue");
     mark.title = "Its branch, title and body name no issue key; its CI needs one";

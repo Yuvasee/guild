@@ -531,6 +531,7 @@ Full usage and flags: [docs/commands.md](docs/commands.md), or `<command> --help
 | [`guild review unhold`](docs/commands.md#guild-review-unhold) | lift a hold before the review ends it (its lead or the assistant) |
 | [`guild review waive`](docs/commands.md#guild-review-waive) | merge without a GitHub approval because the owner said so in an answered decision (its lead or the assistant) |
 | [`guild review unwaive`](docs/commands.md#guild-review-unwaive) | take the waiver back: the PR needs a GitHub approval again |
+| [`guild review force-approve`](docs/commands.md#guild-review-force-approve) | post ReviewBot's approval without a review, on the owner's direct order (the assistant only); merges nothing |
 | [`guild review repost`](docs/commands.md#guild-review-repost) | send again a post whose sender stopped (look in the channel first) or that a dry run only logged |
 | **`guild` · Dreams** | |
 | [`guild dream`](docs/commands.md#guild-dream) | the night's dreams, in parallel and detached; default: config dream_leads |

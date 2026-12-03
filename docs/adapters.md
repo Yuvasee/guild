@@ -217,6 +217,7 @@ work_timezone = "Europe/Lisbon"           # working hours (09-19) for daytime-on
 work_days = [0, 1, 2, 3, 4]               # Monday is 0 (the default)
 review_bot_name = "ReviewBot"             # your review bot as people name it; its approval counts
 required_reviews = ["Codex"]              # reviews a large PR's doc must name before it reaches you
+review_bot_ssh = "reviewbot-host"         # ssh host where gh is logged in as the bot, for `guild review force-approve`
 review_stall_status = "reviewbot/stall"   # the commit status your bot sets red when it stalls; empty watches none
 review_owner_label = "owner-reviewed"     # label put on a PR once you press Publish; agents may not set it; empty is off
 review_ignored_posts = ["1700000000.000100"]  # Slack ts of review-channel posts that publish nothing (a digest)

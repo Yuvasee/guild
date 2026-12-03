@@ -18,6 +18,7 @@ from bridge.feed import REVIEW_QUEUE, resolve_tab
 from bridge.guard import (
     READY,
     find_dependency_wait,
+    has_force_approval_at_head,
     is_approved_row,
     list_merge_waits,
     load_open_siblings,
@@ -241,7 +242,8 @@ def map_row_to_approvers(row: sqlite3.Row, config: Config) -> list[str]:
 def map_row_to_approval_words(row: sqlite3.Row, config: Config) -> str:
     """Who approved, for a notice: an owner's waiver is no GitHub approval, so a branch rule may still refuse it."""
     if approvers := map_row_to_approvers(row, config):
-        return f"approved on GitHub by {', '.join(approvers)}"
+        forced = f" ({config.review_bot_name} on {config.owner_name}'s order, not a review)"
+        return f"approved on GitHub by {', '.join(approvers)}{forced if has_force_approval_at_head(row) else ''}"
     decision = row["approval_waived_decision"]
     ref = f" ({convert_item_id_to_question_ref(int(decision))})" if decision is not None else ""
     return (

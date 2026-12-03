@@ -1055,6 +1055,13 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE user_items ADD COLUMN fyi INTEGER NOT NULL DEFAULT 0;
     CREATE INDEX user_items_corrects ON user_items (corrects_id) WHERE corrects_id IS NOT NULL;
     """,
+    """
+    ALTER TABLE review_prs ADD COLUMN force_approved_at INTEGER;
+    ALTER TABLE review_prs ADD COLUMN force_approved_by TEXT;
+    ALTER TABLE review_prs ADD COLUMN force_approved_oid TEXT;
+    ALTER TABLE review_prs ADD COLUMN force_approved_words TEXT;
+    ALTER TABLE review_prs ADD COLUMN force_approved_url TEXT;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

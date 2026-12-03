@@ -1501,10 +1501,11 @@ options:
 the PR review queue on the page
 
 ```text
-usage: guild review [-h] {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,repost} ...
+usage: guild review [-h]
+                    {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,force-approve,repost} ...
 
 positional arguments:
-  {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,repost}
+  {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,force-approve,repost}
     list                what the queue shows
     sentence            the one sentence of project context for a PR's Slack post
     doc                 register a large PR's HTML document; the page serves this copy
@@ -1516,6 +1517,8 @@ positional arguments:
     waive               merge without a GitHub approval because the owner said so in an answered
                         decision (its lead or the assistant)
     unwaive             take the waiver back: the PR needs a GitHub approval again
+    force-approve       post ReviewBot's approval without a review, on the owner's direct order
+                        (the assistant only); merges nothing
     repost              send again a post whose sender stopped (look in the channel first) or that
                         a dry run only logged
 
@@ -1635,6 +1638,21 @@ positional arguments:
 
 options:
   -h, --help  show this help message and exit
+```
+
+### guild review force-approve
+
+post ReviewBot's approval without a review, on the owner's direct order (the assistant only); merges nothing
+
+```text
+usage: guild review force-approve [-h] --owner-said WORDS pr
+
+positional arguments:
+  pr                  owner/repo#n or URL
+
+options:
+  -h, --help          show this help message and exit
+  --owner-said WORDS  the order, quoted verbatim; posted on the PR
 ```
 
 ### guild review repost
