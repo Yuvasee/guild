@@ -43,7 +43,7 @@ from bridge.asks import (
 )
 from bridge.board import Party, Recipient, merge_user_messages, take_delivery
 from bridge.capacity import read_owner_presence, record_owner_off, record_owner_on
-from bridge.config import Config, map_toml_to_config
+from bridge.config import Config
 from bridge.db import connect
 from bridge.feed import add_post
 from bridge.registry import rename_handle
@@ -559,7 +559,7 @@ def test_cli_drop_closes_and_show_says_so(bridge_env: BridgeEnv, spawn_process: 
     assert "alex closed: dropped: the export was removed from the product" in shown
 
 
-def test_the_panel_lists_only_what_needs_attention_oldest_first_capped(conn: sqlite3.Connection) -> None:
+def test_the_panel_lists_every_ask_not_verified_oldest_first_with_its_lateness(conn: sqlite3.Connection) -> None:
     fresh = add_ask(conn, "alex", "aide", "Fresh one", "tab", [], 10 * DAY).id
     on_you = add_ask(conn, "alex", "aide", "Waits on the owner", "tab", [], DAY).id
     wait_ask(conn, on_you, LEAD, "owner", WAIT_WHY, 10 * DAY)
@@ -574,14 +574,17 @@ def test_the_panel_lists_only_what_needs_attention_oldest_first_capped(conn: sql
     stale = add_ask(conn, "alex", "aide", "No update today", "tab", [], 6 * DAY).id
     note_ask(conn, stale, LEAD, "Export fix in review", 10 * DAY - 5 * HOUR)
 
-    def panel(config: Config) -> tuple[list[tuple[object, object]], object]:
-        page = map_db_to_asks_page(conn, config, 10 * DAY)
-        return [(a["id"], a["why"]) for a in cast(list[dict[str, object]], page["attention"])], page["more"]
-
-    expected = [(on_you, "on_you"), (old_wait, "overdue"), (claim, "to_verify"), (stale, "overdue")]
-    assert panel(NAG_CONFIG) == (expected, 0)
-    assert panel(Config(assistant_handle="aide", owner_name="Theo", asks_panel_max=2)) == (expected[:2], 2)
-    assert {fresh, approval, new_claim}.isdisjoint(i for i, _ in panel(NAG_CONFIG)[0])
+    page = map_db_to_asks_page(conn, NAG_CONFIG, 10 * DAY)
+    shown = [(a["id"], a["state"], a["overdue"]) for a in cast(list[dict[str, object]], page["active"])]
+    assert shown == [
+        (on_you, "open", False),
+        (approval, "open", False),
+        (old_wait, "open", True),
+        (claim, "done_claimed", False),
+        (new_claim, "done_claimed", False),
+        (stale, "open", True),
+        (fresh, "open", False),
+    ]
 
 
 def make_lead_and_assistant(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> Team:
@@ -673,7 +676,7 @@ def test_page_shows_asks_and_closes_or_reopens_them(
 
     page = json.loads(http_request(dashboard + "/api/guild"))
     assert page["asks"]["verified"] == []
-    assert (page["asks"]["attention"], page["asks"]["more"]) == ([], 0)
+    assert [(a["id"], a["state"]) for a in page["asks"]["active"]] == [(3, "done_claimed")]
     lead = next(lead for lead in page["leads"] if lead["name"] == "alex")
     assert (lead["asks"]["open"], [i["words"] for i in lead["asks"]["items"]]) == (1, ["Answer the vendor"])
 
@@ -729,6 +732,45 @@ def test_a_reopen_nobody_could_be_told_of_says_so_in_its_answer(
     assert reopened["detail"] == "open again, but alex was not told: its tab is locked or has no live session"
 
 
+def test_an_ask_typed_on_the_page_is_recorded_verbatim_and_sent_to_the_assistant(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, request: pytest.FixtureRequest
+) -> None:
+    team = make_lead_and_assistant(bridge_env, spawn_process)
+    dashboard = cast(str, request.getfixturevalue("dashboard"))
+    words = "Show the export totals on the status page,\nand keep last week's numbers too"
+
+    done = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": f"  {words}\n "}))
+
+    assert done == {"ok": True, "detail": "Ask #1 recorded and sent to old-b"}
+    conn = bridge_env.connect()
+    ask = get_ask(conn, 1)
+    assert (ask.owner, ask.words, ask.state) == ("old-b", words, "open")
+    message = conn.execute(
+        "SELECT from_conversation, body FROM messages WHERE id = ?", (int(ask.source.removeprefix("#")),)
+    ).fetchone()
+    assert message["body"] == f"Ask #1, typed on the page, recorded with you as its owner: {words}"
+    assert message["from_conversation"] == "user"
+    [to] = conn.execute("SELECT conversation_id FROM message_recipients WHERE message_id = ?", (ask.source[1:],))
+    assert to[0] == "conv-b"
+    page = json.loads(http_request(dashboard + "/api/guild"))
+    assert [(a["id"], a["owner"], a["state"]) for a in page["asks"]["active"]] == [(1, "old-b", "open")]
+
+    again = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": words}, expect=409))
+    assert again["detail"] == "ask #1 (old-b, open) has the same words"
+    empty = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "  \n"}, expect=409))
+    assert empty["detail"] == "empty text"
+    http_request(dashboard + "/api/asks", post=True, data={"text": 3}, expect=400)
+    for header in ({"Origin": "http://evil.example"}, {"Sec-Fetch-Site": "cross-site"}, {"X-Bridge": ""}):
+        http_request(dashboard + "/api/asks", post=True, data={"text": "Delete the export"}, headers=header, expect=403)
+    assert [a.id for a in list_asks(conn)] == [1]
+
+    bridge_env.hook("SessionEnd", {"session_id": "conv-b", "cwd": str(bridge_env.root), "reason": "other"}, team.b)
+    alone = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": "Rename the export button"}))
+    assert alone["ok"] is True
+    assert alone["detail"].startswith("Ask #2 recorded; old-b was not told: no live session with handle 'old-b'")
+    assert (get_ask(conn, 2).owner, get_ask(conn, 2).source) == ("old-b", "page")
+
+
 def test_a_note_on_a_claim_counts_as_an_update(conn: sqlite3.Connection) -> None:
     ask_id = claimed(conn)
     ask = note_ask(conn, ask_id, LEAD, "Verifying after the worktree is reopened", 5000)
@@ -747,16 +789,16 @@ def test_a_waiting_ask_is_not_nagged_until_it_moves(conn: sqlite3.Connection) ->
     assert (waiting.wait_on, waiting.wait_by, waiting.wait_at) == ("verifier", "alex", HOUR)
     assert find_overdue_asks(conn, 30 * HOUR, 4 * HOUR, HOUR) == []
     page = map_db_to_asks_page(conn, NAG_CONFIG, 30 * HOUR)
-    assert page["attention"] == [
+    assert page["active"] == [
         {
-            "id": open_id, "owner": "alex", "words": "Add the bot to the org", "state": "open", "why": "on_you",
-            "claim": None, "by": None, "at": 0, "done_at": None, "updated_at": HOUR,
+            "id": open_id, "owner": "alex", "words": "Add the bot to the org", "state": "open", "overdue": False,
+            "claim": None, "by": None, "verifier": None, "at": 0, "done_at": None, "updated_at": HOUR,
             "wait": {"on": "owner", "why": WAIT_WHY, "by": "alex", "at": HOUR},
         },
         {
             "id": claimed_id, "owner": "alex", "words": "Reload the status page copy", "state": "done_claimed",
-            "why": "to_verify", "claim": "Deployed the new copy to the status page", "by": "alex", "at": 0,
-            "done_at": 0, "updated_at": HOUR,
+            "overdue": False, "claim": "Deployed the new copy to the status page", "by": "alex", "verifier": None,
+            "at": 0, "done_at": 0, "updated_at": HOUR,
             "wait": {"on": "verifier", "why": "boris verifies once the worktree is back", "by": "alex", "at": HOUR},
         },
     ]  # fmt: skip
@@ -911,7 +953,7 @@ def test_a_claim_is_never_late_on_the_page(conn: sqlite3.Connection) -> None:
     lead = cast(dict[str, dict[str, object]], page["by_owner"])["alex"]
     assert lead["overdue"] is False
     assert cast(list[dict[str, object]], lead["items"])[0]["overdue"] is False
-    assert [(a["id"], a["why"]) for a in cast(list[dict[str, object]], page["attention"])] == [(ask_id, "to_verify")]
+    assert [(a["id"], a["overdue"]) for a in cast(list[dict[str, object]], page["active"])] == [(ask_id, False)]
 
 
 def page_item(page: dict[str, object]) -> dict[str, object]:
@@ -924,7 +966,7 @@ def test_a_pause_holds_reminders_until_its_time_and_stays_off_the_owner(conn: sq
     assert (paused.wait_on, paused.wait_until, paused.wait_at) == (None, 40 * HOUR, HOUR)
     assert find_overdue_asks(conn, 39 * HOUR, 4 * HOUR, HOUR) == []
     page = map_db_to_asks_page(conn, NAG_CONFIG, 39 * HOUR)
-    assert page["attention"] == []
+    assert [a["overdue"] for a in cast(list[dict[str, object]], page["active"])] == [False]
     pause = {"on": None, "until": 40 * HOUR, "why": "Next sweep is on Sunday", "by": "alex", "at": HOUR}
     assert page_item(page)["wait"] == pause
     assert page_item(page)["overdue"] is False
@@ -1113,12 +1155,6 @@ def test_a_locked_assistant_counts_as_not_told(
     claim_ask_done(conn, ask_id, LEAD, "Export fixed in PR 3, deployed", 0)
     sent = send_ask_nags(conn, Config(assistant_handle="old-b", owner_name="Theo"), HOUR, owner_off=False)
     assert [recipient.handle for _, recipient in sent] == ["alex"]
-
-
-def test_the_panel_shows_at_least_one_ask() -> None:
-    assert map_toml_to_config({"asks_panel_max": 3}).asks_panel_max == 3
-    with pytest.raises(ValueError, match="asks_panel_max must be at least 1"):
-        map_toml_to_config({"asks_panel_max": 0})
 
 
 def test_one_message_or_one_cards_answer_is_recorded_once_while_its_ask_is_open(conn: sqlite3.Connection) -> None:

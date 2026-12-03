@@ -168,7 +168,7 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
     refreshed();
     return Promise.resolve({ ok: true, json: async () => ({ now: 2_000_000, tabs_at: 2_000_000, activity_at: 1,
       needs: [], answers: [], leads: [], room: [], claims: [], colleague_comments: [],
-      asks: { attention: [], more: 0, verified: [] } }) });
+      asks: { active: [], verified: [] } }) });
   };
   reopen.onclick();
   await done;

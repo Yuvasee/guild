@@ -1525,12 +1525,12 @@ def _cut(text: str, limit: int) -> str:
 
 
 def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> dict[str, object]:
-    """Per owner, what is not verified yet; for the owner, only the asks that need attention (waiting on them, a claim
-    unverified for a day, overdue), oldest first and at most `asks_panel_max`, and the verified ones they may reopen."""
+    """Per owner, what is not verified yet; for the owner, every ask not verified yet, oldest first, and the verified
+    ones they may reopen."""
     hour = HOUR_MS
     stale_ms = ASK_STALE_HOURS * hour
     by_owner: dict[str, dict[str, object]] = {}
-    attention: list[dict[str, object]] = []
+    active: list[dict[str, object]] = []
     verified: list[dict[str, object]] = []
     asks = list_asks(conn)
     locked = {owner for owner in {a.owner for a in asks} if is_owner_locked(conn, config, owner)}
@@ -1548,31 +1548,20 @@ def map_db_to_asks_page(conn: sqlite3.Connection, config: Config, now: int) -> d
             )  # fmt: skip
             continue
         wait = _map_ask_to_page_wait(ask, now)
-        unverified = (
-            ask.state == "done_claimed" and ask.done_at is not None and now - ask.done_at >= ASK_TO_VERIFY_HOURS * hour
-        )
-        why = "on_you" if ask.wait_on == "owner" else "to_verify" if unverified else "overdue" if overdue else None
-        if why is not None:
-            attention.append(
-                {
-                    "id": ask.id, "owner": ask.owner, "words": ask.words, "state": ask.state, "why": why,
-                    "claim": ask.claim, "by": ask.claim_by, "at": ask.created_at, "done_at": ask.done_at,
-                    "updated_at": ask.updated_at, "wait": wait,
-                }
-            )  # fmt: skip
+        active.append(
+            {
+                "id": ask.id, "owner": ask.owner, "words": ask.words, "state": ask.state, "overdue": overdue,
+                "claim": ask.claim, "by": ask.claim_by, "verifier": ask.verifier, "at": ask.created_at,
+                "done_at": ask.done_at, "updated_at": ask.updated_at, "wait": wait,
+            }
+        )  # fmt: skip
         entry = by_owner.setdefault(ask.owner, {"open": 0, "oldest_at": ask.created_at, "overdue": False, "items": []})
         entry["open"] = cast(int, entry["open"]) + 1
         entry["oldest_at"] = min(cast(int, entry["oldest_at"]), ask.created_at)
         entry["overdue"] = bool(entry["overdue"]) or overdue
         item = {"id": ask.id, "state": ask.state, "words": ask.words, "at": ask.created_at, "overdue": overdue}
         cast(list[dict[str, object]], entry["items"]).append({**item, "wait": wait})
-    shown = config.asks_panel_max
-    return {
-        "by_owner": by_owner,
-        "attention": attention[:shown],
-        "more": max(len(attention) - shown, 0),
-        "verified": verified,
-    }
+    return {"by_owner": by_owner, "active": active, "verified": verified}
 
 
 def _map_ask_to_page_wait(ask: Ask, now: int) -> dict[str, object] | None:

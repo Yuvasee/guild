@@ -284,8 +284,6 @@ class Config:
     """The verification lead: it verifies every claim while its tab is live and it is neither the ask's owner, its
     claimer nor the claimer's lead (otherwise, or when empty, another live lead with the fewest open verifications), and
     gets each night's new dreams to find candidate rules in (empty: nobody)."""
-    asks_panel_max: int = 10
-    """Asks the page's Asks panel lists as needing attention; past it, the panel says how many more."""
     doc_screen: bool = False
     """Sends each visible sentence of a registered review doc to the classifier (shadow_filter_url) and prints the
     sentences it flags as warnings. Needs shadow_filter_key_file."""
@@ -529,7 +527,6 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         ),
         ask_autoclose_decision=_str(raw, "ask_autoclose_decision", defaults.ask_autoclose_decision),
         verifier_lead=_str(raw, "verifier_lead", defaults.verifier_lead).strip().lower(),
-        asks_panel_max=_positive(raw, "asks_panel_max", defaults.asks_panel_max),
         doc_screen=_bool(raw, "doc_screen", defaults.doc_screen),
         doc_in_short_max_bullets=_positive(raw, "doc_in_short_max_bullets", defaults.doc_in_short_max_bullets),
         doc_bullet_max_words=_positive(raw, "doc_bullet_max_words", defaults.doc_bullet_max_words),

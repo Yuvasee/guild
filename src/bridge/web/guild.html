@@ -247,16 +247,33 @@ header .end { margin-left: auto; }
 .card :focus-visible { outline: 2px solid var(--you); outline-offset: 2px; }
 @media (max-width: 480px) { .card .facts { grid-template-columns: 1fr; gap: 2px; } .card .facts dd { margin-bottom: 6px; } }
 
-/* Asks: quiet rows under the questions; red only when one has waited past its limit. */
+/* Asks: a folded bar under Questions and Answers with the counts; open, every active ask in a box of limited height. */
+#asks { max-width: 190ch; margin-left: auto; margin-right: auto; }
+#asks-list > summary { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 6px 12px; border-radius: 10px; background: var(--row); cursor: pointer; }
+#asks-list > summary::-webkit-details-marker { display: none; }
+#asks-list > summary::before { content: "▸"; font-size: 15px; color: var(--soft); }
+#asks-list[open] > summary::before { content: "▾"; }
+#asks-count { font-weight: 600; }
+#asks-status { font-size: 13px; color: var(--soft); }
+#asks-status .you { color: var(--you); font-weight: 600; }
+#asks-status .late { color: var(--stuck); font-weight: 600; }
+#asks-list > .body { max-height: 40vh; overflow-y: auto; margin-top: 8px; }
+#ask-compose { margin: 8px 0 0; }
+#ask-text { max-height: 40vh; }
+#ask-recorded:empty { display: none; }
+#ask-recorded { margin-top: 4px; color: var(--you); font-weight: 600; }
 .ask { border-radius: 10px; padding: 5px 12px; margin-bottom: 4px; background: var(--row); cursor: pointer; }
 .ask .words { font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .meta { font-size: 12px; color: var(--soft); margin-top: 2px; }
+.ask.late .meta { color: var(--stuck); }
 /* Closed, an ask is one line: its words cut short and its state beside them; a click opens the claim and evidence. */
 .ask:not(.open) { display: flex; gap: 10px; align-items: baseline; }
 .askgroup { cursor: pointer; user-select: none; }
 .ask:not(.open) .words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
 .ask:not(.open) .meta { margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ask:not(.open) .part, .ask:not(.open) .actions { display: none; }
+/* A phone has no room for both on one line: the words keep theirs, the state goes under them. */
+@media (max-width: 600px) { .ask:not(.open) { display: block; } }
 .ask .part { font-size: 13px; color: var(--soft); margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .part .label { font-size: 12px; color: var(--faint); margin-right: 6px; }
 .ask .part .text { display: inline; }
@@ -264,7 +281,6 @@ header .end { margin-left: auto; }
 .ask .actions button { border: 1px solid var(--line); color: var(--soft); border-radius: 8px; padding: 2px 12px; font-size: 13px; }
 .ask .actions button:hover { border-color: var(--soft); color: var(--ink); }
 .ask .actions input { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 13px; color: inherit; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; }
-#asks { max-width: 90ch; margin-left: auto; margin-right: auto; }
 #asks h3 { font-size: 13px; font-weight: 600; color: var(--soft); margin: 14px 0 8px; }
 #asks h3:first-child { margin-top: 0; }
 .lead .asks { font-size: 12px; color: var(--soft); white-space: nowrap; cursor: help; }
@@ -537,6 +553,15 @@ details td.what { color: var(--faint); font-weight: 400; }
     <section id="needs" class="section" hidden><header><h2>Questions</h2><span class="note">Now first, then Decide; work that waits first, then oldest</span></header><div class="body"></div></section>
     <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">corrections first, then results, newest first; status lines folded at the bottom; OK takes one off</span><span class="note end" id="answers-more"></span></header><div class="body"></div></section>
   </div>
+  <section id="asks" class="section">
+    <details id="asks-list"><summary><h2>Asks</h2><span id="asks-count"></span><span id="asks-status"></span></summary><div class="body"></div></details>
+    <form class="compose" id="ask-compose">
+      <textarea id="ask-text" rows="1" placeholder="A new ask, short or long; ⌘/Ctrl+Enter sends it to the assistant"></textarea>
+      <button type="submit">Send</button>
+    </form>
+    <div class="input-error" data-error-for="ask-compose" role="alert" hidden></div>
+    <div class="note" id="ask-recorded" role="status"></div>
+  </section>
   <section id="queue" class="section" data-tab="PRs" hidden><header><h2>PRs</h2><span class="note" id="priority"></span><span class="note end" id="queue-fresh"></span></header><div class="body"></div></section>
   <section id="colleagues" class="section" data-tab="Comments" hidden><header><h2>Colleague comments</h2><span class="note">on our PRs, only what waits for a reply, a draft or your choice</span></header><div class="body"></div></section>
   <section id="spend" class="section" data-tab="Spend" hidden><header><h2>Spend this week</h2><span class="note" id="spend-note"></span></header><div class="body"></div></section>
@@ -554,7 +579,6 @@ details td.what { color: var(--faint); font-weight: 400; }
     <div id="replying" hidden></div>
     <div class="body" id="room"></div>
   </section>
-  <section id="asks" class="section" hidden><header><h2>Asks</h2><span class="note">waiting on you, unverified for a day, or overdue; oldest first. Verified ones close by themselves unless you reopen them</span></header><div class="body"></div></section>
 </main>
 <script>
 "use strict";
@@ -571,7 +595,7 @@ const delivered = new Map();
 const lastRendered = new Map();
 let replyTo = null;
 let chatLead = null;
-let state = { now: 0, needs: [], answers: [], leads: [], room: [], claims: [], hotspots: { resources: [], pairs: [] }, colleague_comments: [], asks: { attention: [], more: 0, verified: [] } };
+let state = { now: 0, needs: [], answers: [], leads: [], room: [], claims: [], hotspots: { resources: [], pairs: [] }, colleague_comments: [], asks: { active: [], verified: [] } };
 let lastUpdate = 0;
 let offline = false;
 let mismatch = false;
@@ -1579,16 +1603,47 @@ function askMeta(ask, verified) {
   const who = "#" + ask.id + " · " + askOwnerName(ask.owner) + " · ";
   if (verified) return who + "verified " + age(state.now - ask.at) + " ago · closes by itself in " + age(ask.closes_at - state.now);
   const wait = ask.wait ? " · " + askWaitText(ask.wait) : "";
-  if (ask.why === "to_verify") return who + "claimed done by " + ask.by + " " + age(state.now - ask.done_at) + " ago, not verified yet" + wait;
-  const late = ask.why === "overdue" ? " · no update for " + age(state.now - ask.updated_at) : "";
-  return who + ask.state.replace("_", " ") + " · " + age(state.now - ask.at) + " old" + late + wait;
+  if (ask.state === "done_claimed") {
+    const verifier = ask.verifier ? "verifier " + askOwnerName(ask.verifier) : "no verifier yet";
+    return who + "claimed done by " + ask.by + " " + age(state.now - ask.done_at) + " ago, " + verifier + wait;
+  }
+  const late = ask.overdue ? " · late" : "";
+  return who + ask.state.replace("_", " ") + " · " + age(state.now - ask.at) + " old, updated " + age(state.now - ask.updated_at) + " ago" + late + wait;
+}
+
+// One status per ask, in this order, for the bar's counts and the list's groups.
+const ASK_GROUPS = [
+  ["Waiting on you", (ask) => ask.wait && ask.wait.on === "owner"],
+  ["To verify", (ask) => ask.state === "done_claimed"],
+  ["In progress", (ask) => ask.state === "in_progress"],
+  ["Open", () => true],
+];
+
+function groupAsks(active) {
+  const groups = ASK_GROUPS.map(([title]) => [title, []]);
+  for (const ask of active) groups[ASK_GROUPS.findIndex(([, has]) => has(ask))][1].push(ask);
+  return groups;
+}
+
+function renderAsksBar(groups, active, verified) {
+  const count = document.getElementById("asks-count");
+  const text = active.length ? active.length + " active" : "none active";
+  if (count.textContent !== text) count.textContent = text;
+  const parts = groups.filter(([, items]) => items.length).map(([title, items]) => [items.length + " " + title.toLowerCase(), title === "Waiting on you" ? "you" : ""]);
+  const late = active.filter((ask) => ask.overdue).length;
+  if (late) parts.push([late + " late", "late"]);
+  if (verified.length) parts.push([verified.length + " verified", ""]);
+  const status = document.getElementById("asks-status");
+  if (status.dataset.parts === JSON.stringify(parts)) return;
+  status.dataset.parts = JSON.stringify(parts);
+  status.replaceChildren(...parts.flatMap(([words, cls], i) => [...(i ? [" · "] : []), el("span", cls, words)]));
 }
 
 const askOpen = new Set();
 const askFolded = new Set();
 
 function renderAskCard(ask, verified) {
-  const card = el("div", "ask" + (askOpen.has(ask.id) ? " open" : ""));
+  const card = el("div", "ask" + (askOpen.has(ask.id) ? " open" : "") + (ask.overdue ? " late" : ""));
   card.title = ask.words;
   card.onclick = (event) => {
     if (event.target.closest("button, input, a")) return;
@@ -1632,25 +1687,26 @@ function renderAskCard(ask, verified) {
 }
 
 function renderAsks() {
-  const asks = { attention: [], more: 0, verified: [], ...state.asks };
-  const box = showSection("asks", asks.attention.length + asks.verified.length);
+  const asks = { active: [], verified: [], ...state.asks };
+  const groups = groupAsks(asks.active);
+  renderAsksBar(groups, asks.active, asks.verified);
+  const box = document.querySelector("#asks-list > .body");
   // A card keeps its node while it is unchanged, so a reason being typed keeps focus; only its ages are rewritten.
   const keep = new Map([...box.children].map((node) => [node.dataset.key, node]));
   const wanted = [];
-  const group = (title, items, verified, more = 0) => {
+  const group = (title, items, verified) => {
     if (!items.length) return;
     let head = keep.get("head:" + title);
     if (!head) {
       head = el("h3", "askgroup", "");
       head.dataset.key = "head:" + title;
-      // Claims wait for a lead or the assistant to verify, not for you: that group starts folded.
       head.onclick = () => {
         if (askFolded.has(title)) askFolded.delete(title); else askFolded.add(title);
         renderAsks();
       };
     }
     const folded = askFolded.has(title);
-    const text = (folded ? "▸ " : "▾ ") + title + " · " + (items.length + more);
+    const text = (folded ? "▸ " : "▾ ") + title + " · " + items.length;
     if (head.textContent !== text) head.textContent = text;
     wanted.push(head);
     if (folded) return;
@@ -1666,18 +1722,19 @@ function renderAsks() {
       if (meta.textContent !== text) meta.textContent = text;
       wanted.push(node);
     }
-    if (!more) return;
-    const rest = keep.get("more:" + title + more) || el("div", "note", "and " + more + " more");
-    rest.dataset.key = "more:" + title + more;
-    wanted.push(rest);
   };
   // The Leads menu is rebuilt only when it changes, so the age on its rows is kept current here.
   for (const word of document.querySelectorAll(".lead .asks[data-oldest]")) {
     const text = leadAsksText(Number(word.dataset.open), Number(word.dataset.oldest));
     if (word.textContent !== text) word.textContent = text;
   }
-  group("Needs attention", asks.attention, false, asks.more);
+  for (const [title, items] of groups) group(title, items, false);
   group("Verified", asks.verified, true);
+  if (!wanted.length) {
+    const none = keep.get("none") || el("div", "note", "No active asks.");
+    none.dataset.key = "none";
+    wanted.push(none);
+  }
   for (const node of [...box.children]) if (!wanted.includes(node)) node.remove();
   wanted.forEach((node, i) => {
     if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
@@ -3400,6 +3457,47 @@ document.getElementById("text").addEventListener("keydown", (event) => {
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
     document.getElementById("compose").requestSubmit();
   }
+});
+
+const askText = document.getElementById("ask-text");
+const askRecorded = document.getElementById("ask-recorded");
+
+function fitAskText() {
+  askText.style.height = "auto";
+  askText.style.height = askText.scrollHeight + 2 + "px";
+}
+
+document.getElementById("ask-compose").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const send = event.target.querySelector("button");
+  const text = askText.value.trim();
+  if (!text || send.disabled) return;
+  send.disabled = true;
+  const done = await post("/api/asks", { text });
+  send.disabled = false;
+  setInputError("ask-compose", done.ok ? "" : refusal(done, "not recorded"));
+  askRecorded.textContent = done.ok ? done.detail : "";
+  if (!done.ok) return;
+  askText.value = "";
+  fitAskText();
+  refresh();
+});
+
+askText.addEventListener("input", () => {
+  setInputError("ask-compose", "");
+  askRecorded.textContent = "";
+  fitAskText();
+});
+
+askText.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) document.getElementById("ask-compose").requestSubmit();
+});
+
+// Folded unless this browser left it open.
+const asksList = document.getElementById("asks-list");
+try { asksList.open = localStorage.getItem("bridge-asks-open") === "1"; } catch (e) { /* private window: folded */ }
+asksList.addEventListener("toggle", () => {
+  try { localStorage.setItem("bridge-asks-open", asksList.open ? "1" : "0"); } catch (e) { /* private window */ }
 });
 
 function showThemeChoice() {

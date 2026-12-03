@@ -26,8 +26,10 @@ from bridge.activity import SessionActivity, read_session_activity
 from bridge.asks import (
     ASK_AUTOCLOSE_HOURS,
     AskError,
+    add_ask,
     close_ask,
     close_settled_asks,
+    find_open_duplicate,
     map_db_to_asks_page,
     map_words_to_sendable,
     reopen_ask,
@@ -953,6 +955,27 @@ class DashboardState:
         except AskError as exc:
             return False, str(exc)
         return True, "closed"
+
+    def add_ask_by_owner(self, text: str) -> tuple[bool, str]:
+        """Recorded in the owner's words with the assistant as its owner, who gets the same words at once and routes it.
+        An assistant with no live tab still gets the ask through its reminders."""
+        user, assistant = self.config.user_alias or "user", self.config.assistant_handle
+        try:
+            words = check_user_words(text)
+            with self._connection() as conn, transaction(conn):
+                if (same := find_open_duplicate(conn, words, [])) is not None:
+                    return False, f"ask #{same.id} ({same.owner}, {same.state.replace('_', ' ')}) has the same words"
+                ask = add_ask(conn, assistant, user, words, "page", [], now_ms())
+                body = f"Ask #{ask.id}, typed on the page, recorded with you as its owner: {words}"
+                try:
+                    result, typed = send_from_user(conn, self.config, user, [assistant], body, now_ms())
+                except AddressError as exc:
+                    return True, f"Ask #{ask.id} recorded; {assistant} was not told: {exc}"
+                conn.execute("UPDATE asks SET source = ? WHERE id = ?", (f"#{result.message_id}", ask.id))
+        except (AskError, MessageStateError) as exc:
+            return False, str(exc)
+        self._deliver(result, typed)
+        return True, f"Ask #{ask.id} recorded and sent to {assistant}"
 
     def reopen_ask_by_owner(self, ask_id: int, why: str) -> tuple[bool, str]:
         try:
@@ -1993,6 +2016,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._json(400, {"ok": False, "detail": "expected {head_oid: hex string}"})
                 return
             ok, detail = self.state.ok_merge(f"pr:{match.group(1)}#{match.group(2)}", head_oid)
+            self._json(200 if ok else 409, {"ok": ok, "detail": detail})
+        elif self.path == "/api/asks":
+            text = (self._read_json() or {}).get("text")
+            if not isinstance(text, str):
+                self._json(400, {"ok": False, "detail": "expected {text: string}"})
+                return
+            ok, detail = self.state.add_ask_by_owner(text)
             self._json(200 if ok else 409, {"ok": ok, "detail": detail})
         elif match := re.fullmatch(r"/api/asks/(\d{1,9})/(close|reopen)", self.path):
             data = self._read_json() or {}
