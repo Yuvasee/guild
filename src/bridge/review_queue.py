@@ -207,7 +207,8 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "Your comments, the comments and change requests of colleagues and the review bot, and a PR a "
             f"colleague approved wake the PR's owner; at most {WAKES_PER_HOUR_MAX} wakes a PR an hour.",
             "Open: not a draft on GitHub, not published and not ready to merge, or held by its lead for your own "
-            "review until you comment or review on GitHub or publish it after the hold. Ready to merge "
+            "review until you comment or review on GitHub or publish it after the hold (a held published PR stays "
+            "under Published, marked held). Ready to merge "
             f"(lead): approved on GitHub (a colleague or {config.review_bot_name}), CI green or none, not a draft, no "
             "conflicts, no comment of yours open, and you published it or pressed Merge (not needed where its repo's "
             "merge setting is alone); its lead merges it and is told once. Published: "
