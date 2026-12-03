@@ -193,7 +193,7 @@ def map_db_to_guild(
             needs.append(
                 {
                     "type": "lead-down",
-                    "dismiss_key": f"lead-down:{lead.name}:{conversation}:{session and session.last_activity_at}",
+                    "dismiss_key": f"lead-down:{lead.name}:{_find_latest_instance_id(conn, lead.surface)}",
                     "lead": lead.display_name,
                     "surface": lead.surface,
                     "text": f"{lead.display_name} has no live session",
@@ -1160,6 +1160,14 @@ def find_text_links(
         if slug in titles:
             found.append({"text": words, "url": words})
     return [link for link in found if link["url"]]
+
+
+def _find_latest_instance_id(conn: sqlite3.Connection, surface: str | None) -> str | None:
+    """Of ended ones too: it tells one downtime from the next."""
+    row = conn.execute(
+        "SELECT instance_id FROM instances WHERE surface = ? ORDER BY proc_start_ms DESC LIMIT 1", (surface,)
+    ).fetchone()
+    return str(row[0]) if row else None
 
 
 def _load_undelivered_to_needs(conn: sqlite3.Connection, config: Config) -> list[dict[str, object]]:

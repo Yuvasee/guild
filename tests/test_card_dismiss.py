@@ -115,6 +115,35 @@ def test_a_dismissed_watcher_card_comes_back_after_the_watcher_recovers(bridge_e
     assert len(cards()) == 1
 
 
+def test_a_dismissed_lead_down_card_comes_back_at_the_leads_next_downtime(bridge_env: BridgeEnv, team: Team) -> None:
+    team.enroll()
+
+    def cards() -> list[dict[str, object]]:
+        with bridge_env.connect() as conn:
+            needs = map_db_to_guild(conn, CONFIG, AT, str)["needs"]
+        return [n for n in cast(list[dict[str, object]], needs) if n["type"] == "lead-down" and n["lead"] == "Alex"]
+
+    def end_session() -> None:
+        with bridge_env.connect() as conn:
+            conn.execute("UPDATE instances SET ended_at = 5, status = 'ended' WHERE conversation_id = 'conv-a'")
+
+    end_session()
+    [card] = cards()
+    with bridge_env.connect() as conn:
+        dismiss_need(conn, str(card["dismiss_key"]), AT)
+    dismissed = cards()
+    with bridge_env.connect() as conn:
+        conn.execute(
+            "INSERT INTO instances"
+            " (instance_id, pid, proc_start_ms, surface, first_seen_at, last_observed_at, ended_at, status)"
+            " SELECT 'next', pid, proc_start_ms + 1, surface, 6, 7, 8, 'ended' FROM instances"
+            " WHERE conversation_id = 'conv-a'"
+        )
+
+    assert dismissed == []
+    assert len(cards()) == 1
+
+
 def test_only_the_page_may_dismiss_a_card(bridge_env: BridgeEnv, dashboard: str) -> None:
     url = dashboard + "/api/needs/dismiss"
     key: dict[str, object] = {"key": "lead-down:alex:conv-a:1"}
