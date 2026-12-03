@@ -663,3 +663,27 @@ def test_a_moved_known_end_or_an_unheard_alert_is_not_kept_quiet_by_a_flap(
     assert alert_watchers(conn, unheard, NOW) == []
     alert_watchers(conn, replace(_job(tmp_path, "ok", NOW + 10 * MIN), watcher_alert_to="nobody-here"), NOW + 10 * MIN)
     assert len(alert_watchers(conn, _job(tmp_path, "failed", at, LIMIT, known_until=until), at)) == 1
+
+
+def test_unknown_states_are_listed_with_their_reasons_for_the_header_hover(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    assert node, "node is required to check the page script"
+    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
+    assert script is not None
+    checks = """
+    const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
+    const worker = (task, state, why) => ({ task, state, why });
+    state.leads = [
+      { display_name: "Ottar", state: "unknown", why: "no session file for this process", workers: [] },
+      { display_name: "Pella", state: "unknown", why: "rolled up",
+        workers: [worker("Kiln", "unknown", "agterm is not answering"), worker("Glaze", "working", "in a turn")] },
+      { display_name: "Rune", state: "rest", why: "turn ended", workers: [] },
+    ];
+    eq(unknownList().join("|"), "Ottar: no session file for this process|Pella / Kiln: agterm is not answering");
+    state.leads = [];
+    eq(unknownList().length, 0);
+    """
+    path = tmp_path / "guild.js"
+    path.write_text(STUBS + script.group(1) + checks)
+    done = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=20, check=False)
+    assert done.returncode == 0, done.stderr

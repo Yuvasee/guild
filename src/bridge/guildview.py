@@ -98,6 +98,8 @@ class Evidence:
     remote_unsure: tuple[str, ...]
     waits: tuple[str, ...]
     context_dead: str | None = None
+    hook_status: str | None = None
+    """active or idle, as the hooks of an agent that writes no session file (Codex) last said; None for Claude."""
     """Why its tab can take no turn, if so."""
 
 
@@ -289,6 +291,10 @@ def map_evidence_to_state(evidence: Evidence) -> dict[str, object]:
         return {"state": "waiting", "why": evidence.waits[0]}
     if activity.file_status == "idle":
         return {"state": "rest", "why": "turn ended, nothing running"}
+    if evidence.hook_status == "active":
+        return {"state": "working", "why": "in a turn"}
+    if evidence.hook_status == "idle":
+        return {"state": "rest", "why": "turn ended"}
     return {"state": "unknown", "why": "no session file for this process"}
 
 
@@ -344,6 +350,15 @@ def _gather_evidence(
     session_activity = activity.get(pid) if activity is not None and pid is not None else None
     last_write = session_activity.last_write_ms if session_activity else None
     running, unsure = _load_remote_work(conn, config, conversation_id, now)
+    hook = (
+        conn.execute(
+            "SELECT status FROM instances WHERE pid = ? AND agent != 'claude' AND ended_at IS NULL"
+            " ORDER BY last_observed_at DESC LIMIT 1",
+            (pid,),
+        ).fetchone()
+        if pid is not None
+        else None
+    )
     return Evidence(
         tab_status=str(status) if status else None,
         tab_fresh=tabs_fresh,
@@ -354,6 +369,7 @@ def _gather_evidence(
         remote_unsure=unsure,
         waits=tuple(_load_waits(conn, config, conversation_id, now, enrichment, extra_refs)),
         context_dead=read_context_death(conn, conversation_id),
+        hook_status=str(hook[0]) if hook else None,
     )
 
 

@@ -2121,13 +2121,14 @@ function renderVerdict() {
   warn.hidden = true;
   const needs = state.needs.filter(isWaitingOnYou).length;
   const stuck = stuckList();
-  const unknown = sumStates("unknown");
+  const unknown = unknownList();
   const parts = [];
   if (statusNote) parts.push(statusNote);
   if (tree) parts.push(tree);
-  if (unknown) parts.push(unknown + " unknown");
+  if (unknown.length) parts.push(unknown.length + " unknown");
   const note = parts.join(" · ");
   if (fresh.textContent !== note) fresh.textContent = note;
+  fresh.title = unknown.length ? "State unknown:\n" + unknown.join("\n") : "";
   fresh.className = tree ? "bad" : "";
   setFavicon(needs ? getColor("--you") : stuck.length ? getColor("--stuck") : "#9a9a94");
   const brand = document.getElementById("brand");
@@ -2153,10 +2154,15 @@ function preciseTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 }
 
-function sumStates(name) {
-  let count = 0;
-  for (const lead of state.leads) count += lead.workers.filter((worker) => worker.state === name).length;
-  return count + state.leads.filter((lead) => lead.state === name && !lead.workers.some((worker) => worker.state === name)).length;
+// A lead counts only when none of its workers does, since a lead's state rolls up its workers'.
+function unknownList() {
+  const unknown = [];
+  for (const lead of state.leads) {
+    const workers = lead.workers.filter((worker) => worker.state === "unknown");
+    if (lead.state === "unknown" && !workers.length) unknown.push(lead.display_name + ": " + lead.why);
+    for (const worker of workers) unknown.push(lead.display_name + " / " + worker.task + ": " + worker.why);
+  }
+  return unknown;
 }
 
 function sourcesNote() {

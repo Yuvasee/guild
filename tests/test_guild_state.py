@@ -69,6 +69,9 @@ def evidence(**changes: object) -> Evidence:
         ({"activity": None, "tab_status": None}, "rest"),
         ({"activity": None, "tab_fresh": False}, "unknown"),
         ({"activity": SessionActivity(None, (), None)}, "unknown"),
+        ({"activity": SessionActivity(None, (), None), "hook_status": "active"}, "working"),
+        ({"activity": SessionActivity(None, (), None), "hook_status": "idle"}, "rest"),
+        ({"activity": SessionActivity(None, (SHELL,), None), "hook_status": "idle"}, "working"),
     ],
 )
 def test_state_comes_from_what_is_really_running(changes: dict[str, object], state: str) -> None:
@@ -340,6 +343,26 @@ def test_a_live_worker_whose_state_cannot_be_read_stays_however_old_its_tab_stat
         )
 
     assert [w["state"] for w in cast(list[dict[str, Any]], guild["leads"])[0]["workers"]] == ["unknown"]
+
+
+@pytest.mark.parametrize(("status", "state"), [("idle", "rest"), ("active", "working")])
+def test_an_agent_with_no_session_file_takes_its_state_from_its_hooks(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, status: str, state: str
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    team.enroll()
+    now = int(time.time() * 1000)
+    worker: dict[str, object] = {
+        "id": "TAB-B", "name": "Build", "parent": "TAB-A", "status": "completed", "statusChangedAt": now / 1000
+    }  # fmt: skip
+    tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [worker]}]}
+    with bridge_env.connect() as conn:
+        conn.execute("UPDATE instances SET agent = 'codex', status = ? WHERE pid = ?", (status, team.b))
+        guild = map_db_to_guild(
+            conn, Config(), now, lambda ref: "", tree, now, {team.b: SessionActivity(None, (), None)}, now
+        )
+
+    assert [w["state"] for w in cast(list[dict[str, Any]], guild["leads"])[0]["workers"]] == [state]
 
 
 def test_a_locked_tab_cannot_declare_work_for_a_lead(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
