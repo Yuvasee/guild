@@ -14,6 +14,31 @@ from pathlib import Path
 from typing import cast
 
 MODEL = "jev-latest"
+_PATH_WORD = r"(?:[A-Za-z]+[0-9]*|[0-9]+|[0-9a-f]{40}|[0-9a-f]{7,12})"
+_PATH_SEGMENT = re.compile(rf"[._-]*{_PATH_WORD}(?:[._-]+{_PATH_WORD})*[._-]*")
+"""A path's or link's part between slashes: words, numbers and commit hashes, joined by dots, dashes or underscores.
+Letters and digits mixed any other way, as in a random token, are not one."""
+
+
+_URL_SCHEME_BEFORE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*:\Z")
+_FILE_NAME = re.compile(r"[^.]\.[A-Za-z]")
+
+
+def _is_in_path(found: re.Match[str]) -> bool:
+    """The long run is part of a file's path, as src/bridge/very_long_name.py, or of a link, not a token."""
+    text, start, end = found.string, found.start(), found.end()
+    while start and re.match(r"[\w./+=-]", text[start - 1]):
+        start -= 1
+    while end < len(text) and re.match(r"[\w./+=-]", text[end]):
+        end += 1
+    segments = [segment for segment in text[start:end].split("/") if segment]
+    if len(segments) < 2 or not all(_PATH_SEGMENT.fullmatch(segment) for segment in segments):
+        return False
+    # Random base64 can split into letter runs at its slashes too; a link's scheme or a file name's
+    # dot it never has.
+    return bool(_URL_SCHEME_BEFORE.search(text, 0, start) or _FILE_NAME.search(segments[-1]))
+
+
 _SECRET_RES: tuple[tuple[str | None, re.Pattern[str], str | Callable[[re.Match[str]], str]], ...] = (
     (
         "an API token",
@@ -41,7 +66,7 @@ _SECRET_RES: tuple[tuple[str | None, re.Pattern[str], str | Callable[[re.Match[s
     (
         "a long token",
         re.compile(r"\b[A-Za-z0-9+/]{40,}={0,2}\b"),
-        lambda m: m.group(0) if re.fullmatch(r"[0-9a-f]{40}", m.group(0)) else "[long-token]",
+        lambda m: m.group(0) if re.fullmatch(r"[0-9a-f]{40}", m.group(0)) or _is_in_path(m) else "[long-token]",
     ),
 )
 """(kind a refusal names it by, pattern, replacement); an email address is hidden but is no secret."""
