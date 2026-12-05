@@ -13,6 +13,7 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
         f"https://github.com/Example-Org/app/blob/{COMMIT}/services/api_core/handlers/scoring_rules.py",
         f"see /tmp/cache/{COMMIT[:9]}/nodemodules/somepackage/dist/index.min.js today",
         "docs/v2/releasenotes/2026/december/knownissues/summary.md",
+        "It moved to services/scoring/conversations/handlers/rules/engine.py.",
     ],
 )
 def test_a_long_path_or_link_is_no_token(path: str) -> None:
@@ -28,6 +29,8 @@ def test_a_long_path_or_link_is_no_token(path: str) -> None:
         "kQ3x9ZpL/Wm2Nb7Vc4Xz8Lk1Jh6Gf5Ds0Aq9Wp3Eo7Ri2Tu",
         "AbCdEfGhIjKl+MnOpQrStUvWx/YzAbCdEfGhIjKlMnOpQr==",
         "keys/" + "9f8e7d6c5b4a" * 5 + "/v1",
+        "mQnpVbwFkRsYtZhL/DcSuExAaJgHiKoPeNfUvWxB",
+        "mQnpVbwFkRsYtZhL/DcSuExAaJgHiKoPeNfUvWxB/QrTyUiOpAsDfGhJk",
     ],
 )
 def test_a_token_is_still_found_inside_a_path_or_with_slashes(token: str) -> None:
