@@ -18,11 +18,18 @@ for (const id of ["asks-count", "asks-status", "ask-text", "ask-compose", "ask-r
   askNodes[id] = new Node(id === "ask-text" ? "textarea" : "div");
   askNodes[id].style = {};
 }
+const saved = {};
+globalThis.localStorage = {
+  getItem: (key) => saved[key] ?? null,
+  setItem: (key, value) => { saved[key] = value; },
+  removeItem: (key) => { delete saved[key]; },
+};
 const askBody = new Node("div");
-askBody.insertBefore = (node, before) => {
-  const at = before ? askBody.children.indexOf(before) : askBody.children.length;
-  askBody.children.splice(at, 0, node);
-  node.remove = () => askBody.children.splice(askBody.children.indexOf(node), 1);
+Node.prototype.insertBefore = function (node, before) {
+  if (this.children.includes(node)) this.children.splice(this.children.indexOf(node), 1);
+  const at = before ? this.children.indexOf(before) : this.children.length;
+  this.children.splice(at, 0, node);
+  node.remove = () => this.children.splice(this.children.indexOf(node), 1);
 };
 const pageById = document.getElementById;
 document.getElementById = (id) => askNodes[id] || pageById(id);
@@ -49,28 +56,77 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   renderAsks();
   eq(askNodes["asks-count"].textContent, "4 active");
   eq(text(askNodes["asks-status"]), "1 waiting on you · 1 to verify · 1 in progress · 1 open · 1 late");
-  const heads = askBody.children.filter((n) => n.tag === "h3").map((n) => n.textContent);
-  eq(heads.join(" | "), "▾ Waiting on you · 1 | ▾ To verify · 1 | ▾ In progress · 1 | ▾ Open · 1");
-  const cards = askBody.children.filter((n) => n.tag === "div");
-  eq(cards.map((c) => c.title).join(" | "),
+  const table = () => askBody.children[0];
+  const heads = () => table().children.filter((n) => n.className === "askgroup")
+    .map((n) => n.children[0].children[0].textContent);
+  const cards = () => table().children.filter((n) => n.classList.contains("ask"));
+  const ids = () => cards().map((c) => c.querySelector(".id").textContent).join(" ");
+  eq(heads().join(" | "), "▾ Waiting on you · 1 | ▾ To verify · 1 | ▾ In progress · 1 | ▾ Open · 1");
+  eq(cards().map((c) => c.title).join(" | "),
     "Grant the bot org rights | Show totals on the status page | Move the export button | Answer the vendor");
-  eq(cards[3].className, "ask late");
-  eq(cards[3].querySelector(".meta").textContent, "#1 · alex · open · 16m old, updated 16m ago · late");
-  eq(cards[1].querySelector(".meta").textContent, "#4 · alex · claimed done by mira 16m ago, no verifier yet");
-  eq(text(cards[3].querySelector(".words")), "Reply to the vendor about the contract");
-  eq(text(cards[2].querySelector(".words")), "No summary yet: Move the export button");
-  const waits = cards[0].querySelector(".waits");
+  const [grant, totals, move, vendor] = cards();
+  eq(vendor.className, "ask late");
+  eq(vendor.querySelector(".meta").textContent, "#1 · alex · open · 16m old, updated 16m ago · late");
+  eq(totals.querySelector(".meta").textContent, "#4 · alex · claimed done by mira 16m ago, no verifier yet");
+  eq(text(vendor.querySelector(".words")), "Reply to the vendor about the contract");
+  eq(text(move.querySelector(".words")), "No summary yet: Move the export button");
+  const cell = (cls, rows) => rows.map((c) => c.querySelector(cls).textContent).join();
+  eq(cell(".status", [vendor, totals, grant]), "open,claimed done,in progress");
+  eq(cell(".age", [vendor, grant]) + " " + cell(".updated", [vendor, grant]), "16m,16m 16m,16m");
+  eq(cell(".wait", [grant, vendor]), "you,");
+  const waits = grant.querySelector(".waits");
   eq(text(waits), "Waits for your review of Web#12, your answer to Q#7");
   eq(waits.children.filter((n) => n.tag === "a").map((n) => n.href + " " + (n.target || "")).join(" | "),
     "/reviews/Acme/Web/12/doc _blank | #q-7 ");
-  eq(cards[2].querySelector(".waits"), undefined);
+  eq(move.querySelector(".waits"), undefined);
+
+  // Sorting: a column click sorts rows across the groups, a second click reverses, a third column starts again.
+  const headButton = (key) => find(table(), (n) => n.dataset && n.dataset.sort === key);
+  eq(askSort, null);
+  headButton("id").onclick();
+  eq(ids(), "#1 #2 #3 #4");
+  eq(heads().length, 0);
+  eq(JSON.stringify(saved), JSON.stringify({ "guild.asksSort": '{"key":"id","dir":1}' }));
+  eq(headButton("id").children[0].textContent, "↑");
+  headButton("id").onclick();
+  eq(ids(), "#4 #3 #2 #1");
+  eq(headButton("id").children[0].textContent, "↓");
+  headButton("summary").onclick();
+  eq(ids(), "#2 #3 #1 #4");
+  headButton("status").onclick();
+  eq(ids(), "#1 #2 #3 #4");
+  headButton("status").onclick();
+  eq(ids(), "#4 #2 #3 #1");
+  headButton("wait").onclick();
+  eq(ids(), "#2 #1 #3 #4");
+  headButton("owner").onclick();
+  eq(ids(), "#1 #2 #3 #4");
+  state.asks.active[1].at = 500_000;
+  state.asks.active[3].updated_at = 900_000;
+  headButton("age").onclick();
+  eq(ids(), "#2 #1 #3 #4");
+  headButton("age").onclick();
+  eq(ids(), "#1 #3 #4 #2");
+  headButton("updated").onclick();
+  eq(ids(), "#4 #1 #2 #3");
+  // The choice outlives the page: a reload reads it back; a failed read gives the default order.
+  askSort = loadAskSort();
+  eq(JSON.stringify(askSort), '{"key":"updated","dir":1}');
+  saved["guild.asksSort"] = '{"key":"nope","dir":1}';
+  eq(loadAskSort(), null);
+  find(table(), (n) => n.className === "unsort").onclick();
+  eq(askSort, null);
+  eq(saved["guild.asksSort"], undefined);
+  eq(heads().length, 4);
+  state.asks.active[1].at = 0;
+  state.asks.active[3].updated_at = 0;
   state.asks = { verified: [], active: [
     ask(5, "Rename the bucket", "open",
       { on_you: true, wait: { on: "owner", why: "Theo picks the name", by: "alex", at: 0 } }),
     ask(6, "Rotate the key", "open", { on_you: true, wait: { on: "owner", why: "", by: "alex", at: 0 } }),
   ] };
   renderAsks();
-  const [said, unknown] = askBody.children.filter((n) => n.tag === "div").map((c) => c.querySelector(".waits"));
+  const [said, unknown] = cards().map((c) => c.querySelector(".waits"));
   eq(text(said), "Waits for: Theo picks the name");
   eq([text(unknown), unknown.className].join(" / "), "Waiting on you: reason not given / waits unknown");
 

@@ -264,27 +264,41 @@ header .end { margin-left: auto; }
 #asks-status { font-size: 13px; color: var(--soft); }
 #asks-status .you { color: var(--you); font-weight: 600; }
 #asks-status .late { color: var(--stuck); font-weight: 600; }
-#asks-list > .body { max-height: 40vh; overflow-y: auto; margin-top: 8px; }
+#asks-list > .body { max-height: 40vh; overflow: auto; margin-top: 8px; }
 #ask-compose { margin: 8px 0 0; }
 #ask-text { max-height: 40vh; }
 #ask-recorded:empty { display: none; }
 #ask-recorded { margin-top: 4px; color: var(--you); font-weight: 600; }
-.ask { border-radius: 10px; padding: 5px 12px; margin-bottom: 4px; background: var(--row); cursor: pointer; }
-.ask .words { font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ask .meta { font-size: 12px; color: var(--soft); margin-top: 2px; }
+.asktable { width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0 3px; table-layout: fixed; }
+.asktable col, .asktable th, .asktable td { text-align: left; }
+.asktable th.id, .asktable td.id { width: 5ch; }
+.asktable th.owner, .asktable td.owner { width: 12ch; }
+.asktable th.status, .asktable td.status { width: 13ch; }
+.asktable th.wait, .asktable td.wait { width: 16ch; }
+.asktable th.age, .asktable td.age, .asktable th.updated, .asktable td.updated { width: 8ch; }
+.asktable th button.sort { font-weight: 500; font-size: 12px; color: var(--soft); white-space: nowrap; }
+.asktable th button.sort:hover, .asktable th[aria-sort] button.sort { color: var(--ink); }
+.asktable th button.sort .arrow { display: inline-block; width: 1ch; margin-left: 2px; }
+.asktable button.unsort { font-size: 12px; color: var(--faint); text-decoration: underline; text-underline-offset: 2px; }
+.ask > tr.row > td { padding: 5px 8px; background: var(--row); cursor: pointer; vertical-align: top; overflow-wrap: anywhere; }
+.ask > tr.row > td:first-child { border-radius: 10px 0 0 10px; padding-left: 12px; }
+.ask > tr.row > td:last-child { border-radius: 0 10px 10px 0; padding-right: 12px; }
+.ask td.id, .ask td.age, .ask td.updated, .ask td.owner, .ask td.status, .ask td.wait { font-size: 13px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ask td.wait.you { color: var(--you); font-weight: 600; }
+.ask.late td.age { color: var(--stuck); font-weight: 600; }
+.ask .words { font-weight: 500; }
+.ask .meta { font-size: 12px; color: var(--soft); }
 .ask.late .meta { color: var(--stuck); }
-/* Closed, an ask is one line: its words cut short and its state beside them; a click opens the claim and evidence. */
-.ask:not(.open) { display: flex; flex-wrap: wrap; column-gap: 10px; align-items: baseline; }
 .ask .nosummary { color: var(--soft); }
-.ask .waits { flex-basis: 100%; font-size: 13px; color: var(--you); font-weight: 600; margin-top: 2px; }
+.ask .waits { font-size: 13px; color: var(--you); font-weight: 600; margin-top: 2px; }
 .ask .waits a { color: inherit; text-decoration: underline; }
 .ask .waits.unknown { color: var(--stuck); }
 .askgroup { cursor: pointer; user-select: none; }
-.ask:not(.open) .words { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
-.ask:not(.open) .meta { margin-top: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ask:not(.open) .part, .ask:not(.open) .actions { display: none; }
-/* A phone has no room for both on one line: the words keep theirs, the state goes under them. */
-@media (max-width: 600px) { .ask:not(.open) { display: block; } }
+.askgroup th { text-align: left; font-size: 13px; font-weight: 600; color: var(--soft); padding: 10px 0 4px; }
+.ask > tr.more > td { padding: 0 12px 6px; background: var(--row); border-radius: 0 0 10px 10px; }
+.ask:not(.open) > tr.more { display: none; }
+.ask.open > tr.row > td:first-child { border-bottom-left-radius: 0; }
+.ask.open > tr.row > td:last-child { border-bottom-right-radius: 0; }
 .ask .part { font-size: 13px; color: var(--soft); margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ask .part .label { font-size: 12px; color: var(--faint); margin-right: 6px; }
 .ask .part .text { display: inline; }
@@ -292,8 +306,6 @@ header .end { margin-left: auto; }
 .ask .actions button { border: 1px solid var(--line); color: var(--soft); border-radius: 8px; padding: 2px 12px; font-size: 13px; }
 .ask .actions button:hover { border-color: var(--soft); color: var(--ink); }
 .ask .actions input { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 13px; color: inherit; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; }
-#asks h3 { font-size: 13px; font-weight: 600; color: var(--soft); margin: 14px 0 8px; }
-#asks h3:first-child { margin-top: 0; }
 .lead .asks { font-size: 12px; color: var(--soft); white-space: nowrap; cursor: help; }
 .lead .asks.late { color: var(--stuck); font-weight: 600; }
 
@@ -1757,32 +1769,108 @@ function renderAsksBar(groups, active, verified) {
 const askOpen = new Set();
 const askFolded = new Set();
 
+const ASK_COLUMNS = [
+  ["id", "Ask"], ["summary", "Summary"], ["owner", "Owner"], ["status", "Status"], ["wait", "Waiting on"], ["age", "Age"], ["updated", "Updated"],
+];
+const ASK_SORTS = {
+  id: (row) => row.ask.id,
+  summary: (row) => row.ask.summary || row.ask.words,
+  owner: (row) => askOwnerName(row.ask.owner),
+  status: (row) => ["open", "in_progress", "done_claimed", "verified"].indexOf(askStatusKey(row)),
+  wait: (row) => askWaitWord(row.ask),
+  age: (row) => state.now - row.ask.at,
+  updated: (row) => (row.verified ? null : state.now - row.ask.updated_at),
+};
+const ASK_SORT_STORE = "guild.asksSort";
+let askSort = loadAskSort();
+let askSortFocus = null;
+const asksTable = el("table", "asktable");
+
+function loadAskSort() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ASK_SORT_STORE));
+    if (saved && ASK_SORTS[saved.key] && (saved.dir === 1 || saved.dir === -1)) return saved;
+  } catch (error) {}
+  return null;
+}
+
+function setAskSort(sort, focusKey) {
+  askSort = sort;
+  askSortFocus = focusKey;
+  try {
+    if (sort) localStorage.setItem(ASK_SORT_STORE, JSON.stringify(sort));
+    else localStorage.removeItem(ASK_SORT_STORE);
+  } catch (error) {}
+  renderAsks();
+}
+
+function askStatusKey(row) {
+  return row.verified ? "verified" : row.ask.state;
+}
+
+function askWaitWord(ask) {
+  if (ask.on_you) return "you";
+  if (!ask.wait) return "";
+  return ask.wait.until ? "paused until " + pauseDay(ask.wait.until) : ASK_WAIT_ON[ask.wait.on] || ask.wait.on;
+}
+
+function renderAsksHead() {
+  const row = el("tr");
+  for (const [key, name] of ASK_COLUMNS) {
+    const active = askSort && askSort.key === key;
+    const cell = el("th", key);
+    if (active) cell.setAttribute("aria-sort", askSort.dir === 1 ? "ascending" : "descending");
+    const button = el("button", "sort", name);
+    button.type = "button";
+    button.dataset.sort = key;
+    button.title = active ? "Reverse" : "Sort by " + name.toLowerCase();
+    button.append(el("span", "arrow", active ? (askSort.dir === 1 ? "↑" : "↓") : ""));
+    button.onclick = () => setAskSort({ key, dir: active ? -askSort.dir : 1 }, key);
+    cell.append(button);
+    row.append(cell);
+  }
+  const head = el("thead");
+  head.append(row);
+  return head;
+}
+
 function renderAskCard(ask, verified) {
-  const card = el("div", "ask" + (askOpen.has(ask.id) ? " open" : "") + (ask.overdue ? " late" : ""));
+  const card = el("tbody", "ask" + (askOpen.has(ask.id) ? " open" : "") + (ask.overdue ? " late" : ""));
   card.title = ask.words;
   card.onclick = (event) => {
     if (event.target.closest("button, input, a")) return;
     card.classList.toggle("open");
     if (card.classList.contains("open")) askOpen.add(ask.id); else askOpen.delete(ask.id);
   };
-  const summary = el("div", "words");
+  const summary = el("td", "words");
   if (ask.summary) summary.append(ask.summary);
   else summary.append(el("span", "nosummary", "No summary yet: " + (ask.words.length > 80 ? ask.words.slice(0, 79) + "…" : ask.words)));
-  const line = el("div", "meta");
-  line.title = fullTime(ask.at);
-  card.append(summary, line);
-  if (ask.on_you) card.append(renderAskWaitsFor(ask));
-  card.append(renderAskPart("Your words", ask.words));
+  if (ask.on_you) summary.append(renderAskWaitsFor(ask));
+  const line = el("tr", "row");
+  const ageCell = el("td", "age");
+  ageCell.title = fullTime(ask.at);
+  line.append(
+    el("td", "id", "#" + ask.id), summary, el("td", "owner", askOwnerName(ask.owner)),
+    el("td", "status", verified ? "verified" : ask.state === "done_claimed" ? "claimed done" : String(ask.state).replace("_", " ")),
+    el("td", "wait" + (ask.on_you ? " you" : ""), askWaitWord(ask)), ageCell, el("td", "updated"),
+  );
+  const more = el("td", "detail");
+  more.colSpan = ASK_COLUMNS.length;
+  const detail = el("tr", "more");
+  detail.append(more);
+  card.append(line, detail);
+  more.append(el("div", "meta"));
+  more.append(renderAskPart("Your words", ask.words));
   if (ask.refs && ask.refs.length) {
     const refs = renderAskPart("Refs", "");
     refs.append(...ask.refs.flatMap((url, i) => [...(i ? [" "] : []), linkTo(url, shortUrl(url))]));
-    card.append(refs);
+    more.append(refs);
   }
-  if (ask.claim) card.append(renderAskPart("Claim", ask.claim));
-  if (ask.wait) card.append(renderAskWait(ask.wait));
+  if (ask.claim) more.append(renderAskPart("Claim", ask.claim));
+  if (ask.wait) more.append(renderAskWait(ask.wait));
   if (!verified) return card;
-  card.append(renderAskPart("Seen by " + ask.by, ask.evidence));
-  card.append(renderAskPart("How", ask.how));
+  more.append(renderAskPart("Seen by " + ask.by, ask.evidence));
+  more.append(renderAskPart("How", ask.how));
   const actions = el("div", "actions");
   const errorKey = "ask:" + ask.id;
   const act = async (path, body) => {
@@ -1806,7 +1894,7 @@ function renderAskCard(ask, verified) {
     if (event.key === "Enter") reopen.onclick();
   };
   actions.append(close, reason, reopen);
-  card.append(actions, errorLine(errorKey));
+  more.append(actions, errorLine(errorKey));
   return card;
 }
 
@@ -1815,54 +1903,102 @@ function renderAsks() {
   const groups = groupAsks(asks.active);
   renderAsksBar(groups, asks.active, asks.verified);
   const box = document.querySelector("#asks-list > .body");
-  // A card keeps its node while it is unchanged, so a reason being typed keeps focus; only its ages are rewritten.
-  const keep = new Map([...box.children].map((node) => [node.dataset.key, node]));
+  // A row keeps its node while it is unchanged, so a reason being typed keeps focus; only its ages are rewritten.
+  const keep = new Map([...asksTable.children].map((node) => [node.dataset.key, node]));
   const wanted = [];
-  const group = (title, items, verified) => {
-    if (!items.length) return;
-    let head = keep.get("head:" + title);
-    if (!head) {
-      head = el("h3", "askgroup", "");
-      head.dataset.key = "head:" + title;
-      head.onclick = () => {
-        if (askFolded.has(title)) askFolded.delete(title); else askFolded.add(title);
-        renderAsks();
-      };
+  const headKey = "head:" + JSON.stringify(askSort);
+  let thead = keep.get(headKey);
+  if (!thead) {
+    thead = renderAsksHead();
+    thead.dataset.key = headKey;
+  }
+  wanted.push(thead);
+  const addRow = (ask, verified) => {
+    const key = JSON.stringify([verified, ask]);
+    let node = keep.get(key);
+    if (!node) {
+      node = renderAskCard(ask, verified);
+      node.dataset.key = key;
     }
-    const folded = askFolded.has(title);
-    const text = (folded ? "▸ " : "▾ ") + title + " · " + items.length;
-    if (head.textContent !== text) head.textContent = text;
-    wanted.push(head);
-    if (folded) return;
-    for (const ask of items) {
-      const key = JSON.stringify([verified, ask]);
-      let node = keep.get(key);
-      if (!node) {
-        node = renderAskCard(ask, verified);
-        node.dataset.key = key;
-      }
-      const meta = node.querySelector(".meta");
-      const text = askMeta(ask, verified);
-      if (meta.textContent !== text) meta.textContent = text;
-      wanted.push(node);
-    }
+    const set = (cls, text) => {
+      const cell = node.querySelector("." + cls);
+      if (cell.textContent !== text) cell.textContent = text;
+    };
+    set("meta", askMeta(ask, verified));
+    set("age", age(state.now - ask.at));
+    set("updated", verified ? "" : age(state.now - ask.updated_at));
+    wanted.push(node);
   };
+  if (askSort) {
+    const rows = [...asks.active.map((ask) => ({ ask, verified: false })), ...asks.verified.map((ask) => ({ ask, verified: true }))];
+    for (const row of sortByValue(rows, ASK_SORTS[askSort.key], askSort.dir)) addRow(row.ask, row.verified);
+    let reset = keep.get("reset");
+    if (!reset) {
+      reset = el("tbody", "reset");
+      reset.dataset.key = "reset";
+      const cell = el("td");
+      cell.colSpan = ASK_COLUMNS.length;
+      const button = el("button", "unsort", "default order");
+      button.type = "button";
+      button.onclick = () => setAskSort(null, "id");
+      cell.append(button);
+      const row = el("tr");
+      row.append(cell);
+      reset.append(row);
+    }
+    wanted.push(reset);
+  } else {
+    const group = (title, items, verified) => {
+      if (!items.length) return;
+      let head = keep.get("head:" + title);
+      if (!head) {
+        head = el("tbody", "askgroup");
+        head.dataset.key = "head:" + title;
+        head.append(el("tr"));
+        head.children[0].append(el("th"));
+        head.children[0].children[0].colSpan = ASK_COLUMNS.length;
+        head.onclick = () => {
+          if (askFolded.has(title)) askFolded.delete(title); else askFolded.add(title);
+          renderAsks();
+        };
+      }
+      const cell = head.children[0].children[0];
+      const text = (askFolded.has(title) ? "▸ " : "▾ ") + title + " · " + items.length;
+      if (cell.textContent !== text) cell.textContent = text;
+      wanted.push(head);
+      if (askFolded.has(title)) return;
+      for (const ask of items) addRow(ask, verified);
+    };
+    for (const [title, items] of groups) group(title, items, false);
+    group("Verified", asks.verified, true);
+  }
   // The Leads menu is rebuilt only when it changes, so the age on its rows is kept current here.
   for (const word of document.querySelectorAll(".lead .asks[data-oldest]")) {
     const text = leadAsksText(Number(word.dataset.open), Number(word.dataset.oldest));
     if (word.textContent !== text) word.textContent = text;
   }
-  for (const [title, items] of groups) group(title, items, false);
-  group("Verified", asks.verified, true);
-  if (!wanted.length) {
-    const none = keep.get("none") || el("div", "note", "No active asks.");
-    none.dataset.key = "none";
-    wanted.push(none);
+  const tableAt = (parent, nodes) => {
+    for (const node of [...parent.children]) if (!nodes.includes(node)) node.remove();
+    nodes.forEach((node, i) => {
+      if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] || null);
+    });
+  };
+  if (asks.active.length || asks.verified.length) {
+    tableAt(asksTable, wanted);
+    tableAt(box, [asksTable]);
+  } else {
+    let none = box.children.find((node) => node.dataset && node.dataset.key === "none");
+    if (!none) {
+      none = el("div", "note", "No active asks.");
+      none.dataset.key = "none";
+    }
+    tableAt(box, [none]);
   }
-  for (const node of [...box.children]) if (!wanted.includes(node)) node.remove();
-  wanted.forEach((node, i) => {
-    if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
-  });
+  if (askSortFocus) {
+    const target = asksTable.querySelector('[data-sort="' + askSortFocus + '"]');
+    if (target) target.focus();
+    askSortFocus = null;
+  }
 }
 
 function renderLeads() {
@@ -2464,9 +2600,11 @@ const queueCollator = new Intl.Collator(undefined, { numeric: true, sensitivity:
 
 // Ties and the unsorted table keep the server's order, the attention ranking.
 function sortQueueGroup(prs, sort) {
-  if (!sort) return prs;
-  const value = QUEUE_SORTS[sort.key];
-  const keyed = prs.map((pr, index) => ({ pr, index, value: value(pr) }));
+  return sort ? sortByValue(prs, QUEUE_SORTS[sort.key], sort.dir) : prs;
+}
+
+function sortByValue(items, value, dir) {
+  const keyed = items.map((item, index) => ({ item, index, value: value(item) }));
   keyed.sort((a, b) => {
     const emptyA = a.value === null || a.value === undefined || a.value === "";
     const emptyB = b.value === null || b.value === undefined || b.value === "";
@@ -2474,9 +2612,9 @@ function sortQueueGroup(prs, sort) {
     const order = typeof a.value === "number" && typeof b.value === "number"
       ? a.value - b.value
       : queueCollator.compare(String(a.value), String(b.value));
-    return order * sort.dir || a.index - b.index;
+    return order * dir || a.index - b.index;
   });
-  return keyed.map((item) => item.pr);
+  return keyed.map((entry) => entry.item);
 }
 
 const QUEUE_HEAD_WHY = {
