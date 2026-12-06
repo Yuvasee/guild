@@ -1988,7 +1988,7 @@ function renderAsks() {
     tableAt(asksTable, wanted);
     tableAt(box, [asksTable]);
   } else {
-    let none = box.children.find((node) => node.dataset && node.dataset.key === "none");
+    let none = [...box.children].find((node) => node.dataset && node.dataset.key === "none");
     if (!none) {
       none = el("div", "note", "No active asks.");
       none.dataset.key = "none";

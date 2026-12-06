@@ -131,6 +131,7 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   eq([text(unknown), unknown.className].join(" / "), "Waiting on you: reason not given / waits unknown");
 
   state.asks = { active: [], verified: [] };
+  askBody.children.find = undefined;
   renderAsks();
   eq(askNodes["asks-count"].textContent, "none active");
   eq(text(askNodes["asks-status"]), "");
