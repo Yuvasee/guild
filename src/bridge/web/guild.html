@@ -1895,12 +1895,15 @@ document.getElementById("leads").addEventListener("toggle", placeBarPanels);
 document.getElementById("more-sections").addEventListener("toggle", placeBarPanels);
 globalThis.addEventListener?.("resize", placeBarPanels);
 
-// Sent after every refresh too: Pinned copies the Leads button from this page then.
+// Sent after every refresh and change of the warning or status line too: Pinned copies those and the Leads button then.
 function tellPinnedPanelHeight() {
   const open = [document.getElementById("leads"), document.getElementById("more-sections")].find((menu) => menu.open);
   window.parent.postMessage({ barPanelHeight: open ? open.children[1].scrollHeight : 0 }, location.origin);
 }
 if (barPanelsMode) {
+  // Not class or title: renderVerdict sets them every second, changed or not; they change with the text anyway.
+  const statusObserver = new MutationObserver(tellPinnedPanelHeight);
+  for (const id of ["warn", "fresh"]) statusObserver.observe(document.getElementById(id), { childList: true, characterData: true, attributeFilter: ["hidden"] });
   const resized = new ResizeObserver(tellPinnedPanelHeight);
   for (const menu of [document.getElementById("leads"), document.getElementById("more-sections")]) {
     for (const part of menu.children[1].children) resized.observe(part);

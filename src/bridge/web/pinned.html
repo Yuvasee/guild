@@ -61,6 +61,9 @@ main { max-width: 780px; margin: 0 auto; }
 #bar-end > details > summary:hover, #bar-end > details[open] > summary { color: var(--ink); }
 #bar-end > details[open] > summary { background: var(--row); }
 #leads > summary .stuck, #leads.laptop-bad > summary { color: var(--stuck); font-weight: 600; }
+#top .warn { font-size: 13px; font-weight: 600; color: var(--stuck); }
+#fresh { font-size: 12px; color: var(--faint); }
+#fresh.bad { color: var(--ink); font-weight: 600; }
 /* The dashboard's panel box; the dashboard itself fills it, in a frame. */
 #bar-panels { position: fixed; z-index: 10; top: 48px; right: calc(max(0px, (100vw - 1680px) / 2) + var(--gutter)); width: min(640px, calc(100vw - 2 * var(--gutter))); background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
 #bar-panels.wide { width: min(860px, calc(100vw - 2 * var(--gutter))); }
@@ -113,7 +116,7 @@ a.link { color: var(--link); overflow-wrap: anywhere; }
 </head>
 <body>
 <div id="frame">
-  <div id="top"><a id="brand" href="/"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild</a><span id="pages"><a href="/pinned" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a></span></div>
+  <div id="top"><a id="brand" href="/"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild</a><span id="warn" class="warn" hidden></span><span id="pages"><a href="/pinned" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a></span><span id="fresh"></span></div>
   <nav id="sections" aria-label="Sections"><span id="bar-end"><details id="more-sections" class="pop"><summary>Menu ▾</summary></details><details id="leads" class="pop"><summary>Leads ▾</summary></details><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
   <iframe id="bar-panels" src="/#bar-panels" title="Menu and Leads" hidden></iframe>
 <main>
@@ -467,13 +470,19 @@ function placeBarPanels() {
   barPanels.style.height = Math.max(0, Math.min(barPanelHeight + 2, window.innerHeight - top - 12)) + "px";
 }
 
-function copyLeadsButton() {
-  const theirs = barPanels.contentDocument?.getElementById("leads");
-  if (!theirs) return;
+// The dashboard's connection warning and status line show here too: they say when the panels' data is stale or an action in them failed.
+function copyFromDashboard() {
+  const theirs = barPanels.contentDocument;
+  if (!theirs?.getElementById("leads")) return;
+  const leads = theirs.getElementById("leads");
   const ours = document.getElementById("leads");
-  ours.firstElementChild.replaceChildren(...[...theirs.firstElementChild.childNodes].map((node) => node.cloneNode(true)));
-  ours.firstElementChild.title = theirs.firstElementChild.title;
-  ours.classList.toggle("laptop-bad", theirs.classList.contains("laptop-bad"));
+  ours.firstElementChild.replaceChildren(...[...leads.firstElementChild.childNodes].map((node) => node.cloneNode(true)));
+  ours.firstElementChild.title = leads.firstElementChild.title;
+  ours.classList.toggle("laptop-bad", leads.classList.contains("laptop-bad"));
+  for (const id of ["warn", "fresh"]) {
+    const [from, to] = [theirs.getElementById(id), document.getElementById(id)];
+    Object.assign(to, { hidden: from.hidden, textContent: from.textContent, title: from.title, className: from.className });
+  }
 }
 
 addEventListener("message", (event) => {
@@ -486,12 +495,22 @@ addEventListener("message", (event) => {
   }
   // A closed panel reports 0; the last height is the best first guess when one opens again.
   barPanelHeight = Number(event.data?.barPanelHeight) || barPanelHeight;
-  copyLeadsButton();
+  copyFromDashboard();
   placeBarPanels();
 });
 for (const menu of barMenus) menu.addEventListener("toggle", placeBarPanels);
 barPanels.addEventListener("load", placeBarPanels);
 addEventListener("resize", placeBarPanels);
+// The bar moves until it sticks to the top, and the open panel follows it.
+let barPanelsQueued = false;
+document.addEventListener("scroll", () => {
+  if (barPanelsQueued) return;
+  barPanelsQueued = true;
+  requestAnimationFrame(() => {
+    barPanelsQueued = false;
+    placeBarPanels();
+  });
+}, { passive: true });
 
 // The dashboard's: one panel open at a time; a click elsewhere or Escape closes it, and Escape gives focus back to its summary.
 function closePops(except) {

@@ -152,6 +152,7 @@ const headAdded = [];
 globalThis.location = { hash: "#bar-panels", origin: "http://127.0.0.1:8765" };
 window.parent = { postMessage: (data, origin) => posted.push({ data, origin }) };
 globalThis.ResizeObserver = class { observe() {} };
+globalThis.MutationObserver = class { observe() {} };
 document.documentElement = { classList: { add: (name) => htmlClasses.push(name) } };
 document.head = { append: (node) => headAdded.push(node) };
 document.addEventListener = (type, listener) => listeners.push({ type, listener });

@@ -332,6 +332,7 @@ def test_pinned_has_the_dashboards_menu_and_leads_buttons_and_shows_their_panels
         < plain.index('id="theme-switch"')
     )
     assert '<iframe id="bar-panels" src="/#bar-panels"' in plain
+    assert '<span id="warn" class="warn" hidden></span>' in plain and '<span id="fresh"></span>' in plain
     # Copied from the dashboard, so the buttons look the same: change both together.
     for selector in (
         ".pop > summary {",
