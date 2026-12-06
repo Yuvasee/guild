@@ -1318,7 +1318,8 @@ def find_sandbox_problems(
     if line_counts is None:
         return [
             "the PR's changed line counts cannot be read, so the doc cannot be checked for the sandbox link a big UI "
-            "change needs: register it again once the PR has its review worktree"
+            "change needs: register it again once the PR has its review worktree (a PR under 100 lines never gets "
+            "one and needs no doc: its review list goes in the PR body)"
         ]
     lines = sum(
         count
@@ -1351,7 +1352,8 @@ def find_screenshot_problems(
         return [
             "the PR's changed files cannot be read (it has no review worktree yet, or the worktree lacks its commits), "
             "so the doc cannot be checked for the screenshots a UI change needs: register it again once the PR has "
-            "its review worktree"
+            "its review worktree (a PR under 100 lines never gets one and needs no doc: its review list goes in the "
+            "PR body)"
         ]
     ui = [
         path
