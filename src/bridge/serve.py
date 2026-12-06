@@ -1423,21 +1423,21 @@ class DashboardState:
         page = self.read_shared_page(path)
         return render_share_page(self.config, path, page) if page is not None else None
 
-    def share_preview(self, path: str, to: str, note: str, overridden: int = 0) -> tuple[bool, str, int]:
-        """(Send may go, what it sends as HTML, the long-token hits the owner may override): the share page's preview
-        for this note, recipient and override."""
+    def share_preview(self, path: str, to: str, note: str, overridden: str = "") -> tuple[bool, str, str]:
+        """(Send may go, what it sends as HTML, the digest of the long-token runs the owner may override): the share
+        page's preview for this note, recipient and override."""
         page = self.read_shared_page(path)
         if page is None:
-            return False, escape(f"no page to share at {path}"), 0
+            return False, escape(f"no page to share at {path}"), ""
         try:
             channel_id = map_recipient_to_channel(self.config, to) if to else None
             note = map_typed_comment_to_slack(note, dict(self.config.review_mention_people))
             plan = plan_share(page, note, channel_id or "", overridden)
         except (ShareError, ReviewError) as error:
-            return False, f'<p class="share-refusal">{escape(str(error))}.</p>', 0
-        return plan.refusal is None, render_share_plan(page, plan, channel_id), len(plan.long_tokens)
+            return False, f'<p class="share-refusal">{escape(str(error))}.</p>', ""
+        return plan.refusal is None, render_share_plan(page, plan, channel_id), plan.long_tokens_digest
 
-    def share(self, path: str, to: str, note: str, shown_digest: str, overridden: int = 0) -> tuple[bool, str]:
+    def share(self, path: str, to: str, note: str, shown_digest: str, overridden: str = "") -> tuple[bool, str]:
         """Sends at once: the owner's click on Send is the OK, for the text the share page showed. Every attempt that
         reaches the sender is recorded."""
         page = self.read_shared_page(path)
@@ -2219,22 +2219,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/share/preview":
             data = self._read_json() or {}
             page, to, note = data.get("page"), data.get("to", ""), data.get("note", "")
-            overridden = data.get("long_tokens", 0)
-            if not all(isinstance(value, str) for value in (page, to, note)) or type(overridden) is not int:
-                expected = "expected {page: string, to: string, note: string, long_tokens: int}"
+            overridden = data.get("long_tokens", "")
+            if not all(isinstance(value, str) for value in (page, to, note)) or not isinstance(overridden, str):
+                expected = "expected {page: string, to: string, note: string, long_tokens: string}"
                 self._json(400, {"ok": False, "html": expected})
                 return
-            ok, html, long_tokens = self.state.share_preview(str(page), str(to).strip(), str(note), overridden)
+            ok, html, long_tokens = self.state.share_preview(str(page), str(to).strip(), str(note), str(overridden))
             self._json(200, {"ok": ok, "html": html, "long_tokens": long_tokens})
         elif self.path == "/api/share":
             data = self._read_json() or {}
             page, to, note, digest = data.get("page"), data.get("to"), data.get("note", ""), data.get("digest")
-            overridden = data.get("long_tokens", 0)
-            if not all(isinstance(value, str) for value in (page, to, note, digest)) or type(overridden) is not int:
-                detail = "expected {page: string, to: string, note: string, digest: string, long_tokens: int}"
+            overridden = data.get("long_tokens", "")
+            if not all(isinstance(value, str) for value in (page, to, note, digest)) or not isinstance(overridden, str):
+                detail = "expected {page: string, to: string, note: string, digest: string, long_tokens: string}"
                 self._json(400, {"ok": False, "detail": detail})
                 return
-            ok, detail = self.state.share(str(page), str(to).strip(), str(note), str(digest), overridden)
+            ok, detail = self.state.share(str(page), str(to).strip(), str(note), str(digest), str(overridden))
             self._json(200 if ok else 409, {"ok": ok, "detail": detail})
         elif match := re.fullmatch(r"/api/sessions/([\w-]+)/jump", self.path):
             ok, detail = self.state.jump(match.group(1))

@@ -85,6 +85,8 @@ class LongTokenHit:
     before: str
     shortened: str
     after: str
+    run: str
+    """The whole run: kept to bind the owner's override to it, never shown."""
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,8 @@ class SharePlan:
     refusal: str | None
     long_tokens: tuple[LongTokenHit, ...] = ()
     """When long tokens are the only reason for the refusal: each hit, for the owner to override."""
+    long_tokens_digest: str = ""
+    """What the owner's override names: these exact runs, so another run, even as many, needs a new one."""
     overridden: int = 0
     """How many long-token hits the owner said are paths or links, not secrets; the refusal is then cleared."""
 
@@ -196,11 +200,11 @@ def map_card_to_shared_page(card: SandboxCard) -> SharedPage:
     return SharedPage(text, tuple(value for login in logins for value in (login.user, login.password) if value))
 
 
-def plan_share(page: SharedPage, note: str, channel_id: str = "", overridden: int = 0) -> SharePlan:
+def plan_share(page: SharedPage, note: str, channel_id: str = "", overridden: str = "") -> SharePlan:
     """The page's text as one message with the note on top, or, too long for one, its file with the note (or the
-    file's name) as the message. note is the owner's, its @names already made mentions. overridden is how many
-    long-token hits the owner said are not secrets: it clears a refusal that has those hits as its only reason, and
-    only when it is their exact count."""
+    file's name) as the message. note is the owner's, its @names already made mentions. overridden is the digest of
+    the long-token runs the owner said are not secrets: it clears a refusal that has exactly those runs as its only
+    reason."""
     message = build_share_message(note, page.text)
     if len(message) <= SHARE_MAX_CHARS or page.file is None:
         checked, as_file, plan = message, False, SharePlan(message, None, None)
@@ -208,17 +212,23 @@ def plan_share(page: SharedPage, note: str, channel_id: str = "", overridden: in
         checked = f"{note}\n\n{page.text}\n\n{page.file.checked_text}"
         as_file, plan = True, SharePlan(note or page.file.name, page.file, None)
     refusal = find_share_refusal(page, checked, as_file)
-    hits = find_long_token_hits(page, checked) if refusal else ()
-    if hits and overridden == len(hits):
-        refusal, plan = None, replace(plan, overridden=overridden)
+    too_long = not as_file and len(checked) > SHARE_MAX_CHARS
+    hits = find_long_token_hits(page, checked) if refusal and not too_long else ()
+    digest = map_long_tokens_to_digest(hits) if hits else ""
+    if digest and overridden == digest:
+        refusal, plan = None, replace(plan, overridden=len(hits))
     if refusal is None and as_file and channel_id.startswith("#"):
         refusal = "a file goes to a channel by its id, like C0123456789, not by its #name"
-    return replace(plan, refusal=refusal, long_tokens=hits)
+    return replace(plan, refusal=refusal, long_tokens=hits, long_tokens_digest=digest)
+
+
+def map_long_tokens_to_digest(hits: tuple[LongTokenHit, ...]) -> str:
+    return hashlib.sha256("\0".join(sorted(hit.run for hit in hits)).encode()).hexdigest()
 
 
 def find_long_token_hits(page: SharedPage, checked: str) -> tuple[LongTokenHit, ...]:
-    """Each long-token hit in what is checked when those are the only secrets found there, else none: a password, a
-    named token or an address is never overridden, nor a token seen only across two lines, which shows no hit."""
+    """Each long-token hit in what is checked when those are the only secrets there, else none: a password, a named
+    token or an address is never overridden, nor a token seen only across two lines, which shows no hit."""
     scanned = _map_checked_to_scanned(page, checked)
     found = find_secret_kinds(scanned)
     if page.refusal is not None or not found or any(kind != LONG_TOKEN for _, kind in found):
@@ -229,8 +239,11 @@ def find_long_token_hits(page: SharedPage, checked: str) -> tuple[LongTokenHit, 
         for hit in find_long_tokens(line):
             run = hit.group(0)
             context = line[max(0, hit.start() - 20) : hit.start()], line[hit.end() : hit.end() + 20]
-            hits.setdefault(run, LongTokenHit(context[0], f"{run[:6]}…{run[-4:]}", context[1]))
-    return tuple(hits.values())
+            hits.setdefault(run, LongTokenHit(context[0], f"{run[:6]}…{run[-4:]}", context[1], run))
+    # find_secret_kinds stops at the lines that hold a secret: without the runs, a secret split over two lines shows.
+    for run in hits:
+        scanned = scanned.replace(run, "[run]")
+    return tuple(hits.values()) if hits and not find_secret_kinds(scanned) else ()
 
 
 def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) -> str | None:
@@ -456,9 +469,9 @@ const form = document.getElementById("share-form");
 const result = document.getElementById("share-result");
 const recipient = () => form.channel.value.trim() || form.to.value;
 let previewAsked = 0;
-// The long-token hits the latest preview listed: a tick overrides exactly that many, and a new count unticks it.
-let longTokens = form ? Number(form.dataset.longTokens) : 0;
-const overridden = () => (form.override.checked ? longTokens : 0);
+// The digest of the long-token runs the latest preview listed: a tick overrides exactly those, and others untick it.
+let longTokens = form ? form.dataset.longTokens : "";
+const overridden = () => (form.override.checked ? longTokens : "");
 // "sending", "done" or "unknown" keep Send off whatever a preview answers later: a share goes once per page load.
 let sendState = "idle";
 // What goes out depends on the note and, for a file, on who gets it: the server builds it as Send would.
@@ -479,7 +492,7 @@ async function showPlan() {
   }
   if (asked !== previewAsked) return;
   if (answer.long_tokens !== longTokens) form.override.checked = false;
-  longTokens = answer.long_tokens || 0;
+  longTokens = answer.long_tokens || "";
   form.querySelector("label.share-override").hidden = !longTokens;
   document.getElementById("share-plan").innerHTML = answer.html;
   if (sendState === "idle") form.querySelector("button").disabled = !answer.ok;
@@ -599,7 +612,7 @@ def render_share_page(config: Config, path: str, page: SharedPage) -> str:
         f'<p class="share-refusal">This page is not shared: {escape(plan.refusal or "")}.</p>'
         if refused
         else f'<form id="share-form" data-ds-skip data-page="{escape(path)}" data-digest="{map_page_to_digest(page)}" '
-        f'data-long-tokens="{len(plan.long_tokens)}">'
+        f'data-long-tokens="{plan.long_tokens_digest}">'
         '<label>To <select name="to"><option value="">Pick a colleague or a channel</option>'
         f'<optgroup label="People">{people}</optgroup>{channel}</select></label>'
         '<label>Or another channel <input name="channel" placeholder="#channel or its id, like C0123456789" '

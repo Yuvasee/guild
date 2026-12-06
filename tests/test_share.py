@@ -41,6 +41,7 @@ from bridge.share import (
     SHARE_MAX_CHARS,
     SHARES_LOG,
     UPLOAD_URL_TOOL,
+    SharedPage,
     build_share_message,
     map_html_to_slack_text,
 )
@@ -129,7 +130,7 @@ class Server:
         to: str,
         note: str = "",
         digest: str | None = None,
-        long_tokens: int = 0,
+        long_tokens: str = "",
         headers: dict[str, str] | None = None,
     ) -> tuple[int, str]:
         """With the digest the share page shows, as the browser sends it."""
@@ -139,7 +140,7 @@ class Server:
         body: dict[str, object] = {"page": page, "to": to, "note": note, "digest": digest, "long_tokens": long_tokens}
         return self.request("POST", "/api/share", body, headers or {})
 
-    def preview(self, page: str, to: str = "", note: str = "", long_tokens: int = 0) -> dict[str, Any]:
+    def preview(self, page: str, to: str = "", note: str = "", long_tokens: str = "") -> dict[str, Any]:
         body: dict[str, object] = {"page": page, "to": to, "note": note, "long_tokens": long_tokens}
         return json.loads(self.request("POST", "/api/share/preview", body)[1])
 
@@ -774,7 +775,7 @@ const field = (name) => ({ value: name === "to" ? "Ana" : "", addEventListener: 
 const overrideLabel = { hidden: true };
 const sent = [];
 const shareForm = {
-  dataset: { page: "/p/plan/", digest: "d", longTokens: "0" }, to: field("to"), channel: field("channel"),
+  dataset: { page: "/p/plan/", digest: "d", longTokens: "" }, to: field("to"), channel: field("channel"),
   note: field("note"), override: { ...field("override"), checked: false },
   querySelector: (selector) => (selector === "button" ? button : overrideLabel),
   addEventListener: (type, f) => (listeners[type] = f),
@@ -825,19 +826,19 @@ if (button.disabled || plan.innerHTML !== "<p>It goes as a file</p>") throw new 
 
 A_TICK_OVERRIDES_THE_HITS_THE_PREVIEW_LISTED = """
 listeners.note();
-pending.shift().resolve(answer({ ok: false, html: "<p>2 long runs</p>", long_tokens: 2 }));
+pending.shift().resolve(answer({ ok: false, html: "<p>2 long runs</p>", long_tokens: "d2" }));
 await tick(); await tick();
 if (overrideLabel.hidden || !button.disabled) throw new Error("the box did not show, or Send came on");
 shareForm.override.checked = true;
 listeners.override();
-if (sent.at(-1).long_tokens !== 2) throw new Error("the tick did not send the count the preview listed");
-pending.shift().resolve(answer({ ok: true, html: "<p>overridden</p>", long_tokens: 2 }));
+if (sent.at(-1).long_tokens !== "d2") throw new Error("the tick did not send the runs the preview listed");
+pending.shift().resolve(answer({ ok: true, html: "<p>overridden</p>", long_tokens: "d2" }));
 await tick(); await tick();
 if (button.disabled || !shareForm.override.checked) throw new Error("the override did not turn Send on");
 listeners.note();
-pending.shift().resolve(answer({ ok: false, html: "<p>3 long runs</p>", long_tokens: 3 }));
+pending.shift().resolve(answer({ ok: false, html: "<p>another run</p>", long_tokens: "d3" }));
 await tick(); await tick();
-if (shareForm.override.checked || !button.disabled) throw new Error("a new count kept the tick");
+if (shareForm.override.checked || !button.disabled) throw new Error("other runs kept the tick");
 """
 
 AN_EDIT_BEFORE_ITS_PREVIEW = """
@@ -881,35 +882,50 @@ PATH_RUNS = ["services/scoring/conversations/handlers/rules/engine", "web/apps/f
 def test_the_owner_overrides_a_refusal_made_only_of_long_tokens_after_seeing_each_in_context(
     bridge_env: BridgeEnv, server: Server, tmp_path: Path, long: bool
 ) -> None:
-    add_plan_page(
-        bridge_env,
-        tmp_path,
-        (LONG_PAGE if long else "<p>Plan</p>") + "".join(f"<p>See {run}.py</p>" for run in PATH_RUNS),
-    )
+    runs = "".join(f"<p>See {run}.py</p>" for run in PATH_RUNS)
+    add_plan_page(bridge_env, tmp_path, (LONG_PAGE if long else "<p>Plan</p>") + runs)
 
     page = server.request("GET", "/share?page=/p/plan/")[1]
     refused = server.preview("/p/plan/", CHANNEL_ID)
-    wrong_count = [server.preview("/p/plan/", CHANNEL_ID, long_tokens=count)["ok"] for count in (1, 3)]
+    digest = refused["long_tokens"]
+    wrong = server.preview("/p/plan/", CHANNEL_ID, long_tokens="0" * 64)
     status, _ = server.share("/p/plan/", CHANNEL_ID)
-    overridden = server.preview("/p/plan/", CHANNEL_ID, long_tokens=2)
-    sent_status, _ = server.share("/p/plan/", CHANNEL_ID, long_tokens=2)
+    overridden = server.preview("/p/plan/", CHANNEL_ID, long_tokens=digest)
+    sent_status, _ = server.share("/p/plan/", CHANNEL_ID, long_tokens=digest)
 
-    assert 'data-long-tokens="2"' in page and "These are file paths or links, not secrets" in page
-    assert not refused["ok"] and refused["long_tokens"] == 2
-    assert "…See " + PATH_RUNS[0][:6] + "…" + PATH_RUNS[0][-4:] in refused["html"].replace("<b>", "").replace(
-        "</b>", ""
-    )
+    assert f'data-long-tokens="{digest}"' in page and "These are file paths or links, not secrets" in page
+    assert not refused["ok"] and re.fullmatch("[0-9a-f]{64}", digest)
+    shown = refused["html"].replace("<b>", "").replace("</b>", "")
+    assert "…See " + PATH_RUNS[0][:6] + "…" + PATH_RUNS[0][-4:] + ".py" in shown
     assert all(run not in refused["html"] for run in PATH_RUNS)
-    assert wrong_count == [False, False] and status == 409
+    assert not wrong["ok"] and status == 409
     assert overridden["ok"] and "You said these 2 long runs are file paths or links" in overridden["html"]
     assert sent_status == 200 and len(server.slack.calls if long else server.sent) >= 1
     assert [entry["long_tokens_overridden"] for entry in read_shares(bridge_env)] == [2]
 
 
+def test_an_override_names_its_runs_so_another_run_as_many_needs_a_new_one(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    add_plan_page(bridge_env, tmp_path, "<p>Plan</p>")
+    digest = server.preview("/p/plan/", CHANNEL_ID, note=PATH_RUNS[0])["long_tokens"]
+
+    other = server.preview("/p/plan/", CHANNEL_ID, note="Ab12Cd34" * 6, long_tokens=digest)
+    status, _ = server.share("/p/plan/", CHANNEL_ID, note="Ab12Cd34" * 6, long_tokens=digest)
+
+    assert digest and not other["ok"] and other["long_tokens"] not in ("", digest)
+    assert status == 409 and server.sent == []
+
+
 @pytest.mark.parametrize(
     "secret",
-    ["password: hunter22-long-enough", "ghp_" + "a1B2" * 9, "postgres://db.example.com/app"],
-    ids=["password after its label", "named token", "database address"],
+    [
+        "password: hunter22-long-enough",
+        "Admin password:</p><p>hunter22",
+        "ghp_" + "a1B2" * 9,
+        "postgres://db.example.com/app",
+    ],
+    ids=["password after its label", "password on the next line", "named token", "database address"],
 )
 def test_any_other_secret_beside_a_long_token_is_never_overridden(
     bridge_env: BridgeEnv, server: Server, tmp_path: Path, secret: str
@@ -917,8 +933,16 @@ def test_any_other_secret_beside_a_long_token_is_never_overridden(
     add_plan_page(bridge_env, tmp_path, f"<p>See {PATH_RUNS[0]}.py</p><p>{secret}</p>")
 
     page = server.request("GET", "/share?page=/p/plan/")[1]
-    preview = server.preview("/p/plan/", CHANNEL_ID, long_tokens=1)
-    status, _ = server.share("/p/plan/", CHANNEL_ID, long_tokens=1)
+    preview = server.preview("/p/plan/", CHANNEL_ID)
+    status, _ = server.share("/p/plan/", CHANNEL_ID, long_tokens="0" * 64)
 
-    assert 'id="share-form"' not in page and preview["long_tokens"] == 0 and not preview["ok"]
+    assert 'id="share-form"' not in page and preview["long_tokens"] == "" and not preview["ok"]
     assert status == 409 and server.sent == [] and server.slack.calls == []
+
+
+def test_an_override_never_clears_a_message_too_long_for_slack() -> None:
+    page = SharedPage("word " * 1000 + "\n" + PATH_RUNS[0])
+
+    plan = share.plan_share(page, "")
+
+    assert plan.refusal is not None and "one Slack message holds" in plan.refusal and plan.long_tokens == ()
