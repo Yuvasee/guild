@@ -946,3 +946,50 @@ def test_an_override_never_clears_a_message_too_long_for_slack() -> None:
     plan = share.plan_share(page, "")
 
     assert plan.refusal is not None and "one Slack message holds" in plan.refusal and plan.long_tokens == ()
+
+
+def test_a_hits_context_shows_its_neighbours_cut_too() -> None:
+    runs = ["Ab12Cd34" * 5, "Ef56Gh78" * 5, "Ij90Kl12" * 5]
+
+    plan = share.plan_share(SharedPage(" ".join(runs)), "")
+
+    shown = "".join(hit.before + hit.shortened + hit.after for hit in plan.long_tokens)
+    assert len(plan.long_tokens) == 3 and plan.long_tokens_digest
+    assert all(run[6:-4] not in shown and run[:10] not in shown for run in runs)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_runs_that_share_a_start_are_offered_whatever_their_order(reverse: bool) -> None:
+    short = PATH_RUNS[0]
+    runs = [short, short + "/components/conversations/handlers/validation"]
+    text = "\n".join(f"See {run}.py" for run in (runs[::-1] if reverse else runs))
+
+    plan = share.plan_share(SharedPage(text), "")
+
+    assert {hit.run for hit in plan.long_tokens} == set(runs)
+
+
+def test_the_override_box_is_hidden_with_no_hits_to_override(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path
+) -> None:
+    add_plan_page(bridge_env, tmp_path)
+
+    page = server.request("GET", "/share?page=/p/plan/")[1]
+
+    assert '<label class="share-override" hidden>' in page and "label.share-override[hidden]{display:none}" in page
+
+
+@pytest.mark.parametrize(
+    "wrapped",
+    [
+        "ghp_\n" + "a1B2" * 12,
+        "Bearer\n" + "Ab12Cd34" * 6,
+        "Admin password:\nhunter22",
+        "Zx9Qw8" * 4 + "\n" + "Er7Ty6" * 4,
+    ],
+    ids=["named token", "bearer token", "password", "long token split in two"],
+)
+def test_a_secret_wrapped_onto_the_next_line_beside_a_long_run_is_never_overridden(wrapped: str) -> None:
+    plan = share.plan_share(SharedPage(f"See {PATH_RUNS[0]}.py\n{wrapped}"), "")
+
+    assert plan.refusal is not None and plan.long_tokens == () and plan.long_tokens_digest == ""

@@ -57,18 +57,21 @@ def scrub(text: str) -> str:
     return text
 
 
-def find_secret_kinds(text: str) -> list[tuple[str, str]]:
+def find_secret_kinds(text: str, skipped_kind: str | None = None) -> list[tuple[str, str]]:
     """(where, kind) for each line holding what scrub hides as a secret, never the secret itself; where none does, for
     each two lines with text that hold one read together, as a label above its value or a token wrapped in two, even
-    with blank lines between them; and last, for the whole text read as one line."""
+    with blank lines between them; and last, for the whole text read as one line. skipped_kind is a kind not looked
+    for."""
     numbered = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
-    found = [(f"line {n}", kind) for n, line in numbered if (kind := _find_secret_kind(line))]
+    found = [(f"line {n}", kind) for n, line in numbered if (kind := _find_secret_kind(line, skipped_kind))]
     if found:
         return found
     for (n, first), (m, second) in itertools.pairwise(numbered):
-        if kind := _find_secret_kind(f"{first} {second}") or _find_secret_kind(first + second):
+        if kind := _find_secret_kind(f"{first} {second}", skipped_kind) or _find_secret_kind(
+            first + second, skipped_kind
+        ):
             found.append((f"lines {n} and {m} read together", kind))
-    if not found and (kind := _find_secret_kind(" ".join(text.split()))):
+    if not found and (kind := _find_secret_kind(" ".join(text.split()), skipped_kind)):
         found.append(("the whole text read as one line", kind))
     return found
 
@@ -83,8 +86,15 @@ def find_long_tokens(text: str) -> list[re.Match[str]]:
     return [found for found in pattern.finditer(text) if hide(found) != found.group(0)]
 
 
-def _find_secret_kind(text: str) -> str | None:
-    return next((kind for kind, pattern, hide in _SECRET_RES if kind and pattern.sub(hide, text) != text), None)
+def _find_secret_kind(text: str, skipped_kind: str | None = None) -> str | None:
+    return next(
+        (
+            kind
+            for kind, pattern, hide in _SECRET_RES
+            if kind and kind != skipped_kind and pattern.sub(hide, text) != text
+        ),
+        None,
+    )
 
 
 def quotes_customer(text: str) -> bool:

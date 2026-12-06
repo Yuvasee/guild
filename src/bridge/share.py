@@ -230,20 +230,27 @@ def find_long_token_hits(page: SharedPage, checked: str) -> tuple[LongTokenHit, 
     """Each long-token hit in what is checked when those are the only secrets there, else none: a password, a named
     token or an address is never overridden, nor a token seen only across two lines, which shows no hit."""
     scanned = _map_checked_to_scanned(page, checked)
-    found = find_secret_kinds(scanned)
-    if page.refusal is not None or not found or any(kind != LONG_TOKEN for _, kind in found):
+    if page.refusal is not None or find_secret_kinds(scanned, skipped_kind=LONG_TOKEN):
         return ()
-    # A file's run shows in its text and again in its HTML: each run counts once, where it is first found.
+    # Each run is cut where it was found, so a hit's context never shows a neighbour whole and no run reshapes another.
     hits: dict[str, LongTokenHit] = {}
+    cut_lines: list[str] = []
     for line in scanned.splitlines():
+        cut, last = "", 0
+        cuts: list[tuple[int, str, str]] = []
         for hit in find_long_tokens(line):
             run = hit.group(0)
-            context = line[max(0, hit.start() - 20) : hit.start()], line[hit.end() : hit.end() + 20]
-            hits.setdefault(run, LongTokenHit(context[0], f"{run[:6]}…{run[-4:]}", context[1], run))
-    # find_secret_kinds stops at the lines that hold a secret: without the runs, a secret split over two lines shows.
-    for run in hits:
-        scanned = scanned.replace(run, "[run]")
-    return tuple(hits.values()) if hits and not find_secret_kinds(scanned) else ()
+            cut += line[last : hit.start()]
+            cuts.append((len(cut), f"{run[:6]}…{run[-4:]}", run))
+            cut += cuts[-1][1]
+            last = hit.end()
+        cut += line[last:]
+        for at, shortened, run in cuts:
+            after = at + len(shortened)
+            hits.setdefault(run, LongTokenHit(cut[max(0, at - 20) : at], shortened, cut[after : after + 20], run))
+        cut_lines.append(cut)
+    # find_secret_kinds stops at the lines that hold a secret: with the runs cut, a token split over two lines shows.
+    return tuple(hits.values()) if hits and not find_secret_kinds("\n".join(cut_lines)) else ()
 
 
 def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) -> str | None:
@@ -462,6 +469,7 @@ background:color-mix(in srgb,currentColor 7%,transparent)}
 .share-refusal{padding:.6rem .8rem;border-radius:8px;background:rgba(200,60,40,.15)}
 .share-hits code{word-break:break-all}
 label.share-override{display:flex;gap:.5rem;align-items:center}
+label.share-override[hidden]{display:none}
 """
 
 SHARE_PAGE_SCRIPT = """
