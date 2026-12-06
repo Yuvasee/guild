@@ -8,12 +8,12 @@ import json
 import re
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape, unescape
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
-from bridge.classifier import find_secret_kinds
+from bridge.classifier import LONG_TOKEN, find_long_tokens, find_secret_kinds
 from bridge.config import Config, state_dir
 from bridge.doc_nav import ADDED
 from bridge.page_check import BLOCK_TAGS
@@ -79,12 +79,25 @@ class SharedPage:
 
 
 @dataclass(frozen=True)
+class LongTokenHit:
+    """A long-token hit as the owner sees it before overriding: 20 characters each side, the run cut to its ends."""
+
+    before: str
+    shortened: str
+    after: str
+
+
+@dataclass(frozen=True)
 class SharePlan:
     """What Send sends: the message, or the file with the message that goes with it."""
 
     message: str
     file: SharedFile | None
     refusal: str | None
+    long_tokens: tuple[LongTokenHit, ...] = ()
+    """When long tokens are the only reason for the refusal: each hit, for the owner to override."""
+    overridden: int = 0
+    """How many long-token hits the owner said are paths or links, not secrets; the refusal is then cleared."""
 
 
 class _SlackText(HTMLParser):
@@ -183,17 +196,41 @@ def map_card_to_shared_page(card: SandboxCard) -> SharedPage:
     return SharedPage(text, tuple(value for login in logins for value in (login.user, login.password) if value))
 
 
-def plan_share(page: SharedPage, note: str, channel_id: str = "") -> SharePlan:
+def plan_share(page: SharedPage, note: str, channel_id: str = "", overridden: int = 0) -> SharePlan:
     """The page's text as one message with the note on top, or, too long for one, its file with the note (or the
-    file's name) as the message. note is the owner's, its @names already made mentions."""
+    file's name) as the message. note is the owner's, its @names already made mentions. overridden is how many
+    long-token hits the owner said are not secrets: it clears a refusal that has those hits as its only reason, and
+    only when it is their exact count."""
     message = build_share_message(note, page.text)
     if len(message) <= SHARE_MAX_CHARS or page.file is None:
-        return SharePlan(message, None, find_share_refusal(page, message))
-    comment = note or page.file.name
-    refusal = find_share_refusal(page, f"{note}\n\n{page.text}\n\n{page.file.checked_text}", as_file=True)
-    if refusal is None and channel_id.startswith("#"):
+        checked, as_file, plan = message, False, SharePlan(message, None, None)
+    else:
+        checked = f"{note}\n\n{page.text}\n\n{page.file.checked_text}"
+        as_file, plan = True, SharePlan(note or page.file.name, page.file, None)
+    refusal = find_share_refusal(page, checked, as_file)
+    hits = find_long_token_hits(page, checked) if refusal else ()
+    if hits and overridden == len(hits):
+        refusal, plan = None, replace(plan, overridden=overridden)
+    if refusal is None and as_file and channel_id.startswith("#"):
         refusal = "a file goes to a channel by its id, like C0123456789, not by its #name"
-    return SharePlan(comment, page.file, refusal)
+    return replace(plan, refusal=refusal, long_tokens=hits)
+
+
+def find_long_token_hits(page: SharedPage, checked: str) -> tuple[LongTokenHit, ...]:
+    """Each long-token hit in what is checked when those are the only secrets found there, else none: a password, a
+    named token or an address is never overridden, nor a token seen only across two lines, which shows no hit."""
+    scanned = _map_checked_to_scanned(page, checked)
+    found = find_secret_kinds(scanned)
+    if page.refusal is not None or not found or any(kind != LONG_TOKEN for _, kind in found):
+        return ()
+    # A file's run shows in its text and again in its HTML: each run counts once, where it is first found.
+    hits: dict[str, LongTokenHit] = {}
+    for line in scanned.splitlines():
+        for hit in find_long_tokens(line):
+            run = hit.group(0)
+            context = line[max(0, hit.start() - 20) : hit.start()], line[hit.end() : hit.end() + 20]
+            hits.setdefault(run, LongTokenHit(context[0], f"{run[:6]}…{run[-4:]}", context[1]))
+    return tuple(hits.values())
 
 
 def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) -> str | None:
@@ -205,15 +242,19 @@ def find_share_refusal(page: SharedPage, message: str, as_file: bool = False) ->
             f"the message is {len(message):,} characters as sent, with Slack's escaping and the note, and one Slack "
             f"message holds {SHARE_MAX_CHARS:,}"
         )
-    scanned = _CONTENT_DIGEST.sub("sha256:", message)
-    for value in page.test_logins:
-        scanned = scanned.replace(f"`{value}`", "``")
-    found = find_secret_kinds(scanned)
+    found = find_secret_kinds(_map_checked_to_scanned(page, message))
     if not found:
         return None
     where = "; ".join(f"{place}: what looks like {kind}" for place, kind in found[:3])
     more = f" and {len(found) - 3} more lines" if len(found) > 3 else ""
     return f"a page with a secret is never shared: {where}{more}"
+
+
+def _map_checked_to_scanned(page: SharedPage, checked: str) -> str:
+    scanned = _CONTENT_DIGEST.sub("sha256:", checked)
+    for value in page.test_logins:
+        scanned = scanned.replace(f"`{value}`", "``")
+    return scanned
 
 
 _DATA_URL = re.compile(r"data:([\w/+.-]*)((?:;[\w=-]+)*),([^\"'()<>\s]*)")
@@ -374,7 +415,9 @@ def _call(tool: str, tool_input: dict[str, object]) -> tuple[str | None, str | N
     return read_tool_answer(stdout, tool)
 
 
-def record_share(page: str, to: str, channel_id: str, by: str, at: int, outcome: SendOutcome) -> None:
+def record_share(
+    page: str, to: str, channel_id: str, by: str, at: int, outcome: SendOutcome, overridden: int = 0
+) -> None:
     """Without the text: a sandbox card's holds its test passwords."""
     entry = {
         "at": at,
@@ -385,6 +428,7 @@ def record_share(page: str, to: str, channel_id: str, by: str, at: int, outcome:
         "state": outcome.state,
         "link": outcome.link,
         "detail": outcome.detail,
+        "long_tokens_overridden": overridden,
     }
     with (state_dir() / SHARES_LOG).open("a", encoding="utf-8") as log:
         log.write(json.dumps(entry) + "\n")
@@ -403,6 +447,8 @@ button:disabled{opacity:.5;cursor:default}
 .share-preview{white-space:pre-wrap;word-break:break-word;font-size:.85em;padding:.8rem;border-radius:8px;
 background:color-mix(in srgb,currentColor 7%,transparent)}
 .share-refusal{padding:.6rem .8rem;border-radius:8px;background:rgba(200,60,40,.15)}
+.share-hits code{word-break:break-all}
+label.share-override{display:flex;gap:.5rem;align-items:center}
 """
 
 SHARE_PAGE_SCRIPT = """
@@ -410,6 +456,9 @@ const form = document.getElementById("share-form");
 const result = document.getElementById("share-result");
 const recipient = () => form.channel.value.trim() || form.to.value;
 let previewAsked = 0;
+// The long-token hits the latest preview listed: a tick overrides exactly that many, and a new count unticks it.
+let longTokens = form ? Number(form.dataset.longTokens) : 0;
+const overridden = () => (form.override.checked ? longTokens : 0);
 // "sending", "done" or "unknown" keep Send off whatever a preview answers later: a share goes once per page load.
 let sendState = "idle";
 // What goes out depends on the note and, for a file, on who gets it: the server builds it as Send would.
@@ -420,20 +469,25 @@ async function showPlan() {
     const response = await fetch("/api/share/preview", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Bridge": "1" },
-      body: JSON.stringify({ page: form.dataset.page, to: recipient(), note: form.note.value }),
+      body: JSON.stringify({
+        page: form.dataset.page, to: recipient(), note: form.note.value, long_tokens: overridden(),
+      }),
     });
     answer = await response.json();
   } catch (error) {
     answer = { ok: false, html: "<p>The preview did not load (" + error + "): reload the page.</p>" };
   }
   if (asked !== previewAsked) return;
+  if (answer.long_tokens !== longTokens) form.override.checked = false;
+  longTokens = answer.long_tokens || 0;
+  form.querySelector("label.share-override").hidden = !longTokens;
   document.getElementById("share-plan").innerHTML = answer.html;
   if (sendState === "idle") form.querySelector("button").disabled = !answer.ok;
 }
 let previewTimer = 0;
 if (form) {
-  for (const name of ["to", "channel", "note"]) {
-    form[name].addEventListener("input", () => {
+  for (const name of ["to", "channel", "note", "override"]) {
+    form[name].addEventListener(name === "override" ? "change" : "input", () => {
       // An edit can turn one message into a file: Send waits for the preview of what is now in the form, and a
       // preview of an earlier form that answers meanwhile is dropped.
       previewAsked++;
@@ -454,7 +508,9 @@ if (form) {
       const response = await fetch("/api/share", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Bridge": "1" },
-        body: JSON.stringify({ page: form.dataset.page, digest: form.dataset.digest, to, note: form.note.value }),
+        body: JSON.stringify({
+          page: form.dataset.page, digest: form.dataset.digest, to, note: form.note.value, long_tokens: overridden(),
+        }),
       });
       const answer = await response.json();
       result.textContent = (answer.ok ? "" : "Not sent: ") + answer.detail;
@@ -477,8 +533,11 @@ def render_share_plan(page: SharedPage, plan: SharePlan, channel_id: str | None)
     """Exactly what Send sends, as Slack gets it: the message with its note and mentions, or the file's name and size
     with the message that goes with it."""
     refusal = f'<p class="share-refusal">Not sent as it is: {escape(plan.refusal)}.</p>' if plan.refusal else ""
+    refusal += render_long_token_hits(plan)
     if plan.file is None:
-        return f'{refusal}<p>One message:</p><div class="share-preview">{escape(plan.message)}</div>'
+        # A refused message may hold the secret, and this screen may be shared.
+        shown = "" if plan.refusal else f'<div class="share-preview">{escape(plan.message)}</div>'
+        return f"{refusal}<p>One message:</p>{shown}"
     steps = list_upload_steps(channel_id) if channel_id else []
     order = (
         "<p>The message goes first, then the file in the same direct message.</p>"
@@ -499,6 +558,24 @@ def render_share_plan(page: SharedPage, plan: SharePlan, channel_id: str | None)
     )
 
 
+def render_long_token_hits(plan: SharePlan) -> str:
+    """The long-token hits the owner may override, in context, or those they did."""
+    if not plan.long_tokens:
+        return ""
+    hits = "".join(
+        f"<li><code>…{escape(hit.before)}<b>{escape(hit.shortened)}</b>{escape(hit.after)}…</code></li>"
+        for hit in plan.long_tokens
+    )
+    count = f"{len(plan.long_tokens)} long run{'s' if len(plan.long_tokens) != 1 else ''}"
+    said = (
+        f"<p>You said these {count} are file paths or links, not secrets:</p>"
+        if plan.overridden
+        else f"<p>The check found {count} that may be a token, and no other secret. If each is a file path or a "
+        "link, tick the box above the preview to send it anyway:</p>"
+    )
+    return f'{said}<ul class="share-hits">{hits}</ul>'
+
+
 def render_share_page(config: Config, path: str, page: SharedPage) -> str:
     """The picker for one page: who gets it, a note, and what they will get. A page that may not go out shows why,
     with no Send."""
@@ -517,21 +594,26 @@ def render_share_page(config: Config, path: str, page: SharedPage) -> str:
         if config.review_post_dry_run
         else ""
     )
+    refused = plan.refusal is not None and not plan.long_tokens
     form = (
-        f'<p class="share-refusal">This page is not shared: {escape(plan.refusal)}.</p>'
-        if plan.refusal
-        else f'<form id="share-form" data-ds-skip data-page="{escape(path)}" data-digest="{map_page_to_digest(page)}">'
+        f'<p class="share-refusal">This page is not shared: {escape(plan.refusal or "")}.</p>'
+        if refused
+        else f'<form id="share-form" data-ds-skip data-page="{escape(path)}" data-digest="{map_page_to_digest(page)}" '
+        f'data-long-tokens="{len(plan.long_tokens)}">'
         '<label>To <select name="to"><option value="">Pick a colleague or a channel</option>'
         f'<optgroup label="People">{people}</optgroup>{channel}</select></label>'
         '<label>Or another channel <input name="channel" placeholder="#channel or its id, like C0123456789" '
         'autocomplete="off"></label>'
         f'<label>Note <input name="note" maxlength="300" placeholder="One line, optional" autocomplete="off"></label>'
-        '<button type="submit">Send</button><div id="share-result" role="status"></div></form>'
+        f'<label class="share-override"{"" if plan.long_tokens else " hidden"}><input type="checkbox" name="override">'
+        "These are file paths or links, not secrets</label>"
+        f'<button type="submit"{" disabled" if plan.refusal else ""}>Send</button>'
+        '<div id="share-result" role="status"></div></form>'
         f"{dry_run}<p>It goes out from your Slack account, as your message.</p>"
     )
     preview = (
         ""
-        if plan.refusal
+        if refused
         else "<h2>What they get</h2><p>Bridge refuses a page that looks like it holds a secret, but its check can miss "
         f'one: read the text before Send.</p><div id="share-plan">{render_share_plan(page, plan, None)}</div>'
     )

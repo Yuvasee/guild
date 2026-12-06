@@ -73,6 +73,16 @@ def find_secret_kinds(text: str) -> list[tuple[str, str]]:
     return found
 
 
+LONG_TOKEN = "a long token"
+
+
+def find_long_tokens(text: str) -> list[re.Match[str]]:
+    """Each run in text that the long-token rule hides."""
+    pattern, hide = next((pattern, hide) for kind, pattern, hide in _SECRET_RES if kind == LONG_TOKEN)
+    assert callable(hide)
+    return [found for found in pattern.finditer(text) if hide(found) != found.group(0)]
+
+
 def _find_secret_kind(text: str) -> str | None:
     return next((kind for kind, pattern, hide in _SECRET_RES if kind and pattern.sub(hide, text) != text), None)
 

@@ -123,15 +123,25 @@ class Server:
         conn.close()
         return result
 
-    def share(self, page: str, to: str, note: str = "", digest: str | None = None, **headers: str) -> tuple[int, str]:
+    def share(
+        self,
+        page: str,
+        to: str,
+        note: str = "",
+        digest: str | None = None,
+        long_tokens: int = 0,
+        headers: dict[str, str] | None = None,
+    ) -> tuple[int, str]:
         """With the digest the share page shows, as the browser sends it."""
         if digest is None:
             shown = re.search(r'data-digest="([0-9a-f]+)"', self.request("GET", "/share?page=" + page)[1])
             digest = shown.group(1) if shown else ""
-        return self.request("POST", "/api/share", {"page": page, "to": to, "note": note, "digest": digest}, headers)
+        body: dict[str, object] = {"page": page, "to": to, "note": note, "digest": digest, "long_tokens": long_tokens}
+        return self.request("POST", "/api/share", body, headers or {})
 
-    def preview(self, page: str, to: str = "", note: str = "") -> dict[str, Any]:
-        return json.loads(self.request("POST", "/api/share/preview", {"page": page, "to": to, "note": note})[1])
+    def preview(self, page: str, to: str = "", note: str = "", long_tokens: int = 0) -> dict[str, Any]:
+        body: dict[str, object] = {"page": page, "to": to, "note": note, "long_tokens": long_tokens}
+        return json.loads(self.request("POST", "/api/share/preview", body)[1])
 
 
 def start_server(bridge_env: BridgeEnv, monkeypatch: pytest.MonkeyPatch, **config: Any) -> Generator[Server]:
@@ -656,10 +666,10 @@ def test_a_share_needs_the_dashboards_own_trusted_request(
 ) -> None:
     add_plan_page(bridge_env, tmp_path)
 
-    assert server.share("/p/plan/", "Ana", **{"X-Bridge": ""})[0] == 403
-    assert server.share("/p/plan/", "Ana", Origin="null")[0] == 403
-    assert server.share("/p/plan/", "Ana", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
-    assert server.share("/p/plan/", "Ana", Host="evil.example")[0] == 403
+    assert server.share("/p/plan/", "Ana", headers={"X-Bridge": ""})[0] == 403
+    assert server.share("/p/plan/", "Ana", headers={"Origin": "null"})[0] == 403
+    assert server.share("/p/plan/", "Ana", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
+    assert server.share("/p/plan/", "Ana", headers={"Host": "evil.example"})[0] == 403
     assert server.sent == [] and read_shares(bridge_env) == []
 
 
@@ -761,15 +771,22 @@ SHARE_PAGE_STAGE = """
 const listeners = {};
 const button = { disabled: false };
 const field = (name) => ({ value: name === "to" ? "Ana" : "", addEventListener: (t, f) => (listeners[name] = f) });
+const overrideLabel = { hidden: true };
+const sent = [];
 const shareForm = {
-  dataset: { page: "/p/plan/", digest: "d" }, to: field("to"), channel: field("channel"), note: field("note"),
-  querySelector: () => button, addEventListener: (type, f) => (listeners[type] = f),
+  dataset: { page: "/p/plan/", digest: "d", longTokens: "0" }, to: field("to"), channel: field("channel"),
+  note: field("note"), override: { ...field("override"), checked: false },
+  querySelector: (selector) => (selector === "button" ? button : overrideLabel),
+  addEventListener: (type, f) => (listeners[type] = f),
 };
 const plan = { innerHTML: "" };
 const shown = { "share-form": shareForm, "share-result": { textContent: "" }, "share-plan": plan };
 globalThis.document = { getElementById: (id) => shown[id] };
 const pending = [];
-globalThis.fetch = (url) => new Promise((resolve) => pending.push({ url, resolve }));
+globalThis.fetch = (url, options) => new Promise((resolve) => {
+  sent.push(JSON.parse(options.body));
+  pending.push({ url, resolve });
+});
 globalThis.setTimeout = (f) => { f(); return 0; };
 globalThis.clearTimeout = () => {};
 const answer = (body) => ({ json: async () => body });
@@ -806,6 +823,23 @@ await tick(); await tick();
 if (button.disabled || plan.innerHTML !== "<p>It goes as a file</p>") throw new Error("no edit preview");
 """
 
+A_TICK_OVERRIDES_THE_HITS_THE_PREVIEW_LISTED = """
+listeners.note();
+pending.shift().resolve(answer({ ok: false, html: "<p>2 long runs</p>", long_tokens: 2 }));
+await tick(); await tick();
+if (overrideLabel.hidden || !button.disabled) throw new Error("the box did not show, or Send came on");
+shareForm.override.checked = true;
+listeners.override();
+if (sent.at(-1).long_tokens !== 2) throw new Error("the tick did not send the count the preview listed");
+pending.shift().resolve(answer({ ok: true, html: "<p>overridden</p>", long_tokens: 2 }));
+await tick(); await tick();
+if (button.disabled || !shareForm.override.checked) throw new Error("the override did not turn Send on");
+listeners.note();
+pending.shift().resolve(answer({ ok: false, html: "<p>3 long runs</p>", long_tokens: 3 }));
+await tick(); await tick();
+if (shareForm.override.checked || !button.disabled) throw new Error("a new count kept the tick");
+"""
+
 AN_EDIT_BEFORE_ITS_PREVIEW = """
 listeners.note();
 if (!button.disabled) throw new Error("Send stayed on before the preview of the edit answered");
@@ -822,8 +856,13 @@ if (!button.disabled) throw new Error("Send came on though the preview did not l
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the share page's script")
 @pytest.mark.parametrize(
     "steps",
-    [A_PREVIEW_AFTER_A_SEND, AN_EDIT_BEFORE_ITS_PREVIEW, A_PREVIEW_OF_AN_EARLIER_FORM],
-    ids=["late preview", "edit", "earlier form"],
+    [
+        A_PREVIEW_AFTER_A_SEND,
+        AN_EDIT_BEFORE_ITS_PREVIEW,
+        A_PREVIEW_OF_AN_EARLIER_FORM,
+        A_TICK_OVERRIDES_THE_HITS_THE_PREVIEW_LISTED,
+    ],
+    ids=["late preview", "edit", "earlier form", "override"],
 )
 def test_send_is_on_only_when_the_preview_shows_the_form_as_it_is_and_nothing_was_sent(
     tmp_path: Path, steps: str
@@ -833,3 +872,53 @@ def test_send_is_on_only_when_the_preview_shows_the_form_as_it_is_and_nothing_wa
     path.write_text(SHARE_PAGE_STAGE.replace("SCRIPT", share.SHARE_PAGE_SCRIPT) + run)
     done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
     assert done.returncode == 0, done.stderr
+
+
+PATH_RUNS = ["services/scoring/conversations/handlers/rules/engine", "web/apps/frontend/src/components/ScoringPanel"]
+
+
+@pytest.mark.parametrize("long", [False, True], ids=["message", "file"])
+def test_the_owner_overrides_a_refusal_made_only_of_long_tokens_after_seeing_each_in_context(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path, long: bool
+) -> None:
+    add_plan_page(
+        bridge_env,
+        tmp_path,
+        (LONG_PAGE if long else "<p>Plan</p>") + "".join(f"<p>See {run}.py</p>" for run in PATH_RUNS),
+    )
+
+    page = server.request("GET", "/share?page=/p/plan/")[1]
+    refused = server.preview("/p/plan/", CHANNEL_ID)
+    wrong_count = [server.preview("/p/plan/", CHANNEL_ID, long_tokens=count)["ok"] for count in (1, 3)]
+    status, _ = server.share("/p/plan/", CHANNEL_ID)
+    overridden = server.preview("/p/plan/", CHANNEL_ID, long_tokens=2)
+    sent_status, _ = server.share("/p/plan/", CHANNEL_ID, long_tokens=2)
+
+    assert 'data-long-tokens="2"' in page and "These are file paths or links, not secrets" in page
+    assert not refused["ok"] and refused["long_tokens"] == 2
+    assert "…See " + PATH_RUNS[0][:6] + "…" + PATH_RUNS[0][-4:] in refused["html"].replace("<b>", "").replace(
+        "</b>", ""
+    )
+    assert all(run not in refused["html"] for run in PATH_RUNS)
+    assert wrong_count == [False, False] and status == 409
+    assert overridden["ok"] and "You said these 2 long runs are file paths or links" in overridden["html"]
+    assert sent_status == 200 and len(server.slack.calls if long else server.sent) >= 1
+    assert [entry["long_tokens_overridden"] for entry in read_shares(bridge_env)] == [2]
+
+
+@pytest.mark.parametrize(
+    "secret",
+    ["password: hunter22-long-enough", "ghp_" + "a1B2" * 9, "postgres://db.example.com/app"],
+    ids=["password after its label", "named token", "database address"],
+)
+def test_any_other_secret_beside_a_long_token_is_never_overridden(
+    bridge_env: BridgeEnv, server: Server, tmp_path: Path, secret: str
+) -> None:
+    add_plan_page(bridge_env, tmp_path, f"<p>See {PATH_RUNS[0]}.py</p><p>{secret}</p>")
+
+    page = server.request("GET", "/share?page=/p/plan/")[1]
+    preview = server.preview("/p/plan/", CHANNEL_ID, long_tokens=1)
+    status, _ = server.share("/p/plan/", CHANNEL_ID, long_tokens=1)
+
+    assert 'id="share-form"' not in page and preview["long_tokens"] == 0 and not preview["ok"]
+    assert status == 409 and server.sent == [] and server.slack.calls == []

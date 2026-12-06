@@ -1423,20 +1423,21 @@ class DashboardState:
         page = self.read_shared_page(path)
         return render_share_page(self.config, path, page) if page is not None else None
 
-    def share_preview(self, path: str, to: str, note: str) -> tuple[bool, str]:
-        """(Send may go, what it sends as HTML): the share page's preview for this note and recipient."""
+    def share_preview(self, path: str, to: str, note: str, overridden: int = 0) -> tuple[bool, str, int]:
+        """(Send may go, what it sends as HTML, the long-token hits the owner may override): the share page's preview
+        for this note, recipient and override."""
         page = self.read_shared_page(path)
         if page is None:
-            return False, escape(f"no page to share at {path}")
+            return False, escape(f"no page to share at {path}"), 0
         try:
             channel_id = map_recipient_to_channel(self.config, to) if to else None
             note = map_typed_comment_to_slack(note, dict(self.config.review_mention_people))
-            plan = plan_share(page, note, channel_id or "")
+            plan = plan_share(page, note, channel_id or "", overridden)
         except (ShareError, ReviewError) as error:
-            return False, f'<p class="share-refusal">{escape(str(error))}.</p>'
-        return plan.refusal is None, render_share_plan(page, plan, channel_id)
+            return False, f'<p class="share-refusal">{escape(str(error))}.</p>', 0
+        return plan.refusal is None, render_share_plan(page, plan, channel_id), len(plan.long_tokens)
 
-    def share(self, path: str, to: str, note: str, shown_digest: str) -> tuple[bool, str]:
+    def share(self, path: str, to: str, note: str, shown_digest: str, overridden: int = 0) -> tuple[bool, str]:
         """Sends at once: the owner's click on Send is the OK, for the text the share page showed. Every attempt that
         reaches the sender is recorded."""
         page = self.read_shared_page(path)
@@ -1445,7 +1446,7 @@ class DashboardState:
         people = dict(self.config.review_mention_people)
         try:
             channel_id = map_recipient_to_channel(self.config, to)
-            plan = plan_share(page, map_typed_comment_to_slack(note, people), channel_id)
+            plan = plan_share(page, map_typed_comment_to_slack(note, people), channel_id, overridden)
         except (ShareError, ReviewError) as error:
             return False, str(error)
         if plan.refusal is not None:
@@ -1464,7 +1465,8 @@ class DashboardState:
             with self._lock:
                 self._shares_sending.discard(sending)
         try:
-            record_share(path, to, channel_id, self.config.user_alias or "user", now_ms(), outcome)
+            by = self.config.user_alias or "user"
+            record_share(path, to, channel_id, by, now_ms(), outcome, plan.overridden)
             unrecorded = ""
         except OSError as error:
             # The message may already be in Slack: say so, and that the log line is missing.
@@ -2217,19 +2219,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/share/preview":
             data = self._read_json() or {}
             page, to, note = data.get("page"), data.get("to", ""), data.get("note", "")
-            if not all(isinstance(value, str) for value in (page, to, note)):
-                self._json(400, {"ok": False, "html": "expected {page: string, to: string, note: string}"})
+            overridden = data.get("long_tokens", 0)
+            if not all(isinstance(value, str) for value in (page, to, note)) or type(overridden) is not int:
+                expected = "expected {page: string, to: string, note: string, long_tokens: int}"
+                self._json(400, {"ok": False, "html": expected})
                 return
-            ok, html = self.state.share_preview(str(page), str(to).strip(), str(note))
-            self._json(200, {"ok": ok, "html": html})
+            ok, html, long_tokens = self.state.share_preview(str(page), str(to).strip(), str(note), overridden)
+            self._json(200, {"ok": ok, "html": html, "long_tokens": long_tokens})
         elif self.path == "/api/share":
             data = self._read_json() or {}
             page, to, note, digest = data.get("page"), data.get("to"), data.get("note", ""), data.get("digest")
-            if not all(isinstance(value, str) for value in (page, to, note, digest)):
-                detail = "expected {page: string, to: string, note: string, digest: string}"
+            overridden = data.get("long_tokens", 0)
+            if not all(isinstance(value, str) for value in (page, to, note, digest)) or type(overridden) is not int:
+                detail = "expected {page: string, to: string, note: string, digest: string, long_tokens: int}"
                 self._json(400, {"ok": False, "detail": detail})
                 return
-            ok, detail = self.state.share(str(page), str(to).strip(), str(note), str(digest))
+            ok, detail = self.state.share(str(page), str(to).strip(), str(note), str(digest), overridden)
             self._json(200 if ok else 409, {"ok": ok, "detail": detail})
         elif match := re.fullmatch(r"/api/sessions/([\w-]+)/jump", self.path):
             ok, detail = self.state.jump(match.group(1))
