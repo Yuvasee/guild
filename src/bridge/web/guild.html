@@ -270,12 +270,13 @@ header .end { margin-left: auto; }
 #ask-recorded:empty { display: none; }
 #ask-recorded { margin-top: 4px; color: var(--you); font-weight: 600; }
 .asktable { width: 100%; min-width: 640px; border-collapse: separate; border-spacing: 0 3px; table-layout: fixed; }
-.asktable col, .asktable th, .asktable td { text-align: left; }
-.asktable th.id, .asktable td.id { width: 5ch; }
-.asktable th.owner, .asktable td.owner { width: 12ch; }
-.asktable th.status, .asktable td.status { width: 13ch; }
-.asktable th.wait, .asktable td.wait { width: 16ch; }
-.asktable th.age, .asktable td.age, .asktable th.updated, .asktable td.updated { width: 8ch; }
+.asktable th { padding: 0 8px 2px; }
+.asktable th:first-child { padding-left: 12px; }
+.asktable th.col-id, .asktable td.col-id { width: 9ch; }
+.asktable th.col-owner, .asktable td.col-owner { width: 12ch; }
+.asktable th.col-status, .asktable td.col-status { width: 14ch; }
+.asktable th.col-wait, .asktable td.col-wait { width: 16ch; }
+.asktable th.col-age, .asktable td.col-age, .asktable th.col-updated, .asktable td.col-updated { width: 8ch; }
 .asktable th button.sort { font-weight: 500; font-size: 12px; color: var(--soft); white-space: nowrap; }
 .asktable th button.sort:hover, .asktable th[aria-sort] button.sort { color: var(--ink); }
 .asktable th button.sort .arrow { display: inline-block; width: 1ch; margin-left: 2px; }
@@ -283,9 +284,9 @@ header .end { margin-left: auto; }
 .ask > tr.row > td { padding: 5px 8px; background: var(--row); cursor: pointer; vertical-align: top; overflow-wrap: anywhere; }
 .ask > tr.row > td:first-child { border-radius: 10px 0 0 10px; padding-left: 12px; }
 .ask > tr.row > td:last-child { border-radius: 0 10px 10px 0; padding-right: 12px; }
-.ask td.id, .ask td.age, .ask td.updated, .ask td.owner, .ask td.status, .ask td.wait { font-size: 13px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ask td.wait.you { color: var(--you); font-weight: 600; }
-.ask.late td.age { color: var(--stuck); font-weight: 600; }
+.ask td.col-id, .ask td.col-age, .ask td.col-updated, .ask td.col-owner, .ask td.col-status, .ask td.col-wait { font-size: 13px; color: var(--soft); }
+.ask td.col-wait.you { color: var(--you); font-weight: 600; }
+.ask.late td.col-age { color: var(--stuck); font-weight: 600; }
 .ask .words { font-weight: 500; }
 .ask .meta { font-size: 12px; color: var(--soft); }
 .ask.late .meta { color: var(--stuck); }
@@ -1818,7 +1819,7 @@ function renderAsksHead() {
   const row = el("tr");
   for (const [key, name] of ASK_COLUMNS) {
     const active = askSort && askSort.key === key;
-    const cell = el("th", key);
+    const cell = el("th", "col-" + key);
     if (active) cell.setAttribute("aria-sort", askSort.dir === 1 ? "ascending" : "descending");
     const button = el("button", "sort", name);
     button.type = "button";
@@ -1847,12 +1848,12 @@ function renderAskCard(ask, verified) {
   else summary.append(el("span", "nosummary", "No summary yet: " + (ask.words.length > 80 ? ask.words.slice(0, 79) + "…" : ask.words)));
   if (ask.on_you) summary.append(renderAskWaitsFor(ask));
   const line = el("tr", "row");
-  const ageCell = el("td", "age");
+  const ageCell = el("td", "col-age");
   ageCell.title = fullTime(ask.at);
   line.append(
-    el("td", "id", "#" + ask.id), summary, el("td", "owner", askOwnerName(ask.owner)),
-    el("td", "status", verified ? "verified" : ask.state === "done_claimed" ? "claimed done" : String(ask.state).replace("_", " ")),
-    el("td", "wait" + (ask.on_you ? " you" : ""), askWaitWord(ask)), ageCell, el("td", "updated"),
+    el("td", "col-id", "#" + ask.id), summary, el("td", "col-owner", askOwnerName(ask.owner)),
+    el("td", "col-status", verified ? "verified" : ask.state === "done_claimed" ? "claimed done" : String(ask.state).replace("_", " ")),
+    el("td", "col-wait" + (ask.on_you ? " you" : ""), askWaitWord(ask)), ageCell, el("td", "col-updated"),
   );
   const more = el("td", "detail");
   more.colSpan = ASK_COLUMNS.length;
@@ -1925,8 +1926,8 @@ function renderAsks() {
       if (cell.textContent !== text) cell.textContent = text;
     };
     set("meta", askMeta(ask, verified));
-    set("age", age(state.now - ask.at));
-    set("updated", verified ? "" : age(state.now - ask.updated_at));
+    set("col-age", age(state.now - ask.at));
+    set("col-updated", verified ? "" : age(state.now - ask.updated_at));
     wanted.push(node);
   };
   if (askSort) {
