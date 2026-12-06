@@ -410,13 +410,13 @@ globalThis.document = {
 };
 eval(SCRIPT);
 eval(SCRIPT);
-eq(added.length, 1);
-eq(added[0].src, "/pinpoint/lib.js");
+eq(added.length, 2);
+eq(added[1].src, "/pinpoint/lib.js");
 window.Pinpoint = {
   httpTransport: (o) => ({ transport: o }),
   createPinpoint: (o) => { options = o; return { isOpen: false }; },
 };
-added[0].onload();
+added[1].onload();
 eq(options.capture, "dom");
 eq(options.button, true);
 eq(options.transport.transport.url, "/api/pinpoint");
@@ -448,7 +448,7 @@ eq(images[3].src, "data:image/png;base64,AAAA");
 eq(images[4].src, "");
 eq(images[5].src, "http://[bad");
 eq(images[6].src, own + "old.png?k=k7");
-added[1].onload();
+added[3].onload();
 eq(options.transport.transport.url, "/api/pinpoint?doc=Org/app/7");
 eq(options.transport.transport.key, "k7");
 images.push({ src: own + "late.png" });
