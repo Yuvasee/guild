@@ -312,3 +312,34 @@ def test_pinned_has_the_dashboards_header_and_paints_in_the_saved_theme(bridge_e
     (bridge_env.state_dir / "theme").write_text("dark\n")
     told = '<script data-bridge-added="theme">window.bridgeTheme="dark";</script><script id="theme-first">'
     assert told in http_request(dashboard + "/pinned?starred=1")
+
+
+def test_pinned_has_the_dashboards_menu_and_leads_buttons_and_shows_their_panels_from_the_dashboard(
+    bridge_env: BridgeEnv, dashboard: str
+) -> None:
+    web = Path(serve.__file__).parent / "web"
+    guild = (web / "guild.html").read_text()
+    plain = http_request(dashboard + "/pinned")
+    for button in (
+        '<details id="more-sections" class="pop"><summary>Menu ▾</summary>',
+        '<details id="leads" class="pop"><summary>Leads ▾</summary>',
+    ):
+        assert button in guild and button in plain, button
+    assert (
+        plain.index('id="bar-end"')
+        < plain.index('id="more-sections"')
+        < plain.index('id="leads"')
+        < plain.index('id="theme-switch"')
+    )
+    assert '<iframe id="bar-panels" src="/#bar-panels"' in plain
+    # Copied from the dashboard, so the buttons look the same: change both together.
+    for selector in (
+        ".pop > summary {",
+        "#bar-end > details > summary {",
+        "#bar-end > details[open] > summary {",
+        "#leads > summary .stuck",
+    ):
+        rule = next(line for line in guild.splitlines() if line.startswith(selector))
+        assert rule in plain.splitlines(), selector
+    dashboard_page = http_request(dashboard + "/")
+    assert "barPanelsMode" in dashboard_page and 'location?.hash === "#bar-panels"' in dashboard_page

@@ -316,6 +316,12 @@ header .end { margin-left: auto; }
 #more-sections .section { display: none; margin: 0; max-width: none; }
 #more-sections .menu[data-shown="spend"] #spend, #more-sections .menu[data-shown="resources"] #resources,
 #more-sections .menu[data-shown="chat"] #chat { display: block; }
+/* In Pinned's frame of this page only the panel Pinned opened shows, filling the frame, which scrolls the panel. */
+html.bar-panels, .bar-panels body { overflow: hidden; background: var(--raise); }
+.bar-panels main > :not(#sections), .bar-panels #sections > a, .bar-panels #bar-end > :not(details),
+.bar-panels #bar-end > details > summary, .bar-panels pinpoint-widget { display: none !important; }
+.bar-panels main, .bar-panels #sections, .bar-panels #bar-end { display: block; position: static; margin: 0; padding: 0; border: 0; box-shadow: none; background: none; overflow: visible; }
+.bar-panels #bar-end > details > .menu, .bar-panels #bar-end > #more-sections > .menu { position: static; width: auto; max-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
 #laptop { margin: 0; padding: 0 12px 6px; font-size: 12px; color: var(--soft); }
 #laptop > summary { cursor: pointer; }
 #laptop.bad > summary { color: var(--stuck); font-weight: 600; }
@@ -605,6 +611,13 @@ details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
 </main>
 <script>
 "use strict";
+// Pinned shows this page's Menu and Leads panels from a frame of it, so they work there as they do here.
+const barPanelsMode = globalThis.location?.hash === "#bar-panels" && window.parent !== window;
+if (barPanelsMode) {
+  document.documentElement.classList.add("bar-panels");
+  // A link in a panel opens in Pinned's tab, not inside the frame.
+  document.head.append(Object.assign(document.createElement("base"), { target: "_top" }));
+}
 const POLL_MS = 5000;
 const STATUS_RUN_COLLAPSES_AT = 3;
 const DAY_SHOWS_MESSAGES = 6;
@@ -1869,6 +1882,7 @@ function renderLeads() {
 }
 
 function placeBarPanels() {
+  if (barPanelsMode) return tellPinnedPanelHeight();
   for (const menu of [document.getElementById("leads"), document.getElementById("more-sections")]) {
     if (!menu.open) continue;
     const top = document.getElementById("sections").getBoundingClientRect().bottom + 6;
@@ -1880,6 +1894,21 @@ function placeBarPanels() {
 document.getElementById("leads").addEventListener("toggle", placeBarPanels);
 document.getElementById("more-sections").addEventListener("toggle", placeBarPanels);
 globalThis.addEventListener?.("resize", placeBarPanels);
+
+// Sent after every refresh too: Pinned copies the Leads button from this page then.
+function tellPinnedPanelHeight() {
+  const open = [document.getElementById("leads"), document.getElementById("more-sections")].find((menu) => menu.open);
+  window.parent.postMessage({ barPanelHeight: open ? open.children[1].scrollHeight : 0 }, location.origin);
+}
+if (barPanelsMode) {
+  const resized = new ResizeObserver(tellPinnedPanelHeight);
+  for (const menu of [document.getElementById("leads"), document.getElementById("more-sections")]) {
+    for (const part of menu.children[1].children) resized.observe(part);
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") window.parent.postMessage({ barPanelClose: true }, location.origin);
+  });
+}
 
 // Hotspots live at the end of Resources, so their item shows Resources and scrolls to them.
 function showMoreSection(item) {

@@ -141,3 +141,47 @@ def test_leads_open_from_the_sticky_bar_and_the_page_has_no_leads_section() -> N
     assert bar is not None and '<details id="leads" class="pop">' in bar.group(0)
     assert '<details id="laptop"' in bar.group(0)
     assert '<section id="leads"' not in page
+
+
+# Pinned's frame of the dashboard: the page shows only its panels, sizes nothing itself and tells Pinned the height.
+IN_PINNED_FRAME = """
+const posted = [];
+const listeners = [];
+const htmlClasses = [];
+const headAdded = [];
+globalThis.location = { hash: "#bar-panels", origin: "http://127.0.0.1:8765" };
+window.parent = { postMessage: (data, origin) => posted.push({ data, origin }) };
+globalThis.ResizeObserver = class { observe() {} };
+document.documentElement = { classList: { add: (name) => htmlClasses.push(name) } };
+document.head = { append: (node) => headAdded.push(node) };
+document.addEventListener = (type, listener) => listeners.push({ type, listener });
+nodes["more-sections"] = new Node("details");
+nodes["more-sections"].append(new Node("summary"), new Node("div"));
+"""
+
+FRAME_CHECKS = """
+const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
+eq(htmlClasses.join(), "bar-panels");
+eq(headAdded[0].target, "_top");
+const panel = nodes.leads.children[1];
+nodes.leads.open = true;
+panel.scrollHeight = 312;
+placeBarPanels();
+eq(JSON.stringify(posted.at(-1)), JSON.stringify({ data: { barPanelHeight: 312 }, origin: "http://127.0.0.1:8765" }));
+eq(panel.style.top, undefined);
+nodes.leads.open = false;
+placeBarPanels();
+eq(posted.at(-1).data.barPanelHeight, 0);
+for (const { type, listener } of listeners) if (type === "keydown") listener({ key: "Escape" });
+eq(JSON.stringify(posted.at(-1).data), JSON.stringify({ barPanelClose: true }));
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_in_pinneds_frame_the_dashboard_reports_its_open_panels_height_and_escape(tmp_path: Path) -> None:
+    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
+    assert script is not None
+    path = tmp_path / "guild.js"
+    path.write_text(DOM + IN_PINNED_FRAME + script.group(1) + FRAME_CHECKS)
+    done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
+    assert done.returncode == 0, done.stderr
