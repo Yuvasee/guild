@@ -1903,9 +1903,9 @@ function tellPinnedPanelHeight() {
   window.parent.postMessage({ barPanelHeight: open ? open.children[1].scrollHeight : 0 }, location.origin);
 }
 if (barPanelsMode) {
-  // Not class or title: renderVerdict sets them every second, changed or not; they change with the text anyway.
+  // Text only: renderVerdict sets their attributes every second, changed or not; a refresh's own message carries those.
   const statusObserver = new MutationObserver(tellPinnedPanelHeight);
-  for (const id of ["warn", "fresh"]) statusObserver.observe(document.getElementById(id), { childList: true, characterData: true, attributeFilter: ["hidden"] });
+  for (const id of ["warn", "fresh"]) statusObserver.observe(document.getElementById(id), { childList: true, characterData: true });
   const resized = new ResizeObserver(tellPinnedPanelHeight);
   for (const menu of [document.getElementById("leads"), document.getElementById("more-sections")]) {
     for (const part of menu.children[1].children) resized.observe(part);
