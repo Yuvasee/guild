@@ -319,7 +319,7 @@ header .end { margin-left: auto; }
 /* In Pinned's frame of this page only the panel Pinned opened shows, filling the frame, which scrolls the panel. */
 html.bar-panels, .bar-panels body { overflow: hidden; background: var(--raise); }
 .bar-panels main > :not(#sections), .bar-panels #sections > a, .bar-panels #bar-end > :not(details),
-.bar-panels #bar-end > details > summary, .bar-panels pinpoint-widget { display: none !important; }
+.bar-panels #bar-end > details > summary { display: none !important; }
 .bar-panels main, .bar-panels #sections, .bar-panels #bar-end { display: block; position: static; margin: 0; padding: 0; border: 0; box-shadow: none; background: none; overflow: visible; }
 .bar-panels #bar-end > details > .menu, .bar-panels #bar-end > #more-sections > .menu { position: static; width: auto; max-height: 100vh; border: 0; border-radius: 0; box-shadow: none; }
 #laptop { margin: 0; padding: 0 12px 6px; font-size: 12px; color: var(--soft); }
@@ -617,6 +617,8 @@ if (barPanelsMode) {
   document.documentElement.classList.add("bar-panels");
   // A link in a panel opens in Pinned's tab, not inside the frame.
   document.head.append(Object.assign(document.createElement("base"), { target: "_top" }));
+  // The page-feedback loader skips a page that has one: hidden here, its shortcut would still pause this page's refresh.
+  window.bridgePinpoint = "off in Pinned's frame";
 }
 const POLL_MS = 5000;
 const STATUS_RUN_COLLAPSES_AT = 3;

@@ -164,6 +164,7 @@ FRAME_CHECKS = """
 const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
 eq(htmlClasses.join(), "bar-panels");
 eq(headAdded[0].target, "_top");
+eq(Boolean(window.bridgePinpoint), true);
 const panel = nodes.leads.children[1];
 nodes.leads.open = true;
 panel.scrollHeight = 312;
