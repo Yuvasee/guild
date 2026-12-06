@@ -60,7 +60,7 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   const heads = () => table().children.filter((n) => n.className === "askgroup")
     .map((n) => n.children[0].children[0].textContent);
   const cards = () => table().children.filter((n) => n.classList.contains("ask"));
-  const ids = () => cards().map((c) => c.querySelector(".id").textContent).join(" ");
+  const ids = () => cards().map((c) => c.querySelector(".col-id").textContent).join(" ");
   eq(heads().join(" | "), "▾ Waiting on you · 1 | ▾ To verify · 1 | ▾ In progress · 1 | ▾ Open · 1");
   eq(cards().map((c) => c.title).join(" | "),
     "Grant the bot org rights | Show totals on the status page | Move the export button | Answer the vendor");
@@ -71,9 +71,9 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   eq(text(vendor.querySelector(".words")), "Reply to the vendor about the contract");
   eq(text(move.querySelector(".words")), "No summary yet: Move the export button");
   const cell = (cls, rows) => rows.map((c) => c.querySelector(cls).textContent).join();
-  eq(cell(".status", [vendor, totals, grant]), "open,claimed done,in progress");
-  eq(cell(".age", [vendor, grant]) + " " + cell(".updated", [vendor, grant]), "16m,16m 16m,16m");
-  eq(cell(".wait", [grant, vendor]), "you,");
+  eq(cell(".col-status", [vendor, totals, grant]), "open,claimed done,in progress");
+  eq(cell(".col-age", [vendor, grant]) + " " + cell(".col-updated", [vendor, grant]), "16m,16m 16m,16m");
+  eq(cell(".col-wait", [grant, vendor]), "you,");
   const waits = grant.querySelector(".waits");
   eq(text(waits), "Waits for your review of Web#12, your answer to Q#7");
   eq(waits.children.filter((n) => n.tag === "a").map((n) => n.href + " " + (n.target || "")).join(" | "),
