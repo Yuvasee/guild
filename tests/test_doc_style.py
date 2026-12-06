@@ -602,6 +602,7 @@ def test_a_box_with_its_own_background_or_inside_a_drawing_is_not_made_a_callout
 
 STAR_CHECKS = """
 const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
+globalThis.location = { href: "http://127.0.0.1:8765/p/plan/" };
 globalThis.document = { createElement: () => ({ attrs: {}, listeners: {},
   setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name] ?? null; },
   addEventListener(type, listener) { this.listeners[type] = listener; } }) };
@@ -620,11 +621,11 @@ const shown = (star) => star.textContent + " " + star.getAttribute("aria-pressed
   star.listeners.click();
   await settle();
   eq(shown(star), "\\u2605 true");
-  eq(sent.join(), '/api/pinned/page-live/star POST 1 {"starred":true}');
+  eq(sent.join(), 'http://127.0.0.1:8765/api/pinned/page-live/star POST 1 {"starred":true}');
   star.listeners.click();
   await settle();
   eq(shown(star), "\\u2606 false");
-  eq(sent.at(-1), '/api/pinned/page-live/star POST 1 {"starred":false}');
+  eq(sent.at(-1), 'http://127.0.0.1:8765/api/pinned/page-live/star POST 1 {"starred":false}');
   status = 409;
   star.listeners.click();
   await settle();

@@ -135,7 +135,8 @@
       if (saving) return;
       saving = true;
       var next = star.getAttribute("aria-pressed") !== "true";
-      fetch(item.url, {
+      // Against the page's own address: a <base> in the page would send the write elsewhere.
+      fetch(new URL(item.url, location.href).href, {
         method: "POST",
         headers: { "X-Bridge": "1", "Content-Type": "application/json" },
         body: JSON.stringify({ starred: next }),
