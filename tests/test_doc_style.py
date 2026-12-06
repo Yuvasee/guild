@@ -598,3 +598,43 @@ if (added.join() !== "plain:ds-callout") throw new Error("callout marks: " + add
 
 def test_a_box_with_its_own_background_or_inside_a_drawing_is_not_made_a_callout(tmp_path: Path) -> None:
     run_node(tmp_path, f"const SCRIPT = {json.dumps((WEB / 'doc-style.js').read_text())};\n{CALLOUTS}")
+
+
+STAR_CHECKS = """
+const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
+globalThis.document = { createElement: () => ({ attrs: {}, listeners: {},
+  setAttribute(name, value) { this.attrs[name] = value; }, getAttribute(name) { return this.attrs[name] ?? null; },
+  addEventListener(type, listener) { this.listeners[type] = listener; } }) };
+const sent = [];
+let status = 200;
+globalThis.fetch = (url, options) => {
+  sent.push(url + " " + options.method + " " + options.headers["X-Bridge"] + " " + options.body);
+  return Promise.resolve({ ok: status === 200, status });
+};
+const settle = () => new Promise((done) => setTimeout(done, 0));
+const shown = (star) => star.textContent + " " + star.getAttribute("aria-pressed");
+(async () => {
+  const star = starButton({ url: "/api/pinned/page-live/star", starred: false });
+  eq(shown(star), "\\u2606 false");
+  star.listeners.click();
+  star.listeners.click();
+  await settle();
+  eq(shown(star), "\\u2605 true");
+  eq(sent.join(), '/api/pinned/page-live/star POST 1 {"starred":true}');
+  star.listeners.click();
+  await settle();
+  eq(shown(star), "\\u2606 false");
+  eq(sent.at(-1), '/api/pinned/page-live/star POST 1 {"starred":false}');
+  status = 409;
+  star.listeners.click();
+  await settle();
+  eq(star.textContent + " " + star.getAttribute("aria-pressed"), "! false");
+  eq(starButton({ url: "/x", starred: true }).getAttribute("aria-pressed"), "true");
+})().catch((e) => { console.error(e.stack); process.exit(1); });
+"""
+
+
+def test_the_star_button_shows_its_state_and_saves_it_through_the_pinned_star_endpoint(tmp_path: Path) -> None:
+    source = (WEB / "doc-style.js").read_text()
+    button = source[source.index("  function starButton(item) {") : source.index("  function pressed(choice) {")]
+    run_node(tmp_path, f"{button}\n{STAR_CHECKS}")

@@ -1,4 +1,5 @@
 import http.client
+import json
 import re
 import sqlite3
 import urllib.parse
@@ -337,7 +338,9 @@ def test_routes_serve_the_local_page_and_its_folder_never_a_hosted_copy(
 
     assert request_without_redirect(dashboard + "/p/live") == (302, "/p/live/", "")
     download = '<script data-bridge-added="download">window.bridgeDownload="/p/live/download";</script>'
-    served_page = "<!doctype html>" + download + build_doc_style() + "<title>x</title>"
+    told = '{"url":"/api/pinned/page-live/star","starred":false}'
+    star = f'<script data-bridge-added="star">window.bridgeStar={told};</script>'
+    served_page = "<!doctype html>" + download + star + build_doc_style() + "<title>x</title>"
     status, location, live = request_without_redirect(dashboard + "/p/live/")
     assert (status, location) == (200, None)
     assert live.startswith(served_page + '<div data-bridge-added="times"'), "no body tag: the times line is at the end"
@@ -425,3 +428,33 @@ def test_a_served_page_with_a_body_tag_carries_its_created_and_updated_line(
     times = re.search(r'<div data-bridge-added="times"[^>]*>([^<]*)</div>', body)
     assert status == 200 and times and re.fullmatch(r"Created .+ &middot; Updated .+", times.group(1))
     assert body.index(times.group(0)) < body.index("<h1>x</h1>")
+
+
+def test_a_page_is_served_with_its_star_and_the_star_saved_there_is_the_one_pinned_reads(
+    bridge_env: BridgeEnv, dashboard: str, tmp_path: Path
+) -> None:
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "index.html").write_text("<!doctype html><title>x</title>")
+    with closing(bridge_env.connect()) as db:
+        add_page(db, "live", "Live", str(source), ARTIFACT, True, "alex", 1000)
+    told_off = 'window.bridgeStar={"url":"/api/pinned/page-live/star","starred":false};'
+
+    assert told_off in http_request(dashboard + "/p/live/")
+    http_request(
+        dashboard + "/api/pinned/page-live/star",
+        post=True,
+        data={"starred": True},
+        headers={"Sec-Fetch-Site": "cross-site"},
+        expect=403,
+    )
+    assert told_off in http_request(dashboard + "/p/live/")
+    http_request(dashboard + "/api/pinned/page-live/star", post=True, data={"starred": True})
+    assert 'window.bridgeStar={"url":"/api/pinned/page-live/star","starred":true};' in http_request(
+        dashboard + "/p/live/"
+    )
+    assert [item["key"] for item in json.loads(http_request(dashboard + "/api/pinned?starred=1"))["items"]] == [
+        "page-live"
+    ]
+    http_request(dashboard + "/api/pinned/page-live/star", post=True, data={"starred": False})
+    assert told_off in http_request(dashboard + "/p/live/")

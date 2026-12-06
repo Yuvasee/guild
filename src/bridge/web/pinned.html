@@ -5,28 +5,60 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pinned</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5 1h6l-1 5 3 3H3l3-3zM8 9v6' stroke='%23888' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+<script id="theme-first">
+// Before the first paint, so the page never shows the other theme for a moment. One choice for every page bridge
+// serves: bridge keeps it and says it in window.bridgeTheme, the browser keeps a copy; with neither, light.
+function applyThemeChoice(choice) {
+  choice = choice === "dark" || choice === "auto" ? choice : "light";
+  const dark = choice === "dark" || (choice === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  document.documentElement.dataset.themeChoice = choice;
+}
+(() => {
+  let saved = window.bridgeTheme;
+  if (!saved) try { saved = localStorage.getItem("bridge-theme"); } catch (e) { /* private window: light */ }
+  applyThemeChoice(saved);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyThemeChoice(document.documentElement.dataset.themeChoice));
+})();
+</script>
 <style>
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
   --bg: #fbfbf9; --raise: #ffffff; --ink: #1c1c1a; --soft: #6e6e68; --faint: #a6a69f; --line: #ecebe6;
   --code: #f3f2ed; --link: #2456d6; --ok: #3f9a6b;
-  --accent: #7a4fd0; --page: #fcfbff; --page-line: #e8e3f4; --badge: #efe9fb; --star: #c98a00;
+  --row: #f3f2ed; --accent: #7a4fd0; --page: #fcfbff; --page-line: #e8e3f4; --badge: #efe9fb; --star: #c98a00;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #141413; --raise: #1b1b1a; --ink: #ecece8; --soft: #9d9d97; --faint: #65655f; --line: #282826;
-    --code: #232321; --link: #86a8ff; --ok: #55b482;
-    --accent: #b49cf0; --page: #1d1b22; --page-line: #2e2a38; --badge: #2c2640; --star: #f0b429;
-  }
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141413; --raise: #1b1b1a; --ink: #ecece8; --soft: #9d9d97; --faint: #65655f; --line: #282826; --row: #1e1e1c;
+  --code: #232321; --link: #86a8ff; --ok: #55b482;
+  --accent: #b49cf0; --page: #1d1b22; --page-line: #2e2a38; --badge: #2c2640; --star: #f0b429;
 }
 * { box-sizing: border-box; }
 /* The script keeps the reader's place itself; the browser's own anchoring would pin the end-of-list marker and load everything. */
 html { -webkit-text-size-adjust: 100%; overflow-anchor: none; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-main { max-width: 780px; margin: 0 auto; padding: 24px 16px 64px; }
-#top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+#frame { --gutter: clamp(32px, 4vw, 72px); max-width: 1680px; margin: 0 auto; padding: 28px var(--gutter) 64px; }
+main { max-width: 780px; margin: 0 auto; }
+/* The dashboard's header, copied from guild.html: change both together. */
+#top { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; margin-bottom: 10px; }
+#brand { display: flex; align-items: center; gap: 9px; margin: 0; font-size: 21px; font-weight: 700; letter-spacing: .01em; color: var(--ink); text-decoration: none; }
+#brand .logo { width: 30px; height: 30px; flex: none; }
+#pages { display: flex; align-items: center; gap: 12px; font-size: 13px; margin-left: auto; }
+#pages > a { display: inline-flex; align-items: center; gap: 4px; color: var(--soft); text-decoration: none; }
+#pages > a:hover, #pages > a[aria-current] { color: var(--ink); }
+#pages > a[aria-current] { font-weight: 600; }
+#pages svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Stays on screen while the page scrolls; the Leads and Menu buttons of the dashboard go in #bar-end. */
+#sections { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 26px; padding: 8px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line); }
+#sections::-webkit-scrollbar { display: none; }
+#bar-end { position: sticky; right: 0; flex: none; display: flex; align-items: center; gap: 10px; margin-left: auto; padding: 2px 0 2px 8px; background: var(--bg); box-shadow: var(--gutter) 0 0 var(--bg); }
+#theme-switch { display: flex; gap: 2px; }
+#theme-switch button { min-width: 30px; padding: 2px 8px; border-radius: 8px; font-size: 13px; color: var(--soft); }
+#theme-switch button:hover { color: var(--ink); }
+#theme-switch button[aria-pressed="true"] { background: var(--row); color: var(--ink); font-weight: 600; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 h1 { margin: 0; font-size: 21px; font-weight: 700; }
-#top a { font-size: 13px; color: var(--soft); text-decoration-color: var(--faint); text-underline-offset: 2px; }
 .sub { margin: 4px 0 18px; font-size: 13px; color: var(--soft); }
 #pins { display: flex; flex-direction: column; gap: 10px; }
 .pin { background: var(--raise); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; min-width: 0; }
@@ -65,8 +97,11 @@ a.link { color: var(--link); overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
+<div id="frame">
+  <div id="top"><a id="brand" href="/"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild</a><span id="pages"><a href="/pinned" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="5"/><path d="M12 13v8"/></svg>Pinned</a><a href="/dreams"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>Dreams</a><a href="/stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M5 16l4-5 4 3 6-8"/></svg>Stats</a></span></div>
+  <nav id="sections" aria-label="Sections"><span id="bar-end"><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
 <main>
-  <div id="top"><h1>Pinned</h1><a href="/">← Guild</a></div>
+  <h1>Pinned</h1>
   <p class="sub">Commands, links and where credentials live, never the secrets themselves; every page we register and every Artifact a session publishes. Newest on top, by day.</p>
   <div id="tools">
     <input id="search" type="search" placeholder="Search pins and pages" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Search pins and pages">
@@ -84,6 +119,7 @@ a.link { color: var(--link); overflow-wrap: anywhere; }
   <!--EMPTY-->
   <div id="more"></div>
 </main>
+</div>
 <script>
 "use strict";
 const PAGE_SIZE = 30;
@@ -379,6 +415,22 @@ starredChip.addEventListener("click", () => {
   reload();
 });
 
+function showThemeChoice() {
+  for (const button of document.querySelectorAll("#theme-switch button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.themeChoice === document.documentElement.dataset.themeChoice));
+  }
+}
+
+// The same stored choice the dashboard and the doc pages read: bridge keeps it, this browser keeps a copy.
+function chooseTheme(choice) {
+  try { localStorage.setItem("bridge-theme", choice); } catch (e) { /* private window: bridge still keeps it */ }
+  fetch("/theme", { method: "POST", mode: "no-cors", credentials: "omit", body: choice }).catch(() => {});
+  applyThemeChoice(choice);
+  showThemeChoice();
+}
+
+for (const button of document.querySelectorAll("#theme-switch button")) button.onclick = () => chooseTheme(button.dataset.themeChoice);
+showThemeChoice();
 search.value = query;
 showState();
 setInterval(() => refresh(), POLL_MS);

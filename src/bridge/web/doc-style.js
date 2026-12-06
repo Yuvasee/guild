@@ -99,6 +99,7 @@
       });
       bar.appendChild(b);
     });
+    if (window.bridgeStar) bar.appendChild(starButton(window.bridgeStar));
     // Bridge says where the page's one-file copy is; the copy itself carries no such line, so no link.
     if (window.bridgeDownload) {
       var save = document.createElement("a");
@@ -117,8 +118,39 @@
     document.body.appendChild(bar);
     pressed(chosen);
   }
+  // The same star as in Pinned: bridge says where it is saved and whether it is on, and the click saves it there.
+  function starButton(item) {
+    var star = document.createElement("button");
+    star.id = "ds-star";
+    star.type = "button";
+    function show(on) {
+      star.setAttribute("aria-pressed", String(on));
+      star.setAttribute("aria-label", on ? "Unstar" : "Star");
+      star.title = on ? "Unstar: take it off Starred in Pinned" : "Star: keep it under Starred in Pinned";
+      star.textContent = on ? "\u2605" : "\u2606";
+    }
+    show(item.starred);
+    var saving = false;
+    star.addEventListener("click", function () {
+      if (saving) return;
+      saving = true;
+      var next = star.getAttribute("aria-pressed") !== "true";
+      fetch(item.url, {
+        method: "POST",
+        headers: { "X-Bridge": "1", "Content-Type": "application/json" },
+        body: JSON.stringify({ starred: next }),
+      }).then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        show(next);
+      }).catch(function () {
+        star.textContent = "!";
+        star.title = "The star was not saved";
+      }).then(function () { saving = false; });
+    });
+    return star;
+  }
   function pressed(choice) {
-    [].forEach.call(document.querySelectorAll("#ds-theme button"), function (b) {
+    [].forEach.call(document.querySelectorAll("#ds-theme button[data-theme-choice]"), function (b) {
       b.setAttribute("aria-pressed", String(b.getAttribute("data-theme-choice") === choice));
     });
   }

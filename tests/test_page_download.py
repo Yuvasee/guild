@@ -203,6 +203,7 @@ def test_a_review_doc_downloads_as_one_file_without_the_behind_line(
     status, headers, served = server.get("/reviews/Org/app/7/doc")
     assert headers["Content-Security-Policy"] == "sandbox allow-scripts allow-downloads", "else the link does nothing"
     assert served.count(b'window.bridgeDownload="/reviews/Org/app/7/doc/download"') == 1
+    assert b"window.bridgeStar=" not in served, "only a page in Pinned has a star"
     assert server.get("/reviews/Org/app/8/doc/download")[0] == 404
 
 

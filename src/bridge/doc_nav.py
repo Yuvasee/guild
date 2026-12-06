@@ -46,6 +46,7 @@ _PARTS = {
     "zoom": "the diagram zoom",
     "times": "the created and updated line",
     "download": "the download link",
+    "star": "the star",
 }
 """What each value of the mark names."""
 _LEGACY_IDS = {NAV_ID: "bar", VIEW_ID: "viewer", DOC_STYLE_ID: "style", "ds-theme": "switch", "bdv-pop": "popover"}
@@ -672,6 +673,18 @@ def convert_page_to_themed(page: bytes, theme: str | None) -> bytes:
     page = _THEME_SCRIPT_RE.sub(b"", page)
     at = page.find(style)
     return page[:at] + f'<script {ADDED}="theme">window.bridgeTheme="{theme}";</script>'.encode() + page[at:]
+
+
+def convert_page_to_starrable(page: bytes, url: str, starred: bool) -> bytes:
+    """A served page told where its star is saved and whether it is starred, ahead of the shared style that draws the
+    star; the address comes from here so the one-file copy, which has the style, holds no address of this server."""
+    style = f'<style id="{DOC_STYLE_ID}"'.encode()
+    at = page.find(style)
+    if at < 0:
+        return page
+    value = json.dumps({"url": url, "starred": starred}, separators=(",", ":"))
+    told = f'<script {ADDED}="star">window.bridgeStar={value};</script>'
+    return page[:at] + told.encode() + page[at:]
 
 
 DASHBOARD_THEME_SCRIPT = b'<script id="theme-first">'

@@ -55,11 +55,14 @@ font:600 13px/1 var(--ds-sans)}
 cursor:pointer;text-align:center;color:var(--ds-fg);opacity:.7}
 #ds-theme a{line-height:26px}
 #ds-theme button:hover,#ds-theme a:hover{opacity:1}
-#ds-theme button[aria-pressed="true"]{opacity:1;color:var(--ds-on-accent);background:var(--ds-link)}
+#ds-theme button[data-theme-choice][aria-pressed="true"]{opacity:1;color:var(--ds-on-accent);background:var(--ds-link)}
+#ds-star{font-size:16px}#ds-star[aria-pressed="true"]{opacity:1;color:#d99a00}
 #ds-theme button:focus-visible,#ds-theme a:focus-visible{outline:2px solid var(--ds-focus)!important;outline-offset:1px}
 #bridge-doc-nav.bdn-top summary{padding-right:128px}
 body:has(#ds-theme a) #bridge-doc-nav.bdn-top summary{padding-right:316px}
-@media (max-width:600px){#ds-theme .ds-wide{display:none}body:has(#ds-theme a) #bridge-doc-nav.bdn-top summary{padding-right:256px}}
+body:has(#ds-star) #bridge-doc-nav.bdn-top summary{padding-right:352px}
+@media (max-width:600px){#ds-theme .ds-wide{display:none}body:has(#ds-theme a) #bridge-doc-nav.bdn-top summary{padding-right:256px}
+body:has(#ds-star) #bridge-doc-nav.bdn-top summary{padding-right:292px}}
 @media print{#ds-theme{display:none}}
 
 /* Reading size, forced: most docs set a smaller base of their own. What a page sizes in px elsewhere keeps its size. */

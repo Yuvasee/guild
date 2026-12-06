@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Generator
 from contextlib import closing
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import BridgeEnv, http_request
 
+from bridge import serve
 from bridge.db import MIGRATIONS, connect
 from bridge.pages import add_page, archive_page, set_page_url
 from bridge.pinned import (
@@ -294,3 +296,19 @@ def test_the_star_endpoint_saves_for_the_dashboard_only(bridge_env: BridgeEnv, d
     assert 'id="starred" class="chip" aria-pressed="true"' in http_request(dashboard + "/pinned?starred=1")
     http_request(url, post=True, data={"starred": False})
     assert "Nothing starred yet." in http_request(dashboard + "/pinned?starred=1")
+
+
+def test_pinned_has_the_dashboards_header_and_paints_in_the_saved_theme(bridge_env: BridgeEnv, dashboard: str) -> None:
+    web = Path(serve.__file__).parent / "web"
+    guild_script = re.search(r'<script id="theme-first">.*?</script>', (web / "guild.html").read_text(), re.S)
+    plain = http_request(dashboard + "/pinned")
+    assert guild_script is not None and guild_script.group(0) in plain, "the same first-paint script as the dashboard"
+    assert 'data-bridge-added="theme"' not in plain
+    for part in ('id="brand" href="/"', 'href="/pinned" aria-current="page"', 'href="/dreams"', 'href="/stats"'):
+        assert part in plain, part
+    assert plain.index('id="sections"') < plain.index('id="theme-switch"') < plain.index("<main>")
+    assert plain.count("data-theme-choice=") == 3 and "@media (prefers-color-scheme" not in plain
+
+    (bridge_env.state_dir / "theme").write_text("dark\n")
+    told = '<script data-bridge-added="theme">window.bridgeTheme="dark";</script><script id="theme-first">'
+    assert told in http_request(dashboard + "/pinned?starred=1")

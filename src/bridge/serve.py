@@ -84,6 +84,7 @@ from bridge.doc_nav import (
     THEMES,
     convert_dashboard_to_themed,
     convert_doc_to_viewable,
+    convert_page_to_starrable,
     convert_page_to_themed,
     convert_page_to_zoomable,
     convert_served_page_to_styled,
@@ -539,8 +540,12 @@ class DashboardState:
                 convert_page_to_zoomable(
                     _convert_html_to_timed(
                         convert_page_to_themed(
-                            convert_page_to_downloadable(
-                                convert_served_page_to_styled(html_file.read_bytes()), f"/p/{page.slug}/download"
+                            convert_page_to_starrable(
+                                convert_page_to_downloadable(
+                                    convert_served_page_to_styled(html_file.read_bytes()), f"/p/{page.slug}/download"
+                                ),
+                                f"/api/pinned/page-{page.slug}/star",
+                                page.starred_at is not None,
                             ),
                             self.read_theme(),
                         ),
@@ -2053,7 +2058,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if match.group(1):
                     self._json(200, self.state.pinned_items(request))
                 else:
-                    self._send(200, "text/html; charset=utf-8", self.state.pinned_page(request).encode())
+                    body = convert_dashboard_to_themed(
+                        self.state.pinned_page(request).encode(), self.state.read_theme()
+                    )
+                    self._send(200, "text/html; charset=utf-8", body)
         elif self.path == "/dreams":
             self._send(200, "text/html; charset=utf-8", self.state.dreams_page().encode())
         elif self.path == "/stats":
