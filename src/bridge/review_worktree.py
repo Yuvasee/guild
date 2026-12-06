@@ -1035,7 +1035,14 @@ def register_doc(
     images = list_doc_images(text, source.parent)
     problems.extend(
         find_change_problems(
-            text, images, wt, str(row["base"]), commit, config.review_ui_paths, config.review_generated_files
+            text,
+            images,
+            wt,
+            str(row["base"]),
+            commit,
+            config.review_ui_paths,
+            config.review_generated_files,
+            json.loads(str(row["files"] or "[]")),
         )
     )
     own_repo, _, number = ref.removeprefix("pr:").rpartition("#")

@@ -1245,6 +1245,14 @@ def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int
     return None
 
 
+def _is_counted_ui_file(path: str, ui_paths: tuple[str, ...]) -> bool:
+    return (
+        any(fnmatch.fnmatchcase(path, glob) for glob in ui_paths)
+        and not _TEST_PATH_RE.search(path)
+        and not _UI_NOISE_RE.search(path)
+    )
+
+
 def find_change_problems(
     page: str,
     images: list[str],
@@ -1253,13 +1261,20 @@ def find_change_problems(
     commit: str,
     ui_paths: tuple[str, ...],
     generated_files: tuple[str, ...],
+    queue_files: list[str] | None = None,
 ) -> list[str]:
     """What registration checks against the PR's changed files in `worktree`: the screenshots and the sandbox link a
-    UI change needs. `images` are the doc's image files beside it (list_doc_images)."""
+    UI change needs. `images` are the doc's image files beside it (list_doc_images). A PR under the large size gets no
+    worktree, so `queue_files`, the paths the queue read from GitHub, stand in: they show a change has no UI file, but
+    no line counts, so a UI file still refuses."""
     changed = list_changed_files(worktree, base, commit) if worktree else None
     shots = [name for name in images if Path(name).suffix.lower() in RASTER_SUFFIXES]
-    problems = find_screenshot_problems(page, changed, ui_paths, shots)
     counts = count_changed_lines(worktree, base, commit) if worktree and ui_paths else None
+    if changed is None and queue_files:
+        changed = queue_files
+        if not any(_is_counted_ui_file(path, ui_paths) for path in queue_files):
+            counts = {}
+    problems = find_screenshot_problems(page, changed, ui_paths, shots)
     return problems + find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
 
 

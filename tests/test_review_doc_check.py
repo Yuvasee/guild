@@ -1087,6 +1087,29 @@ def test_registration_refuses_a_doc_without_a_screenshot_when_the_pr_changes_ui(
         register_doc(conn, config, REF, source, NOW)
 
 
+def test_a_pr_with_no_review_worktree_is_checked_from_the_paths_the_queue_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    config = dataclasses.replace(REVIEWS_CONFIG, review_ui_paths=("src/app/*",))
+    source = tmp_path / "doc.html"
+    source.write_bytes(make_doc())
+
+    def register_with_files(files: str) -> None:
+        with transaction(conn):
+            conn.execute("UPDATE review_prs SET wt_path = '', files = ?", (files,))
+            register_doc(conn, config, REF, source, NOW)
+
+    register_with_files('[".github/workflows/ci.yml", "tests/test_run.py"]')
+    with pytest.raises(DocError, match="has no screenshot"):
+        register_with_files('["src/app/run.py"]')
+    source.write_bytes(make_doc().replace(b"</body>", SHOT.encode() + b"</body>"))
+    (tmp_path / "shot.png").write_bytes(b"\x89PNG-bytes")
+    with pytest.raises(DocError, match="line counts cannot be read"):
+        register_with_files('["src/app/run.py"]')
+
+
 def test_svg_text_under_14px_is_flagged_by_the_rule_or_element_that_sets_it_and_14px_passes() -> None:
     style = "<style>svg text{font:12px sans-serif} .text{font-size:9px} p{font-size:12px}</style>"
     diagram = "<svg><text x='1'>a</text></svg>"
