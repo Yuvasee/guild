@@ -72,12 +72,17 @@ _HEAVY_GLOBS = ("*uv*sync*", "*docker*build*")
 """Heavy jobs the pipe globs miss; only the Mac's gate has them, since a host's own load is not the Mac's."""
 _CODEX_READ_GLOBS = ("*git*rebase*", "*git*reset*", "*git*switch*", "*git*pull*")
 """Moves of a worktree's files, refused while Codex reads it; only the Mac's gate has them, as Codex runs there."""
+_CLI_LOGIN_GLOBS = (
+    "*auth0*", "*gh*auth*login*", "*aws*sso*login*", "*gcloud*auth*login*", "*az*login*", "*vercel*login*",
+    "*npm*login*",
+)  # fmt: skip
+"""A CLI login that can open the owner's browser, refused in a worker tab; only the Mac's gate has them."""
 _OVERWRITE_GLOBS = ("*git*checkout*", "*git*restore*")
 """A checkout or restore: refused in a repository with uncommitted changes, which the host reports."""
 _PYTHON_GLOBS = (
     *_LABEL_GLOBS, *_PR_ISSUE_GLOBS, *_PR_ANSWER_GLOBS, *_GH_QUOTA_GLOBS, *_KILL_GLOBS, *_AGTERM_GLOBS, *_CLUSTER_GLOBS,
     *_CODEX_EXEC_GLOBS, *_LOGIN_PROBE_GLOBS, *_ADMIN_GLOBS, *_RUN_WATCH_GLOBS, *_CARD_ANSWER_GLOBS, *_PIPE_GLOBS,
-    *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_OVERWRITE_GLOBS, *list_command_rule_globs(),
+    *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_OVERWRITE_GLOBS, *_CLI_LOGIN_GLOBS, *list_command_rule_globs(),
 )  # fmt: skip
 # A publish to claude.ai, matched by the tool's own field so a command that names the tool does not start Python; not a
 # host glob, since gbridge sends every Artifact call to the Mac.
@@ -207,7 +212,7 @@ def list_guard_globs() -> list[str]:
     a label, open or edit a PR, comment on one, kill processes by name, reach a Kubernetes cluster, touch Claude's
     login, probe AWS permissions, use admin rights on GitHub, watch a run or meet a rule of command_rules.toml."""
     # The host's gate matches a literal pipe, so a checker run without one is not sent to the Mac.
-    plain = [g for g in _PYTHON_GLOBS if g not in (*_PIPE_GLOBS, *_HEAVY_GLOBS, *_CODEX_READ_GLOBS)]
+    plain = [g for g in _PYTHON_GLOBS if g not in (*_PIPE_GLOBS, *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_CLI_LOGIN_GLOBS)]
     return [
         *(convert_trigger_to_glob(t) for t in DEFAULT_TRIGGERS),
         f"*{ROBOT}*",

@@ -1747,6 +1747,37 @@ def find_mac_suite_refusal(
     )
 
 
+_LOGIN_SUBCOMMANDS = {
+    "gh": ("auth", "login"), "aws": ("sso", "login"), "gcloud": ("auth", "login"), "az": ("login",),
+    "vercel": ("login",), "npm": ("login",),
+}  # fmt: skip
+_CLI_LOGIN = "bridge: {what} can open a login in the owner's browser, on a screen they may be sharing. Ask your lead."
+
+
+def find_cli_login_refusal(command: str) -> str | None:
+    """Any auth0 command, since each one starts a browser login once its session has expired, and the other CLIs'
+    explicit logins."""
+    for line, _ in _list_command_lines(command):
+        for words, _ in line:
+            program = os.path.basename(words[0]) if words else ""
+            # Not -h: gh auth login reads it as --hostname.
+            if "--help" in words:
+                continue
+            if program == "auth0":
+                return _CLI_LOGIN.format(what="the auth0 CLI")
+            login = _LOGIN_SUBCOMMANDS.get(program)
+            if login is None:
+                continue
+            positional = (
+                _list_aws_positionals(words[1:])
+                if program == "aws"
+                else [w for w in words[1:] if not w.startswith("-")]
+            )
+            if tuple(positional[: len(login)]) == login:
+                return _CLI_LOGIN.format(what=" ".join((program, *login)))
+    return None
+
+
 def find_mac_suite_job(command: str, env: Mapping[str, str]) -> str | None:
     """A parallel pytest, one whose selectors are not all test files or node ids (none, a directory, a glob), or make
     test; GUILD_TESTS_ON_MAC=1 in the session's environment lets it run."""
@@ -2094,6 +2125,13 @@ def _check_pre_tool_use(
         and (low_quota := find_quota_refusal(config.gh_quota_reserve))
     ):
         return _deny(low_quota)
+    # Only on this Mac: a host worker's login cannot open a browser on the owner's screen.
+    if (
+        host_checkout is None
+        and (login := find_cli_login_refusal(command))
+        and _is_worker(conn, config, str(payload.get("session_id") or ""), None, env)
+    ):
+        return _deny(login)
     cwd = _str(payload, "cwd")
     if host_checkout is None:
         missing_issue = find_missing_issue_refusal(conn, config, command, cwd or os.getcwd())
