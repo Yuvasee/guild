@@ -15,6 +15,7 @@ from bridge.board import BODY_MAX_CHARS
 from bridge.config import Config
 from bridge.db import connect, transaction
 from bridge.doc_nav import convert_page_to_zoomable, remove_injected_parts
+from bridge.review_doc_check import count_changed_lines
 from bridge.review_github import DocDiff
 from bridge.review_post import ask_for_doc_updates, ask_for_docs
 from bridge.review_queue import map_db_to_reviews
@@ -159,6 +160,26 @@ def worktree_at(tmp_path: Path) -> tuple[sqlite3.Connection, Config, Path, str, 
     with transaction(conn):
         store_open_prs(conn, [make_pr(head_oid=second, commits=((first, 1000), (second, 2000)), **large())], NOW)
     return conn, config, job.path, first, second
+
+
+def test_a_head_that_merged_a_newer_base_counts_only_its_own_lines(tmp_path: Path) -> None:
+    origin, _, _ = make_origin(tmp_path)
+    (origin / "ui.txt").write_text("base's own change\n")
+    git("add", ".", cwd=origin)
+    git("commit", "-qm", "base moves on", cwd=origin)
+    git("checkout", "-q", "--detach", cwd=origin)
+    (origin / "pr.txt").write_text("the PR's change\n")
+    git("add", ".", cwd=origin)
+    git("commit", "-qm", "the PR, on the newer base", cwd=origin)
+    head = git("rev-parse", "HEAD", cwd=origin)
+    git("checkout", "-q", "main", cwd=origin)
+    move_pr(origin, head)
+    config = config_for(tmp_path)
+    conn = setup_pr(tmp_path, head_oid=head, commits=((head, 1000),), **large())
+    job = pick_worktree_job(conn, config, NOW)
+    assert job is not None
+    run_worktree_job(conn, config, job, NOW)
+    assert count_changed_lines(job.path, "main", head) == {"pr.txt": 1}
 
 
 def test_new_commits_refresh_a_clean_worktree(tmp_path: Path) -> None:

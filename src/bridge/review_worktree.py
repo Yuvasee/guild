@@ -491,9 +491,12 @@ def _finish_with_env(job: WorktreeJob) -> Result:
 def _fetch_head_branch(checkout: Path, job: WorktreeJob) -> None:
     """Into remote-tracking refs, not FETCH_HEAD: the main checkout is shared, and a session may be about to merge what
     it just fetched. The PR's own ref comes too, so a branch of the same name that is not the PR's, as with a fork's
-    PR, is never checked out as if it were."""
+    PR, is never checked out as if it were. The base comes in the same fetch: a head that merged a newer base than
+    origin/<base> would count the base's own commits as the PR's changes (review_doc_check.count_changed_lines)."""
     pull_ref = f"refs/remotes/origin/pr/{job.number}"
     refspecs = [f"+refs/heads/{job.head}:refs/remotes/origin/{job.head}", f"+refs/pull/{job.number}/head:{pull_ref}"]
+    if job.base:
+        refspecs.append(f"+refs/heads/{job.base}:refs/remotes/origin/{job.base}")
     try:
         _run(["git", "-C", str(checkout), "fetch", "-q", "--no-write-fetch-head", "origin", *refspecs], GIT_TIMEOUT_S)
     except StepFailed as exc:
