@@ -104,10 +104,13 @@ _IN_PROGRESS_QUERY = f"""
 query($teams: [String!], $state: String!, $after: String) {{
   issues(
     first: {READY_PAGE_SIZE}, after: $after,
-    filter: {{ team: {{ key: {{ in: $teams }} }}, state: {{ name: {{ eqIgnoreCase: $state }} }} }}
+    filter: {{
+      team: {{ key: {{ in: $teams }} }}, state: {{ name: {{ eqIgnoreCase: $state }} }},
+      assignee: {{ isMe: {{ eq: true }} }}
+    }}
   ) {{
     pageInfo {{ hasNextPage endCursor }}
-    nodes {{ identifier updatedAt assignee {{ isMe }} project {{ name }} }}
+    nodes {{ identifier updatedAt project {{ name }} }}
   }}
 }}
 """
@@ -171,8 +174,6 @@ class Evidence:
 class IssueInProgress:
     key: str
     project: str | None
-    assigned_to_me: bool
-    """Assigned to the Linear key's account: the account our PRs are opened under."""
     updated_at: int
     """Linear's last change to the issue: a comment, an edit or a move."""
 
@@ -270,6 +271,7 @@ class Linear(Protocol):
 
 
 FetchPrs = Callable[[Config, int], list[GitHubPr]]
+SearchPrs = Callable[[str], list[GitHubPr]]
 
 
 def map_pr_to_issue_keys(pr: GitHubPr, prefixes: tuple[str, ...]) -> dict[str, bool]:
@@ -431,6 +433,7 @@ def run_issue_sync(
     dry_run: bool,
     fetch_prs: FetchPrs | None = None,
     linear: Linear | None = None,
+    search_prs: SearchPrs | None = None,
 ) -> SyncReport:
     report = SyncReport()
     if not (config.review_org and config.review_author and config.issue_prefixes):
@@ -455,7 +458,7 @@ def run_issue_sync(
         linear = LinearApi(key)
     ready = find_ready_issues(conn, config, linear, now, report, dry_run)
     if config.issue_idle_list and not dry_run:
-        record_issues_without_prs(conn, config, linear, evidence, now, report)
+        record_issues_without_prs(conn, config, linear, evidence, now, report, search_prs or _search_prs)
     keys = sorted({*evidence, *ready})
     issues: dict[str, LinearIssue | str] = {}
     for start in range(0, len(keys), LINEAR_BATCH):
@@ -551,10 +554,12 @@ def record_issues_without_prs(
     evidence: dict[str, Evidence],
     now: int,
     report: SyncReport,
+    search_prs: SearchPrs,
 ) -> None:
-    """Each issue In Progress assigned to us that no open or merged PR of the window names, with Linear's last change,
-    for the assistant's daily list; the sweep's time beside them. A failed read keeps the last rows. Only our own
-    issues: the PRs read are only those of our account, so a colleague's PR would not be seen."""
+    """Each of our issues In Progress quiet in Linear for 7 days that no open or merged PR names, with Linear's last
+    change, for the assistant's daily list; the sweep's time beside them. A failed read keeps the last rows.
+    The sweep's PRs are only ours and only recent, so each issue they leave is looked up on GitHub by any author, at
+    any age, and any mention of its key counts; a PR naming it only in its branch is not found that way."""
     try:
         issues = linear.fetch_issues_in_progress(config.issue_prefixes)
     except LinearError as exc:
@@ -562,11 +567,22 @@ def record_issues_without_prs(
         _log_failure(False, f"issue sync: reading the issues In Progress failed: {exc}")
         return
     store_issue_projects(conn, {i.key: i.project for i in issues}, now)
-    without = [
-        i
-        for i in issues
-        if i.assigned_to_me and not any(p.state in ("OPEN", "MERGED") for p in evidence.get(i.key, Evidence()).prs)
-    ]
+    without: list[IssueInProgress] = []
+    for issue in issues:
+        ours = evidence.get(issue.key, Evidence()).prs
+        if issue.updated_at > now - ISSUE_IDLE_LISTED_MS or any(p.state in ("OPEN", "MERGED") for p in ours):
+            continue
+        try:
+            found = search_prs(f'is:pr org:{config.review_org} "{issue.key}" in:title,body')
+        except GitHubError as exc:
+            report.errors.append(Skip(issue.key, f"looking up its PRs failed: {exc}"))
+            _log_failure(False, f"issue sync: looking up the PRs of {issue.key} failed: {exc}")
+            return
+        # Any mention counts here, unlike for a move: a false "no PR" is worse than an issue left off the list.
+        mention = re.compile(rf"(?<![A-Za-z0-9]){re.escape(issue.key)}(?!\d)", re.IGNORECASE)
+        named = [pr for pr in found if mention.search(f"{pr.head}\n{pr.title}\n{pr.body}")]
+        if not any(pr.state in ("OPEN", "MERGED") for pr in named):
+            without.append(issue)
     with transaction(conn):
         conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(ISSUE_IDLE_KEY), ISSUE_IDLE_KEY))
         conn.executemany(
@@ -1140,7 +1156,8 @@ class LinearApi:
         raise LinearError(f"more than {READY_PAGES_MAX * READY_PAGE_SIZE} issues in the ready states")
 
     def fetch_issues_in_progress(self, teams: tuple[str, ...]) -> list[IssueInProgress]:
-        """Every issue of the teams In Progress; raises rather than return part of them."""
+        """Every issue of the teams In Progress assigned to the Linear key's account; raises rather than return part of
+        them."""
         found: list[IssueInProgress] = []
         after: str | None = None
         for _ in range(READY_PAGES_MAX):
@@ -1157,7 +1174,6 @@ class LinearApi:
                     IssueInProgress(
                         key,
                         project if isinstance(project, str) and project else None,
-                        _dig(node, "assignee", "isMe") is True,
                         int(datetime.fromisoformat(updated).timestamp() * 1000),
                     )
                 )

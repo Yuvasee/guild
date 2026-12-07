@@ -14,6 +14,7 @@ from bridge.db import connect, transaction
 from bridge.issue_sync import (
     Comment,
     Evidence,
+    GitHubError,
     GitHubPr,
     IssueComments,
     IssueInProgress,
@@ -23,6 +24,7 @@ from bridge.issue_sync import (
     PrEvidence,
     Skip,
     StateChange,
+    SyncReport,
     TeamState,
     decide_move,
     log_path,
@@ -984,27 +986,38 @@ def test_linears_history_gives_the_newest_state_change(monkeypatch: pytest.Monke
 DAY = 24 * 3_600_000
 
 
-def in_progress(key: str, days_quiet: int, mine: bool = True) -> IssueInProgress:
-    return IssueInProgress(key, None, mine, NOW - days_quiet * DAY)
+def in_progress(key: str, days_quiet: int) -> IssueInProgress:
+    return IssueInProgress(key, None, NOW - days_quiet * DAY)
 
 
-def test_our_issues_in_progress_with_no_pr_and_quiet_7_days_are_listed_from_a_recent_sweep(
-    conn: sqlite3.Connection,
-) -> None:
+def test_our_issues_quiet_7_days_with_no_pr_by_anyone_are_listed_from_a_recent_sweep(conn: sqlite3.Connection) -> None:
     config = replace(CONFIG, issue_idle_list=True)
     linear = FakeLinear({})
     linear.in_progress = [
-        in_progress("PROJ-1", 30),
-        in_progress("PROJ-5", 10),
-        in_progress("PROJ-7", 8),
-        in_progress("PROJ-8", 9, mine=False),
-        in_progress("PROJ-6", 2),
+        in_progress(key, days)
+        for key, days in [("PROJ-1", 30), ("PROJ-5", 10), ("PROJ-7", 8), ("PROJ-8", 9), ("PROJ-9", 40), ("PROJ-6", 2)]
     ]
-    run_issue_sync(conn, config, NOW, dry_run=False, fetch_prs=lambda _c, _n: sweep_prs(), linear=linear)
+    on_github: dict[str, list[GitHubPr]] = {
+        "PROJ-7": [github_pr(7, title="Export", body="Fixes PROJ-7", author="Colleague")],
+        "PROJ-8": [github_pr(8, title="PROJ-8 first try", state_="CLOSED"), github_pr(9, title="Mentions PROJ-80")],
+        "PROJ-9": [github_pr(10, title="Part one", body="Linear: PROJ-9 (was OLD-3)", state_="MERGED")],
+    }
+    searched: list[str] = []
+
+    def search(query: str) -> list[GitHubPr]:
+        searched.append(query)
+        return [pr for key, prs in on_github.items() if f'"{key}"' in query for pr in prs]
+
+    run_issue_sync(
+        conn, config, NOW, dry_run=False, fetch_prs=lambda _c, _n: sweep_prs(), linear=linear, search_prs=search
+    )
+    assert searched == [f'is:pr org:Org "{key}" in:title,body' for key in ("PROJ-5", "PROJ-7", "PROJ-8", "PROJ-9")], (
+        "PROJ-1 has our open PR from the sweep; PROJ-6 changed 2 days ago"
+    )
     assert issue_sync.list_idle_issue_lines(conn, NOW) == [
         "- PROJ-5, no lead's project, 10d",
-        "- PROJ-7, no lead's project, 8d",
-    ], "PROJ-1 has an open PR; PROJ-8 is a colleague's, whose PRs are not read; PROJ-6 changed 2 days ago"
+        "- PROJ-8, no lead's project, 9d",
+    ], "a colleague's open PR names PROJ-7 and an old merged one PROJ-9, in prose; PROJ-8 has only a closed PR"
     assert issue_sync.list_idle_issue_lines(conn, NOW + 3 * 3_600_000) == [], "no sweep for 3 h: rows are old news"
 
 
@@ -1012,32 +1025,48 @@ def test_a_failed_read_keeps_the_last_rows_and_with_the_key_off_nothing_is_read(
     config = replace(CONFIG, issue_idle_list=True)
     linear = FakeLinear({})
     linear.in_progress = [in_progress("PROJ-5", 10)]
-    run_issue_sync(conn, config, NOW, dry_run=False, fetch_prs=lambda _c, _n: [], linear=linear)
+    github: list[GitHubPr] | GitHubError = []
+
+    def search(_query: str) -> list[GitHubPr]:
+        if isinstance(github, GitHubError):
+            raise github
+        return github
+
+    def sync(at: int, config: Config = config) -> SyncReport:
+        return run_issue_sync(
+            conn, config, at, dry_run=False, fetch_prs=lambda _c, _n: [], linear=linear, search_prs=search
+        )
+
+    sync(NOW)
     linear.in_progress = LinearError("linear HTTP 500")
-    failed = run_issue_sync(conn, config, NOW + 1000, dry_run=False, fetch_prs=lambda _c, _n: [], linear=linear)
-    off = run_issue_sync(conn, CONFIG, NOW + 2000, dry_run=False, fetch_prs=lambda _c, _n: [], linear=linear)
-    assert [s.key for s in failed.errors] == ["in progress"] and not off.errors
-    assert issue_sync.list_idle_issue_lines(conn, NOW + 2000) == ["- PROJ-5, no lead's project, 10d"]
+    failed_linear = sync(NOW + 1000)
+    linear.in_progress, github = [in_progress("PROJ-5", 10)], GitHubError("gh failed: HTTP 502")
+    failed_github = sync(NOW + 2000)
+    off = sync(NOW + 3000, CONFIG)
+    assert [s.key for s in failed_linear.errors] == ["in progress"] and not off.errors
+    assert [s.key for s in failed_github.errors] == ["PROJ-5"]
+    assert issue_sync.list_idle_issue_lines(conn, NOW + 3000) == ["- PROJ-5, no lead's project, 10d"]
 
 
 def test_linear_is_asked_for_the_issues_in_progress_page_by_page(monkeypatch: pytest.MonkeyPatch) -> None:
     pages = [
         {"issues": {"nodes": [{"identifier": "PROJ-5", "updatedAt": "2026-11-20T09:00:00.000Z",
-                               "assignee": {"isMe": True}, "project": {"name": "Shop"}}],
+                               "project": {"name": "Shop"}}],
                     "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}},
-        {"issues": {"nodes": [{"identifier": "PROJ-6", "updatedAt": "2026-11-21T09:00:00.000Z", "assignee": None,
-                               "project": None}], "pageInfo": {"hasNextPage": False}}},
+        {"issues": {"nodes": [{"identifier": "PROJ-6", "updatedAt": "2026-11-21T09:00:00.000Z", "project": None}],
+                    "pageInfo": {"hasNextPage": False}}},
     ]  # fmt: skip
     asked: list[dict[str, object]] = []
 
-    def answer(_self: object, _query: str, variables: dict[str, object]) -> object:
+    def answer(_self: object, query: str, variables: dict[str, object]) -> object:
+        assert "assignee: { isMe: { eq: true } }" in query
         asked.append(variables)
         return pages[len(asked) - 1]
 
     monkeypatch.setattr(issue_sync.LinearApi, "query", answer)
     found = issue_sync.LinearApi("key").fetch_issues_in_progress(("PROJ",))
     assert found == [
-        IssueInProgress("PROJ-5", "Shop", True, 1_795_165_200_000),
-        IssueInProgress("PROJ-6", None, False, 1_795_251_600_000),
+        IssueInProgress("PROJ-5", "Shop", 1_795_165_200_000),
+        IssueInProgress("PROJ-6", None, 1_795_251_600_000),
     ]
     assert [a["after"] for a in asked] == [None, "c1"] and asked[0]["state"] == "In Progress"
