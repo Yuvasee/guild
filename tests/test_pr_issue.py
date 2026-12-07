@@ -193,7 +193,8 @@ def test_with_the_title_rule_an_edit_is_judged_by_branch_and_title(tmp_path: Pat
     conn = connect(tmp_path / "t.db")
     with transaction(conn):
         store_open_prs(conn, [make_pr(issue_missing=False)], 500)
-    dropped = refusal("gh pr edit 7 --body 'Fixes ACME-3'", conn, config=TITLE_ONLY)
+    assert refusal("gh pr edit 7 --body 'Fixes ACME-3'", conn, config=TITLE_ONLY) is None, "a body edit drops no key"
+    dropped = refusal("gh pr edit 7 --title Export --body 'Fixes ACME-3'", conn, config=TITLE_ONLY)
     assert dropped is not None and "Org/app#7's branch dev/x or title;" in dropped
     assert refusal("gh pr edit 7 --title 'ACME-3: Export' --body x", conn, config=TITLE_ONLY) is None
     title_edit = refusal("gh pr edit 7 --title Export", conn, config=TITLE_ONLY)
@@ -323,7 +324,7 @@ def test_with_the_title_rule_the_owner_is_told_to_put_the_key_in_the_title(tmp_p
         sent = tell_issue_missing(conn, TITLE_ONLY, 1000)
     body = str(conn.execute("SELECT body FROM messages WHERE id = ?", (sent[0][0],)).fetchone()[0])
     assert body.endswith(
-        "then put 'ACME-N: ' at the start of the title (and 'Fixes ACME-N' in the body when it finishes it)."
+        "then put 'ACME-N: ' at the start of the title (and 'Fixes ACME-N' in the body when it finishes the issue)."
     )
 
 

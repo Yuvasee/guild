@@ -195,8 +195,9 @@ A tab enrolled with `guild lead add` is a named team lead. Its role, scope and n
 - Linear issues: create one only if a search finds no duplicate; never a sub-issue; rather none than one. Work outside
   the current scope gets one only after the owner confirms through the assistant.
 - When the Linear connector fails, use `guild linear search|show|create|comment|move` (`guild linear -h`). A PR of the
-  review org must name an issue in its branch, title or body (where the config says title or branch only, there; the
-  review page reads only those): the shell guard refuses a `gh pr create` that names none.
+  review org must name an issue in its branch, title or body: the shell guard refuses a `gh pr create` that names
+  none. The review page reads only the branch and title, so put the key there ('KEY-N: ' at the title's start); where
+  the guard says so, that is required, and the issue must be in a Linear project.
 - Move an issue as you act on it: In Progress at start; In Review only at the PR that closes it, Done when that PR
   merges. A key in a branch or title means In Progress.
 - On GitHub, each comment and description body you write to colleagues starts with '🤖 Claude:'; on Linear only a

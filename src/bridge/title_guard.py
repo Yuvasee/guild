@@ -487,9 +487,9 @@ def _find_projectless_issue_refusal(config: Config, keys: set[str]) -> str | Non
     if any(projects.values()):
         return None
     return (
-        f"bridge: no Linear project holds {', '.join(sorted(keys))} (or Linear does not know it), so the review page "
-        f"would show this PR under none. Set the issue's project in Linear first (save_issue with its id and "
-        f"project), or name an issue that has one in the title or branch."
+        f"bridge: no Linear project holds {' or '.join(sorted(keys))} (or Linear does not know it), so the review "
+        f"page would show this PR under none. Put the issue in a project in Linear first (the connector's "
+        f"save_issue with its id and project), or name an issue that has one in the title or branch."
     )
 
 
@@ -527,7 +527,8 @@ def _check_pr_edit(
     if row is None or row["issue_missing"]:
         return None
     in_title = config.pr_issue_in_title_or_branch and not is_backport_base(config.backport_bases, str(row["base"]))
-    if not (in_title or (replaces_body and body.known)):
+    # Under the title rule a body edit cannot drop the key; one on a title still without it waits for the poll's mark.
+    if not (values.get("title") if in_title else (replaces_body and body.known)):
         return None
     new_title = title.text if values.get("title") else str(row["title"])
     named_body = "" if in_title else body.text
