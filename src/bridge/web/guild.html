@@ -230,17 +230,17 @@ header .end { margin-left: auto; }
 .card.answer .checked { font-size: 12.5px; font-weight: 600; color: var(--checked); margin-top: 6px; }
 .card.answer .unchecked { font-size: 12.5px; font-style: italic; color: var(--soft); margin-top: 6px; }
 /* FYI: status lines that need nothing, one folded row under the answers; one OK takes them all. */
-.answers-part, .other-answers > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; color: var(--soft); margin-bottom: 10px; }
-.answers-part b, .other-answers > summary b { font-size: 15px; font-weight: 650; color: var(--ink); }
+.answer-group-heading, .other-posts > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; color: var(--soft); margin-bottom: 10px; }
+.answer-group-heading b, .other-posts > summary b { font-size: 15px; font-weight: 650; color: var(--ink); }
 .unread-count { color: var(--you); font-weight: 600; }
 /* The page's plain details rule greys and shrinks what it holds; this one holds whole cards. */
-#answers .other-answers { margin-top: 22px; font-size: 14px; color: var(--ink); }
-#answers .other-answers table, #answers .other-answers td.what { color: inherit; }
-.other-answers > summary { list-style: none; padding: 6px 12px; border-radius: 10px; background: var(--row); cursor: pointer; }
-.other-answers > summary::-webkit-details-marker { display: none; }
-.other-answers > summary::before { content: "▸"; font-size: 15px; color: var(--soft); }
-.other-answers[open] > summary::before { content: "▾"; }
-.other-answers[open] > summary { margin-bottom: 12px; }
+#answers .other-posts { margin-top: 22px; font-size: 14px; color: var(--ink); }
+#answers .other-posts table, #answers .other-posts td.what { color: inherit; }
+.other-posts > summary { list-style: none; padding: 6px 12px; border-radius: 10px; background: var(--row); cursor: pointer; }
+.other-posts > summary::-webkit-details-marker { display: none; }
+.other-posts > summary::before { content: "▸"; font-size: 15px; color: var(--soft); }
+.other-posts[open] > summary::before { content: "▾"; }
+.other-posts[open] > summary { margin-bottom: 12px; }
 .fyi { border-radius: 12px; padding: 8px 14px; font-size: 13px; color: var(--soft); }
 .fyi > summary { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; cursor: pointer; }
 .fyi > summary::-webkit-details-marker { display: none; }
@@ -621,7 +621,7 @@ details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
   -->
   <div id="top-pair">
     <section id="needs" class="section" hidden><header><h2>Questions</h2><span class="note">Now first, then Decide; work that waits first, then oldest</span><span class="end"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
-    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">answers to your asks and replies on top; other posts folded below; OK takes one off</span><span class="note end" id="answers-more"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
+    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">the assistant's answers to you on top; other posts folded below; OK takes one off</span><span class="note end" id="answers-more"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
   </div>
   <section id="asks" class="section">
     <details id="asks-list"><summary><h2>Asks</h2><span id="asks-count"></span><span id="asks-status"></span></summary><div class="body"></div></details>
@@ -1304,7 +1304,10 @@ function openAnswer(answer, card) {
   card.classList.remove("unread");
   const dot = card.querySelector(".unread-dot");
   if (dot) dot.remove();
-  renderAnswerSectionCounts();
+  // A card kept across refreshes holds an older copy of its answer; the counts read the current one.
+  const current = state.answers.find((other) => other.id === answer.id);
+  if (current) current.unread = false;
+  renderAnswerGroupCounts();
   post("/api/items/" + answer.id + "/open");
 }
 
@@ -1530,7 +1533,7 @@ globalThis.addEventListener?.("resize", renderBoxes);
 // A corrected status line leaves the fold, so it shows struck through and its correction's link has a target.
 const isFoldedStatusLine = (answer) => answer.message_type === "fyi" && !answer.corrected_by;
 
-function mapAnswersToSections(answers) {
+function groupAnswers(answers) {
   const cards = answers.filter((answer) => !isFoldedStatusLine(answer));
   return {
     toYou: cards.filter((answer) => answer.to_you),
@@ -1547,18 +1550,18 @@ function convertCardsToCountParts(cards) {
 }
 
 // Built once, so the folded section keeps its open state between refreshes.
-const answersToYouHeading = el("div", "answers-part");
-const otherAnswers = el("details", "other-answers");
-const otherAnswersSummary = el("summary");
-otherAnswers.append(otherAnswersSummary);
+const answersToYouHeading = el("div", "answer-group-heading");
+const otherPosts = el("details", "other-posts");
+const otherPostsSummary = el("summary");
+otherPosts.append(otherPostsSummary);
 
-function renderAnswerSectionCounts() {
-  const { toYou, other, statusLines } = mapAnswersToSections(state.answers);
+function renderAnswerGroupCounts() {
+  const { toYou, other, statusLines } = groupAnswers(state.answers);
   const toYouParts = toYou.length ? convertCardsToCountParts(toYou) : ["none waiting"];
   answersToYouHeading.replaceChildren(el("b", "", "Answers to you"), ...withDots(toYouParts));
   const otherParts = other.length ? convertCardsToCountParts(other) : [];
   if (statusLines.length) otherParts.push(plural(statusLines.length, "status line"));
-  otherAnswersSummary.replaceChildren(el("b", "", "Other posts"), ...withDots(otherParts));
+  otherPostsSummary.replaceChildren(el("b", "", "Other posts"), ...withDots(otherParts));
 }
 
 function placeNodes(container, wanted) {
@@ -1573,8 +1576,8 @@ function renderAnswers() {
   const box = showSection("answers", state.answers.length);
   const more = state.answers_more || 0;
   document.getElementById("answers-more").textContent = more ? plural(more, "older answer") + " wait below these; OK some to see them" : "";
-  const keep = new Map([...box.children, ...otherAnswers.children].map((node) => [node.dataset.key, node]));
-  const { toYou, other, statusLines } = mapAnswersToSections(state.answers);
+  const keep = new Map([...box.children, ...otherPosts.children].map((node) => [node.dataset.key, node]));
+  const { toYou, other, statusLines } = groupAnswers(state.answers);
   const shownCards = new Map();
   const cardOf = (answer) => {
     // Opening one only drops its dot, so the read state is left out of the key.
@@ -1600,9 +1603,9 @@ function renderAnswers() {
     }
     otherNodes.push(row);
   }
-  renderAnswerSectionCounts();
-  placeNodes(box, [answersToYouHeading, ...toYouNodes, ...(otherNodes.length ? [otherAnswers] : [])]);
-  placeNodes(otherAnswers, [otherAnswersSummary, ...otherNodes]);
+  renderAnswerGroupCounts();
+  placeNodes(box, [answersToYouHeading, ...toYouNodes, ...(otherNodes.length ? [otherPosts] : [])]);
+  placeNodes(otherPosts, [otherPostsSummary, ...otherNodes]);
   for (const [answer, node] of shownCards) if (!answer.unread) node.querySelector(".unread-dot")?.remove();
 }
 

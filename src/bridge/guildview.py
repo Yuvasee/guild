@@ -1037,6 +1037,7 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
         is_fyi = bool(row["fyi"]) and row["thread_id"] is None
         message_type = CORRECTION if corrects_id is not None else FYI if is_fyi else RESULT
         is_checked = row["verified_at"] is not None and not is_verification_locked(conn, config, int(row["ask_id"]))
+        thread = _load_answer_thread(conn, config, row["thread_id"])
         answers.append(
             {
                 "id": row["id"],
@@ -1064,9 +1065,12 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 "can_reply": True,
                 # The assistant is who the owner talks to; an ask holds the owner's own words, and a post's thread
                 # starts with the owner's reply on its card. Leads' done posts and bridge's own notices fold below.
-                "to_you": row["from_handle"] == config.assistant_handle
-                and (row["ask_id"] is not None or row["thread_id"] is not None or corrects_id is not None),
-                "thread": _load_answer_thread(conn, config, row["thread_id"]),
+                "to_you": (
+                    row["from_handle"] == config.assistant_handle
+                    and (row["ask_id"] is not None or row["thread_id"] is not None or corrects_id is not None)
+                )
+                or any(line["who"] == config.assistant_handle for line in thread),
+                "thread": thread,
             }
         )
     _mark_corrected_answers(conn, config, answers)

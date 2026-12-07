@@ -510,7 +510,7 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
 # The dashboard puts the assistant's answers on top only by the owner's ask, so one posted without it is lost below.
 ASSISTANT_ANSWER_REFUSAL = (
     "pass --ask N of the owner's question (record it first: guild ask add <your handle> --question), "
-    "or --fyi for a status line"
+    "--corrects A#N for a correction, or --fyi for a status line"
 )
 
 NUMBERS_WITHOUT_ORIGIN = "numbers without origin"
@@ -628,7 +628,7 @@ def cmd_tell_user(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
         raise UsageError(f'{problem}. tell-user carries no link: use `bridge post {args.kind} "…" --link …`')
     if estimates := find_day_estimates(str(args.text)):
         print(f"warning: {map_estimates_to_problem(estimates)}", file=sys.stderr)
-    if me.handle == config.assistant_handle:
+    if args.kind in ANSWER_KINDS and me.handle == config.assistant_handle:
         raise UsageError(f"use bridge post {args.kind}: {ASSISTANT_ANSWER_REFUSAL}")
     if to := find_post_route(conn, config, me, str(args.kind), None, False):
         return send_draft(conn, config, me, to, str(args.kind), str(args.text), "", [], [])

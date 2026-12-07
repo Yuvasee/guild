@@ -420,9 +420,9 @@ state.answers = [correction, fyi(8, "pushed abc1234", 41), mergedNotice];
 const box = new Node("div");
 showSection = () => box;
 renderAnswers();
-eq(box.children.map((n) => n.className).join(), "answers-part,other-answers");
-eq(otherAnswers.children.map((n) => n.className).join(), ",card answer correction,fyi");
-const row = otherAnswers.children[2];
+eq(box.children.map((n) => n.className).join(), "answer-group-heading,other-posts");
+eq(otherPosts.children.map((n) => n.className).join(), ",card answer correction,fyi");
+const row = otherPosts.children[2];
 eq(row.tag + " " + row.className + " " + row.open, "details fyi false");
 const summary = find(row, (n) => n.tag === "summary");
 eq(text(summary).startsWith("\\u24d8FYI2 status linessince 00:41"), true);
@@ -436,9 +436,9 @@ showSection = () => shown;
 const fyiFix = { ...correction, to_you: true, corrects: { id: 8, refs: ["A#8"], title: "pushed abc1234" } };
 state.answers = [fyiFix, { ...fyi(8, "pushed abc1234", 41), corrected_by: "A#5" }, mergedNotice];
 renderAnswers();
-eq(shown.children.map((n) => n.className).join(), "answers-part,card answer correction,other-answers");
-eq(otherAnswers.children.map((n) => n.className).join(), ",card answer fyi corrected,fyi");
-eq(otherAnswers.children[1].id, "answer-8");
+eq(shown.children.map((n) => n.className).join(), "answer-group-heading,card answer correction,other-posts");
+eq(otherPosts.children.map((n) => n.className).join(), ",card answer fyi corrected,fyi");
+eq(otherPosts.children[1].id, "answer-8");
 const linkedCard = shown.children[1];
 eq(find(linkedCard, (n) => n.tag === "a").href, "#answer-8");
 state.answers = [fyiFix, mergedNotice];
@@ -477,6 +477,10 @@ def test_only_the_assistants_answers_to_an_ask_or_a_reply_of_the_owner_are_answe
     no_ask = add_post(conn, ASSISTANT, "done", "Digest posted", "", [], [], 4000)
     lead_done = post(conn, "done", "Export fixed", 5000, ask_id=lead_ask.id)
     status_line = add_post(conn, ASSISTANT, "insight", "Pushed abc1234", "", [], [], 6000, fyi=True)
+    add_session(conn, ALEX.conversation_id, ALEX.handle)
+    asked_on_lead = post(conn, "done", "Retry cap added", 500)
+    owner_reply = reply_on_answer(conn, asked_on_lead, "Which release?", "owner", "alex", 600)
+    reply(conn, ASSISTANT, owner_reply.message_id, "Release 2", 700)
 
     to_you = {a["id"]: a["to_you"] for a in page(conn)["answers"]}
 
@@ -484,11 +488,12 @@ def test_only_the_assistants_answers_to_an_ask_or_a_reply_of_the_owner_are_answe
         correction: True,
         replied_on: True,
         on_ask: True,
+        asked_on_lead: True,
         lead_done: False,
         no_ask: False,
         status_line: False,
     }
-    assert list(to_you) == [correction, replied_on, on_ask, lead_done, no_ask, status_line], (
+    assert list(to_you) == [correction, replied_on, on_ask, asked_on_lead, lead_done, no_ask, status_line], (
         "an unread correction first, then answers to you newest first, then the rest, status lines last"
     )
 
@@ -514,23 +519,29 @@ def test_the_assistant_cannot_post_an_answer_without_the_owners_ask(
         assert done.returncode == 0, done.stderr
     assert bridge_env.cli("post", "done", "Triage: one more state", "--corrects", "A#1", pid=pids["b"]).returncode == 0
     assert bridge_env.cli("post", "done", "Export fixed", pid=pids["a"]).returncode == 0, "a lead needs no ask"
+    question = bridge_env.cli("tell-user", "Which release?", "--action", pid=pids["b"])
+    assert question.returncode == 0, "a question is no answer: " + question.stderr
 
 
-SECTION_CHECKS = """
+GROUP_CHECKS = """
 const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
 const textOf = (node) => node.children.map((part) => part.text ?? part.textContent).join("");
 const answerOf = (id, to_you, unread, message_type = "result") => ({ id, to_you, unread, message_type });
 state.answers = [answerOf(1, true, true), answerOf(2, true, false), answerOf(3, false, true),
                  answerOf(4, false, true, "fyi")];
-const { toYou, other, statusLines } = mapAnswersToSections(state.answers);
+const { toYou, other, statusLines } = groupAnswers(state.answers);
 eq([toYou, other, statusLines].map((part) => part.map((a) => a.id).join()).join(" | "), "1,2 | 3 | 4");
-renderAnswerSectionCounts();
+renderAnswerGroupCounts();
 eq(textOf(answersToYouHeading), "Answers to you2 posts · 1 unread");
-eq(textOf(otherAnswersSummary), "Other posts1 post · 1 unread · 1 status line");
+eq(textOf(otherPostsSummary), "Other posts1 post · 1 unread · 1 status line");
 state.answers = [answerOf(3, false, false)];
-renderAnswerSectionCounts();
+renderAnswerGroupCounts();
 eq(textOf(answersToYouHeading), "Answers to younone waiting");
-eq(textOf(otherAnswersSummary), "Other posts1 post · none unread");
+eq(textOf(otherPostsSummary), "Other posts1 post · none unread");
+state.answers = [answerOf(5, true, true)];
+const keptFromAnEarlierRefresh = { ...state.answers[0] };
+openAnswer(keptFromAnEarlierRefresh, new Node("div"));
+eq(textOf(answersToYouHeading), "Answers to you1 post · none unread");
 """
 
 
@@ -538,4 +549,4 @@ eq(textOf(otherAnswersSummary), "Other posts1 post · none unread");
 def test_answers_split_into_answers_to_you_and_other_posts_each_with_its_unread_count(tmp_path: Path) -> None:
     script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
     assert script is not None
-    run_node(tmp_path, DOM + script.group(1) + SECTION_CHECKS)
+    run_node(tmp_path, DOM + script.group(1) + GROUP_CHECKS)
