@@ -658,7 +658,7 @@ def find_naming_check_problems(body: DocBody) -> list[str]:
     if _NAMING_CHECK_PASSED_RE.search(checks):
         return []
     return [
-        f"{CHECKS} does not say 'naming check: passed': before registering, a fresh reader gets only the diff and "
+        f"{CHECKS} does not say 'naming check: passed': before registering, a fresh subagent gets only the diff and "
         "lists every name the PR adds or renames, with the codebase's existing term for it, whether it is plain "
         f"common English and whether a new term is needed; rename what fails, then say it under {CHECKS} with the "
         "renames made"
@@ -2289,10 +2289,10 @@ def main(argv: list[str] | None = None) -> int:
     not_run: list[str] = []
     ui_settings = read_install_ui_settings(install_config)
     if isinstance(ui_settings, str):
-        skipped = "the screenshot and sandbox checks of a UI change"
+        not_run_text = "the screenshot and sandbox checks of a UI change"
         if isinstance(install_config, str):
-            skipped += " and the naming check line"
-        not_run.append(f"{skipped} ({ui_settings})")
+            not_run_text += " and the naming check line"
+        not_run.append(f"{not_run_text} ({ui_settings})")
         problems.extend(find_data_image_problems(page.decode("utf-8", "surrogateescape")))
     else:
         text = page.decode("utf-8", "surrogateescape")

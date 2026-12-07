@@ -224,7 +224,7 @@ a line number after it (`run.py:40-52`) is fine.
 - that has **Tests**, **Reviews** or **Verified and not verified** as an `h2`, no **Checks** `h2`, or no **Where to
   look** `h2`;
 - where the install sets `doc_naming_check`, whose **Checks** section (folds included) does not say
-  `naming check: passed`: before registering, a fresh reader gets only the diff and lists every name the PR adds or
+  `naming check: passed`: before registering, a fresh subagent gets only the diff and lists every name the PR adds or
   renames, with the codebase's existing term for it, whether it is plain common English and whether a new term is
   needed; the author renames what fails and lists the renames next to that line;
 - that has a **User story** anywhere but as the second `h2`, or whose story has fewer than three visible top-level

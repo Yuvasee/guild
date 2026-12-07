@@ -338,7 +338,7 @@ def test_a_doc_whose_first_reader_did_not_pass_is_refused() -> None:
     assert problems(make_top("<p>x.</p>", verified=cells)) == []
 
 
-NAMED = "<p>Naming check: passed; renamed <code>walk</code> to <code>read_all_rows</code>.</p>"
+NAMING_PASSED = "<p>Naming check: passed; renamed <code>walk</code> to <code>read_all_rows</code>.</p>"
 
 
 def test_where_the_install_asks_a_doc_without_the_naming_check_line_under_checks_is_refused() -> None:
@@ -348,9 +348,9 @@ def test_where_the_install_asks_a_doc_without_the_naming_check_line_under_checks
     assert problems(make_top("<p>x.</p>")) == [], "off by default"
     (refused,) = naming(make_top("<p>x.</p>"))
     assert refused.startswith("Checks does not say 'naming check: passed'")
-    assert naming(make_top("<p>x.</p>", verified=PASSED + NAMED)) == []
-    assert naming(make_doc(last=NAMED)) == [], "anywhere in Checks, folds included"
-    assert len(naming(make_top(f"<p>x.</p>{NAMED}"))) == 1, "In short is not Checks"
+    assert naming(make_top("<p>x.</p>", verified=PASSED + NAMING_PASSED)) == []
+    assert naming(make_doc(last=NAMING_PASSED)) == [], "anywhere in Checks, folds included"
+    assert len(naming(make_top(f"<p>x.</p>{NAMING_PASSED}"))) == 1, "In short is not Checks"
     assert map_toml_to_config({"doc_naming_check": True}).doc_naming_check
 
 
@@ -367,7 +367,7 @@ def test_registration_and_the_lone_script_ask_for_the_naming_check_line_where_th
         register_doc(conn, naming_config, REF, source, NOW)
     with transaction(conn):
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
-    source.write_bytes(make_doc(last=NAMED))
+    source.write_bytes(make_doc(last=NAMING_PASSED))
     with transaction(conn):
         register_doc(conn, naming_config, REF, source, NOW)
     config_file = tmp_path / "config.toml"
