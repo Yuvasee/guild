@@ -105,7 +105,7 @@ bridge post decision "Ship the export worker behind a flag, or wait for the load
   first `--link` to the Pinned page (an artifact); OK never unpins. Only the assistant's posts on an ask, or on a
   card the user replied on, show under "Answers to you"; every other post folds below. The assistant's done or
   insight post needs `--ask N`, `--corrects` or `--fyi`; bridge refuses one with none.
-- `--corrects A#N` (done/insight) marks a post that fixes an earlier answer: it shows first in Answers until opened,
+- `--corrects A#N` (done/insight) marks a post that fixes an earlier answer: it shows first in its part of Answers until opened,
   names A#N, greys that answer, and one OK takes both off. `--fyi` (done/insight) is a status line that needs nothing
   (pushed, merged, lined up): it folds into one row at the bottom of Answers' other posts. Never both on one post; a draft to your
   lead keeps the one you gave.
@@ -124,7 +124,7 @@ bridge post decision "Ship the export worker behind a flag, or wait for the load
   audits these with `guild urgent`.
 - `bridge post resolve N` withdraws your own open question when it settled without the user, or takes an Answers
   post (done or insight) off; only its author, or the assistant for an Answers post, may. Anyone else's is refused.
-- `bridge tell-user "one line" [--action|--blocker]` is the older short form.
+- `bridge tell-user "one line" [--action|--blocker]` is the older short form; from the assistant only with `--action` or `--blocker`.
 
 ### The team board: `bridge board`
 
