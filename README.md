@@ -570,6 +570,7 @@ assistant_handle = "xavi"     # the tab with this name becomes Right Hand (defau
 lead_skills = ["bridge", "agterm", "pod"]  # the only skills team leads and Right Hand may load (this is the default)
 night_words = ["Good night"]  # what you say to end your day and start the night's dreams early
 compact_at_tokens = 150000    # save keep notes and compact at this context size; 0 (default) is off
+mention_comment_author = false  # a reply to a colleague's PR comment skips the @login ping (default true)
 work_timezone = "Europe/Lisbon"  # your working hours' zone, for daytime-only nudges (default: this Mac's)
 ```
 

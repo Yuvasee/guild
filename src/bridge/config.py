@@ -113,6 +113,8 @@ class Config:
     """Context size at which a session saves notes and, in agterm, bridge compacts it right after; 0 is off."""
     parallel_streams: tuple[str, ...] = ()
     """Lead domains the owner made standing streams outside the cycle's priority projects, each with its own backlog."""
+    mention_comment_author: bool = True
+    """Whether a reply to a colleague's PR comment starts with @their login; off, it does not ping them again."""
     review_org: str = ""
     """GitHub org of the review queue; empty turns the queue and all its jobs off."""
     review_author: str = ""
@@ -456,6 +458,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         confusion_phrases=_str_list(raw, "confusion_phrases", defaults.confusion_phrases),
         compact_at_tokens=_int(raw, "compact_at_tokens", defaults.compact_at_tokens),
         parallel_streams=_str_list(raw, "parallel_streams", defaults.parallel_streams),
+        mention_comment_author=_bool(raw, "mention_comment_author", defaults.mention_comment_author),
         review_org=_str(raw, "review_org", defaults.review_org),
         review_author=_str(raw, "review_author", defaults.review_author),
         review_bot_logins=_str_list(raw, "review_bot_logins", defaults.review_bot_logins),

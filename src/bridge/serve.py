@@ -1603,7 +1603,7 @@ class DashboardState:
             url = None
             if chosen.choice != HIMSELF:
                 try:
-                    url, text = post_reply(chosen, self._github)
+                    url, text = post_reply(chosen, self._github, self.config.mention_comment_author)
                     chosen = replace(chosen, reply=text)
                 except GitHubError as exc:
                     with self._connection() as conn, transaction(conn):

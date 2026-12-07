@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 from unittest import mock
@@ -317,6 +318,18 @@ def test_an_edited_reply_to_a_review_is_a_pr_comment_quoting_it(
     assert (
         feed(conn)["r5"]["status"] == "edited" and feed(conn)["r5"]["reply"] == "Agreed; moved into the counter in 3a1."
     )
+
+
+def test_a_reply_to_a_review_has_no_mention_when_mention_comment_author_is_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, state, item = drafted(
+        tmp_path, monkeypatch, comment("r5", author="mira", body="Move it.", state="CHANGES_REQUESTED")
+    )
+    state.config = replace(CONFIG, mention_comment_author=False)
+    github = FakeGitHub()
+    assert choose(state, item, "edited", "Done.", github)[0] is True
+    assert github.posts[0][5] == "body=🤖 Claude: on [your review](https://x/r5):\n\n> Move it.\n\nDone."
 
 
 def test_a_long_edited_reply_reaches_the_lead_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

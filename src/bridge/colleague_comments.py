@@ -489,9 +489,10 @@ def map_row_to_chosen(row: sqlite3.Row, choice: str | None = None, reply: str | 
     )  # fmt: skip
 
 
-def map_chosen_to_github_request(chosen: ChosenReply) -> tuple[str, str]:
+def map_chosen_to_github_request(chosen: ChosenReply, mention_author: bool) -> tuple[str, str]:
     """(API path, body): an inline comment is answered in its thread, through the thread's first comment as GitHub
-    requires; a review or conversation comment has no thread, so the answer is a PR comment that quotes it."""
+    requires; a review or conversation comment has no thread, so the answer is a PR comment that quotes it, and
+    starts with @author only when mention_author is set (a PR comment already notifies those who took part)."""
     reply = str(chosen.reply)
     if chosen.comment_id.startswith("p"):
         return (
@@ -503,13 +504,14 @@ def map_chosen_to_github_request(chosen: ChosenReply) -> tuple[str, str]:
     quote = "\n".join("> " + line for line in lines)
     if len(quote) > COMMENT_MAX_CHARS:
         quote = quote[: COMMENT_MAX_CHARS - 1].rstrip() + "…"
-    head = f"{AGENT_PREFIX} @{chosen.author}, on [your {kind}]({chosen.url}):"
+    who = f" @{chosen.author}," if mention_author else ""
+    head = f"{AGENT_PREFIX}{who} on [your {kind}]({chosen.url}):"
     return f"repos/{chosen.repo}/issues/{chosen.number}/comments", "\n\n".join(p for p in (head, quote, reply) if p)
 
 
-def find_posted_reply(chosen: ChosenReply, run: Callable[[list[str]], str]) -> str | None:
+def find_posted_reply(chosen: ChosenReply, run: Callable[[list[str]], str], mention_author: bool) -> str | None:
     """The link of this very reply if GitHub already has it: a timed-out post may have gone through."""
-    body = map_chosen_to_github_request(chosen)[1]
+    body = map_chosen_to_github_request(chosen, mention_author)[1]
     if not body.strip():
         return None
     kind = "pulls" if chosen.comment_id.startswith("p") else "issues"
@@ -531,13 +533,13 @@ def find_posted_reply(chosen: ChosenReply, run: Callable[[list[str]], str]) -> s
     return None
 
 
-def post_reply(chosen: ChosenReply, run: Callable[[list[str]], str]) -> tuple[str, str]:
+def post_reply(chosen: ChosenReply, run: Callable[[list[str]], str], mention_author: bool) -> tuple[str, str]:
     """Posts on GitHub; returns the comment's link and the text it carries. A try after a failure first looks for
     the failed one on GitHub, so it never posts a second reply: if that one went through, it is the answer."""
     for text in dict.fromkeys(t for t in (chosen.tried, chosen.reply) if t):
-        if (found := find_posted_reply(replace(chosen, reply=text), run)) is not None:
+        if (found := find_posted_reply(replace(chosen, reply=text), run, mention_author)) is not None:
             return found, text
-    path, body = map_chosen_to_github_request(chosen)
+    path, body = map_chosen_to_github_request(chosen, mention_author)
     answer = run(["api", "-X", "POST", path, "-f", f"body={body}"])
     try:
         url = json.loads(answer).get("html_url")
@@ -628,7 +630,7 @@ def settle_unfinished_choices(
         url = None
         if chosen.choice != HIMSELF:
             try:
-                url = find_posted_reply(chosen, run)
+                url = find_posted_reply(chosen, run, config.mention_comment_author)
             except GitHubError as exc:
                 print(f"checking the reply to {chosen.url} failed: {exc}", flush=True)
                 continue
