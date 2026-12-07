@@ -217,6 +217,18 @@ def test_a_draft_is_not_judged_while_github_reads_fail(tmp_path: Path) -> None:
     assert len(run(conn, config, read_a_day_ago + DAY_MS, draft=True, updated_at=iso(1000))) == 1
 
 
+def test_a_backport_or_a_draft_the_owner_reviewed_is_left_alone(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, draft=True, updated_at=iso(1000), base="release/1")
+    config = replace(CONFIG, review_stale_drafts=True, backport_bases=("release/*",))
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    backport = run(conn, config, 8 * DAY_MS, draft=True, updated_at=iso(1000), base="release/1")
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET reviewed_at = 600")
+    reviewed = run(conn, config, 8 * DAY_MS, draft=True, updated_at=iso(1000))
+    assert backport == [] and reviewed == []
+
+
 def test_a_push_of_an_old_commit_or_marking_it_ready_restarts_the_drafts_7_days(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, draft=True, updated_at=iso(1000))
     config = replace(CONFIG, review_stale_drafts=True)
@@ -231,6 +243,7 @@ def test_a_push_of_an_old_commit_or_marking_it_ready_restarts_the_drafts_7_days(
     draft_again = run(conn, config, pushed_at + 9 * DAY_MS, **pushed)
     assert after_push == [] and ready == []
     assert [handle for handle, _ in stale_again] == ["worker"]
+    assert [r[0] for r in conn.execute("SELECT key FROM signal_posts")] == ["stale-draft:pr:Org/app#7|a2"]
     assert [handle for handle, _ in draft_again] == ["worker"], "marked ready forgets what was told"
 
 

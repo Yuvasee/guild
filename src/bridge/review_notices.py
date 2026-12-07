@@ -4,6 +4,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
+from bridge.backport import is_backport_base
 from bridge.board import (
     BODY_MAX_CHARS,
     SYSTEM_CONVERSATION,
@@ -728,17 +729,17 @@ def _fit_lines(head: str, lines: list[str], rest: str) -> tuple[str, int]:
 def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """A GitHub draft GitHub has seen no change to (a push, a comment, an edit) for 7 days: its owner's lead, or the
     owner with no live lead above it, hears once per head, in one message per lead per poll. A draft marked ready is
-    forgotten."""
+    forgotten. As the ask to mark drafts ready, a backport or a draft the owner reviewed is left alone."""
     if not config.review_stale_drafts:
         return []
     due: dict[tuple[str, str], tuple[Owner, list[tuple[str, str]]]] = {}
     for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
         ref = str(row["ref"])
         prefix = f"{STALE_DRAFT_KEY}{ref}|"
-        if not row["draft"]:
-            conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+        key = f"{prefix}{row['head_oid']}" if row["draft"] else ""
+        conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ? AND key != ?", (len(prefix), prefix, key))
+        if not row["draft"] or row["reviewed_at"] or is_backport_base(config.backport_bases, str(row["base"])):
             continue
-        key = f"{prefix}{row['head_oid']}"
         touched_at = map_iso_to_ms(row["updated_at"]) or int(row["first_seen_at"])
         if (
             now - touched_at < STALE_DRAFT_AFTER_MS
