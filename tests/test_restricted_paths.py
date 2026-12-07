@@ -13,6 +13,7 @@ from test_auto_merge import setup as auto_setup
 from test_reviews import CONFIG as REVIEW_CONFIG
 from test_reviews import REF, add_session, make_pr
 
+from bridge import gbridge
 from bridge.config import RestrictedPath, map_toml_to_config
 from bridge.db import connect, transaction
 from bridge.gbridge import PR_CREATE_RE, read_changed_files
@@ -367,7 +368,12 @@ def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_dec
     assert closed_refusal(conn, "gh pr create -t Round -b 'Area waiver: #42'", checkout) is None
     unread = closed_refusal(conn, 'gh pr create -t Round -b "$(cat body.md)"', checkout)
     assert unread == f"{CLOSED_REFUSAL} {UNREAD_HINT}"
+    hidden = "gh pr create -t Round --body \"$(printf '%s' '\nArea waiver: Q#42\n' >/dev/null)\""
+    assert closed_refusal(conn, hidden, checkout) == f"{CLOSED_REFUSAL} {UNREAD_HINT}", "an unread body holds no waiver"
     assert closed_refusal(conn, "gh pr edit 7 --body 'Rounds once'", checkout) is None, "a body edit is not judged"
+    subprocess.run(["git", "-C", str(checkout), "rm", "-q", "services/pricing/round.py"], check=True)
+    reverted = closed_refusal(conn, "gh pr create -t Round -b 'Rounds once'", checkout)
+    assert reverted == CLOSED_REFUSAL, "a revert not yet committed hides no committed file"
     other = replace(CLOSED, path="services/billing/")
     config = replace(CLOSED_CONFIG, restricted_paths=(other,))
     facts = RepoFacts(str(checkout), "dev/x", {"origin": "Org/app"})
@@ -433,7 +439,9 @@ def test_config_reads_a_closed_areas_refusal() -> None:
     assert map_toml_to_config({"restricted_paths": [table]}).restricted_paths == (closed,)
 
 
-def test_gbridge_reports_the_files_a_pr_from_a_checkout_would_change(tmp_path: Path, checkout: Path) -> None:
+def test_gbridge_reports_the_files_a_pr_from_a_checkout_would_change(
+    tmp_path: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert read_changed_files(str(checkout)) == ["services/pricing/round.py"]
     (checkout / "app.py").write_text("y\n")
     subprocess.run(["git", "-C", str(checkout), "add", "app.py"], check=True)
@@ -443,6 +451,9 @@ def test_gbridge_reports_the_files_a_pr_from_a_checkout_would_change(tmp_path: P
     assert read_changed_files(str(checkout)) == ["app.py", "services/pricing/round.py"], "committed and index-only"
     assert read_changed_files(str(tmp_path)) is None
     assert PR_CREATE_RE.search("gh pr --repo Org/app create -t x") and not PR_CREATE_RE.search("git push")
+    monkeypatch.setattr(gbridge, "read_roots", lambda _home: None)
+    [quoted] = gbridge.read_guard_checkouts(tmp_path, 'gh pr cr""eate -t Round -b x', str(checkout))
+    assert quoted["changed_files"] == ["app.py", "services/pricing/round.py"], "the shell drops the quotes"
     reported = {"repo_root": "/r", "branch": "dev/x", "dir": "/r", "real_root": "/r", "changed_files": ["a.py", 3]}
     [parsed] = map_json_to_host_checkouts([reported], None, "/r")
     assert parsed.changed_files == ("a.py",)

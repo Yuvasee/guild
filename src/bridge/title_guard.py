@@ -601,7 +601,8 @@ def _check_pr_restricted(
         if listed is None:
             return None
         files, branch = listed
-        if closed := find_closed_area_block(conn, config, list_touched(config, files), body.text):
+        # An unread body holds no waiver: the shell may turn the text the guard sees into another one.
+        if closed := find_closed_area_block(conn, config, list_touched(config, files), body.text if body.known else ""):
             return f"bridge: {closed}" if body.known else f"bridge: {closed} {_UNREAD_BODY_HINT}"
         if not command:
             return None  # a host's create is judged for closed areas only, as the why-and-OK rule never read one
@@ -660,21 +661,31 @@ def _list_create_files(
 
 def _list_changed_files(directory: str, base: str, head: str | None, deadline: float) -> list[str] | None:
     """The files a PR from head onto base (the remote's default when empty) changes; None when git cannot tell.
-    Without head, the working tree counts: a commit earlier in the same command is not made yet."""
+    Without head, HEAD's commits, the index and the working tree count: a commit earlier in the same command is not
+    made yet, and a revert not yet committed hides no committed file."""
     bases = [f"origin/{base}"] if base else ["origin/HEAD", "origin/main", "origin/master"]
     for ref in bases:
-        span = [f"{ref}...{head}"] if head else ["--merge-base", ref]
-        try:
-            done = subprocess.run(
-                ["git", "-C", directory, "diff", "--name-only", "-z", "--no-renames", "--no-relative", *span, "--"],
-                capture_output=True,
-                text=True,
-                timeout=max(0.1, deadline - time.monotonic()),
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if done.returncode == 0:
-            return [name for name in done.stdout.split("\0") if name]
+        spans = (
+            [[f"{ref}...{head}"]]
+            if head
+            else [["--merge-base", ref], ["--cached", "--merge-base", ref], [f"{ref}...HEAD"]]
+        )
+        found: list[str] = []
+        for span in spans:
+            try:
+                done = subprocess.run(
+                    ["git", "-C", directory, "diff", "--name-only", "-z", "--no-renames", "--no-relative", *span, "--"],
+                    capture_output=True,
+                    text=True,
+                    timeout=max(0.1, deadline - time.monotonic()),
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                return None
+            if done.returncode != 0:
+                break
+            found += [name for name in done.stdout.split("\0") if name and name not in found]
+        else:
+            return found
     return None
 
 

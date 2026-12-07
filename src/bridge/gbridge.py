@@ -465,7 +465,9 @@ def read_guard_checkouts(
             entry = {**facts, "dir": directory, "real_root": real_root}
             if facts["branch"] and _PUSH_RE.search(command):
                 entry["empty_diffs"] = read_empty_diffs(directory, facts["branch"])
-            if PR_CREATE_RE.search(command) and (changed := read_changed_files(directory)) is not None:
+            # As may_need_guard reads it: the shell runs gh pr cr""eate as gh pr create.
+            plain = _QUOTING_RE.sub("", command.replace("\\\n", ""))
+            if PR_CREATE_RE.search(plain) and (changed := read_changed_files(directory)) is not None:
                 entry["changed_files"] = changed
             if _OVERWRITE_RE.search(command):
                 done = run_local_git(directory, "status", "--porcelain", "--untracked-files=no")
