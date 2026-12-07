@@ -620,7 +620,7 @@ def _check_pr_restricted(
     if positional[1] != "edit":
         closed_areas = any(r.refusal for r in config.restricted_paths)
         if call.files_changed and closed_areas:
-            return f"bridge: {_UNREAD_CREATE}"  # the files read now are not the ones the PR opens with
+            return f"bridge: {_CHANGED_CREATE}"
         listed = _list_create_files(call, values, facts, read_repo, command, deadline)
         if listed is None:
             # A host reports only the checked-out branch's files, and a branch switch in the same command leaves
@@ -654,11 +654,15 @@ def _check_pr_restricted(
     return f"bridge: {block}" if block else None
 
 
+_CHANGED_CREATE = (
+    "a closed area is configured, and a git command earlier in the same command (add, commit, checkout, pull…) may "
+    "change the PR's files after the guard reads them. Commit and check out the PR's branch first, then run gh pr "
+    "create on its own; an Area waiver line does not help in this form."
+)
 _UNREAD_CREATE = (
-    "a closed area is configured, and this create's files could not be read: a git command earlier in the same "
-    "command that may change the branch or what it holds (checkout, add, commit, pull…) hides them, and on a worker "
-    "host so does any branch but the checked-out one. Commit, check the PR's branch out, then run gh pr create alone, "
-    "with no --head naming another branch."
+    "a closed area is configured, and this create's files could not be read: a git checkout, switch or branch earlier "
+    "in the same command hides them, and on a worker host so does any branch but the checked-out one. Check the PR's "
+    "branch out, then run gh pr create alone, with no --head naming another branch."
 )
 _UNREAD_BODY_HINT = (
     "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "

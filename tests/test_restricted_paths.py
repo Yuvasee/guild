@@ -374,7 +374,7 @@ def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_dec
     subprocess.run(["git", "-C", str(checkout), "rm", "-q", "services/pricing/round.py"], check=True)
     reverted = closed_refusal(conn, "gh pr create -t Round -b 'Rounds once'", checkout)
     switched = "git checkout -q main && gh pr create -t Round -b 'Rounds once'"
-    assert closed_refusal(conn, switched, checkout) == UNREAD_CREATE, "a branch switch in the same command"
+    assert closed_refusal(conn, switched, checkout) == CHANGED_CREATE, "a branch switch in the same command"
     assert reverted == CLOSED_REFUSAL, "a revert not yet committed hides no committed file"
     other = replace(CLOSED, path="services/billing/")
     config = replace(CLOSED_CONFIG, restricted_paths=(other,))
@@ -387,7 +387,7 @@ def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_dec
     sent = "git " + "pu" + "sh -u origin HEAD"
     for chained in ("git add services && git commit -qm late", f"git add services && git commit -qm late && {sent}"):
         refusal = find_restricted_path_refusal(conn, config, f"{chained} && {command}", str(checkout), "c", None)
-        assert refusal == UNREAD_CREATE, chained
+        assert refusal == CHANGED_CREATE, chained
     after_push = find_restricted_path_refusal(conn, config, f"{sent} && {command}", str(checkout), "c", None)
     assert after_push is None, "a push leaves the files the guard read"
 
@@ -396,11 +396,15 @@ UNREAD_HINT = (
     "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "
     "plain --body."
 )
+CHANGED_CREATE = (
+    "bridge: a closed area is configured, and a git command earlier in the same command (add, commit, checkout, "
+    "pull…) may change the PR's files after the guard reads them. Commit and check out the PR's branch first, then "
+    "run gh pr create on its own; an Area waiver line does not help in this form."
+)
 UNREAD_CREATE = (
-    "bridge: a closed area is configured, and this create's files could not be read: a git command earlier in the "
-    "same command that may change the branch or what it holds (checkout, add, commit, pull…) hides them, and on a "
-    "worker host so does any branch but the checked-out one. Commit, check the PR's branch out, then run gh pr create "
-    "alone, with no --head naming another branch."
+    "bridge: a closed area is configured, and this create's files could not be read: a git checkout, switch or "
+    "branch earlier in the same command hides them, and on a worker host so does any branch but the checked-out one. "
+    "Check the PR's branch out, then run gh pr create alone, with no --head naming another branch."
 )
 
 
@@ -424,9 +428,9 @@ def test_a_host_create_is_judged_for_closed_areas_by_its_gbridges_files(tmp_path
     for other in (" --head dev/y", " --head someone:dev/y"):
         assert closed_refusal(conn, command + other, app, host(()), local=False) == unread, other
     switched = f"git checkout dev/y && {command}"
-    assert closed_refusal(conn, switched, app, touched, local=False) == unread, "a branch switch in the same command"
+    assert closed_refusal(conn, switched, app, touched, local=False) == CHANGED_CREATE, "a branch switch"
     committed = f"git add services && git -C /home/dev/app commit -qm late && {command}"
-    assert closed_refusal(conn, committed, app, host(("app/x.py",)), local=False) == unread, "a commit before it"
+    assert closed_refusal(conn, committed, app, host(("app/x.py",)), local=False) == CHANGED_CREATE, "a commit"
     assert closed_refusal(conn, command, Path("/home/dev/other"), touched, local=False) == unread, "not reported"
     assert closed_refusal(conn, command, app, host(None), local=False) == unread, "an older gbridge"
     same_head = closed_refusal(conn, command + " --head dev/x", app, touched, local=False)
