@@ -3692,7 +3692,8 @@ def test_an_in_progress_pr_lists_what_holds_it_and_counts_its_age_from_its_newes
 
 
 @pytest.mark.parametrize(
-    ("age_ms", "days"), [(7 * 86_400_000, None), (8 * 86_400_000 + 60_000, 8), (30 * 86_400_000, 30)]
+    ("age_ms", "days"),
+    [(7 * 86_400_000 - 1, None), (7 * 86_400_000, 7), (8 * 86_400_000 + 60_000, 8), (30 * 86_400_000, 30)],
 )
 def test_a_pr_in_the_queue_over_a_week_says_how_many_days(tmp_path: Path, age_ms: int, days: int | None) -> None:
     conn = setup_pr(tmp_path, bot_cleared=True)

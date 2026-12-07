@@ -3162,7 +3162,7 @@ function renderQueueTableRow(pr) {
   const name = el("td", "pr");
   if (pr.waiting_days) {
     const waiting = el("span", "waiting-long", "⏳ " + pr.waiting_days + " days");
-    waiting.title = "In the queue for more than a week: first seen " + fullTime(pr.first_seen_at);
+    waiting.title = "In the queue 7 days or more: first seen " + fullTime(pr.first_seen_at);
     name.append(waiting);
   }
   name.append(linkTo(pr.url, pr.label, "ref"));

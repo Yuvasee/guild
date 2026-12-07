@@ -346,9 +346,9 @@ def map_row_to_related_gap(row: sqlite3.Row, overlaps: Mapping[tuple[str, str], 
 
 
 def map_first_seen_to_waiting_days(first_seen_at: int, now: int) -> int | None:
-    """Whole days since the PR first entered the queue, once past a week; None before that."""
+    """Whole days since the PR first entered the queue, from the 7th on; None before that."""
     days = (now - first_seen_at) // MS_PER_DAY
-    return days if days > WAITING_LONG_DAYS else None
+    return days if days >= WAITING_LONG_DAYS else None
 
 
 def map_gate_to_hold(config: Config, gate: str) -> str:

@@ -39,9 +39,7 @@ def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
     if not lines:
         return "Nothing waiting."
     if any(line.startswith(WAITING_MARK) for line in lines):
-        lines.insert(
-            0, f"{WAITING_MARK} N days = waiting more than {WAITING_LONG_DAYS} days since it entered the queue"
-        )
+        lines.insert(0, f"{WAITING_MARK} N days = in the queue {WAITING_LONG_DAYS} days or more")
     return "\n".join(lines)
 
 
