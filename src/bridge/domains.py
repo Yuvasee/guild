@@ -63,24 +63,33 @@ def find_domain_owner(conn: sqlite3.Connection, key: str) -> DomainOwner | None:
 
 
 def refresh_issue_projects(
-    conn: sqlite3.Connection, keys: list[str], now: int, fetch: FetchProjects, fill_listed: bool = False
+    conn: sqlite3.Connection,
+    keys: list[str],
+    now: int,
+    fetch: FetchProjects,
+    fill_listed: bool = False,
+    no_project_fresh_ms: int = PROJECT_FRESH_MS,
 ) -> list[str]:
     """Asks Linear, outside any transaction, for the projects of the issues no priority list places and of the listed
     issues, whose majority is each priority project's Linear project, unless known in the last few hours. The keys it
     asked for; a failed fetch raises, and the cache keeps what it had. `fill_listed`: the given keys are fetched even
-    when a priority list places them, for a page that shows their project."""
+    when a priority list places them, for a page that shows their project. `no_project_fresh_ms`: how long a known
+    "no project" of a given key holds, shorter where an issue is often given its project after a PR names it."""
     priority = _read_priority(conn)
     listed = {k for keys_ in priority.values() for k in keys_}
     unlisted = [k.upper() for k in keys if fill_listed or k.upper() not in listed]
     if not unlisted:
         return []
     wanted = list(dict.fromkeys([*unlisted, *(k for keys_ in priority.values() for k in keys_)]))
+    asked_for = set(unlisted)
     fresh = {
-        str(r[0])
+        str(r["issue"])
         for r in conn.execute(
-            f"SELECT issue FROM issue_projects WHERE fetched_at > ? AND issue IN ({','.join('?' * len(wanted))})",
+            f"SELECT issue, project, fetched_at FROM issue_projects WHERE fetched_at > ? "
+            f"AND issue IN ({','.join('?' * len(wanted))})",
             (now - PROJECT_FRESH_MS, *wanted),
         )
+        if r["project"] is not None or r["issue"] not in asked_for or r["fetched_at"] > now - no_project_fresh_ms
     }
     due = [k for k in wanted if k not in fresh]
     if not due:

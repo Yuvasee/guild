@@ -147,3 +147,10 @@ def test_the_old_auto_merge_key_works_and_the_autonomy_table_wins_over_it() -> N
 def test_an_unknown_autonomy_key_or_value_is_a_config_error_naming_it(raw: dict[str, object], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         map_toml_to_config(raw)
+
+
+def test_the_no_project_recheck_is_off_by_default_and_never_negative() -> None:
+    assert map_toml_to_config({}).issue_no_project_recheck_minutes == 0
+    assert map_toml_to_config({"issue_no_project_recheck_minutes": 10}).issue_no_project_recheck_minutes == 10
+    with pytest.raises(ValueError, match="issue_no_project_recheck_minutes must be at least 0"):
+        map_toml_to_config({"issue_no_project_recheck_minutes": -5})

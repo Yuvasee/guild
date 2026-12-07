@@ -8,7 +8,13 @@ from bridge.board import Recipient
 from bridge.cli_board import nudge_recipients
 from bridge.config import Config
 from bridge.db import now_ms, transaction
-from bridge.domains import find_domain_owner, find_issue_keys, map_name_to_slug, refresh_issue_projects
+from bridge.domains import (
+    PROJECT_FRESH_MS,
+    find_domain_owner,
+    find_issue_keys,
+    map_name_to_slug,
+    refresh_issue_projects,
+)
 from bridge.enrich import read_linear_key
 from bridge.errlog import log_error
 from bridge.identity import ensure_current_instance
@@ -102,7 +108,15 @@ def refresh_open_pr_projects(conn: sqlite3.Connection, config: Config, now: int)
         return
     rows = conn.execute("SELECT title, head FROM review_prs WHERE closed_at IS NULL")
     keys = sorted({k for r in rows for k in find_issue_keys(config, f"{r['title']} {r['head']}")})
-    refresh_issue_projects(conn, keys, now, lambda due: _open_api(config).fetch_issue_projects(due), fill_listed=True)
+    recheck_min = config.issue_no_project_recheck_minutes
+    refresh_issue_projects(
+        conn,
+        keys,
+        now,
+        lambda due: _open_api(config).fetch_issue_projects(due),
+        fill_listed=True,
+        no_project_fresh_ms=recheck_min * 60_000 if recheck_min else PROJECT_FRESH_MS,
+    )
 
 
 def find_lead_of_caller(conn: sqlite3.Connection) -> Lead | None:

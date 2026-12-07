@@ -334,6 +334,41 @@ def test_the_review_poll_reads_the_projects_of_issues_its_open_prs_name(
     assert len(linear.asked) == 1, "no Linear key configured: nothing is asked"
 
 
+def test_a_pr_issue_seen_without_a_project_is_asked_again_after_the_configured_minutes(
+    conn: sqlite3.Connection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key_file = tmp_path / "linear-key"
+    key_file.write_text("key\n")
+    config = Config(
+        assistant_handle="aide",
+        issue_prefixes=("ACME",),
+        linear_api_key_file=str(key_file),
+        issue_no_project_recheck_minutes=10,
+    )
+    linear = FakeLinear(dict(LINEAR))
+
+    def open_api(_: Config) -> FakeLinear:
+        return linear
+
+    monkeypatch.setattr(project_owner, "_open_api", open_api)
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(title="ACME-5: totals", head="dev/x")], 500)
+    refresh_open_pr_projects(conn, config, 1_000)
+    assert linear.asked[0][0] == "ACME-5"
+    linear.projects["ACME-5"] = "Billing"
+    refresh_open_pr_projects(conn, config, 1_000 + 9 * 60_000)
+    assert len(linear.asked) == 1, "within the minutes: the cached no-project holds"
+    refresh_open_pr_projects(conn, config, 1_001 + 10 * 60_000)
+    assert linear.asked[1] == ["ACME-5"]
+    refresh_open_pr_projects(conn, config, 2_000 + 20 * 60_000)
+    assert len(linear.asked) == 2, "a known project keeps the hours"
+    with transaction(conn):
+        conn.execute("UPDATE issue_projects SET project = NULL WHERE issue = 'ACME-9'")
+    refresh_open_pr_projects(conn, config, 2_000 + 40 * 60_000)
+    assert len(linear.asked) == 2, "a priority-listed issue no open PR names keeps the hours"
+    assert conn.execute("SELECT project FROM issue_projects WHERE issue = 'ACME-5'").fetchone()[0] == "Billing"
+
+
 def test_a_new_pr_has_its_issue_projects_read_before_its_notices_are_routed(tmp_path: Path) -> None:
     conn = connect(tmp_path / "t.db")
     seen: list[list[str]] = []

@@ -253,6 +253,10 @@ class Config:
     pr_issue_in_title_or_branch: bool = False
     """A PR's issue key counts only in its title or branch, where the review page reads it, not in its body; backports
     are exempt. Off by default: the body counts too."""
+    """A new Linear issue without a project is refused (the save_issue hook and guild linear create); off by default."""
+    issue_no_project_recheck_minutes: int = 0
+    """How soon the review poll asks Linear again for an open PR's issue it last saw without a project; 0 waits the
+    six hours it waits for any cached project."""
     grooming_states: tuple[str, ...] = ()
     """Tracker states issue sync never moves an issue out of, lowercase; their leads are told once instead."""
     ready_states: tuple[str, ...] = ()
@@ -538,6 +542,9 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         ask_idle_list=_bool(raw, "ask_idle_list", defaults.ask_idle_list),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
         pr_issue_in_title_or_branch=_bool(raw, "pr_issue_in_title_or_branch", defaults.pr_issue_in_title_or_branch),
+        issue_no_project_recheck_minutes=_non_negative_int(
+            raw, "issue_no_project_recheck_minutes", defaults.issue_no_project_recheck_minutes
+        ),
         grooming_states=tuple(s.lower() for s in _str_list(raw, "grooming_states", defaults.grooming_states)),
         ready_states=tuple(s.lower() for s in _str_list(raw, "ready_states", defaults.ready_states)),
         ready_handoff_days=_positive(raw, "ready_handoff_days", defaults.ready_handoff_days),
@@ -634,6 +641,13 @@ def _int(raw: dict[str, object], key: str, default: int) -> int:
     value = raw.get(key, default)
     if not isinstance(value, int) or isinstance(value, bool):
         raise ValueError(f"{key} must be an integer")
+    return value
+
+
+def _non_negative_int(raw: dict[str, object], key: str, default: int) -> int:
+    value = _int(raw, key, default)
+    if value < 0:
+        raise ValueError(f"{key} must be at least 0")
     return value
 
 

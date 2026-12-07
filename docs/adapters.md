@@ -231,6 +231,7 @@ review_gate_list = true            # one list a day to the assistant of every ga
 review_stale_drafts = true         # a draft GitHub saw no change to for 7 days is told once to its lead (default false)
 issue_idle_list = true             # the daily list also names your In Progress issues with no PR, no change for 7 days (default false)
 ask_idle_list = true               # the daily list also names asks with no note or state change for 3 days (default false)
+issue_no_project_recheck_minutes = 10     # ask Linear this soon again for a PR's issue seen with no project (0: six hours)
 review_owner_label = "owner-reviewed"     # label put on a PR once you press Publish; agents may not set it; empty is off
 review_ignored_posts = ["1700000000.000100"]  # Slack ts of review-channel posts that publish nothing (a digest)
 agent_prefix_from_ms = 1700000000000      # when agents began prefixing GitHub posts; older unprefixed ones stay unclear
