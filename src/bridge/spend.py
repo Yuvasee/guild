@@ -26,7 +26,8 @@ def _rows(raw: object) -> list[dict[str, object]]:
 
 def _map_share_row(name: str, raw: object) -> dict[str, object]:
     row = cast(dict[str, object], raw) if isinstance(raw, dict) else {}
-    return {"name": name, "share": _number(row.get("share")), "est_pct": _number(row.get("est_pct_of_active_week"))}
+    est = row.get("est_pct_of_active_week")
+    return {"name": name, "share": _number(row.get("share")), "est_pct": None if est is None else _number(est)}
 
 
 def map_file_to_spend(path: str, now: int) -> dict[str, object] | None:

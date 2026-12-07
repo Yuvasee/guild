@@ -2468,7 +2468,7 @@ function renderSpend() {
   table.append(head);
   for (const row of [...spend.rows, spend.harness, spend.other]) {
     const line = el("tr");
-    line.append(el("td", "", row.name), el("td", "", Math.round(row.share * 100) + "%"), el("td", "", row.est_pct.toFixed(1) + "%"));
+    line.append(el("td", "", row.name), el("td", "", Math.round(row.share * 100) + "%"), el("td", "", row.est_pct === null ? "—" : row.est_pct.toFixed(1) + "%"));
     table.append(line);
   }
   box.append(table);

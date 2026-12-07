@@ -80,3 +80,17 @@ def test_an_unknown_weekly_pct_stays_unknown_and_only_web_links_are_kept(tmp_pat
     assert spend is not None
     assert spend["accounts"] == [{"id": "B", "active": False, "weekly_pct": None, "resets_at": None}]
     assert spend["page"] == ""
+
+
+def test_a_lead_without_an_estimate_has_none_not_zero(tmp_path: Path) -> None:
+    path = tmp_path / "spend.json"
+    now = 1_800_000_000_000
+    made = datetime.fromtimestamp(now / 1000, UTC).isoformat()
+    path.write_text(
+        json.dumps({"generated_at": made, "leads": [{"lead": "alex", "share": 0.2}], "other": {"share": 0.1}})
+    )
+    spend = map_file_to_spend(str(path), now)
+    assert spend is not None
+    assert spend["rows"] == [{"name": "alex", "share": 0.2, "est_pct": None}]
+    assert spend["other"] == {"name": "other", "share": 0.1, "est_pct": None}
+    assert spend["harness"] == {"name": "harness", "share": 0.0, "est_pct": None}
