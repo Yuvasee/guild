@@ -233,7 +233,9 @@ numbers the top three across questions and PRs: urgent questions, other question
 priority. An urgent question also raises a macOS notification.
 
 Beside them, **Answers** keeps what came back for you, so it does not scroll away in a chat: results, check results
-and artifacts (`bridge post done|insight`), newest first, a dot until you open one. OK takes one off (it stays in
+and artifacts (`bridge post done|insight`), newest first, a dot until you open one. The assistant's answers to your
+asks, and to cards you replied on, show on top under **Answers to you**; every other post folds into one row below,
+and each part counts its unread posts. OK takes one off (it stays in
 history); Reply sends your words to whoever posted it. Verified asks reach the assistant, one summary per batch of
 verifications, and the assistant picks what lands there.
 </details>
