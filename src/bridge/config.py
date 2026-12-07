@@ -177,6 +177,10 @@ class Config:
     """The assistant's turn that ends with a link or a PR/issue key and posted nothing to the feed is blocked once, to
     post a result or to `bridge post skip` it; a skip does not end a reply to the owner of more than three lines.
     Off, it gets a hint at its next prompt."""
+    answers_to_you: bool = False
+    """The dashboard's Answers shows the assistant's answers to the owner (on an ask of theirs, or in a thread they
+    started) on top and folds every other post below, and the assistant's done or insight post needs --ask, --corrects
+    or --fyi. Off, Answers is one list and the assistant posts as anyone does."""
     review_post_dry_run: bool = True
     """Writes the Slack post to a log instead of sending it."""
     review_channel_id: str = ""
@@ -507,6 +511,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         heavy_job_load_per_core=_non_negative(raw, "heavy_job_load_per_core", defaults.heavy_job_load_per_core),
         gh_quota_reserve=int(_non_negative(raw, "gh_quota_reserve", defaults.gh_quota_reserve)),
         assistant_result_block=_bool(raw, "assistant_result_block", defaults.assistant_result_block),
+        answers_to_you=_bool(raw, "answers_to_you", defaults.answers_to_you),
         review_post_dry_run=_bool(raw, "review_post_dry_run", defaults.review_post_dry_run),
         review_ignored_posts=_str_list(raw, "review_ignored_posts", defaults.review_ignored_posts),
         agent_prefix_from_ms=_int(raw, "agent_prefix_from_ms", defaults.agent_prefix_from_ms),

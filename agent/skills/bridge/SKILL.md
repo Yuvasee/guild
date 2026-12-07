@@ -102,12 +102,12 @@ bridge post decision "Ship the export worker behind a flag, or wait for the load
 - `done` and `insight` posts show in the page's Answers column, newest first, until the user presses OK; a
   Reply there reaches you as the user's own words ("Reply to your done post A#N …"; the page names these posts A#N) and the post stays.
   `--ask N` names the ask it answers (shown on the card; the ask then counts as told), `--pin` also pins the
-  first `--link` to the Pinned page (an artifact); OK never unpins. Only the assistant's posts on an ask, or on a
-  card the user replied on, show under "Answers to you"; every other post folds below. The assistant's done or
-  insight post needs `--ask N`, `--corrects` or `--fyi`; bridge refuses one with none.
+  first `--link` to the Pinned page (an artifact); OK never unpins. Where the config sets `answers_to_you`, only the
+  assistant's posts on an ask, or on a card the user replied on, show under "Answers to you"; every other post folds
+  below, and the assistant's done or insight post needs `--ask N`, `--corrects` or `--fyi` (bridge refuses one with none).
 - `--corrects A#N` (done/insight) marks a post that fixes an earlier answer: it shows first in its part of Answers until opened,
   names A#N, greys that answer, and one OK takes both off. `--fyi` (done/insight) is a status line that needs nothing
-  (pushed, merged, lined up): it folds into one row at the bottom of Answers' other posts. Never both on one post; a draft to your
+  (pushed, merged, lined up): it folds into one row at the bottom of Answers. Never both on one post; a draft to your
   lead keeps the one you gave.
 - A question becomes a card: `--what` and `--why` as its facts, each `--option` a row with the `--cost` given right
   after it, `--pick N` marks the answer you recommend (1 = the first option) with `--pick-why` in one line, links as
@@ -124,7 +124,7 @@ bridge post decision "Ship the export worker behind a flag, or wait for the load
   audits these with `guild urgent`.
 - `bridge post resolve N` withdraws your own open question when it settled without the user, or takes an Answers
   post (done or insight) off; only its author, or the assistant for an Answers post, may. Anyone else's is refused.
-- `bridge tell-user "one line" [--action|--blocker]` is the older short form; from the assistant only with `--action` or `--blocker`.
+- `bridge tell-user "one line" [--action|--blocker]` is the older short form; with `answers_to_you` set, from the assistant only with `--action` or `--blocker`.
 
 ### The team board: `bridge board`
 

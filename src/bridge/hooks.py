@@ -2850,17 +2850,19 @@ def take_answers_reminder(
         )
     if not unanswered or (config.assistant_result_block and blocked_already):
         return None, False
+    ask = "--ask N" if config.answers_to_you else "[--ask N]"
+    block_ask = " --ask N" if config.answers_to_you else ""
     if config.assistant_result_block:
         return (
             f"[bridge] Your reply to {config.owner_name} carried a link or a PR/issue key and this turn posted nothing "
-            "to the feed: `bridge post done '<title>' --body - --link URL --ask N` puts it in their Answers, or, for a "
-            f"reply of at most {SKIP_REPLY_MAX_LINES} lines, `bridge post skip '<why this is not a result>'` ends the "
-            "turn without one.",
+            f"to the feed: `bridge post done '<title>' --body - --link URL{block_ask}` "
+            f"puts it in their Answers, or, for a reply of at most {SKIP_REPLY_MAX_LINES} lines, `bridge post skip "
+            "'<why this is not a result>'` ends the turn without one.",
             True,
         )
     return (
         f"[bridge] Your reply to {config.owner_name} carried a link and this turn posted nothing to the feed: if it is "
-        "a result they will want again, `bridge post done '<title>' --body - --link URL --ask N [--pin]` puts it "
+        f"a result they will want again, `bridge post done '<title>' --body - --link URL {ask} [--pin]` puts it "
         "in their Answers. Not a refusal; skip it when it is not a result."
     ), False
 

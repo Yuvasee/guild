@@ -437,7 +437,7 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         check_correction_and_fyi(conn, str(args.kind), corrects_id, bool(args.fyi))
     except MessageStateError as exc:
         raise UsageError(str(exc)) from exc
-    is_assistant_answer = args.kind in ANSWER_KINDS and me.handle == config.assistant_handle
+    is_assistant_answer = config.answers_to_you and args.kind in ANSWER_KINDS and me.handle == config.assistant_handle
     if is_assistant_answer and args.ask is None and corrects_id is None and not args.fyi:
         raise UsageError(ASSISTANT_ANSWER_REFUSAL)
     if corrects_id is None and _CORRECTION_TITLE_RE.match(str(args.title)):
@@ -628,7 +628,7 @@ def cmd_tell_user(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
         raise UsageError(f'{problem}. tell-user carries no link: use `bridge post {args.kind} "…" --link …`')
     if estimates := find_day_estimates(str(args.text)):
         print(f"warning: {map_estimates_to_problem(estimates)}", file=sys.stderr)
-    if args.kind in ANSWER_KINDS and me.handle == config.assistant_handle:
+    if config.answers_to_you and args.kind in ANSWER_KINDS and me.handle == config.assistant_handle:
         raise UsageError(f"use bridge post {args.kind}: {ASSISTANT_ANSWER_REFUSAL}")
     if to := find_post_route(conn, config, me, str(args.kind), None, False):
         return send_draft(conn, config, me, to, str(args.kind), str(args.text), "", [], [])

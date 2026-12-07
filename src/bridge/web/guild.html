@@ -621,7 +621,7 @@ details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
   -->
   <div id="top-pair">
     <section id="needs" class="section" hidden><header><h2>Questions</h2><span class="note">Now first, then Decide; work that waits first, then oldest</span><span class="end"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
-    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">the assistant's answers to you on top; other posts folded below; OK takes one off</span><span class="note end" id="answers-more"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
+    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note" id="answers-note">corrections first, then results, newest first; status lines folded at the bottom; OK takes one off</span><span class="note end" id="answers-more"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
   </div>
   <section id="asks" class="section">
     <details id="asks-list"><summary><h2>Asks</h2><span id="asks-count"></span><span id="asks-status"></span></summary><div class="body"></div></details>
@@ -1604,20 +1604,30 @@ function renderAnswers() {
     shownCards.set(answer, node);
     return node;
   };
-  const toYouNodes = toYou.map(cardOf);
-  const otherNodes = other.map(cardOf);
+  // Cards are made in the server's order, which is the whole column's order when the split is off.
+  state.answers.filter((answer) => !isFoldedStatusLine(answer)).forEach(cardOf);
+  let statusRow = null;
   if (statusLines.length) {
     const key = "fyi:" + JSON.stringify(statusLines.map((fyi) => ({ ...fyi, unread: undefined })));
-    let row = keep.get(key);
-    if (!row) {
-      row = renderFyiRow(statusLines);
-      row.dataset.key = key;
+    statusRow = keep.get(key);
+    if (!statusRow) {
+      statusRow = renderFyiRow(statusLines);
+      statusRow.dataset.key = key;
     }
-    otherNodes.push(row);
   }
-  renderAnswerGroupCounts();
-  placeNodes(box, [answersToYouHeading, ...toYouNodes, ...(otherNodes.length ? [otherPosts] : [])]);
-  placeNodes(otherPosts, [otherPostsSummary, ...otherNodes]);
+  const statusRows = statusRow ? [statusRow] : [];
+  document.getElementById("answers-note").textContent = state.answers_to_you
+    ? "the assistant's answers to you on top; other posts folded below; OK takes one off"
+    : "corrections first, then results, newest first; status lines folded at the bottom; OK takes one off";
+  if (state.answers_to_you) {
+    const otherNodes = [...other.map((answer) => shownCards.get(answer)), ...statusRows];
+    renderAnswerGroupCounts();
+    placeNodes(box, [answersToYouHeading, ...toYou.map((answer) => shownCards.get(answer)), ...(otherNodes.length ? [otherPosts] : [])]);
+    placeNodes(otherPosts, [otherPostsSummary, ...otherNodes]);
+  } else {
+    placeNodes(otherPosts, [otherPostsSummary]);
+    placeNodes(box, [...shownCards.values(), ...statusRows]);
+  }
   for (const [answer, node] of shownCards) if (!answer.unread) node.querySelector(".unread-dot")?.remove();
 }
 

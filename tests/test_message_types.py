@@ -260,7 +260,7 @@ def test_a_draft_carries_corrects_and_fyi_to_the_assistant(bridge_env: BridgeEnv
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0
     assert bridge_env.cli("handle", "aide", pid=team.b).returncode == 0
-    assert bridge_env.cli("post", "done", "Export fixed", "--fyi", pid=team.b).returncode == 0
+    assert bridge_env.cli("post", "done", "Export fixed", pid=team.b).returncode == 0
 
     fix = bridge_env.cli("post", "done", "Export fixed for weekly too", "--corrects", "A#1", pid=team.a)
     status = bridge_env.cli("post", "insight", "Pushed abc1234", "--fyi", pid=team.a)
@@ -420,9 +420,8 @@ state.answers = [correction, fyi(8, "pushed abc1234", 41), mergedNotice];
 const box = new Node("div");
 showSection = () => box;
 renderAnswers();
-eq(box.children.map((n) => n.className).join(), "answer-group-heading,other-posts");
-eq(findAnswerGroupNodes().otherPosts.children.map((n) => n.className).join(), ",card answer correction,fyi");
-const row = findAnswerGroupNodes().otherPosts.children[2];
+eq(box.children.map((n) => n.className).join(), "card answer correction,fyi");
+const row = box.children[1];
 eq(row.tag + " " + row.className + " " + row.open, "details fyi false");
 const summary = find(row, (n) => n.tag === "summary");
 eq(text(summary).startsWith("\\u24d8FYI2 status linessince 00:41"), true);
@@ -433,6 +432,7 @@ eq(find(lines[1], (n) => n.tag === "a").href, "https://github.com/Org/app/commit
 
 const shown = new Node("div");
 showSection = () => shown;
+state.answers_to_you = true;
 const fyiFix = { ...correction, to_you: true, corrects: { id: 8, refs: ["A#8"], title: "pushed abc1234" } };
 state.answers = [fyiFix, { ...fyi(8, "pushed abc1234", 41), corrected_by: "A#5" }, mergedNotice];
 renderAnswers();
@@ -445,7 +445,10 @@ state.answers = [fyiFix, mergedNotice];
 renderAnswers();
 eq(shown.children[1] === linkedCard, false);
 eq(find(shown.children[1], (n) => n.tag === "a" && n.href === "#answer-8"), undefined);
-eq(box.children.length, 0, "the earlier box gave its nodes up");
+state.answers_to_you = false;
+renderAnswers();
+eq(shown.children.map((n) => n.className).join(), "card answer correction,fyi");
+eq(findAnswerGroupNodes().otherPosts.children.length, 1);
 const resolved = [];
 answer = async (path) => { resolved.push(path); return { json: async () => ({ ok: true }) }; };
 (async () => {
@@ -483,6 +486,9 @@ def test_only_the_assistants_answers_to_an_ask_or_a_reply_of_the_owner_are_answe
     reply(conn, ASSISTANT, owner_reply.message_id, "Release 2", 700)
 
     to_you = {a["id"]: a["to_you"] for a in page(conn)["answers"]}
+    split_on = map_db_to_guild(conn, Config(answers_to_you=True), 10**6, lambda ref: "")
+
+    assert page(conn)["answers_to_you"] is False and split_on["answers_to_you"] is True
 
     assert to_you == {
         correction: True,
@@ -505,6 +511,10 @@ def test_the_assistant_cannot_post_an_answer_without_the_owners_ask(
             "INSERT INTO asks (owner, recorded_by, words, source, state, created_at, updated_at) "
             "VALUES ('aide', 'aide', 'Why is triage empty?', 'tab', 'open', 1, 1)"
         )
+    assert bridge_env.cli("post", "done", "Digest posted", pid=pids["b"]).returncode == 0, "off, as anyone posts"
+    assert bridge_env.cli("tell-user", "Digest posted", pid=pids["b"]).returncode == 0
+    config = bridge_env.root / "config.toml"
+    config.write_text(config.read_text() + "answers_to_you = true\n")
 
     refused = bridge_env.cli("post", "done", "Triage explained", pid=pids["b"])
     old_form = bridge_env.cli("tell-user", "Triage explained", pid=pids["b"])

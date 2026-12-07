@@ -248,6 +248,7 @@ def map_db_to_guild(
         "review_bot": config.review_bot_name,
         "needs": needs,
         "answers": shown_answers,
+        "answers_to_you": config.answers_to_you,
         "answers_more": len(answers) - len(shown_answers),
         "leads": leads,
         "room": _load_room(conn, config, now, url_of, active, authors, worker_tasks),
