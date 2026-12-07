@@ -117,7 +117,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #answers { grid-column: 2; }
 @media (max-width: 960px) { #top-pair { grid-template-columns: minmax(0, 1fr); } #answers { grid-column: 1; } }
 /* Each scrolls in a box of limited height unless "Show all" is on; the page scrolls on past either end of a box. */
-#top-pair > .section:not(.full) > .body { position: relative; max-height: 45vh; overflow-y: auto; }
+#top-pair > .section:not(.full) > .body { position: relative; max-height: 58vh; overflow-y: auto; }
 #top-pair > .section.below:not(.full) > .body { -webkit-mask-image: linear-gradient(to bottom, #000 85%, transparent); mask-image: linear-gradient(to bottom, #000 85%, transparent); }
 .box-more { color: var(--you); font-weight: 600; }
 .box-toggle { font-size: 12px; color: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 1px 10px; }
@@ -264,7 +264,7 @@ header .end { margin-left: auto; }
 #asks-status { font-size: 13px; color: var(--soft); }
 #asks-status .you { color: var(--you); font-weight: 600; }
 #asks-status .late { color: var(--stuck); font-weight: 600; }
-#asks-list > .body { max-height: 40vh; overflow: auto; margin-top: 8px; }
+#asks-list > .body { max-height: 52vh; overflow: auto; margin-top: 8px; }
 #ask-compose { margin: 8px 0 0; }
 #ask-text { max-height: 40vh; }
 #ask-recorded:empty { display: none; }
