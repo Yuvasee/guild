@@ -125,11 +125,14 @@ missing or unreadable) whose pop-over lists every watcher; a watcher gets its ow
 
 Set `watcher_alert_to = "<handle>"` and a watcher that leaves ok (failed, stale, missing or unreadable) is told to that
 session once, by bridge; still not ok after `watcher_escalate_after_min` (default 60), the assistant hears it once too,
-and everyone told hears when it is back to ok. Empty, the default, tells nobody.
+and everyone told hears when it is back to ok. Empty, the default, tells nobody. Times in these lines are UTC, written
+"MM-DD HH:MMZ". bridge runs its checks in 30-second rounds; when gaps of over 2 minutes between rounds (the Mac asleep)
+add up to 2 minutes or more inside the not-ok span, a line ends "This Mac was asleep N of those M min.", so a host that
+reads unreachable from a sleeping Mac is not blamed for it.
 
 A failure whose end is known ahead, such as a usage limit with a reset time, may carry `"known_until":
 "2026-01-01T11:00:00Z"` (UTC; a bad value is ignored). Until then the alert goes out once, ending "Expected back by
-<local time>", the assistant is not told, and failing again with the same summary after a short ok (which still says
+<UTC time>Z", the assistant is not told, and failing again with the same summary after a short ok (which still says
 back to ok once) is the same outage, not a new alert. Still failing after it, the usual escalation follows.
 
 A failed status with `"needs_owner": true` is also a Needs-you card on the page, with its summary, for as long as
