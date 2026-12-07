@@ -135,7 +135,7 @@ def test_the_assistant_gets_one_list_a_day_of_gates_open_over_24_h(tmp_path: Pat
         (
             "aide",
             "PRs ready on GitHub but held out of the owner's review order for over 24 h:\n"
-            "- https://github.com/Org/app/pull/7 (T), owner worker: waits for CI (failure), 24h",
+            "- https://github.com/Org/app/pull/7, owner worker: waits for CI (failure), 24h",
         )
     ]
     run(conn, config, 1000 + 50 * HOUR_MS, checks="SUCCESS", bot_cleared=True)
@@ -147,13 +147,34 @@ def test_a_long_list_fits_one_message_and_counts_the_rest(tmp_path: Path) -> Non
     config = replace(CONFIG, review_gate_list=True)
     prs = [
         make_pr(ref=f"pr:Org/app#{n}", number=n, title="T" * 100, url=f"https://x/{n}", checks="FAILURE")
-        for n in range(10, 40)
+        for n in range(10, 70)
     ]
     with transaction(conn):
         store_open_prs(conn, prs, 900)
     run(conn, config, 1000)
     [(_, body)] = run(conn, config, 1000 + DAY_MS)
-    assert len(body) <= 2000 and body.endswith(" more")
+    assert len(body) <= 2000 and body.endswith(" more: guild review list shows every one")
+
+
+def test_a_gate_too_long_for_one_message_is_cut_and_told_once(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, checks="X" * 3000, bot_cleared=True)
+    config = replace(CONFIG, review_gate_reminders=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    run(conn, config, 1000)
+    [(_, body)] = run(conn, config, 1000 + 4 * HOUR_MS)
+    assert "https://github.com/Org/app/pull/7 (T): waits for CI (xxx" in body and body.endswith("…")
+    assert run(conn, config, 1000 + 5 * HOUR_MS) == []
+
+
+def test_ci_still_running_after_4_h_is_a_gate_too(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, checks="PENDING", bot_cleared=True)
+    config = replace(CONFIG, review_gate_reminders=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    run(conn, config, 1000)
+    [(_, body)] = run(conn, config, 1000 + 4 * HOUR_MS)
+    assert "waits for CI (pending), 4h" in body
 
 
 def test_a_draft_untouched_for_7_days_is_told_once_to_its_lead(tmp_path: Path) -> None:

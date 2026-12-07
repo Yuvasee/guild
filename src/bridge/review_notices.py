@@ -65,6 +65,8 @@ GATE_REMIND_EVERY_MS = 24 * HOUR_MS
 GATE_LISTED_AFTER_MS = 24 * HOUR_MS
 STALE_LIST_KEY = "stale-list"
 STALE_LIST_EVERY_MS = 24 * HOUR_MS
+NOTICE_LINE_MAX_CHARS = 300
+"""A line of a listing notice is cut to this, so a gate naming many PRs still leaves room for the line to go out."""
 STALE_DRAFT_KEY = "stale-draft:"
 STALE_DRAFT_AFTER_MS = 7 * 24 * HOUR_MS
 
@@ -561,8 +563,8 @@ def record_signal_post(conn: sqlite3.Connection, key: str, message_id: int, now:
 def list_gates(
     conn: sqlite3.Connection, config: Config, row: sqlite3.Row, overlaps: dict[tuple[str, str], tuple[str, ...]]
 ) -> list[str]:
-    """What its owner must fix that keeps a PR ready on GitHub out of the owner's review order, as the queue page
-    holds it there: a red CI, the review bot's block, no doc, a review missing, no How-used section, no Related line."""
+    """What keeps a PR ready on GitHub out of the owner's review order, as the queue page holds it there: CI not green,
+    the review bot's block or no review of the head, no doc, a review missing, no How-used section, no Related line."""
     if map_row_to_group(row, config)[0] != WAITING_FOR_YOU:
         return []
     wait = find_review_wait(conn, config, row)
@@ -579,7 +581,7 @@ def list_gates(
         return []
     if map_row_to_threads_to_resolve(conn, config, row) and is_resolving_all_that_is_left(row):
         return []
-    return [*(wait.to_fix.split("; ") if wait and wait.to_fix else []), *gaps]
+    return [*(wait.reason.split("; ") if wait else []), *gaps]
 
 
 def tell_open_gates(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
@@ -647,7 +649,7 @@ def _remind_owners_of_gates(
             f"Ready on GitHub but still out of {config.owner_name}'s review order; clear what holds each and it gets "
             "a place. bridge reminds you once a day while it stays:"
         )
-        text, shown = _fit_lines(head, [line for _, line in prs])
+        text, shown = _fit_lines(head, [line for _, line in prs], "more in the next message")
         message_id, recipient = tell_owner(conn, owner, text, now)
         sent.append((message_id, recipient))
         # What did not fit is told on the next poll.
@@ -674,7 +676,7 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
     lines = [line for head, found in sections if found for line in (head, *found)]
     if not lines:
         return []
-    text, _ = _fit_lines(lines[0], lines[1:])
+    text, _ = _fit_lines(lines[0], lines[1:], "more: guild review list shows every one")
     try:
         message_id, recipient = send_to_handle(conn, config.assistant_handle, text, now)
     except AddressError as exc:
@@ -697,24 +699,23 @@ def list_old_gate_lines(conn: sqlite3.Connection, config: Config, now: int) -> l
         if row is None:
             continue
         owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
-        lines.append(
-            f"- {row['url']} ({_cut_title(str(row['title']))}), owner {owner.handle if owner else 'none'}: "
-            + "; ".join(gates)
-        )
+        lines.append(f"- {row['url']}, owner {owner.handle if owner else 'none'}: " + "; ".join(gates))
     return lines
 
 
-def _fit_lines(head: str, lines: list[str]) -> tuple[str, int]:
-    """The head and as many lines as fit the board's message limit, the rest counted; and how many lines it shows."""
+def _fit_lines(head: str, lines: list[str], rest: str) -> tuple[str, int]:
+    """The head and, each cut to a line's limit, as many lines as fit the board's message limit, the rest counted with
+    what happens to them; and how many lines it shows."""
+    lines = [line if len(line) <= NOTICE_LINE_MAX_CHARS else line[: NOTICE_LINE_MAX_CHARS - 1] + "…" for line in lines]
     shown = 0
     while shown < len(lines):
         hidden = len(lines) - shown - 1
-        more = f"\n…and {hidden} more" if hidden else ""
+        more = f"\n…and {hidden} {rest}" if hidden else ""
         if len("\n".join([head, *lines[: shown + 1]])) + len(more) > BODY_MAX_CHARS:
             break
         shown += 1
     hidden = len(lines) - shown
-    return "\n".join([head, *lines[:shown]]) + (f"\n…and {hidden} more" if hidden else ""), shown
+    return "\n".join([head, *lines[:shown]]) + (f"\n…and {hidden} {rest}" if hidden else ""), shown
 
 
 def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
@@ -753,7 +754,7 @@ def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> lis
             "These GitHub drafts have had no new commit for 7 days or more. Finish each and mark it ready "
             "(gh pr ready <url>), or close it with a one-line reason:"
         )
-        text, shown = _fit_lines(head, [f"- {line}" for _, line in drafts])
+        text, shown = _fit_lines(head, [f"- {line}" for _, line in drafts], "more in the next message")
         message_id, recipient = tell_owner(conn, lead, text, now)
         sent.append((message_id, recipient))
         # What did not fit is told on the next poll.
