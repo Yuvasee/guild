@@ -4112,11 +4112,16 @@ def test_peer_review_says_whom_we_wait_on_to_re_review_once_we_answered_their_ch
     with transaction(conn):
         add_answered_changes_request(conn, REF, "cy", 2000, 3000)
     view = ready_view(conn)[0]
-    assert (view["peer_review"], view["peer_review_why"], view["rereview_waits"]) == (
-        "waiting on cy to re-review",
-        "waiting on cy to re-review; changes requested by cy; approved by ann",
+    assert (view["peer_review"], view["peer_review_why"], view["rereview_since"]) == (
+        "re-review by cy",
+        "waiting on cy to re-review; approved by ann",
         {"cy": 3000},
     )
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET colleague_threads = '[\"cy\"]'")
+    assert ready_view(conn)[0]["peer_review"] == "changes by cy", "a thread of theirs waits on us"
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET colleague_threads = '[]'")
     with transaction(conn):
         conn.execute(
             "INSERT INTO review_comments (ref, comment_id, created_at, body, url, author, verdict, told_at) "
@@ -4134,7 +4139,7 @@ def test_a_push_after_a_changes_request_counts_as_our_answer_and_one_before_it_d
             "VALUES (?, 'r1', 2000, 'Please fix', 'https://x/r', 'cy', 'CHANGES_REQUESTED', 'colleague', 1)",
             (REF,),
         )
-    assert ready_view(conn)[0]["rereview_waits"] == {}
+    assert ready_view(conn)[0]["rereview_since"] == {}
     with transaction(conn):
         store_open_prs(conn, [make_pr(changes_requested_by=("cy",), head_oid="a2", commits=(("a2", 2500),))], 600)
-    assert ready_view(conn)[0]["rereview_waits"] == {"cy": 2500}
+    assert ready_view(conn)[0]["rereview_since"] == {"cy": 2500}

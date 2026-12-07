@@ -19,7 +19,7 @@ _POSTED_STATES = (POSTED, POSTED_NO_LINK, EXTERNAL)
 
 def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
     """Open PRs with a post in the channel that no colleague has approved, or, with review_digest_rereview, that wait
-    on a colleague to review again, by issue, a stack's parent first and each child 'on #N'. A stack is read from the
+    on a colleague to re-review, by issue, a stack's parent first and each child 'on #N'. A stack is read from the
     whole open queue: a settled PR in its middle still links the PRs around it."""
     people = {slack_id: name for name, slack_id in config.review_mention_people}
     queue = sorted(
@@ -60,7 +60,7 @@ def _find_root(ref: str, parents: dict[str, str], by_ref: dict[str, dict[str, An
 def _is_unsettled(pr: dict[str, Any], config: Config) -> bool:
     if pr["draft"] or pr["group"] != PUBLISHED or pr["post_state"] not in _POSTED_STATES:
         return False
-    return not (pr["approved_by"] or pr["bot_approved"]) or (config.review_digest_rereview and pr["rereview_waits"])
+    return not (pr["approved_by"] or pr["bot_approved"]) or (config.review_digest_rereview and pr["rereview_since"])
 
 
 def _map_pr_to_line(conn: sqlite3.Connection, config: Config, pr: dict[str, Any], people: dict[str, str]) -> str:
@@ -73,11 +73,11 @@ def _map_pr_to_line(conn: sqlite3.Connection, config: Config, pr: dict[str, Any]
     stack = f" (on #{str(pr['stack_parent']).rpartition('#')[2]})" if pr["stack_parent"] else ""
     title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     asked = json.loads(str(row["changes_requested_by"]))
-    rereview_waits = cast(dict[str, int], pr["rereview_waits"]) if config.review_digest_rereview else {}
-    asked = [login for login in asked if login not in rereview_waits]
+    rereview_since = cast(dict[str, int], pr["rereview_since"]) if config.review_digest_rereview else {}
+    asked = [login for login in asked if login not in rereview_since]
     changes = f" - changes requested by {', '.join(asked)}" if asked else ""
-    if rereview_waits:
-        changes += f" - {map_logins_to_rereview_text(f'@{login}' for login in rereview_waits)}"
+    if rereview_since:
+        changes += f" - {map_logins_to_rereview_text(f'@{login}' for login in rereview_since)}"
     waiting = f"{WAITING_MARK} *{pr['waiting_days']} days* " if pr["waiting_days"] else ""
     return f"{waiting}<{pr['url']}|{pr['label']}> - {title}{stack} - {_map_audience_to_text(row, people)}{changes}"
 

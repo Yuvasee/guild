@@ -158,7 +158,7 @@ def test_the_daily_list_names_prs_waiting_over_24_h_on_a_colleague_to_re_review(
     assert run(conn, config, 3000 + 3 * DAY_MS) == [
         (
             "aide",
-            "PRs GitHub keeps blocked on a changes-requested review we answered over 24 h ago:\n"
+            "PRs waiting over 24 h on a colleague to re-review a changes request we answered:\n"
             "- https://github.com/Org/app/pull/7 (T), owner worker: waiting on cy to re-review, 3d",
         )
     ]

@@ -455,13 +455,19 @@ def find_bot_wait_since(conn: sqlite3.Connection, config: Config, row: sqlite3.R
     return min(since, default=None)
 
 
-def list_rereview_waits(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> dict[str, int]:
+def find_rereview_since(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> dict[str, int]:
     """Each colleague whose changes-requested review still stands though we answered it: their last word on the PR is
-    older than a push or a reply of ours. By login, since our first push or reply after that word. GitHub keeps such a
-    PR blocked until they review it again, an approval from someone else or not."""
+    older than a push or a reply of ours, and no thread or comment of theirs waits on us. By login, since our first
+    push or reply after that word. GitHub keeps such a PR blocked until they re-review it, an approval from someone
+    else or not."""
     ref = str(row["ref"])
-    waits: dict[str, int] = {}
+    # The stored time of an inline comment is when it was drafted, so a review sent after our push can look older.
+    owed = {login.casefold() for login in json.loads(str(row["colleague_threads"] or "[]"))}
+    owed |= {login.casefold() for login in json.loads(str(row["colleague_comments"] or "[]"))}
+    since: dict[str, int] = {}
     for login in json.loads(str(row["changes_requested_by"] or "[]")):
+        if login.casefold() in owed:
+            continue
         said_at = conn.execute(
             "SELECT max(created_at) FROM review_comments WHERE ref = ? AND lower(author) = ?", (ref, login.casefold())
         ).fetchone()[0]
@@ -478,8 +484,8 @@ def list_rereview_waits(conn: sqlite3.Connection, config: Config, row: sqlite3.R
             (ref, said_at, ref, config.review_author.casefold(), said_at),
         ).fetchone()[0]
         if answered_at is not None:
-            waits[login] = int(answered_at)
-    return waits
+            since[login] = int(answered_at)
+    return since
 
 
 def map_logins_to_rereview_text(logins: Iterable[str]) -> str:
@@ -547,8 +553,8 @@ def map_row_to_review(
     holds = map_row_to_holds(config, row, gate) if group == DRAFTS else []
     issue_keys = _load_issue_keys_of_pr(conn, config, row, owner)
     project = find_project_of_issues(conn, issue_keys)
-    rereview_waits = list_rereview_waits(conn, config, row)
-    peer_review, peer_why = map_row_to_peer_review(row, rereview_waits)
+    rereview_since = find_rereview_since(conn, config, row)
+    peer_review, peer_why = map_row_to_peer_review(row, rereview_since)
     return {
         "ref": ref,
         "label": map_ref_to_label(ref),
@@ -584,7 +590,7 @@ def map_row_to_review(
         "holds": holds,
         "held_since": max(heads, default=row["first_seen_at"]),
         "approved_by": json.loads(str(row["approved_by"])),
-        "rereview_waits": rereview_waits,
+        "rereview_since": rereview_since,
         "approvers": map_row_to_approvers(row, config),
         "approval_left": map_row_to_approval_left(config, row, len(resolve_threads), waits_on),
         "waits_on": waits_on,
@@ -680,23 +686,24 @@ def map_project_to_short(project: str | None, names: Mapping[str, str]) -> str |
     return project[: PROJECT_SHORT_CHARS - 1] + "…"
 
 
-def map_row_to_peer_review(row: sqlite3.Row, rereview_waits: Mapping[str, int]) -> tuple[str | None, str | None]:
+def map_row_to_peer_review(row: sqlite3.Row, rereview_since: Mapping[str, int]) -> tuple[str | None, str | None]:
     """What colleagues (not the owner, not the review bot) said on GitHub: the word for the cell, and all of it for the
-    hover. A re-review we wait for outranks changes, which outrank approvals, which outrank a bare request; request
-    names are not stored, only their count."""
-    changes: list[str] = json.loads(str(row["changes_requested_by"] or "[]"))
+    hover. Changes we still owe outrank a re-review we wait for, which outranks approvals, which outrank a bare
+    request; request names are not stored, only their count."""
+    changes = [c for c in json.loads(str(row["changes_requested_by"] or "[]")) if c not in rereview_since]
+    rereviews = list(rereview_since)
     approved: list[str] = json.loads(str(row["approved_by"] or "[]"))
     requested = int(row["requested"] or 0)
     parts = [
-        *([map_logins_to_rereview_text(rereview_waits)] if rereview_waits else []),
         *([f"changes requested by {', '.join(changes)}"] if changes else []),
+        *([map_logins_to_rereview_text(rereviews)] if rereviews else []),
         *([f"approved by {', '.join(approved)}"] if approved else []),
         *([f"{requested} review request{'s' if requested != 1 else ''} open"] if requested else []),
     ]
-    if rereview_waits:
-        word = map_logins_to_rereview_text(rereview_waits)
-    elif changes:
+    if changes:
         word = f"changes by {changes[0]}" + (f" +{len(changes) - 1}" if len(changes) > 1 else "")
+    elif rereviews:
+        word = f"re-review by {rereviews[0]}" + (f" +{len(rereviews) - 1}" if len(rereviews) > 1 else "")
     elif approved:
         word = f"approved by {approved[0]}" + (f" +{len(approved) - 1}" if len(approved) > 1 else "")
     elif requested:

@@ -147,7 +147,7 @@ def test_a_chunk_waits_only_when_no_ref_is_busy() -> None:
 
 def test_a_published_pr_waiting_on_a_re_review_names_who_in_its_chunk_verdict() -> None:
     queue: dict[str, dict[str, object]] = {
-        "pr:o/r#2": {"group": PUBLISHED, "state": "published", "rereview_waits": {"cy": 1000}},
+        "pr:o/r#2": {"group": PUBLISHED, "state": "published", "rereview_since": {"cy": 1000}},
     }
     assert map_pr_to_verdict("pr:o/r#2", queue, {}, CONFIG) == (WAITS, "published, waiting on cy to re-review")
 

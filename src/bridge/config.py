@@ -240,10 +240,11 @@ class Config:
     review_gate_reminders: bool = False
     """A gate holding a ready PR out of the owner's review order is told to its owner again after 4 h, then daily."""
     review_gate_list: bool = False
-    """The assistant gets one list a day of every gate holding a ready PR for over 24 h."""
+    """The assistant gets one list a day of every gate holding a ready PR for over 24 h, and of every PR waiting over
+    24 h on a colleague to re-review a changes request we answered."""
     review_digest_rereview: bool = False
     """The review channel's digest also lists PRs a colleague approved while another's changes-requested review still
-    stands though we answered it, naming who must review again."""
+    stands though we answered it, naming who must re-review."""
     review_stale_drafts: bool = False
     """A GitHub draft with no push, comment or edit for 7 days is told once to its lead: finish or close."""
     issue_idle_list: bool = False

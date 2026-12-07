@@ -73,7 +73,9 @@ def test_a_pr_with_changes_requested_is_listed_and_says_so(tmp_path: Path) -> No
     )
 
 
-def test_with_the_key_on_an_approved_pr_waiting_on_a_re_review_is_listed_and_names_who(tmp_path: Path) -> None:
+def test_with_review_digest_rereview_an_approved_pr_waiting_on_a_re_review_is_listed_and_names_who(
+    tmp_path: Path,
+) -> None:
     conn = seed(tmp_path)
     with transaction(conn):
         conn.execute("UPDATE review_prs SET changes_requested_by = '[\"nina\"]' WHERE number IN (9, 10)")

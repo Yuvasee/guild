@@ -41,9 +41,9 @@ from bridge.review_queue import (
     WAITING_FOR_YOU,
     find_bot_blocking_review_at,
     find_bot_wait_since,
+    find_rereview_since,
     find_review_wait,
     list_refs_lacking_related_line,
-    list_rereview_waits,
     map_logins_to_rereview_text,
     map_row_to_bot_threads,
     map_row_to_group,
@@ -701,8 +701,8 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
         )
         sections.append(
             (
-                "PRs GitHub keeps blocked on a changes-requested review we answered over 24 h ago:",
-                list_rereview_wait_lines(conn, config, now),
+                "PRs waiting over 24 h on a colleague to re-review a changes request we answered:",
+                list_old_rereview_lines(conn, config, now),
                 "more: guild review list shows every one",
             )
         )
@@ -754,25 +754,24 @@ def list_old_gate_lines(conn: sqlite3.Connection, config: Config, now: int) -> l
     return lines
 
 
-def list_rereview_wait_lines(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
-    """A line per open PR that waits over 24 h on a colleague to review again: who, since when, and its owner."""
+def list_old_rereview_lines(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
+    """A line per open PR that waits over 24 h on a colleague to re-review: who, since when, and its owner."""
     lines: list[str] = []
     for row in conn.execute(
         "SELECT * FROM review_prs WHERE closed_at IS NULL AND draft = 0 AND changes_requested_by != '[]' "
         "ORDER BY first_seen_at"
     ).fetchall():
-        waits = {
+        since = {
             login: at
-            for login, at in list_rereview_waits(conn, config, row).items()
+            for login, at in find_rereview_since(conn, config, row).items()
             if now - at >= GATE_LISTED_AFTER_MS
         }
-        if not waits:
+        if not since:
             continue
         owner = find_owner(conn, config, str(row["ref"]), str(row["repo"]), str(row["head"]))
-        since = convert_ms_to_age(now - min(waits.values()))
         lines.append(
             f"- {row['url']} ({_cut_title(str(row['title']))}), owner {owner.handle if owner else 'none'}: "
-            f"{map_logins_to_rereview_text(waits)}, {since}"
+            f"{map_logins_to_rereview_text(since)}, {convert_ms_to_age(now - min(since.values()))}"
         )
     return lines
 
