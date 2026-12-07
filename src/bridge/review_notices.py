@@ -46,6 +46,7 @@ from bridge.review_queue import (
     map_row_to_usage_gap,
     map_rows_to_overlaps,
 )
+from bridge.transcript import map_iso_to_ms
 
 BOT_WAIT_OWNER_MS = 60 * 60 * 1000
 BOT_WAIT_ASSISTANT_MS = 2 * 60 * 60 * 1000
@@ -65,8 +66,11 @@ GATE_REMIND_EVERY_MS = 24 * HOUR_MS
 GATE_LISTED_AFTER_MS = 24 * HOUR_MS
 STALE_LIST_KEY = "stale-list"
 STALE_LIST_EVERY_MS = 24 * HOUR_MS
-NOTICE_LINE_MAX_CHARS = 300
-"""A line of a listing notice is cut to this, so a gate naming many PRs still leaves room for the line to go out."""
+GATE_WORDS_MAX_CHARS = 150
+"""A gate's words in a notice are cut to this, so a PR's line with all its gates stays under NOTICE_LINE_MAX_CHARS and
+is never cut: a reminder records every gate on a line it sends as told."""
+NOTICE_LINE_MAX_CHARS = 1500
+"""A line of a listing notice is cut to this, so one line always fits the board's message limit with its head."""
 STALE_DRAFT_KEY = "stale-draft:"
 STALE_DRAFT_AFTER_MS = 7 * 24 * HOUR_MS
 
@@ -581,7 +585,8 @@ def list_gates(
         return []
     if map_row_to_threads_to_resolve(conn, config, row) and is_resolving_all_that_is_left(row):
         return []
-    return [*(wait.reason.split("; ") if wait else []), *gaps]
+    gates = [*(wait.reason.split("; ") if wait else []), *gaps]
+    return [g if len(g) <= GATE_WORDS_MAX_CHARS else g[: GATE_WORDS_MAX_CHARS - 1] + "…" for g in gates]
 
 
 def tell_open_gates(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
@@ -719,26 +724,22 @@ def _fit_lines(head: str, lines: list[str], rest: str) -> tuple[str, int]:
 
 
 def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """A GitHub draft with no new commit for 7 days: its owner's lead, or the owner with no live lead above it, hears
-    once per head, in one message per lead per poll. A draft marked ready is forgotten."""
+    """A GitHub draft GitHub has seen no change to (a push, a comment, an edit) for 7 days: its owner's lead, or the
+    owner with no live lead above it, hears once per head, in one message per lead per poll. A draft marked ready is
+    forgotten."""
     if not config.review_stale_drafts:
         return []
     due: dict[tuple[str, str], tuple[Owner, list[tuple[str, str]]]] = {}
-    for row in conn.execute(
-        """
-        SELECT p.*, coalesce(max(h.committed_at), p.first_seen_at) AS touched_at
-        FROM review_prs p LEFT JOIN review_heads h ON h.ref = p.ref
-        WHERE p.closed_at IS NULL GROUP BY p.ref
-        """
-    ).fetchall():
+    for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
         ref = str(row["ref"])
         prefix = f"{STALE_DRAFT_KEY}{ref}|"
         if not row["draft"]:
             conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
             continue
         key = f"{prefix}{row['head_oid']}"
+        touched_at = map_iso_to_ms(row["updated_at"]) or int(row["first_seen_at"])
         if (
-            now - int(row["touched_at"]) < STALE_DRAFT_AFTER_MS
+            now - touched_at < STALE_DRAFT_AFTER_MS
             or conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone()
         ):
             continue
@@ -746,12 +747,12 @@ def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> lis
         lead = None if owner is None else find_lead_above(conn, config, owner) or owner
         if lead is None:
             continue
-        line = f"{row['url']} ({_cut_title(str(row['title']))}): {convert_ms_to_age(now - int(row['touched_at']))}"
+        line = f"{row['url']} ({_cut_title(str(row['title']))}): {convert_ms_to_age(now - touched_at)}"
         due.setdefault((lead.handle, lead.conversation_id), (lead, []))[1].append((key, line))
     sent: list[tuple[int, Recipient]] = []
     for lead, drafts in due.values():
         head = (
-            "These GitHub drafts have had no new commit for 7 days or more. Finish each and mark it ready "
+            "These GitHub drafts have had no push, comment or edit for 7 days or more. Finish each and mark it ready "
             "(gh pr ready <url>), or close it with a one-line reason:"
         )
         text, shown = _fit_lines(head, [f"- {line}" for _, line in drafts], "more in the next message")

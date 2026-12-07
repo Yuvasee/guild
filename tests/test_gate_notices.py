@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -163,7 +164,7 @@ def test_a_gate_too_long_for_one_message_is_cut_and_told_once(tmp_path: Path) ->
         add_session(conn, "c1", "worker", branch="dev/x")
     run(conn, config, 1000)
     [(_, body)] = run(conn, config, 1000 + 4 * HOUR_MS)
-    assert "https://github.com/Org/app/pull/7 (T): waits for CI (xxx" in body and body.endswith("…")
+    assert "https://github.com/Org/app/pull/7 (T): waits for CI (xxx" in body and body.endswith("…, 4h")
     assert run(conn, config, 1000 + 5 * HOUR_MS) == []
 
 
@@ -177,8 +178,12 @@ def test_ci_still_running_after_4_h_is_a_gate_too(tmp_path: Path) -> None:
     assert "waits for CI (pending), 4h" in body
 
 
+def iso(at_ms: int) -> str:
+    return datetime.fromtimestamp(at_ms / 1000, UTC).isoformat()
+
+
 def test_a_draft_untouched_for_7_days_is_told_once_to_its_lead(tmp_path: Path) -> None:
-    conn = setup_pr(tmp_path, draft=True)
+    conn = setup_pr(tmp_path, draft=True, updated_at=iso(1000))
     config = replace(CONFIG, review_stale_drafts=True)
     with transaction(conn):
         add_lead(conn, "Alex", "s-alex")
@@ -192,24 +197,38 @@ def test_a_draft_untouched_for_7_days_is_told_once_to_its_lead(tmp_path: Path) -
     assert stale == [
         (
             "alex",
-            "These GitHub drafts have had no new commit for 7 days or more. Finish each and mark it ready "
+            "These GitHub drafts have had no push, comment or edit for 7 days or more. Finish each and mark it ready "
             "(gh pr ready <url>), or close it with a one-line reason:\n"
             "- https://github.com/Org/app/pull/7 (T): 7d",
         )
     ]
 
 
-def test_a_new_push_or_marking_it_ready_restarts_the_drafts_7_days(tmp_path: Path) -> None:
-    conn = setup_pr(tmp_path, draft=True)
+def test_a_push_of_an_old_commit_or_marking_it_ready_restarts_the_drafts_7_days(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, draft=True, updated_at=iso(1000))
     config = replace(CONFIG, review_stale_drafts=True)
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
     run(conn, config, 1000 + 7 * DAY_MS)
-    pushed = (8 * DAY_MS, dict(draft=True, head_oid="a2", commits=(("a2", 8 * DAY_MS),)))
-    after_push = run(conn, config, pushed[0] + DAY_MS, **pushed[1])
-    stale_again = run(conn, config, pushed[0] + 7 * DAY_MS)
-    ready = run(conn, config, pushed[0] + 8 * DAY_MS, head_oid="a2", commits=(("a2", 8 * DAY_MS),))
-    draft_again = run(conn, config, pushed[0] + 9 * DAY_MS, **pushed[1])
+    pushed_at = 10 * DAY_MS
+    pushed = {"draft": True, "head_oid": "a2", "commits": (("a2", 2 * DAY_MS),), "updated_at": iso(pushed_at)}
+    after_push = run(conn, config, pushed_at + DAY_MS, **pushed)
+    stale_again = run(conn, config, pushed_at + 7 * DAY_MS)
+    ready = run(conn, config, pushed_at + 8 * DAY_MS, **{**pushed, "draft": False})
+    draft_again = run(conn, config, pushed_at + 9 * DAY_MS, **pushed)
     assert after_push == [] and ready == []
     assert [handle for handle, _ in stale_again] == ["worker"]
     assert [handle for handle, _ in draft_again] == ["worker"], "marked ready forgets what was told"
+
+
+def test_each_gate_is_cut_so_a_pr_with_every_gate_is_shown_whole(tmp_path: Path) -> None:
+    long = "X" * 3000
+    conn = setup_pr(tmp_path, checks=long, bot_cleared=True, title="T" * 300)
+    config = replace(CONFIG, review_gate_reminders=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        conn.execute("UPDATE review_prs SET usage_missing = 'off by default', loc = 500")
+    run(conn, config, 1000)
+    [(_, body)] = run(conn, config, 1000 + 4 * HOUR_MS)
+    assert "no doc yet, 4h" in body and "How this will be used, 4h" in body
+    assert run(conn, config, 1000 + 5 * HOUR_MS) == []

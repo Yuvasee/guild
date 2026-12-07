@@ -234,7 +234,7 @@ class Config:
     review_gate_list: bool = False
     """The assistant gets one list a day of every gate holding a ready PR for over 24 h."""
     review_stale_drafts: bool = False
-    """A GitHub draft with no new commit for 7 days is told once to its lead: finish or close."""
+    """A GitHub draft with no push, comment or edit for 7 days is told once to its lead: finish or close."""
     linear_require_project: bool = False
     """A new Linear issue without a project is refused (the save_issue hook and guild linear create); off by default."""
     grooming_states: tuple[str, ...] = ()
