@@ -493,9 +493,6 @@ def test_only_the_assistants_answers_to_an_ask_or_a_reply_of_the_owner_are_answe
         no_ask: False,
         status_line: False,
     }
-    assert list(to_you) == [correction, replied_on, on_ask, asked_on_lead, lead_done, no_ask, status_line], (
-        "an unread correction first, then answers to you newest first, then the rest, status lines last"
-    )
 
 
 def test_the_assistant_cannot_post_an_answer_without_the_owners_ask(

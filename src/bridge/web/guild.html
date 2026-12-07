@@ -1511,7 +1511,10 @@ function renderBoxes() {
     toggle.textContent = full ? "Fit" : "Show all";
     toggle.setAttribute("aria-pressed", String(full));
     const bottom = box.scrollTop + box.clientHeight;
-    const below = full ? 0 : [...box.children].filter((card) => card.offsetTop >= bottom).length;
+    // An open Other posts row counts the cards in it, not itself.
+    const cards = [...box.children].flatMap((node) =>
+      node.open && node.classList.contains("other-posts") ? [...node.children].slice(1) : [node]);
+    const below = full ? 0 : cards.filter((card) => card.offsetTop >= bottom).length;
     section.classList.toggle("below", !full && box.scrollHeight - bottom > 2);
     section.querySelector(".box-more").textContent = below ? below + " more below" : "";
   }
@@ -1554,6 +1557,7 @@ const answersToYouHeading = el("div", "answer-group-heading");
 const otherPosts = el("details", "other-posts");
 const otherPostsSummary = el("summary");
 otherPosts.append(otherPostsSummary);
+otherPosts.addEventListener("toggle", () => renderBoxes());
 
 function renderAnswerGroupCounts() {
   const { toYou, other, statusLines } = groupAnswers(state.answers);

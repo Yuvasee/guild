@@ -53,6 +53,16 @@ eq(needs.className, "full");
 part(answers, ".box-toggle").handlers.click();
 eq(saved["bridge-full-boxes"], JSON.stringify(["needs"]));
 eq(answers.className, "below");
+
+const otherPostsRow = Object.assign(new Node("details"), { open: true, className: "other-posts", offsetTop: 300 });
+const nestedCards = [0, 1, 2].map((i) => Object.assign(new Node("div"), { offsetTop: 300 + i * 150 }));
+otherPostsRow.children.push(new Node("summary"), ...nestedCards);
+part(answers, ".body").children = [Object.assign(new Node("div"), { offsetTop: 0 }), otherPostsRow];
+renderBoxes();
+eq(part(answers, ".box-more").textContent, "2 more below", "an open Other posts row counts its cards");
+otherPostsRow.open = false;
+renderBoxes();
+eq(part(answers, ".box-more").textContent, "");
 console.log("box checks done");
 """
 
