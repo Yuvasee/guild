@@ -28,6 +28,7 @@ from bridge.board import (
     mark_user_parts_shown,
     merge_user_messages,
     next_hint_epoch,
+    record_owner_message,
     resolve_handle,
     retarget_open_messages,
     send_message,
@@ -78,6 +79,7 @@ from bridge.errlog import log_error, log_slow
 from bridge.feed import (
     find_command_waiver,
     find_cut_user_parts,
+    is_typed_user_message,
     release_dead_typing_claims,
     resolve_tab,
     spawn_typed_delivery,
@@ -2454,7 +2456,10 @@ def handle_hook(
             if pinnable and source in _PIN_SOURCES:
                 pin_conversation = conversation_id
         elif event == "UserPromptSubmit" and conversation_id and is_harness_prompt(text or ""):
-            # Task notifications and similar harness messages arrive as prompts but are not the user's words.
+            # Task notifications and similar harness messages arrive as prompts but are not the user's words, except a
+            # dashboard message bridge typed in.
+            if is_typed_user_message(conn, conversation_id, text or ""):
+                record_owner_message(conn, conversation_id, at_ms)
             if observed.current:
                 record_activity(conn, instance_id, "active", event_ns)
             if (text or "").lstrip().startswith(TASK_NOTIFICATION):
@@ -2473,9 +2478,7 @@ def handle_hook(
             if fresh and observed.current:
                 record_activity(conn, instance_id, "active", event_ns)
             if fresh:
-                conn.execute(
-                    "UPDATE conversations SET owner_prompt_at = ? WHERE conversation_id = ?", (at_ms, conversation_id)
-                )
+                record_owner_message(conn, conversation_id, at_ms)
                 add_refs(conn, conversation_id, refs, "prompt", at_ms)
                 add_branch_refs(conn, conversation_id, git.branch if git else None, config, at_ms)
                 nudge = (
@@ -2797,6 +2800,9 @@ def handle_failed_start(
     return HookResult(instance_id, output, "fallback", conversation_id if pin else None)
 
 
+SKIP_REPLY_MAX_LINES = 3
+
+
 def take_answers_reminder(
     conn: sqlite3.Connection,
     config: Config,
@@ -2805,34 +2811,51 @@ def take_answers_reminder(
     reply: str,
     blocked_already: bool,
 ) -> tuple[str | None, bool]:
-    """What the assistant's turn that answered the owner's own prompt with a link and posted nothing to the feed is
-    told, and whether that stops the turn from ending: with `assistant_result_block` once, else a line at its next
-    prompt or tool call. The prompt's mark stays until the turn ends for good, so the said-once rule holds."""
+    """What the assistant's turn that answered the owner's own message and posted nothing to the feed is told, and
+    whether that stops the turn from ending. A reply with a link: with `assistant_result_block` once, else a line at
+    its next prompt or tool call. A skipped reply over SKIP_REPLY_MAX_LINES: every time, until a post. The message's
+    mark stays until the turn ends for good, so the said-once rule holds."""
     row = conn.execute(
-        "SELECT owner_prompt_at FROM conversations WHERE conversation_id = ?", (conversation_id,)
+        "SELECT owner_prompt_at, owner_reply_lines FROM conversations WHERE conversation_id = ?", (conversation_id,)
     ).fetchone()
     if row is None or row["owner_prompt_at"] is None:
         return None, False
     asked_at = int(row["owner_prompt_at"])
-    unanswered = (
-        (_RESULT_LINK_RE.search(reply) or (config.assistant_result_block and _RESULT_KEY_RE.search(reply)))
-        and is_assistant_surface(conn, config, surface)
+    # The longest reply counts: after a block, the last message is only what followed the answer.
+    reply_lines = max(int(row["owner_reply_lines"] or 0), sum(1 for line in reply.splitlines() if line.strip()))
+    mentions_result = _RESULT_LINK_RE.search(reply) or (config.assistant_result_block and _RESULT_KEY_RE.search(reply))
+    unanswered = skip_refused = False
+    if (
+        is_assistant_surface(conn, config, surface)
         and not conn.execute(
-            "SELECT 1 FROM user_items WHERE from_conversation = ? AND created_at >= ? "
-            "UNION ALL SELECT 1 FROM result_skips WHERE conversation_id = ? AND at >= ? LIMIT 1",
-            (conversation_id, asked_at, conversation_id, asked_at),
+            "SELECT 1 FROM user_items WHERE from_conversation = ? AND created_at >= ? LIMIT 1",
+            (conversation_id, asked_at),
         ).fetchone()
+    ):
+        skipped = conn.execute(
+            "SELECT 1 FROM result_skips WHERE conversation_id = ? AND at >= ? LIMIT 1", (conversation_id, asked_at)
+        ).fetchone()
+        skip_refused = bool(skipped) and config.assistant_result_block and reply_lines > SKIP_REPLY_MAX_LINES
+        unanswered = bool(mentions_result) and not skipped
+    blocks = skip_refused or (unanswered and config.assistant_result_block and not blocked_already)
+    conn.execute(
+        "UPDATE conversations SET owner_prompt_at = ?, owner_reply_lines = ? WHERE conversation_id = ?",
+        (asked_at if blocks else None, reply_lines, conversation_id),
     )
-    blocks = bool(unanswered) and config.assistant_result_block and not blocked_already
-    if not blocks:
-        conn.execute("UPDATE conversations SET owner_prompt_at = NULL WHERE conversation_id = ?", (conversation_id,))
+    if skip_refused:
+        return (
+            f"[bridge] A reply of more than {SKIP_REPLY_MAX_LINES} lines to {config.owner_name} cannot end with "
+            "`bridge post skip`: `bridge post done '<title>' --body - [--link URL]` puts it in their Answers.",
+            True,
+        )
     if not unanswered or (config.assistant_result_block and blocked_already):
         return None, False
     if config.assistant_result_block:
         return (
             f"[bridge] Your reply to {config.owner_name} carried a link or a PR/issue key and this turn posted nothing "
-            "to the feed: `bridge post done '<title>' --body - --link URL` puts it in their Answers, or "
-            "`bridge post skip '<why this is not a result>'` ends the turn without one.",
+            "to the feed: `bridge post done '<title>' --body - --link URL` puts it in their Answers, or, for a reply "
+            f"of at most {SKIP_REPLY_MAX_LINES} lines, `bridge post skip '<why this is not a result>'` ends the turn "
+            "without one.",
             True,
         )
     return (

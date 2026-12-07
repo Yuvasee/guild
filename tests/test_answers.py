@@ -25,9 +25,10 @@ from bridge.asks import (
     verify_ask,
     wait_ask,
 )
-from bridge.board import BODY_MAX_CHARS, Party
+from bridge.board import BODY_MAX_CHARS, USER_CONVERSATION, Party, resolve_handle, send_message
 from bridge.config import Config
-from bridge.db import connect
+from bridge.db import connect, now_ms
+from bridge.feed import convert_user_message_to_typed_text
 from bridge.guildview import ANSWERS_MAX, map_db_to_guild
 
 VERIFIER = Party("conv-l", "alex")
@@ -266,6 +267,69 @@ def test_with_the_block_on_the_assistant_cannot_end_a_turn_with_a_link_and_no_po
 
     team.prompt(team.a, "conv-a", "where is the report?")
     assert _stop_output(bridge_env, team.a, "PANE-A", "conv-a", "Here: https://x.example/r/4") == ""
+
+
+def test_a_reply_of_more_than_three_lines_cannot_end_with_skip_a_short_one_can(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    write_assistant(bridge_env, "old-b")
+    config = bridge_env.root / "config.toml"
+    config.write_text(config.read_text() + "assistant_result_block = true\n")
+    long_reply = "one\ntwo\n\nthree\nfour\nfive"
+
+    def stop(reply: str, again: bool = False) -> str:
+        return _stop_output(bridge_env, team.b, "PANE-B", "conv-b", reply, again)
+
+    def skip() -> None:
+        assert bridge_env.cli("post", "skip", "not a result", pid=team.b).returncode == 0
+
+    team.prompt(team.b, "conv-b", "what happened?")
+    skip()
+    for again in (False, True, True):
+        refused = json.loads(stop(long_reply, again))
+        assert refused["decision"] == "block" and "cannot end with `bridge post skip`" in refused["reason"]
+    bridge_env.cli("post", "done", "What happened", pid=team.b)
+    assert stop("Posted.", again=True) == ""
+
+    team.prompt(team.b, "conv-b", "and the key one?")
+    assert "block" in stop(long_reply + "\nXYZ-12")
+    skip()
+    assert "cannot end with" in stop("Skipped.", again=True), "the answer's length counts, not the last line's"
+    bridge_env.cli("post", "done", "The key one", pid=team.b)
+    assert stop("Posted.", again=True) == ""
+
+    team.prompt(team.b, "conv-b", "and the short one?")
+    skip()
+    assert stop("yes\nit is") == ""
+
+    team.prompt(team.b, "conv-b", "[bridge] Peer message from somebody: status?")
+    skip()
+    assert stop(long_reply) == "", "not the owner's turn"
+
+
+def test_an_owners_dashboard_message_typed_or_given_by_a_hook_is_held_to_the_same_rule(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    write_assistant(bridge_env, "old-b")
+    config = bridge_env.root / "config.toml"
+    config.write_text(config.read_text() + "assistant_result_block = true\n")
+    long_reply = "one\ntwo\nthree\nfour"
+
+    def send(text: str) -> int:
+        with bridge_env.connect() as db:
+            to = resolve_handle(db, "old-b")
+            return send_message(db, Party(USER_CONVERSATION, "user"), [to], "info", text, now_ms()).message_id
+
+    for typed in (True, False):
+        message_id = send("why?")
+        prompt = convert_user_message_to_typed_text("user", "why?", message_id) if typed else "[bridge] mail waits"
+        team.prompt(team.b, "conv-b", prompt)
+        assert bridge_env.cli("post", "skip", "not a result", pid=team.b).returncode == 0
+        assert "cannot end with" in _stop_output(bridge_env, team.b, "PANE-B", "conv-b", long_reply), typed
+        bridge_env.cli("post", "done", "Why", pid=team.b)
+        assert _stop_output(bridge_env, team.b, "PANE-B", "conv-b", "Posted.", again=True) == ""
 
 
 def test_with_the_block_off_a_link_without_a_post_blocks_nothing(

@@ -1347,6 +1347,20 @@ def convert_user_message_to_typed_text(handle: str, text: str, message_id: int) 
 _TYPED_USER_HEAD_RE = re.compile(r"\[bridge\] [^\[\]]*? on the dashboard \(#(\d+)\): ")
 
 
+def is_typed_user_message(conn: sqlite3.Connection, conversation_id: str, prompt: str) -> bool:
+    """Whether the prompt is the user's message to this conversation, as bridge typed it into the tab."""
+    match = _TYPED_USER_HEAD_RE.match(prompt.strip())
+    return match is not None and bool(
+        conn.execute(
+            """
+            SELECT 1 FROM messages m JOIN message_recipients r ON r.message_id = m.id
+            WHERE m.id = ? AND m.from_conversation = ? AND r.conversation_id = ?
+            """,
+            (int(match.group(1)), USER_CONVERSATION, conversation_id),
+        ).fetchone()
+    )
+
+
 def find_cut_user_parts(
     conn: sqlite3.Connection, conversation_id: str, prompt: str
 ) -> tuple[tuple[int, tuple[Part, ...]], ...]:

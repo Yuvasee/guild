@@ -432,7 +432,10 @@ def _mark_offered(conn: sqlite3.Connection, conversation_id: str, rows: list[sql
 def mark_user_parts_shown(conn: sqlite3.Connection, conversation_id: str, parts: list[Part], at_ms: int) -> None:
     """A message's offer is dated by its last part shown, so a failed request that carried any part of it gives the
     whole message again (reopen_unread_messages)."""
-    for message_id in {p.message_id for p in parts if p.message_id}:
+    message_ids = {p.message_id for p in parts if p.message_id}
+    if message_ids:
+        record_owner_message(conn, conversation_id, at_ms)
+    for message_id in message_ids:
         conn.execute(
             """
             UPDATE message_recipients SET offered_at = ?1, acked_at = CASE WHEN acked_at IS NULL THEN NULL ELSE ?1 END
@@ -440,6 +443,13 @@ def mark_user_parts_shown(conn: sqlite3.Connection, conversation_id: str, parts:
             """,
             (at_ms, message_id, conversation_id),
         )
+
+
+def record_owner_message(conn: sqlite3.Connection, conversation_id: str, at_ms: int) -> None:
+    conn.execute(
+        "UPDATE conversations SET owner_prompt_at = ?, owner_reply_lines = 0 WHERE conversation_id = ?",
+        (at_ms, conversation_id),
+    )
 
 
 def merge_user_messages(*groups: tuple[tuple[int, tuple[Part, ...]], ...]) -> list[Part]:

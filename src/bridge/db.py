@@ -1082,6 +1082,9 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX result_skips_conversation ON result_skips (conversation_id, at);
     """,
+    """
+    ALTER TABLE conversations ADD COLUMN owner_reply_lines INTEGER;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200
