@@ -373,6 +373,8 @@ def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_dec
     assert closed_refusal(conn, "gh pr edit 7 --body 'Rounds once'", checkout) is None, "a body edit is not judged"
     subprocess.run(["git", "-C", str(checkout), "rm", "-q", "services/pricing/round.py"], check=True)
     reverted = closed_refusal(conn, "gh pr create -t Round -b 'Rounds once'", checkout)
+    switched = "git checkout -q main && gh pr create -t Round -b 'Rounds once'"
+    assert closed_refusal(conn, switched, checkout) == UNREAD_CREATE, "a branch switch in the same command"
     assert reverted == CLOSED_REFUSAL, "a revert not yet committed hides no committed file"
     other = replace(CLOSED, path="services/billing/")
     config = replace(CLOSED_CONFIG, restricted_paths=(other,))
@@ -384,6 +386,11 @@ def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_dec
 UNREAD_HINT = (
     "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "
     "plain --body."
+)
+UNREAD_CREATE = (
+    "bridge: closed areas are checked, and this create's files could not be read (on a worker host only the "
+    "checked-out branch's are): check the PR's branch out first, then run gh pr create in a command of its own, "
+    "without another --head."
 )
 
 
@@ -403,10 +410,7 @@ def test_a_host_create_is_judged_for_closed_areas_by_its_gbridges_files(tmp_path
     waived = "gh pr create -t Round -b 'Area waiver: Q#42'"
     assert closed_refusal(conn, waived, app, touched, local=False) is None
     assert closed_refusal(conn, command, app, host(("app/x.py",)), local=False) is None
-    unread = (
-        "bridge: on a worker host the guard reads only the checked-out branch's files, and closed areas are checked: "
-        "check the PR's branch out and run gh pr create there, in a command of its own, without another --head."
-    )
+    unread = UNREAD_CREATE
     for other in (" --head dev/y", " --head someone:dev/y"):
         assert closed_refusal(conn, command + other, app, host(()), local=False) == unread, other
     switched = f"git checkout dev/y && {command}"

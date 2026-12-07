@@ -265,9 +265,9 @@ auto_merge_failures_to = "lead-x"         # told of a failed auto-merge, a faili
 PR changing a path listed here are refused until its body has a `<label>: why` section of 1-5 lines and `OK: #N`,
 N a bridge message from the assistant saying OK. With `refusal` set the area is closed: a `gh pr create` (here or on
 a worker host, from the files its gbridge reports) and a merge or auto-merge are refused with that text until the
-body has a line `Area waiver: Q#N`, N your answered decision or blocked post; the answer itself is not read. On a
-worker host, a create whose files gbridge did not report (another `--head`, a branch switch in the same command, a
-checkout outside its roots) is refused.
+body has a line `Area waiver: Q#N`, N your answered decision or blocked post; the answer itself is not read. A create
+in a command that also switches branches is refused, and on a worker host so is one whose files gbridge did not
+report (another `--head`, a checkout outside its roots).
 
 ```toml
 [[restricted_paths]]

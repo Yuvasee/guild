@@ -599,10 +599,10 @@ def _check_pr_restricted(
     if positional[1] != "edit":
         listed = _list_create_files(call, values, facts, read_repo, command, deadline)
         if listed is None:
-            # A host reports only the checked-out branch's files: another --head, a branch switch in the same
-            # command or an unreported checkout would open its PR unread.
-            if not command and any(r.refusal for r in config.restricted_paths):
-                return f"bridge: {_UNREAD_HOST_CREATE}"
+            # A host reports only the checked-out branch's files, and a branch switch in the same command leaves
+            # the files unknown here too: such a create would open its PR unread.
+            if (not command or call.branch_moved) and any(r.refusal for r in config.restricted_paths):
+                return f"bridge: {_UNREAD_CREATE}"
             return None
         files, branch = listed
         # An unread body holds no waiver: the shell may turn the text the guard sees into another one.
@@ -630,9 +630,10 @@ def _check_pr_restricted(
     return f"bridge: {block}" if block else None
 
 
-_UNREAD_HOST_CREATE = (
-    "on a worker host the guard reads only the checked-out branch's files, and closed areas are checked: check the "
-    "PR's branch out and run gh pr create there, in a command of its own, without another --head."
+_UNREAD_CREATE = (
+    "closed areas are checked, and this create's files could not be read (on a worker host only the checked-out "
+    "branch's are): check the PR's branch out first, then run gh pr create in a command of its own, without another "
+    "--head."
 )
 _UNREAD_BODY_HINT = (
     "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "
