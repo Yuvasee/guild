@@ -221,7 +221,15 @@ def test_the_assistant_is_reminded_once_of_a_result_it_gave_the_owner_without_a_
     stop(team.b, "conv-b", "You're welcome.")
     assert "posted nothing" not in team.prompt(team.b, "conv-b", "and the weekly one?")
 
-    bridge_env.cli("post", "done", "Weekly export fixed", "--link", "https://x.example/r/2", pid=team.b)
+    with bridge_env.connect() as db:
+        db.execute(
+            "INSERT INTO asks (owner, recorded_by, words, source, state, created_at, updated_at) "
+            "VALUES ('b', 'b', 'and the weekly one?', 'tab', 'open', 1, 1)"
+        )
+    posted = bridge_env.cli(
+        "post", "done", "Weekly export fixed", "--link", "https://x.example/r/2", "--ask", "1", pid=team.b
+    )
+    assert posted.returncode == 0, posted.stderr
     stop(team.b, "conv-b", "Fixed too: https://x.example/r/2")
     assert "posted nothing" not in team.prompt(team.b, "conv-b", "ok")
 
@@ -507,7 +515,7 @@ def test_a_leads_question_and_unasked_result_go_to_the_assistant(
         "--cost", "one deploy", pid=team.a,
     )  # fmt: skip
     answer = bridge_env.cli("post", "done", "Export fixed", "--ask", "1", pid=team.a)
-    by_assistant = bridge_env.cli("post", "insight", "Weekly numbers", pid=team.b)
+    by_assistant = bridge_env.cli("post", "insight", "Weekly numbers", "--fyi", pid=team.b)
 
     assert "sent to aide as draft message" in result.stdout, result.stderr
     assert "sent to aide as draft message" in question.stdout, question.stderr

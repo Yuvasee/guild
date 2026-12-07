@@ -260,7 +260,7 @@ def test_a_draft_carries_corrects_and_fyi_to_the_assistant(bridge_env: BridgeEnv
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0
     assert bridge_env.cli("handle", "aide", pid=team.b).returncode == 0
-    assert bridge_env.cli("post", "done", "Export fixed", pid=team.b).returncode == 0
+    assert bridge_env.cli("post", "done", "Export fixed", "--fyi", pid=team.b).returncode == 0
 
     fix = bridge_env.cli("post", "done", "Export fixed for weekly too", "--corrects", "A#1", pid=team.a)
     status = bridge_env.cli("post", "insight", "Pushed abc1234", "--fyi", pid=team.a)
@@ -407,13 +407,22 @@ const fyi = (id, title, minute) => ({ ...answer0, id, ref: "A#" + id, text: titl
                                       at: Date.UTC(2026, 11, 3, 0, minute) });
 const mergedNotice = { ...fyi(9, "merged the scan stage", 50), body: "Merged, not deployed: its lead was told.",
                        links: [{ label: "c0ffee1", url: "https://github.com/Org/app/commit/c0ffee1" }] };
+Node.prototype.remove = function () {
+  if (this.parent) this.parent.children = this.parent.children.filter((n) => n !== this);
+};
+Node.prototype.insertBefore = function (node, before) {
+  node.remove();
+  const at = this.children.indexOf(before);
+  this.children.splice(at < 0 ? this.children.length : at, 0, node);
+  node.parent = this;
+};
 state.answers = [correction, fyi(8, "pushed abc1234", 41), mergedNotice];
 const box = new Node("div");
-box.insertBefore = (node) => box.children.push(node);
 showSection = () => box;
 renderAnswers();
-eq(box.children.length, 2);
-const row = box.children[1];
+eq(box.children.map((n) => n.className).join(), "answers-part,other-answers");
+eq(otherAnswers.children.map((n) => n.className).join(), ",card answer correction,fyi");
+const row = otherAnswers.children[2];
 eq(row.tag + " " + row.className + " " + row.open, "details fyi false");
 const summary = find(row, (n) => n.tag === "summary");
 eq(text(summary).startsWith("\\u24d8FYI2 status linessince 00:41"), true);
@@ -423,20 +432,20 @@ eq(text(find(lines[1], (n) => n.className === "md")).includes("Merged, not deplo
 eq(find(lines[1], (n) => n.tag === "a").href, "https://github.com/Org/app/commit/c0ffee1");
 
 const shown = new Node("div");
-shown.insertBefore = (node) => shown.children.push(node);
-Node.prototype.remove = function () { shown.children = shown.children.filter((n) => n !== this); };
 showSection = () => shown;
-const fyiFix = { ...correction, corrects: { id: 8, refs: ["A#8"], title: "pushed abc1234" } };
+const fyiFix = { ...correction, to_you: true, corrects: { id: 8, refs: ["A#8"], title: "pushed abc1234" } };
 state.answers = [fyiFix, { ...fyi(8, "pushed abc1234", 41), corrected_by: "A#5" }, mergedNotice];
 renderAnswers();
-eq(shown.children.map((n) => n.className).join(), "card answer correction,card answer fyi corrected,fyi");
-eq(shown.children[1].id, "answer-8");
-const linkedCard = shown.children[0];
+eq(shown.children.map((n) => n.className).join(), "answers-part,card answer correction,other-answers");
+eq(otherAnswers.children.map((n) => n.className).join(), ",card answer fyi corrected,fyi");
+eq(otherAnswers.children[1].id, "answer-8");
+const linkedCard = shown.children[1];
 eq(find(linkedCard, (n) => n.tag === "a").href, "#answer-8");
 state.answers = [fyiFix, mergedNotice];
 renderAnswers();
-eq(shown.children[0] === linkedCard, false);
-eq(find(shown.children[0], (n) => n.tag === "a" && n.href === "#answer-8"), undefined);
+eq(shown.children[1] === linkedCard, false);
+eq(find(shown.children[1], (n) => n.tag === "a" && n.href === "#answer-8"), undefined);
+eq(box.children.length, 0, "the earlier box gave its nodes up");
 const resolved = [];
 answer = async (path) => { resolved.push(path); return { json: async () => ({ ok: true }) }; };
 (async () => {
@@ -450,3 +459,83 @@ answer = async (path) => { resolved.push(path); return { json: async () => ({ ok
 def test_every_card_carries_its_type_chip_and_fyi_folds_into_one_row(tmp_path: Path) -> None:
     assert MAIN_SCRIPT is not None
     run_node(tmp_path, DOM + MAIN_SCRIPT.group(1) + CARD_CHECKS)
+
+
+ASSISTANT = Party("conv-aide", "aide")
+
+
+def test_only_the_assistants_answers_to_an_ask_or_a_reply_of_the_owner_are_answers_to_you(
+    conn: sqlite3.Connection,
+) -> None:
+    add_session(conn, ASSISTANT.conversation_id, ASSISTANT.handle)
+    ask = add_ask(conn, "aide", "aide", "Why is triage empty?", "tab", [], 100, question=True)
+    lead_ask = add_ask(conn, "alex", "aide", "Fix the export", "tab", [], 100)
+    on_ask = add_post(conn, ASSISTANT, "done", "Triage is the team's inbox", "", [], [], 1000, ask_id=ask.id)
+    replied_on = add_post(conn, ASSISTANT, "insight", "Backports merged", "", [], [], 2000, fyi=True)
+    reply_on_answer(conn, replied_on, "Which release?", "owner", "aide", 2500)
+    correction = add_post(conn, ASSISTANT, "done", "Triage: one more state", "", [], [], 3000, corrects_id=on_ask)
+    no_ask = add_post(conn, ASSISTANT, "done", "Digest posted", "", [], [], 4000)
+    lead_done = post(conn, "done", "Export fixed", 5000, ask_id=lead_ask.id)
+    status_line = add_post(conn, ASSISTANT, "insight", "Pushed abc1234", "", [], [], 6000, fyi=True)
+
+    to_you = {a["id"]: a["to_you"] for a in page(conn)["answers"]}
+
+    assert to_you == {
+        correction: True,
+        replied_on: True,
+        on_ask: True,
+        lead_done: False,
+        no_ask: False,
+        status_line: False,
+    }
+    assert list(to_you) == [correction, replied_on, on_ask, lead_done, no_ask, status_line], (
+        "an unread correction first, then answers to you newest first, then the rest, status lines last"
+    )
+
+
+def test_the_assistant_cannot_post_an_answer_without_the_owners_ask(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    pids = start(bridge_env, spawn_process, agterm_tabs=False)
+    assert bridge_env.cli("handle", "aide", pid=pids["b"]).returncode == 0
+    with bridge_env.connect() as db:
+        db.execute(
+            "INSERT INTO asks (owner, recorded_by, words, source, state, created_at, updated_at) "
+            "VALUES ('aide', 'aide', 'Why is triage empty?', 'tab', 'open', 1, 1)"
+        )
+
+    refused = bridge_env.cli("post", "done", "Triage explained", pid=pids["b"])
+    old_form = bridge_env.cli("tell-user", "Triage explained", pid=pids["b"])
+
+    assert refused.returncode == 2 and "pass --ask N of the owner's question" in refused.stderr
+    assert old_form.returncode == 2 and "use bridge post insight" in old_form.stderr
+    for args in [("--ask", "1"), ("--fyi",)]:
+        done = bridge_env.cli("post", "done", "Triage explained", *args, pid=pids["b"])
+        assert done.returncode == 0, done.stderr
+    assert bridge_env.cli("post", "done", "Triage: one more state", "--corrects", "A#1", pid=pids["b"]).returncode == 0
+    assert bridge_env.cli("post", "done", "Export fixed", pid=pids["a"]).returncode == 0, "a lead needs no ask"
+
+
+SECTION_CHECKS = """
+const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
+const textOf = (node) => node.children.map((part) => part.text ?? part.textContent).join("");
+const answerOf = (id, to_you, unread, message_type = "result") => ({ id, to_you, unread, message_type });
+state.answers = [answerOf(1, true, true), answerOf(2, true, false), answerOf(3, false, true),
+                 answerOf(4, false, true, "fyi")];
+const { toYou, other, statusLines } = mapAnswersToSections(state.answers);
+eq([toYou, other, statusLines].map((part) => part.map((a) => a.id).join()).join(" | "), "1,2 | 3 | 4");
+renderAnswerSectionCounts();
+eq(textOf(answersToYouHeading), "Answers to you2 posts · 1 unread");
+eq(textOf(otherAnswersSummary), "Other posts1 post · 1 unread · 1 status line");
+state.answers = [answerOf(3, false, false)];
+renderAnswerSectionCounts();
+eq(textOf(answersToYouHeading), "Answers to younone waiting");
+eq(textOf(otherAnswersSummary), "Other posts1 post · none unread");
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_answers_split_into_answers_to_you_and_other_posts_each_with_its_unread_count(tmp_path: Path) -> None:
+    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
+    assert script is not None
+    run_node(tmp_path, DOM + script.group(1) + SECTION_CHECKS)

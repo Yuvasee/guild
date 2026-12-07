@@ -230,6 +230,17 @@ header .end { margin-left: auto; }
 .card.answer .checked { font-size: 12.5px; font-weight: 600; color: var(--checked); margin-top: 6px; }
 .card.answer .unchecked { font-size: 12.5px; font-style: italic; color: var(--soft); margin-top: 6px; }
 /* FYI: status lines that need nothing, one folded row under the answers; one OK takes them all. */
+.answers-part, .other-answers > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: 13px; color: var(--soft); margin-bottom: 10px; }
+.answers-part b, .other-answers > summary b { font-size: 15px; font-weight: 650; color: var(--ink); }
+.unread-count { color: var(--you); font-weight: 600; }
+/* The page's plain details rule greys and shrinks what it holds; this one holds whole cards. */
+#answers .other-answers { margin-top: 22px; font-size: 14px; color: var(--ink); }
+#answers .other-answers table, #answers .other-answers td.what { color: inherit; }
+.other-answers > summary { list-style: none; padding: 6px 12px; border-radius: 10px; background: var(--row); cursor: pointer; }
+.other-answers > summary::-webkit-details-marker { display: none; }
+.other-answers > summary::before { content: "▸"; font-size: 15px; color: var(--soft); }
+.other-answers[open] > summary::before { content: "▾"; }
+.other-answers[open] > summary { margin-bottom: 12px; }
 .fyi { border-radius: 12px; padding: 8px 14px; font-size: 13px; color: var(--soft); }
 .fyi > summary { list-style: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; cursor: pointer; }
 .fyi > summary::-webkit-details-marker { display: none; }
@@ -610,7 +621,7 @@ details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
   -->
   <div id="top-pair">
     <section id="needs" class="section" hidden><header><h2>Questions</h2><span class="note">Now first, then Decide; work that waits first, then oldest</span><span class="end"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
-    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">corrections first, then results, newest first; status lines folded at the bottom; OK takes one off</span><span class="note end" id="answers-more"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
+    <section id="answers" class="section" hidden><header><h2>Answers</h2><span class="note">answers to your asks and replies on top; other posts folded below; OK takes one off</span><span class="note end" id="answers-more"></span><span class="note box-more"></span><button type="button" class="box-toggle">Show all</button></header><div class="body"></div></section>
   </div>
   <section id="asks" class="section">
     <details id="asks-list"><summary><h2>Asks</h2><span id="asks-count"></span><span id="asks-status"></span></summary><div class="body"></div></details>
@@ -1293,6 +1304,7 @@ function openAnswer(answer, card) {
   card.classList.remove("unread");
   const dot = card.querySelector(".unread-dot");
   if (dot) dot.remove();
+  renderAnswerSectionCounts();
   post("/api/items/" + answer.id + "/open");
 }
 
@@ -1419,7 +1431,10 @@ function renderCorrectsLine(corrects) {
   const [first, ...earlier] = corrects.refs;
   const onPage = state.answers.some((other) => other.id === corrects.id);
   const ref = onPage ? el("a", "", first) : el("span", "", first);
-  if (onPage) ref.href = "#answer-" + corrects.id;
+  if (onPage) {
+    ref.href = "#answer-" + corrects.id;
+    ref.onclick = () => document.getElementById("answer-" + corrects.id)?.closest("details")?.setAttribute("open", "");
+  }
   const said = corrects.title ? ": \u201c" + corrects.title + "\u201d" : "";
   line.append("Corrects ", ref, earlier.map((r) => ", which corrected " + r).join("") + said);
   return line;
@@ -1512,17 +1527,56 @@ for (const id of BOX_SECTIONS) {
 }
 globalThis.addEventListener?.("resize", renderBoxes);
 
+// A corrected status line leaves the fold, so it shows struck through and its correction's link has a target.
+const isFoldedStatusLine = (answer) => answer.message_type === "fyi" && !answer.corrected_by;
+
+function mapAnswersToSections(answers) {
+  const cards = answers.filter((answer) => !isFoldedStatusLine(answer));
+  return {
+    toYou: cards.filter((answer) => answer.to_you),
+    other: cards.filter((answer) => !answer.to_you),
+    statusLines: answers.filter(isFoldedStatusLine),
+  };
+}
+
+const withDots = (parts) => parts.flatMap((part, i) => (i ? [" · ", part] : [part]));
+
+function convertCardsToCountParts(cards) {
+  const unread = cards.filter((answer) => answer.unread).length;
+  return [plural(cards.length, "post"), unread ? el("span", "unread-count", unread + " unread") : "none unread"];
+}
+
+// Built once, so the folded section keeps its open state between refreshes.
+const answersToYouHeading = el("div", "answers-part");
+const otherAnswers = el("details", "other-answers");
+const otherAnswersSummary = el("summary");
+otherAnswers.append(otherAnswersSummary);
+
+function renderAnswerSectionCounts() {
+  const { toYou, other, statusLines } = mapAnswersToSections(state.answers);
+  const toYouParts = toYou.length ? convertCardsToCountParts(toYou) : ["none waiting"];
+  answersToYouHeading.replaceChildren(el("b", "", "Answers to you"), ...withDots(toYouParts));
+  const otherParts = other.length ? convertCardsToCountParts(other) : [];
+  if (statusLines.length) otherParts.push(plural(statusLines.length, "status line"));
+  otherAnswersSummary.replaceChildren(el("b", "", "Other posts"), ...withDots(otherParts));
+}
+
+function placeNodes(container, wanted) {
+  for (const node of [...container.children]) if (!wanted.includes(node)) node.remove();
+  wanted.forEach((node, i) => {
+    if (container.children[i] !== node) container.insertBefore(node, container.children[i] || null);
+  });
+}
+
 function renderAnswers() {
   // As with questions: an unchanged card keeps its node, so a reply being typed keeps focus.
   const box = showSection("answers", state.answers.length);
   const more = state.answers_more || 0;
   document.getElementById("answers-more").textContent = more ? plural(more, "older answer") + " wait below these; OK some to see them" : "";
-  const keep = new Map([...box.children].map((node) => [node.dataset.key, node]));
-  // A corrected status line leaves the fold, so it shows struck through and its correction's link has a target.
-  const isFolded = (answer) => answer.message_type === "fyi" && !answer.corrected_by;
-  const cards = state.answers.filter((answer) => !isFolded(answer));
-  const fyis = state.answers.filter(isFolded);
-  const wanted = cards.map((answer) => {
+  const keep = new Map([...box.children, ...otherAnswers.children].map((node) => [node.dataset.key, node]));
+  const { toYou, other, statusLines } = mapAnswersToSections(state.answers);
+  const shownCards = new Map();
+  const cardOf = (answer) => {
     // Opening one only drops its dot, so the read state is left out of the key.
     // Whether the answer a correction names is still on the page decides its link, so it is part of the key.
     const linked = answer.corrects ? state.answers.some((other) => other.id === answer.corrects.id) : null;
@@ -1532,22 +1586,24 @@ function renderAnswers() {
       node = renderAnswerCard(answer);
       node.dataset.key = key;
     }
+    shownCards.set(answer, node);
     return node;
-  });
-  if (fyis.length) {
-    const key = "fyi:" + JSON.stringify(fyis.map((fyi) => ({ ...fyi, unread: undefined })));
+  };
+  const toYouNodes = toYou.map(cardOf);
+  const otherNodes = other.map(cardOf);
+  if (statusLines.length) {
+    const key = "fyi:" + JSON.stringify(statusLines.map((fyi) => ({ ...fyi, unread: undefined })));
     let row = keep.get(key);
     if (!row) {
-      row = renderFyiRow(fyis);
+      row = renderFyiRow(statusLines);
       row.dataset.key = key;
     }
-    wanted.push(row);
+    otherNodes.push(row);
   }
-  for (const node of [...box.children]) if (!wanted.includes(node)) node.remove();
-  wanted.forEach((node, i) => {
-    if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null);
-    if (cards[i] && !cards[i].unread) node.querySelector(".unread-dot")?.remove();
-  });
+  renderAnswerSectionCounts();
+  placeNodes(box, [answersToYouHeading, ...toYouNodes, ...(otherNodes.length ? [otherAnswers] : [])]);
+  placeNodes(otherAnswers, [otherAnswersSummary, ...otherNodes]);
+  for (const [answer, node] of shownCards) if (!answer.unread) node.querySelector(".unread-dot")?.remove();
 }
 
 function renderRefs(links) {

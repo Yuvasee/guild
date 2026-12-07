@@ -1007,9 +1007,10 @@ def _map_open_posts_to_needs(
 
 
 def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[str], str]) -> list[dict[str, object]]:
-    """Done and insight posts the owner has not OK'd yet: a correction not yet opened first, then the rest newest
-    first by their own time or their thread's last message, however old, and the FYI ones last; past ANSWERS_MAX, the
-    page says how many more wait."""
+    """Done and insight posts the owner has not OK'd yet: a correction not yet opened first, then the assistant's
+    answers to the owner (on an ask of theirs, or a card they replied on), then the rest, each newest first by their
+    own time or their thread's last message, however old, and the FYI ones last; past ANSWERS_MAX, the page says how
+    many more wait."""
     marks = ",".join("?" * len(ANSWER_KINDS))
     titles = {page.slug: page.title for page in list_pages(conn)}
     answers: list[dict[str, object]] = []
@@ -1061,12 +1062,20 @@ def _load_answers(conn: sqlite3.Connection, config: Config, url_of: Callable[[st
                 if row["ask_id"] is not None
                 else None,
                 "can_reply": True,
+                # The assistant is who the owner talks to; an ask holds the owner's own words, and a post's thread
+                # starts with the owner's reply on its card. Leads' done posts and bridge's own notices fold below.
+                "to_you": row["from_handle"] == config.assistant_handle
+                and (row["ask_id"] is not None or row["thread_id"] is not None or corrects_id is not None),
                 "thread": _load_answer_thread(conn, config, row["thread_id"]),
             }
         )
     _mark_corrected_answers(conn, config, answers)
     answers.sort(
-        key=lambda a: 0 if a["message_type"] == CORRECTION and a["unread"] else 2 if a["message_type"] == FYI else 1
+        key=lambda a: (
+            not (a["message_type"] == CORRECTION and a["unread"]),
+            a["message_type"] == FYI,
+            not a["to_you"],
+        )
     )
     return answers
 

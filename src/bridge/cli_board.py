@@ -437,6 +437,9 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         check_correction_and_fyi(conn, str(args.kind), corrects_id, bool(args.fyi))
     except MessageStateError as exc:
         raise UsageError(str(exc)) from exc
+    is_assistant_answer = args.kind in ANSWER_KINDS and me.handle == config.assistant_handle
+    if is_assistant_answer and args.ask is None and corrects_id is None and not args.fyi:
+        raise UsageError(ASSISTANT_ANSWER_REFUSAL)
     if corrects_id is None and _CORRECTION_TITLE_RE.match(str(args.title)):
         print("warning: the title reads as a correction; add --corrects A#N so the dashboard shows it", file=sys.stderr)
     body = sys.stdin.read() if args.body == "-" else str(args.body)
@@ -503,6 +506,12 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     print(f"post #{item_id} ({args.kind}{marks}) is in the user's feed{waits}{pin}")
     return 0
 
+
+# The dashboard puts the assistant's answers on top only by the owner's ask, so one posted without it is lost below.
+ASSISTANT_ANSWER_REFUSAL = (
+    "pass --ask N of the owner's question (record it first: guild ask add <your handle> --question), "
+    "or --fyi for a status line"
+)
 
 NUMBERS_WITHOUT_ORIGIN = "numbers without origin"
 
@@ -619,6 +628,8 @@ def cmd_tell_user(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
         raise UsageError(f'{problem}. tell-user carries no link: use `bridge post {args.kind} "…" --link …`')
     if estimates := find_day_estimates(str(args.text)):
         print(f"warning: {map_estimates_to_problem(estimates)}", file=sys.stderr)
+    if me.handle == config.assistant_handle:
+        raise UsageError(f"use bridge post {args.kind}: {ASSISTANT_ANSWER_REFUSAL}")
     if to := find_post_route(conn, config, me, str(args.kind), None, False):
         return send_draft(conn, config, me, to, str(args.kind), str(args.text), "", [], [])
     try:

@@ -2853,14 +2853,14 @@ def take_answers_reminder(
     if config.assistant_result_block:
         return (
             f"[bridge] Your reply to {config.owner_name} carried a link or a PR/issue key and this turn posted nothing "
-            "to the feed: `bridge post done '<title>' --body - --link URL` puts it in their Answers, or, for a reply "
-            f"of at most {SKIP_REPLY_MAX_LINES} lines, `bridge post skip '<why this is not a result>'` ends the turn "
-            "without one.",
+            "to the feed: `bridge post done '<title>' --body - --link URL --ask N` puts it in their Answers, or, for a "
+            f"reply of at most {SKIP_REPLY_MAX_LINES} lines, `bridge post skip '<why this is not a result>'` ends the "
+            "turn without one.",
             True,
         )
     return (
         f"[bridge] Your reply to {config.owner_name} carried a link and this turn posted nothing to the feed: if it is "
-        "a result they will want again, `bridge post done '<title>' --body - --link URL [--ask N] [--pin]` puts it "
+        "a result they will want again, `bridge post done '<title>' --body - --link URL --ask N [--pin]` puts it "
         "in their Answers. Not a refusal; skip it when it is not a result."
     ), False
 

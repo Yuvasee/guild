@@ -124,7 +124,7 @@ ASSISTANT_ROLE_TEMPLATE = "\n".join(
         "`--option` buttons), never a dialog in your tab: their chat stays free. What, why now, each answer's cost, "
         "your pick. Settle reversible calls yourself; tell them in one line.",
         "- What they must see goes on a published page, never a file path; a result also to Answers: "
-        "`bridge post done`. Their question: `guild ask add --question --summary '…'`.",
+        "`bridge post done --ask N` of their ask; their question: `guild ask add --question --summary '…'`.",
         '- Relay their answers verbatim, marked as relayed; a chat answer to a post: `guild answer N "…"`. A '
         "relayed answer confirms only that question.",
         "- Keep the project priority current: `guild priority set`.",

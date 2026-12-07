@@ -15,6 +15,7 @@ from test_feed import start
 from test_page_input_errors import DOM
 from test_reviews import add_session
 
+from bridge.asks import add_ask
 from bridge.board import USER_CONVERSATION, Party, add_ack, send_message
 from bridge.config import Config
 from bridge.db import MIGRATIONS, connect
@@ -162,7 +163,8 @@ def test_an_answer_to_a_reply_sent_before_cards_kept_threads_joins_that_card(con
 def test_a_card_with_a_new_reply_moves_to_the_top(conn: sqlite3.Connection) -> None:
     room, _ = post_from_user_to_room(conn, Config(), OWNER, "Why is the export slow?", 1000, None)
     first = reply(conn, AIDE, room.message_id, "It reads every row.", 2000)
-    add_post(conn, AIDE, "done", "Export fixed", "", [], [], 3000)
+    ask = add_ask(conn, "aide", "aide", "Fix the export", "tab", [], 100)
+    add_post(conn, AIDE, "done", "Export fixed", "", [], [], 3000, ask_id=ask.id)
     assert [c["text"] for c in answer_cards(conn)] == ["Export fixed", "Why is the export slow?"]
 
     add_ack(conn, ALEX, "alex", room.message_id, "seen", 3500)
