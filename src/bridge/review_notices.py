@@ -330,6 +330,9 @@ def send_to_handle(conn: sqlite3.Connection, handle: str, text: str, now: int) -
     conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (REVIEW_QUEUE, result.message_id))
     return result.message_id, recipient
 
+KEPT_SANDBOX_HOLD = "keeps its sandbox: remove the keep-sandbox flag from the body, or merge by hand"
+"""A merge's clean-up deletes the PR's sandbox and its seeded data."""
+
 
 def tell_ready_to_merge(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """Once per PR, its owner is told it may merge; with no owner it waits for one."""
@@ -348,6 +351,8 @@ def tell_ready_to_merge(conn: sqlite3.Connection, config: Config, now: int) -> l
             f"{config.owner_name}'s open. Merge it once you judge it safe: "
             f"gh pr merge {row['url']}. Deploys still need {config.owner_name}."
         )
+        if row["persist_sandbox"]:
+            text += f" Bridge does not merge it by itself: it {KEPT_SANDBOX_HOLD}."
         sent.append(tell_owner(conn, owner, text, now))
         conn.execute("UPDATE review_prs SET merge_told_at = ? WHERE ref = ?", (now, row["ref"]))
     return sent

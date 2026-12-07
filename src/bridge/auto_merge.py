@@ -42,7 +42,7 @@ from bridge.review_github import (
     read_live_merge_facts,
     run_gh,
 )
-from bridge.review_notices import send_to_handle, tell_owner
+from bridge.review_notices import KEPT_SANDBOX_HOLD, send_to_handle, tell_owner
 from bridge.review_owner import find_owner
 from bridge.review_stacks import list_stacked_on
 
@@ -69,8 +69,8 @@ def map_row_to_own_auto_merge_block(config: Config, row: sqlite3.Row, with_sibli
     """The rule, siblings aside: the owner published it or pressed Merge (see is_waiting_for_owner_review), a
     colleague approved (the review bot's approval or the owner's waiver does not count), CI green or none, the review
     bot's latest review is of the head and asks for no changes, GitHub says CLEAN, no PR it merges after is open, not
-    stacked, a draft or held by its lead, nothing of the owner's open and every colleague's comment answered or
-    resolved."""
+    stacked, a draft, held by its lead or keeping its sandbox, nothing of the owner's open and every colleague's
+    comment answered or resolved."""
     owner = config.owner_name
     if row["closed_at"] is not None:
         return "closed"
@@ -80,6 +80,8 @@ def map_row_to_own_auto_merge_block(config: Config, row: sqlite3.Row, with_sibli
         return "a draft"
     if row["held_at"] is not None:
         return f"held for {owner}'s review"
+    if row["persist_sandbox"]:
+        return KEPT_SANDBOX_HOLD
     if row["merge_block"]:
         return f"{owner}'s comments are open ({row['merge_block']})"
     if colleague := map_row_to_colleague_block(row):

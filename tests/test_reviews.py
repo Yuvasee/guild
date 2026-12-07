@@ -2258,6 +2258,16 @@ def test_an_approved_green_pr_waits_for_owners_review_then_is_ready_and_its_owne
     assert ready_view(conn)[1] == []
 
 
+def test_the_ready_notice_of_a_pr_keeping_its_sandbox_says_bridge_holds_the_merge(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, approved_by=("mira",), persist_sandbox=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        conn.execute("UPDATE review_prs SET reviewed_at = 600, reviewed_by = 'theo'")
+    _, sent = ready_view(conn)
+    body = conn.execute("SELECT body FROM messages WHERE id = ?", (sent[0][0],)).fetchone()[0]
+    assert "does not merge it by itself: it keeps its sandbox" in body
+
+
 def test_a_ready_notice_on_a_waived_approval_names_the_decision_not_an_empty_approver(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):

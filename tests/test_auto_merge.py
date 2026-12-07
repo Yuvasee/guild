@@ -252,9 +252,17 @@ def test_a_merge_precondition_written_since_the_poll_stops_the_merge_and_editing
     assert len(run(conn, live=replace(LIVE, body="Docs for the warp drive.")).merges) == 1
 
 
-def test_a_pr_that_keeps_its_sandbox_still_merges(tmp_path: Path) -> None:
+def test_a_pr_that_keeps_its_sandbox_is_not_merged_and_says_why(tmp_path: Path) -> None:
     conn = setup(tmp_path, make_pr(**CLEAN, persist_sandbox=True))
-    assert len(run(conn, live=replace(LIVE, body="<!-- PERSIST_SANDBOX -->")).merges) == 1
+    assert "keeps its sandbox" in (map_row_to_auto_merge_block(ON, row(conn)) or "")
+    assert run(conn).merges == []
+
+
+def test_a_held_pr_is_not_merged(tmp_path: Path) -> None:
+    conn = setup(tmp_path)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET held_at = 900")
+    assert run(conn).merges == []
 
 
 def test_a_stale_queue_merges_nothing(tmp_path: Path) -> None:
