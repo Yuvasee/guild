@@ -388,9 +388,9 @@ UNREAD_HINT = (
     "plain --body."
 )
 UNREAD_CREATE = (
-    "bridge: closed areas are checked, and this create's files could not be read (on a worker host only the "
-    "checked-out branch's are): check the PR's branch out first, then run gh pr create in a command of its own, "
-    "without another --head."
+    "bridge: a closed area is configured, and this create's files could not be read: a git checkout, switch or "
+    "branch earlier in the same command hides them, and on a worker host so does any branch but the checked-out one. "
+    "Check the PR's branch out, then run gh pr create alone, with no --head naming another branch."
 )
 
 

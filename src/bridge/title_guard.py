@@ -631,9 +631,9 @@ def _check_pr_restricted(
 
 
 _UNREAD_CREATE = (
-    "closed areas are checked, and this create's files could not be read (on a worker host only the checked-out "
-    "branch's are): check the PR's branch out first, then run gh pr create in a command of its own, without another "
-    "--head."
+    "a closed area is configured, and this create's files could not be read: a git checkout, switch or branch earlier "
+    "in the same command hides them, and on a worker host so does any branch but the checked-out one. Check the PR's "
+    "branch out, then run gh pr create alone, with no --head naming another branch."
 )
 _UNREAD_BODY_HINT = (
     "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "
