@@ -599,6 +599,14 @@ def _check_pr_restricted(
     if positional[1] != "edit":
         listed = _list_create_files(call, values, facts, read_repo, command, deadline)
         if listed is None:
+            head = (values.get("head") or [""])[-1]
+            # A host reports only the checked-out branch's files: another --head would open its PR unread.
+            other_head = bool(head) and ":" not in head and facts is not None and head != facts.branch
+            if not command and other_head and any(r.refusal for r in config.restricted_paths):
+                return (
+                    f"bridge: on a worker host the guard reads only the checked-out branch's files, and closed areas "
+                    f"are checked: check out {head} and run gh pr create there."
+                )
             return None
         files, branch = listed
         # An unread body holds no waiver: the shell may turn the text the guard sees into another one.

@@ -404,7 +404,16 @@ def test_a_host_create_is_judged_for_closed_areas_by_its_gbridges_files(tmp_path
     assert closed_refusal(conn, waived, app, touched, local=False) is None
     assert closed_refusal(conn, command, app, host(("app/x.py",)), local=False) is None
     assert closed_refusal(conn, command, app, host(None), local=False) is None, "an older gbridge: as before"
-    assert closed_refusal(conn, command + " --head dev/y", app, touched, local=False) is None, "another branch"
+    other_head = closed_refusal(conn, command + " --head dev/y", app, host(()), local=False)
+    assert other_head == (
+        "bridge: on a worker host the guard reads only the checked-out branch's files, and closed areas are checked: "
+        "check out dev/y and run gh pr create there."
+    ), "another branch's files are not reported"
+    same_head = closed_refusal(conn, command + " --head dev/x", app, touched, local=False)
+    assert same_head == f"{CLOSED_REFUSAL} {UNREAD_HINT}", "the checked-out branch is read as before"
+    assert closed_refusal(conn, command + " --head someone:dev/y", app, touched, local=False) is None, "a fork"
+    open_area = "gh pr create -t Round -b x --head dev/y"
+    assert find_restricted_path_refusal(conn, CONFIG, open_area, str(app), "c", touched, False) is None, "none closed"
     plain = "gh pr create -t Round -b 'Rounds once'"
     assert find_restricted_path_refusal(conn, CONFIG, plain, str(app), "c", touched, False) is None, "an open area"
 
