@@ -1203,6 +1203,20 @@ def list_doc_images(text: str, source_dir: Path) -> list[str]:
     return found
 
 
+_DATA_IMAGE_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']data:""", re.I)
+
+
+def find_data_image_problems(page: str) -> list[str]:
+    """Registration refuses a data: image when the PR changes UI code (find_screenshot_problems). Where the checker
+    cannot tell whether it does, a data: image is refused here so the miss shows before registering."""
+    if not _DATA_IMAGE_RE.search(page):
+        return []
+    return [
+        "the doc embeds an image as a data: URL; guild review doc refuses it when the PR changes UI code: save the "
+        'image as a png, jpg or webp file beside the doc and show it with <img src="name.png">'
+    ]
+
+
 def list_changed_files(worktree: Path, base: str, commit: str) -> list[str] | None:
     """The files the PR changes against its base, from the review worktree's repo; None when they cannot be read."""
     if not worktree.is_dir():
@@ -2245,6 +2259,7 @@ def main(argv: list[str] | None = None) -> int:
     ui_settings = read_install_ui_settings()
     if isinstance(ui_settings, str):
         not_run.append(f"the screenshot and sandbox checks of a UI change ({ui_settings})")
+        problems.extend(find_data_image_problems(page.decode("utf-8", "surrogateescape")))
     else:
         text = page.decode("utf-8", "surrogateescape")
         images = list_doc_images(text, Path(args.file).parent)

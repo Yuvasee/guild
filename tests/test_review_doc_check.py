@@ -722,6 +722,22 @@ def run_standalone(tmp_path: Path, page: bytes, *args: str) -> subprocess.Comple
     )  # fmt: skip
 
 
+def test_a_doc_with_a_data_image_fails_where_the_ui_check_cannot_run_and_one_with_a_file_image_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, _ = make_worktree(tmp_path)
+    git("checkout", "-q", "main", cwd=repo)
+    embedded = make_doc(last='<img src="data:image/png;base64,iVBORw0KGgo=">')
+    beside = make_doc(last='<img src="shot.png">')
+
+    failed = run_standalone(tmp_path, embedded, "--repo", str(repo))
+    passed = run_standalone(tmp_path, beside, "--repo", str(repo))
+
+    assert failed.returncode == 1, failed.stderr
+    assert "embeds an image as a data: URL" in failed.stdout and "beside the doc" in failed.stdout
+    assert passed.returncode == 0, passed.stdout
+
+
 def test_the_checks_run_as_a_lone_script_find_what_registration_finds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
