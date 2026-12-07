@@ -266,7 +266,8 @@ PR changing a path listed here are refused until its body has a `<label>: why` s
 N a bridge message from the assistant saying OK. With `refusal` set the area is closed: a `gh pr create` (here or on
 a worker host, from the files its gbridge reports) and a merge or auto-merge are refused with that text until the
 body has a line `Area waiver: Q#N`, N your answered decision or blocked post; the answer itself is not read. On a
-worker host, a create whose `--head` is not the checked-out branch is refused: its files are not reported.
+worker host, a create whose files gbridge did not report (another `--head`, a branch switch in the same command, a
+checkout outside its roots) is refused.
 
 ```toml
 [[restricted_paths]]
