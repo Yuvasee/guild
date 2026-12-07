@@ -343,6 +343,33 @@ def map_row_to_related_gap(row: sqlite3.Row, overlaps: Mapping[tuple[str, str], 
     return f"no Related line for {', '.join('#' + m.rpartition('#')[2] for m in missing)}" if missing else None
 
 
+def map_gate_to_hold(config: Config, gate: str) -> str:
+    """One gate reason in the words the In progress rows show."""
+    bot = config.review_bot_name
+    if gate.startswith("waits for CI ("):
+        return "CI failing" if gate.removeprefix("waits for CI (").rstrip(")") in ("failure", "error") else "CI running"
+    if gate.startswith(f"{bot} blocking"):
+        return f"{bot} requested changes"
+    if gate == f"{bot} has not reviewed the newest commit":
+        return f"{bot} review pending"
+    if gate == f"{bot} has must-fix threads open":
+        return f"{bot} must-fix open"
+    if gate in ("no doc yet", "doc lacks Reviews section"):
+        return "review doc incomplete"
+    if gate == USAGE_GAP:
+        return "How-used section missing"
+    if gate.startswith("no Related line"):
+        return "Related line missing"
+    return gate
+
+
+def map_row_to_holds(config: Config, row: sqlite3.Row, gate: str | None) -> list[str]:
+    """What keeps a PR in progress, one short phrase per gate; a GitHub draft is held by being a draft."""
+    if row["draft"]:
+        return ["draft"]
+    return [map_gate_to_hold(config, part) for part in (gate or "").split("; ") if part]
+
+
 @dataclass(frozen=True)
 class ReviewWait:
     reason: str
@@ -478,6 +505,7 @@ def map_row_to_review(
     gate = (wait.reason if wait else None) or reviews_gap
     if group == WAITING_FOR_YOU and gate and not (resolve_threads and is_resolving_all_that_is_left(row)):
         group, group_why = DRAFTS, f"in progress: {gate}"
+    holds = map_row_to_holds(config, row, gate) if group == DRAFTS else []
     issue_keys = _load_issue_keys_of_pr(conn, config, row, owner)
     project = find_project_of_issues(conn, issue_keys)
     peer_review, peer_why = map_row_to_peer_review(row)
@@ -512,6 +540,8 @@ def map_row_to_review(
         "lead": owner.lead if owner else None,
         "group": group,
         "group_why": group_why,
+        "holds": holds,
+        "held_since": max(heads, default=row["first_seen_at"]),
         "approved_by": json.loads(str(row["approved_by"])),
         "approvers": map_row_to_approvers(row, config),
         "approval_left": map_row_to_approval_left(config, row, len(resolve_threads), waits_on),

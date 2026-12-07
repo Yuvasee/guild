@@ -409,6 +409,7 @@ table.pipeline { width: 100%; min-width: 1330px; table-layout: fixed; border-col
 .pipeline td.pr .ref { font-weight: 600; color: var(--ink); }
 .pipeline td.pr .title { color: var(--soft); }
 .pipeline td.pr .mark { margin-left: 6px; color: var(--faint); }
+.pipeline td.pr .mark.hold { color: var(--ink); }
 .pipeline td.pr .mark.asked { color: var(--you); font-weight: 600; }
 .pipeline td.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 14px; }
 .pipeline td.none { color: var(--faint); }
@@ -3165,6 +3166,11 @@ function renderQueueTableRow(pr) {
   if (pr.draft && pr.group !== "drafts") {
     const mark = el("span", "mark", "draft");
     mark.title = "a draft on GitHub";
+    name.append(mark);
+  }
+  if (pr.group === "drafts" && pr.holds.length) {
+    const mark = el("span", "mark hold", pr.holds.join(", ") + " · " + age(state.now - pr.held_since));
+    mark.title = pr.group_why + ". The age counts from its newest commit.";
     name.append(mark);
   }
   if (pr.held) {

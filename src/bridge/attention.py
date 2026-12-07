@@ -385,7 +385,15 @@ def _move_children_of_held_prs_to_drafts(prs: list[dict[str, object]]) -> list[d
                 moved[pr.ref] = f"in progress: follows {parent.label}, which has not passed its gates"
                 changed = True
     return [
-        {**pr, "group": DRAFTS, "group_why": moved[str(pr["ref"])]} if str(pr["ref"]) in moved else pr for pr in prs
+        {
+            **pr,
+            "group": DRAFTS,
+            "group_why": moved[str(pr["ref"])],
+            "holds": ["waits for its parent PR"],
+        }
+        if str(pr["ref"]) in moved
+        else pr
+        for pr in prs
     ]
 
 

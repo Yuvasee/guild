@@ -959,6 +959,7 @@ def test_a_stack_child_of_a_pr_held_by_its_gates_sits_with_the_drafts_in_progres
         "drafts", "drafts", "drafts", "waiting"
     ]  # fmt: skip
     assert shown["child"]["group_why"] == "in progress: follows parent, which has not passed its gates"
+    assert shown["child"]["holds"] == ["waits for its parent PR"]
 
 
 def test_lead_role_says_who_verifies_an_ask_by_the_verify_key() -> None:

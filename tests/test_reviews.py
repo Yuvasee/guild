@@ -83,11 +83,12 @@ from bridge.review_queue import (
     count_commits_since,
     map_db_to_reviews,
     map_events_to_rounds,
+    map_gate_to_hold,
     map_project_to_short,
     map_row_to_backport_state,
 )
 from bridge.review_stacks import Dependencies, map_prs_to_dependencies, store_dependencies
-from bridge.review_worktree import has_owner_reviewed
+from bridge.review_worktree import REVIEW_LARGE_LOC, has_owner_reviewed
 from bridge.reviews import (
     load_known_heads,
     map_pr_to_threads_key,
@@ -3651,6 +3652,49 @@ def test_must_fix_threads_open_keep_a_pr_out_of_the_owners_review_order(tmp_path
         store_review_threads(conn, REF, "k", ReviewThreads(1, (), (), (BotThread("u", None),)))
     view: Any = map_db_to_reviews(conn, CONFIG, 2000)
     assert view["prs"][0]["review_wait"] == "ReviewBot has must-fix threads open"
+
+
+@pytest.mark.parametrize(
+    ("gate", "hold"),
+    [
+        ("waits for CI (failure)", "CI failing"),
+        ("waits for CI (error)", "CI failing"),
+        ("waits for CI (pending)", "CI running"),
+        ("ReviewBot blocking: changes requested", "ReviewBot requested changes"),
+        ("ReviewBot has not reviewed the newest commit", "ReviewBot review pending"),
+        ("ReviewBot has must-fix threads open", "ReviewBot must-fix open"),
+        ("no doc yet", "review doc incomplete"),
+        ("doc lacks Reviews section", "review doc incomplete"),
+        ("Alpha / Beta review missing", "Alpha / Beta review missing"),
+        ("description lacks How this will be used", "How-used section missing"),
+        ("no Related line for #8, #9", "Related line missing"),
+    ],
+)
+def test_each_gate_has_a_short_phrase_for_the_in_progress_row(gate: str, hold: str) -> None:
+    assert map_gate_to_hold(CONFIG, gate) == hold
+
+
+@pytest.mark.parametrize(
+    ("changes", "holds"),
+    [
+        ({"draft": True}, ["draft"]),
+        ({"checks": "FAILURE"}, ["CI failing"]),
+        ({"usage_missing": "opt-in flag"}, ["How-used section missing"]),
+        ({"loc": REVIEW_LARGE_LOC}, ["review doc incomplete"]),
+    ],
+)
+def test_an_in_progress_pr_lists_what_holds_it_and_counts_its_age_from_its_newest_commit(
+    tmp_path: Path, changes: dict[str, Any], holds: list[str]
+) -> None:
+    conn = setup_pr(tmp_path, bot_cleared=True, commits=(("a0", 400), ("a1", 1000)), **changes)
+    pr = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
+    assert (pr["group"], pr["holds"], pr["held_since"]) == ("drafts", holds, 1000)
+
+
+def test_a_pr_that_is_not_in_progress_lists_no_holds(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, bot_cleared=True)
+    pr = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
+    assert (pr["group"], pr["holds"]) == ("waiting", [])
 
 
 def test_a_ready_pr_that_has_not_passed_its_gates_sits_with_the_drafts_in_progress(tmp_path: Path) -> None:
