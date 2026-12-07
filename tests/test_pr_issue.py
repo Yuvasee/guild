@@ -179,7 +179,7 @@ TITLE_ONLY = replace(CONFIG, pr_issue_in_title_or_branch=True, backport_bases=("
 def test_with_the_title_rule_a_key_only_in_the_body_or_an_unread_body_is_refused() -> None:
     body_only = refusal("gh pr create --title Export --body 'Fixes ACME-12'", config=TITLE_ONLY)
     assert body_only is not None and "in its branch dev/x or title" in body_only
-    assert "'ACME-N: ' at the start of the title" in body_only and "Fixes" not in body_only
+    assert "'ACME-N: ' at the start of the title (and 'Fixes ACME-N' in the body when it finishes" in body_only
     unread = refusal("gh pr create --title Export --body-file /nonexistent/body.md", config=TITLE_ONLY)
     assert unread is not None, "a body file it cannot read no longer lets the PR through"
     assert refusal("gh pr create --title 'ACME-12: Export' --body x", config=TITLE_ONLY) is None
@@ -196,6 +196,9 @@ def test_with_the_title_rule_an_edit_is_judged_by_branch_and_title(tmp_path: Pat
     dropped = refusal("gh pr edit 7 --body 'Fixes ACME-3'", conn, config=TITLE_ONLY)
     assert dropped is not None and "Org/app#7's branch dev/x or title;" in dropped
     assert refusal("gh pr edit 7 --title 'ACME-3: Export' --body x", conn, config=TITLE_ONLY) is None
+    title_edit = refusal("gh pr edit 7 --title Export", conn, config=TITLE_ONLY)
+    assert title_edit is not None, "with the title rule, a new title without the key is judged too"
+    assert refusal("gh pr edit 7 --title Export", conn) is None, "off: the old body may hold the key"
 
 
 class ProjectsLinear:
@@ -226,7 +229,10 @@ def test_with_linear_require_project_a_pr_naming_only_issues_in_no_project_is_re
     )
     none = refusal("gh pr create --title 'ACME-2: Export' --body x", config=config)
     assert none is not None and "no Linear project holds ACME-2" in none and "save_issue" in none
-    assert refusal("gh pr create --title 'ACME-2: Export' --body 'Also ACME-1'", config=config) is None
+    assert refusal("gh pr create --title 'ACME-1: Export' --body x", config=config) is None
+    body_named = refusal("gh pr create --title 'ACME-2: Export' --body 'Fixes ACME-1'", config=config)
+    assert body_named is not None, "a body key's project never shows on the page"
+    assert refusal("gh pr create --title Export --body 'Fixes ACME-2'", config=config) is None, "no key it reads"
     assert refusal("gh pr create --title 'ACME-404: Export' --body x", config=config) is None, "Linear down"
     asked = len(linear.asked)
     assert refusal("gh pr create --base release/1.2 --title 'ACME-2: Export' --body x", config=config) is None
@@ -316,7 +322,9 @@ def test_with_the_title_rule_the_owner_is_told_to_put_the_key_in_the_title(tmp_p
         store_open_prs(conn, [make_pr(issue_missing=True)], 1000)
         sent = tell_issue_missing(conn, TITLE_ONLY, 1000)
     body = str(conn.execute("SELECT body FROM messages WHERE id = ?", (sent[0][0],)).fetchone()[0])
-    assert body.endswith("then put 'ACME-N: ' at the start of the title.")
+    assert body.endswith(
+        "then put 'ACME-N: ' at the start of the title (and 'Fixes ACME-N' in the body when it finishes it)."
+    )
 
 
 class FakeLinear:

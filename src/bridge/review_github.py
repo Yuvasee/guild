@@ -201,7 +201,8 @@ class OpenPr:
     preconditions: tuple[str, ...] = ()
     """A blocker for each sentence of its body that holds its merge without naming a PR ('Merge after X is out')."""
     issue_missing: bool = False
-    """Its branch, title and body name no issue of a configured team."""
+    """Its branch, title and body (with pr_issue_in_title_or_branch: branch and title) name no issue of a configured
+    team."""
     persist_sandbox: bool = False
     """Its body asks to keep its sandbox (PERSIST_SANDBOX): the guard refuses to delete it while the PR is open."""
     labels: tuple[str, ...] = ()

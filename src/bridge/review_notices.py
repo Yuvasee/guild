@@ -445,11 +445,9 @@ def tell_issue_missing(conn: sqlite3.Connection, config: Config, now: int) -> li
         if owner is None:
             continue
         example = f"{config.issue_prefixes[0]}-N" if config.issue_prefixes else "KEY-N"
-        put = (
-            f"put '{example}: ' at the start of the title"
-            if config.pr_issue_in_title_or_branch
-            else f"add 'Fixes {example}' to the body"
-        )
+        put = f"add 'Fixes {example}' to the body"
+        if config.pr_issue_in_title_or_branch:
+            put = f"put '{example}: ' at the start of the title (and 'Fixes {example}' in the body when it finishes it)"
         text = (
             f"{row['url']} ({row['title']}) names no Linear issue; its CI needs one: `guild linear search|create`, "
             f"then {put}."

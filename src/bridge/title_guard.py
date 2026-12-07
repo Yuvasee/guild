@@ -459,9 +459,10 @@ def _check_pr_issue(
     checkout_branch = facts.branch if facts and not branch_moved else None
     head = head_values[-1].rpartition(":")[2] if head_values else checkout_branch
     if names_issue(config.issue_prefixes, head or "", title.text, body.text):
-        if not config.linear_require_project or backport or not title.known or not body.known:
+        if not config.linear_require_project or backport or not title.known:
             return None
-        return _find_projectless_issue_refusal(config, find_issue_keys(config, f"{head} {title.text} {body.text}"))
+        # Only the keys the review page reads: a body key's project never shows there.
+        return _find_projectless_issue_refusal(config, find_issue_keys(config, f"{head or ''} {title.text}"))
     if head is None or _is_shell_value(head) or not (title.known and body.known):
         return None
     if in_title:
@@ -486,9 +487,9 @@ def _find_projectless_issue_refusal(config: Config, keys: set[str]) -> str | Non
     if any(projects.values()):
         return None
     return (
-        f"bridge: no Linear project holds {', '.join(sorted(keys))}, so the review page would show this PR under "
-        f"none. Set the issue's project in Linear first (save_issue with its id and project), or name an issue that "
-        f"has one."
+        f"bridge: no Linear project holds {', '.join(sorted(keys))} (or Linear does not know it), so the review page "
+        f"would show this PR under none. Set the issue's project in Linear first (save_issue with its id and "
+        f"project), or name an issue that has one in the title or branch."
     )
 
 
@@ -517,14 +518,18 @@ def _check_pr_edit(
     title: _Text,
     body: _Text,
 ) -> str | None:
-    """Only an edit that replaces the body is judged: the body before it is not stored, so it may hold the key."""
-    if not (values.get("body") or values.get("body-file")) or not body.known:
+    """Only an edit that replaces the body is judged: the body before it is not stored, so it may hold the key. With
+    pr_issue_in_title_or_branch, one that replaces the title is judged too."""
+    replaces_body = bool(values.get("body") or values.get("body-file"))
+    if not (replaces_body or (config.pr_issue_in_title_or_branch and values.get("title"))):
         return None
     row = _find_queue_row(conn, repo, selector[0] if selector else (facts.branch if facts else None))
     if row is None or row["issue_missing"]:
         return None
-    new_title = title.text if values.get("title") else str(row["title"])
     in_title = config.pr_issue_in_title_or_branch and not is_backport_base(config.backport_bases, str(row["base"]))
+    if not (in_title or (replaces_body and body.known)):
+        return None
+    new_title = title.text if values.get("title") else str(row["title"])
     named_body = "" if in_title else body.text
     if names_issue(config.issue_prefixes, str(row["head"]), new_title, named_body) or not title.known:
         return None
@@ -825,7 +830,9 @@ def map_missing_issue_to_refusal(config: Config, where: str, fill: bool, in_titl
     keys = ", ".join(f"{p}-…" for p in config.issue_prefixes)
     team = config.issue_prefixes[0]
     filled = " With --fill only the branch name is read, not the commit messages: pass --body as well." if fill else ""
-    put = f"'{team}-N: ' at the start of the title" if in_title else f"'Fixes {team}-N' in the body"
+    put = f"'Fixes {team}-N' in the body"
+    if in_title:
+        put = f"'{team}-N: ' at the start of the title (and {put} when it finishes the issue)"
     return (
         f"bridge: this PR names no issue ({keys}) in {where}; its CI needs one. Find or create one first: "
         f'`guild linear search "<words>"` / `guild linear create --team {team} --title "…"`, then put '
