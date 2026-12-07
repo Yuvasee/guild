@@ -44,7 +44,13 @@ from bridge.host_workers import (
 )
 from bridge.procinfo import process_start_ms
 from bridge.registry import Surface
-from bridge.worker_api import WORKER_COMMANDS, convert_bridge_commands_to_gbridge, run_host_cli, start_worker_api
+from bridge.worker_api import (
+    MAX_BODY_BYTES,
+    WORKER_COMMANDS,
+    convert_bridge_commands_to_gbridge,
+    run_host_cli,
+    start_worker_api,
+)
 from bridge.workers import HostResume, TabSession, map_host_tab_to_closed_records, map_resume_command_to_host_resume
 
 
@@ -880,10 +886,10 @@ def test_worker_api_refuses_a_wrong_token(bridge_env: BridgeEnv, monkeypatch: py
     server = start_worker_api(map_toml_to_config({}), port=0)
     port = server.server_address[1]
 
-    def call(token: str) -> int:
+    def call(token: str, stdin: str = "") -> int:
         request = urllib.request.Request(
             f"http://127.0.0.1:{port}/cli",
-            data=json.dumps({"argv": ["inbox"], "stdin": ""}).encode(),
+            data=json.dumps({"argv": ["inbox"], "stdin": stdin}).encode(),
             headers={"Authorization": f"Bearer {token}", "X-Bridge-Worker": "g-task-ab12"},
             method="POST",
         )
@@ -896,6 +902,8 @@ def test_worker_api_refuses_a_wrong_token(bridge_env: BridgeEnv, monkeypatch: py
     try:
         assert call("wrong") == 403
         assert call("secret") == 200
+        big = "x" * 4_000_000
+        assert len(big) < MAX_BODY_BYTES and call("secret", big) == 200, "23k changed files made 3 MB"
     finally:
         server.shutdown()
 

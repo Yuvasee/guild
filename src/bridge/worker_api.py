@@ -32,7 +32,8 @@ from bridge.registry import Surface
 
 WORKER_API_PORT = 8766
 """Local port of the worker API that host workers reach through their ssh tunnel; never the dashboard's."""
-MAX_BODY_BYTES = 512 * 1024
+# A PR create's hook carries the checkout's changed files: 23k of them made 3 MB.
+MAX_BODY_BYTES = 32 * 1024 * 1024
 CLI_TIMEOUT_S = 50
 WORKER_COMMANDS = frozenset({
     "send", "reply", "ack", "done", "decline", "focus", "keep", "inbox", "show", "claim", "renew", "release", "who",
@@ -339,7 +340,7 @@ class WorkerApiHandler(BaseHTTPRequestHandler):
 
     def _read_json(self) -> dict[str, object] | None:
         length_text = self.headers.get("Content-Length") or ""
-        if not re.fullmatch(r"[0-9]{1,7}", length_text) or not 0 < int(length_text) <= MAX_BODY_BYTES:
+        if not re.fullmatch(r"[0-9]{1,9}", length_text) or not 0 < int(length_text) <= MAX_BODY_BYTES:
             return None
         try:
             raw: object = json.loads(self.rfile.read(int(length_text)))
