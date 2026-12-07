@@ -362,6 +362,10 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
     review_threads: Any = node.get("reviewThreads") or {}
     threads: list[Any] = review_threads.get("nodes") or []
     body = str(node.get("body") or "")
+    from bridge.backport import is_backport_base
+
+    backport = is_backport_base(config.backport_bases, str(node["baseRefName"]))
+    issue_body = "" if config.pr_issue_in_title_or_branch and not backport else body
     dependencies = map_markdown_to_dependencies(body, repo, number)
     label_nodes: Any = node.get("labels") or {}
     labels: list[Any] = label_nodes.get("nodes") or []
@@ -397,7 +401,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
         preconditions=map_markdown_to_preconditions(body, repo, number),
         persist_sandbox=PERSIST_SANDBOX in body,
         issue_missing=needs_issue(config, repo)
-        and not names_issue(config.issue_prefixes, str(node["headRefName"]), str(node["title"]), body),
+        and not names_issue(config.issue_prefixes, str(node["headRefName"]), str(node["title"]), issue_body),
         others_reviewed=has_review_by_others(node["latestReviews"]["nodes"], config),
         merge_state=node.get("mergeStateStatus"),
         in_merge_queue=bool(node.get("isInMergeQueue")),

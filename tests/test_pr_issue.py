@@ -173,6 +173,67 @@ def test_gh_pr_edit_that_drops_the_last_key_is_refused(tmp_path: Path) -> None:
     assert refusal("gh pr edit 7 --body x", conn) is None, "it named none before: the queue tells its owner"
 
 
+TITLE_ONLY = replace(CONFIG, pr_issue_in_title_or_branch=True, backport_bases=("release/*",))
+
+
+def test_with_the_title_rule_a_key_only_in_the_body_or_an_unread_body_is_refused() -> None:
+    body_only = refusal("gh pr create --title Export --body 'Fixes ACME-12'", config=TITLE_ONLY)
+    assert body_only is not None and "in its branch dev/x or title" in body_only
+    assert "'ACME-N: ' at the start of the title" in body_only and "Fixes" not in body_only
+    unread = refusal("gh pr create --title Export --body-file /nonexistent/body.md", config=TITLE_ONLY)
+    assert unread is not None, "a body file it cannot read no longer lets the PR through"
+    assert refusal("gh pr create --title 'ACME-12: Export' --body x", config=TITLE_ONLY) is None
+    assert refusal("gh pr create --title Export --head dev/acme-12 --body x", config=TITLE_ONLY) is None
+    backport = "gh pr create --base release/1.2 --title Export --body 'Fixes ACME-12'"
+    assert refusal(backport, config=TITLE_ONLY) is None, "a backport may still name it in its body"
+    assert refusal("gh pr create --title Export --body 'Fixes ACME-12'") is None, "off by default"
+
+
+def test_with_the_title_rule_an_edit_is_judged_by_branch_and_title(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.db")
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(issue_missing=False)], 500)
+    dropped = refusal("gh pr edit 7 --body 'Fixes ACME-3'", conn, config=TITLE_ONLY)
+    assert dropped is not None and "Org/app#7's branch dev/x or title;" in dropped
+    assert refusal("gh pr edit 7 --title 'ACME-3: Export' --body x", conn, config=TITLE_ONLY) is None
+
+
+class ProjectsLinear:
+    def __init__(self, projects: dict[str, str | None]) -> None:
+        self.projects = projects
+        self.asked: list[list[str]] = []
+
+    def fetch_issue_projects(self, keys: list[str]) -> dict[str, str | None]:
+        self.asked.append(keys)
+        if "ACME-404" in keys:
+            raise LinearError("linear failed: TimeoutError")
+        return {k: self.projects.get(k) for k in keys}
+
+
+def test_with_linear_require_project_a_pr_naming_only_issues_in_no_project_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key_file = tmp_path / "linear-key"
+    key_file.write_text(SECRET + "\n")
+    linear = ProjectsLinear({"ACME-1": "Billing"})
+
+    def open_linear(_key: str, _timeout_s: float) -> ProjectsLinear:
+        return linear
+
+    monkeypatch.setattr("bridge.issue_sync.LinearApi", open_linear)
+    config = replace(
+        CONFIG, linear_require_project=True, linear_api_key_file=str(key_file), backport_bases=("release/*",)
+    )
+    none = refusal("gh pr create --title 'ACME-2: Export' --body x", config=config)
+    assert none is not None and "no Linear project holds ACME-2" in none and "save_issue" in none
+    assert refusal("gh pr create --title 'ACME-2: Export' --body 'Also ACME-1'", config=config) is None
+    assert refusal("gh pr create --title 'ACME-404: Export' --body x", config=config) is None, "Linear down"
+    asked = len(linear.asked)
+    assert refusal("gh pr create --base release/1.2 --title 'ACME-2: Export' --body x", config=config) is None
+    assert refusal("gh pr create --title 'ACME-2: Export' --body x") is None, "off by default"
+    assert len(linear.asked) == asked, "a backport and the default never ask Linear"
+
+
 def test_the_hook_denies_with_the_refusal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     conn = connect(tmp_path / "t.db")
     monkeypatch.setattr("bridge.title_guard.read_repo_facts", read_repo)
@@ -208,6 +269,9 @@ def test_the_poll_reads_whether_a_pr_names_an_issue() -> None:
     assert not map_node_to_open_pr(node(body="Fixes ACME-1"), CONFIG).issue_missing
     assert not map_node_to_open_pr(node(headRefName="dev/acme-1"), CONFIG).issue_missing
     assert not map_node_to_open_pr(node(), replace(CONFIG, pr_issue_exempt_repos=("Org/app",))).issue_missing
+    assert map_node_to_open_pr(node(body="Fixes ACME-1"), TITLE_ONLY).issue_missing
+    assert not map_node_to_open_pr(node(title="ACME-1: Export"), TITLE_ONLY).issue_missing
+    assert not map_node_to_open_pr(node(body="Fixes ACME-1", baseRefName="release/1.2"), TITLE_ONLY).issue_missing
 
 
 def test_a_pr_naming_no_issue_is_marked_and_its_owner_told_once_per_head(tmp_path: Path) -> None:
@@ -243,6 +307,16 @@ def test_a_pr_naming_no_issue_is_marked_and_its_owner_told_once_per_head(tmp_pat
     assert len(back_to_first_head) == 1, "the marks were forgotten when it named one"
     assert poll({"issue_missing": True, "head_oid": "a2", "commits": (("a2", 2500),)}, 8000) == []
     assert poll({"issue_missing": True}, 9000) == [], "a head told before is not told again"
+
+
+def test_with_the_title_rule_the_owner_is_told_to_put_the_key_in_the_title(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.db")
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        store_open_prs(conn, [make_pr(issue_missing=True)], 1000)
+        sent = tell_issue_missing(conn, TITLE_ONLY, 1000)
+    body = str(conn.execute("SELECT body FROM messages WHERE id = ?", (sent[0][0],)).fetchone()[0])
+    assert body.endswith("then put 'ACME-N: ' at the start of the title.")
 
 
 class FakeLinear:

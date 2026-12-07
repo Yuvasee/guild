@@ -429,8 +429,8 @@ def tell_bot_waits(conn: sqlite3.Connection, config: Config, now: int) -> list[t
 
 
 def tell_issue_missing(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """An open PR whose branch, title and body name no issue: its owner is told once per head. With no owner it waits
-    for one; once the PR names an issue the marks are forgotten."""
+    """An open PR whose branch, title and body (with pr_issue_in_title_or_branch: branch and title) name no issue: its
+    owner is told once per head. With no owner it waits for one; once the PR names an issue the marks are forgotten."""
     sent: list[tuple[int, Recipient]] = []
     for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
         ref = str(row["ref"])
@@ -445,9 +445,14 @@ def tell_issue_missing(conn: sqlite3.Connection, config: Config, now: int) -> li
         if owner is None:
             continue
         example = f"{config.issue_prefixes[0]}-N" if config.issue_prefixes else "KEY-N"
+        put = (
+            f"put '{example}: ' at the start of the title"
+            if config.pr_issue_in_title_or_branch
+            else f"add 'Fixes {example}' to the body"
+        )
         text = (
             f"{row['url']} ({row['title']}) names no Linear issue; its CI needs one: `guild linear search|create`, "
-            f"then add 'Fixes {example}' to the body."
+            f"then {put}."
         )
         message_id, recipient = tell_owner(conn, owner, text, now)
         sent.append((message_id, recipient))

@@ -20,8 +20,10 @@ from bridge.agent_prefix import (
     is_prefixed,
     strip_agent_prefix,
 )
+from bridge.backport import is_backport_base
 from bridge.colleague_comments import SUBSTANTIVE, list_unhandled_colleague_comments
 from bridge.config import Config
+from bridge.domains import find_issue_keys
 from bridge.gitinfo import RepoFacts, read_repo_facts
 from bridge.guard import SHELL_KEYWORDS, SHELLS, RepoReader, Target, segment_command
 from bridge.leads import find_lead_name_of_conversation
@@ -446,17 +448,48 @@ def _check_pr_issue(
         return None
     title = _read_value(values.get("title"))
     body = _read_body(values, directory, command)
+    backport = any(is_backport_base(config.backport_bases, b) for b in values.get("base", [])[-1:])
+    # The review page reads an issue key only from the title and branch: one only in the body shows no project.
+    in_title = config.pr_issue_in_title_or_branch and not backport
     if positional[1] == "edit":
         return _check_pr_edit(conn, config, repo, selector, None if branch_moved else facts, values, title, body)
+    if in_title:
+        body = _Text("", True)
     head_values = values.get("head")
     checkout_branch = facts.branch if facts and not branch_moved else None
     head = head_values[-1].rpartition(":")[2] if head_values else checkout_branch
     if names_issue(config.issue_prefixes, head or "", title.text, body.text):
-        return None
+        if not config.linear_require_project or backport or not title.known or not body.known:
+            return None
+        return _find_projectless_issue_refusal(config, find_issue_keys(config, f"{head} {title.text} {body.text}"))
     if head is None or _is_shell_value(head) or not (title.known and body.known):
         return None
+    if in_title:
+        return map_missing_issue_to_refusal(config, f"its branch {head} or title", False, in_title)
     fill = any(a in _GH_FILL for a in args) and not (values.get("body") or values.get("body-file"))
     return map_missing_issue_to_refusal(config, f"its branch {head}, title or body", fill)
+
+
+def _find_projectless_issue_refusal(config: Config, keys: set[str]) -> str | None:
+    """None when one of the issues is in a Linear project, or when Linear cannot be asked."""
+    from bridge.enrich import read_linear_key
+    from bridge.issue_sync import LinearApi, LinearError
+    from bridge.project_owner import LINEAR_CHECK_TIMEOUT_S
+
+    api_key, _ = read_linear_key(config)
+    if api_key is None or not keys:
+        return None
+    try:
+        projects = LinearApi(api_key, LINEAR_CHECK_TIMEOUT_S).fetch_issue_projects(sorted(keys))
+    except LinearError:
+        return None
+    if any(projects.values()):
+        return None
+    return (
+        f"bridge: no Linear project holds {', '.join(sorted(keys))}, so the review page would show this PR under "
+        f"none. Set the issue's project in Linear first (save_issue with its id and project), or name an issue that "
+        f"has one."
+    )
 
 
 def _check_pr_base(config: Config, repo: str, bases: list[str] | None) -> str | None:
@@ -491,9 +524,13 @@ def _check_pr_edit(
     if row is None or row["issue_missing"]:
         return None
     new_title = title.text if values.get("title") else str(row["title"])
-    if names_issue(config.issue_prefixes, str(row["head"]), new_title, body.text) or not title.known:
+    in_title = config.pr_issue_in_title_or_branch and not is_backport_base(config.backport_bases, str(row["base"]))
+    named_body = "" if in_title else body.text
+    if names_issue(config.issue_prefixes, str(row["head"]), new_title, named_body) or not title.known:
         return None
     pr = str(row["ref"]).removeprefix("pr:")
+    if in_title:
+        return map_missing_issue_to_refusal(config, f"{pr}'s branch {row['head']} or title", False, in_title)
     return map_missing_issue_to_refusal(config, f"{pr}'s branch {row['head']}, title or new body", False)
 
 
@@ -784,14 +821,15 @@ def _check_colleague_answer(conn: sqlite3.Connection, config: Config, ref: str, 
     )
 
 
-def map_missing_issue_to_refusal(config: Config, where: str, fill: bool) -> str:
+def map_missing_issue_to_refusal(config: Config, where: str, fill: bool, in_title: bool = False) -> str:
     keys = ", ".join(f"{p}-…" for p in config.issue_prefixes)
     team = config.issue_prefixes[0]
     filled = " With --fill only the branch name is read, not the commit messages: pass --body as well." if fill else ""
+    put = f"'{team}-N: ' at the start of the title" if in_title else f"'Fixes {team}-N' in the body"
     return (
         f"bridge: this PR names no issue ({keys}) in {where}; its CI needs one. Find or create one first: "
         f'`guild linear search "<words>"` / `guild linear create --team {team} --title "…"`, then put '
-        f"'Fixes {team}-N' in the body.{filled}"
+        f"{put}.{filled}"
     )
 
 

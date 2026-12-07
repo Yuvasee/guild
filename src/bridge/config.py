@@ -248,7 +248,11 @@ class Config:
     """The assistant's daily list also names every live ask with no note or state change for 3 days; it goes out from
     the review poll, which runs only with review_org and review_author set."""
     linear_require_project: bool = False
-    """A new Linear issue without a project is refused (the save_issue hook and guild linear create); off by default."""
+    """A new Linear issue without a project is refused (the save_issue hook and guild linear create), and so is a gh pr
+    create whose named issues are all in none; off by default."""
+    pr_issue_in_title_or_branch: bool = False
+    """A PR's issue key counts only in its title or branch, where the review page reads it, not in its body; backports
+    are exempt. Off by default: the body counts too."""
     grooming_states: tuple[str, ...] = ()
     """Tracker states issue sync never moves an issue out of, lowercase; their leads are told once instead."""
     ready_states: tuple[str, ...] = ()
@@ -533,6 +537,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         issue_idle_list=_bool(raw, "issue_idle_list", defaults.issue_idle_list),
         ask_idle_list=_bool(raw, "ask_idle_list", defaults.ask_idle_list),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
+        pr_issue_in_title_or_branch=_bool(raw, "pr_issue_in_title_or_branch", defaults.pr_issue_in_title_or_branch),
         grooming_states=tuple(s.lower() for s in _str_list(raw, "grooming_states", defaults.grooming_states)),
         ready_states=tuple(s.lower() for s in _str_list(raw, "ready_states", defaults.ready_states)),
         ready_handoff_days=_positive(raw, "ready_handoff_days", defaults.ready_handoff_days),
