@@ -8,11 +8,12 @@ from typing import Any, cast
 from bridge.attention import convert_items_to_parent_order
 from bridge.config import Config
 from bridge.review_post import EXTERNAL, POSTED, POSTED_NO_LINK
-from bridge.review_queue import PUBLISHED, map_db_to_reviews
+from bridge.review_queue import PUBLISHED, WAITING_LONG_DAYS, map_db_to_reviews
 
 TITLE_MAX = 70
 NO_ISSUE = "no issue"
 _KEY_PREFIX_RE = re.compile(r"^[A-Z]+-\d+:\s*")
+WAITING_MARK = "⏳"
 _POSTED_STATES = (POSTED, POSTED_NO_LINK, EXTERNAL)
 
 
@@ -35,7 +36,13 @@ def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
     for key in sorted(groups, key=lambda k: (k == NO_ISSUE, k)):
         lines.append(f"*{key}*")
         lines.extend(_map_pr_to_line(conn, pr, people) for pr in groups[key])
-    return "\n".join(lines) if lines else "Nothing waiting."
+    if not lines:
+        return "Nothing waiting."
+    if any(line.startswith(WAITING_MARK) for line in lines):
+        lines.insert(
+            0, f"{WAITING_MARK} N days = waiting more than {WAITING_LONG_DAYS} days since it entered the queue"
+        )
+    return "\n".join(lines)
 
 
 def _key(ref: object) -> str:
@@ -69,7 +76,8 @@ def _map_pr_to_line(conn: sqlite3.Connection, pr: dict[str, Any], people: dict[s
     title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     asked = json.loads(str(row["changes_requested_by"]))
     changes = f" - changes requested by {', '.join(asked)}" if asked else ""
-    return f"<{pr['url']}|{pr['label']}> - {title}{stack} - {_map_audience_to_text(row, people)}{changes}"
+    waiting = f"{WAITING_MARK} *{pr['waiting_days']} days* " if pr["waiting_days"] else ""
+    return f"{waiting}<{pr['url']}|{pr['label']}> - {title}{stack} - {_map_audience_to_text(row, people)}{changes}"
 
 
 def _map_audience_to_text(row: sqlite3.Row, people: dict[str, str]) -> str:

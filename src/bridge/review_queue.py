@@ -71,6 +71,8 @@ from bridge.review_worktree import (
 
 GITHUB_EVERY_S = 90
 COMMENT_MAX_CHARS = 300
+WAITING_LONG_DAYS = 7
+MS_PER_DAY = 86_400_000
 USAGE_GAP = "description lacks How this will be used"
 WAITING_FOR_OWNER = "waiting for you"
 FIXED = "fixed"
@@ -343,6 +345,12 @@ def map_row_to_related_gap(row: sqlite3.Row, overlaps: Mapping[tuple[str, str], 
     return f"no Related line for {', '.join('#' + m.rpartition('#')[2] for m in missing)}" if missing else None
 
 
+def map_first_seen_to_waiting_days(first_seen_at: int, now: int) -> int | None:
+    """Whole days since the PR first entered the queue, once past a week; None before that."""
+    days = (now - first_seen_at) // MS_PER_DAY
+    return days if days > WAITING_LONG_DAYS else None
+
+
 def map_gate_to_hold(config: Config, gate: str) -> str:
     """One gate reason in the words the In progress rows show."""
     bot = config.review_bot_name
@@ -524,6 +532,7 @@ def map_row_to_review(
         "rounds": rounds,
         "fixed_at": max(heads) if state == FIXED else None,
         "first_seen_at": row["first_seen_at"],
+        "waiting_days": map_first_seen_to_waiting_days(int(row["first_seen_at"]), now),
         "issue_keys": issue_keys,
         "project": project,
         "project_short": map_project_to_short(project, config.project_short_names),

@@ -3691,6 +3691,15 @@ def test_an_in_progress_pr_lists_what_holds_it_and_counts_its_age_from_its_newes
     assert (pr["group"], pr["holds"], pr["held_since"]) == ("drafts", holds, 1000)
 
 
+@pytest.mark.parametrize(
+    ("age_ms", "days"), [(7 * 86_400_000, None), (8 * 86_400_000 + 60_000, 8), (30 * 86_400_000, 30)]
+)
+def test_a_pr_in_the_queue_over_a_week_says_how_many_days(tmp_path: Path, age_ms: int, days: int | None) -> None:
+    conn = setup_pr(tmp_path, bot_cleared=True)
+    pr = map_db_to_reviews(conn, CONFIG, 500 + age_ms)["prs"][0]  # type: ignore[index]
+    assert pr["waiting_days"] == days
+
+
 def test_a_pr_that_is_not_in_progress_lists_no_holds(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, bot_cleared=True)
     pr = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]

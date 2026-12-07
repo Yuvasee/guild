@@ -9,7 +9,7 @@ from bridge.review_digest import build_digest
 from bridge.review_post import record_post_choice
 from bridge.reviews import store_open_prs
 
-NOW = 1_793_700_000_000
+NOW = 2000
 CONFIG_PEOPLE = replace(CONFIG, review_mention_people=(("Kai", "U01AAAA0001"), ("Nina", "U01BBBB0002")))
 URL = "https://github.com/Org/app/pull/7"
 
@@ -172,3 +172,16 @@ def test_a_dismissed_request_for_changes_drops_its_mark(tmp_path: Path) -> None:
     store_open_prs(conn, [make_pr(changes_requested_by=())], 501)
     digest = build_digest(conn, CONFIG, NOW)
     assert "app#7" in digest and "changes requested" not in digest
+
+
+def test_a_pr_waiting_over_a_week_starts_its_line_with_the_days_and_the_header_says_what_they_mean(
+    tmp_path: Path,
+) -> None:
+    conn = seed(tmp_path)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET first_seen_at = ? WHERE number = 10", (NOW - 8 * 86_400_000 - 5,))
+    lines = build_digest(conn, CONFIG_PEOPLE, NOW).splitlines()
+    assert lines[0] == "⏳ N days = waiting more than 7 days since it entered the queue"
+    assert [line for line in lines if line.startswith("⏳ *")] == [
+        f"⏳ *8 days* <{URL[:-1]}10|app#10> - Lonely - audience unknown"
+    ]

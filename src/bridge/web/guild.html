@@ -409,6 +409,7 @@ table.pipeline { width: 100%; min-width: 1330px; table-layout: fixed; border-col
 .pipeline td.pr .ref { font-weight: 600; color: var(--ink); }
 .pipeline td.pr .title { color: var(--soft); }
 .pipeline td.pr .mark { margin-left: 6px; color: var(--faint); }
+.pipeline td.pr .waiting-long { margin-right: 6px; color: var(--waiting); font-weight: 600; }
 .pipeline td.pr .mark.hold { color: var(--ink); }
 .pipeline td.pr .mark.asked { color: var(--you); font-weight: 600; }
 .pipeline td.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 14px; }
@@ -3159,6 +3160,11 @@ function renderQueueTableRow(pr) {
   row.append(rankCell);
   queueCell(row, pr.project_short || "", "project", pr.project);
   const name = el("td", "pr");
+  if (pr.waiting_days) {
+    const waiting = el("span", "waiting-long", "⏳ " + pr.waiting_days + " days");
+    waiting.title = "In the queue for more than a week: first seen " + fullTime(pr.first_seen_at);
+    name.append(waiting);
+  }
   name.append(linkTo(pr.url, pr.label, "ref"));
   const asked = queueAskedMark(pr);
   if (asked) name.append(asked);
