@@ -92,6 +92,8 @@ def test_url_status_reads_one_get() -> None:
         "Approved by sam on the call.",
         "Sam wants the export split.",
         "Это Sam решил.",
+        "Sam's answer is to drop the retry.",
+        "Per Sam\u2019s rule, only designed screens ship.",
     ],
 )
 def test_words_put_in_the_owners_mouth_without_a_source_are_found(text: str) -> None:
@@ -105,6 +107,10 @@ def test_words_put_in_the_owners_mouth_without_a_source_are_found(text: str) -> 
         "Sam approved it in message #24238.",
         "Sam said “admins only”.",
         "Covers Sam's asks one and two.",
+        "Sam's answer (Q#882): drop the retry.",
+        "Group 1 waits for Sam's OK.",
+        "List them in Sam's order.",
+        "Sam's laptop is asleep.",
         "Ask Sam through the assistant.",
         "Samuel decided this.",
         "We decided to retry twice.",
@@ -183,6 +189,10 @@ def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_p
         env=env, capture_output=True, text=True, timeout=30, check=False,
     )  # fmt: skip
     assert worker.returncode == 2 and "puts words in Sam's mouth" in worker.stderr
+    relayed = bridge_env.cli("send", "alex", "Sam's answer is to drop the retry.", pid=team.b)
+    assert relayed.returncode == 0 and "puts words in Sam's mouth" in relayed.stderr
+    sourced = bridge_env.cli("send", "alex", "Sam's answer (Q#882) is to drop the retry.", pid=team.b)
+    assert sourced.returncode == 0 and "mouth" not in sourced.stderr
     with bridge_env.connect() as db:
         assert db.execute("SELECT state FROM asks WHERE id = 1").fetchone()[0] == "in_progress"
     warned = team.guild("ask", "done", "1", "--claim", "REPRODUCED the retry bug on abc1234", pid=team.a)

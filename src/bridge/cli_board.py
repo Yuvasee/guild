@@ -64,7 +64,12 @@ from bridge.leads import find_lead_conversations, find_lead_of, is_conversation_
 from bridge.pages import NO_LINK_FLAG, find_unlinked_page_mention
 from bridge.pins import pin_link_once
 from bridge.registry import reconcile
-from bridge.review_doc_check import find_day_estimates, map_estimates_to_problem
+from bridge.review_doc_check import (
+    find_day_estimates,
+    find_unsourced_owner_words,
+    map_estimates_to_problem,
+    map_owner_words_to_refusal,
+)
 from bridge.watcher import (
     find_assistant_recipients,
     find_conversation_tab,
@@ -261,6 +266,10 @@ def cmd_send(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         raise UsageError(str(exc)) from exc
     nudge_recipients(recipients)
     print(f"#{result.message_id} {kind} → {', '.join(r.handle for r in recipients)}")
+    # A warning, not a refusal: relays of the owner's live words often cite no message id, and refusing them
+    # would block a few in every hundred sends.
+    if unsourced := find_unsourced_owner_words(str(args.text), config.owner_names):
+        print(f"warning: {map_owner_words_to_refusal(unsourced, config.owner_name)} Sent as written.", file=sys.stderr)
     print_wake_lines(conn, config, me, result.message_id, recipients)
     return 0
 

@@ -938,6 +938,9 @@ _ATTRIBUTION_VERBS = (
     r"(?:\b(?:decided|decides|approved|approves|asked|said|says|wants|wanted|requested)\b"
     r"|(?:решил|одобрил|просил|сказал|хочет|хотел)\w*)"
 )
+# Only nouns that name words already given: "OK", "go", "call" and "approval" mostly name one still awaited ("needs
+# Sam's OK"), and "order" also means a sequence ("in Sam's order").
+_OWNER_WORD_NOUNS = r"(?:answers?|decisions?|examples?|instructions?|picks?|repl(?:y|ies)|rules?|words)\b"
 # A negation or a condition makes a sentence too unclear to check: it may say something is still pending. In a
 # state claim it counts anywhere; in words put in the owner's mouth, only before the verb ("decided that ... will").
 HEDGE_RE = re.compile(
@@ -955,15 +958,18 @@ def split_sentences(text: str) -> list[str]:
 
 def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]:
     """Each sentence that says the owner decided, approved, asked, said or wants something, with the owner as who
-    did it ("Sam approved", "approved by Sam"), and no source: neither the Q#N of their answer, a message's id nor
-    their words in quotes. Any quote mark counts, as for decided blocks. A request to the owner ("I asked Sam"), a
-    negation or a condition before the verb ("Once Sam approves", "not yet approved by Sam") and a question pass."""
+    did it ("Sam approved", "approved by Sam", "Sam's answer"), and no source: neither the Q#N of their answer, a
+    message's id nor their words in quotes. Any quote mark counts, as for decided blocks. A request to the owner ("I
+    asked Sam"), a negation or a condition before the verb ("Once Sam approves", "not yet approved by Sam") and a
+    question pass."""
     names = [n for n in dict.fromkeys(n.strip() for n in owner_names) if n]
     if not names:
         return []
     owner = "(?<!\\w)(?:" + "|".join(re.escape(n) for n in names) + ")(?!\\w)"
     said_re = re.compile(
-        rf"{owner}(?:\s+{_AUXILIARY})*\s+{_ATTRIBUTION_VERBS}|{_ATTRIBUTION_VERBS}\s+by\s+{owner}", re.I
+        rf"{owner}(?:\s+{_AUXILIARY})*\s+{_ATTRIBUTION_VERBS}|{_ATTRIBUTION_VERBS}\s+by\s+{owner}"
+        rf"|{owner}['\u2019]s\s+{_OWNER_WORD_NOUNS}",
+        re.I,
     )
     return [
         " ".join(sentence.split())
@@ -978,8 +984,9 @@ def find_unsourced_owner_words(text: str, owner_names: "list[str]") -> list[str]
 def map_owner_words_to_refusal(sentences: "list[str]", owner: str) -> str:
     return (
         f"bridge: '{_shorten(sentences[0])}' puts words in {owner}'s mouth with no source. A sentence saying {owner} "
-        "decided, approved, asked, said or wants something carries the Q#N of the answer, the message it came in "
-        f"(message #N), or {owner}'s words in quotes; or say it as your own call."
+        f"decided, approved, asked, said or wants something, or naming {owner}'s answer, decision or rule, carries the "
+        f"Q#N of the answer, the message it came in (message #N), or {owner}'s words in quotes; or say it as your own "
+        "call."
     )
 
 
