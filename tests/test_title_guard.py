@@ -253,7 +253,10 @@ def test_new_issue_alone_lifts_only_the_card_check_of_a_linear_create(tmp_path: 
     config = map_toml_to_config({"autonomy": {"new_issue": new_issue}} if new_issue else {})
     tool = "mcp__claude_ai_Linear__save_issue"
     payload: dict[str, object] = {"session_id": "conv-t", "cwd": str(tmp_path), "tool_name": tool}
-    create = {**payload, "tool_input": {"title": "Bug", "team": "PROJ", "description": "Export fails"}}
+    create = {
+        **payload,
+        "tool_input": {"title": "Bug", "team": "PROJ", "project": "App", "description": "Export fails"},
+    }
     prefixed = {**payload, "tool_input": {"title": "🤖 Claude: Bug", "team": "PROJ", "description": "Basis: Q#4"}}
 
     unbased = find_text_denial(None, create, config)
@@ -269,7 +272,7 @@ def test_the_hook_denies_a_linear_create_without_a_basis_and_lets_the_rest_throu
     bridge_env: BridgeEnv, tmp_path: Path
 ) -> None:
     tool = "mcp__claude_ai_Linear__save_issue"
-    create: dict[str, object] = {"title": "Bug", "team": "PROJ", "description": "Export fails"}
+    create: dict[str, object] = {"title": "Bug", "team": "PROJ", "project": "App", "description": "Export fails"}
 
     denied = _run_guard(bridge_env, tmp_path, tool, create)
     based = _run_guard(bridge_env, tmp_path, tool, {**create, "description": "Export fails. Basis: Q#12"})
@@ -280,3 +283,18 @@ def test_the_hook_denies_a_linear_create_without_a_basis_and_lets_the_rest_throu
     assert "no new Linear issue without the owner's OK" in output["permissionDecisionReason"]
     assert "Q#N" in output["permissionDecisionReason"]
     assert based == "" and update == ""
+
+
+def test_a_linear_create_without_a_project_is_refused_and_an_update_is_not(tmp_path: Path) -> None:
+    tool = "mcp__claude_ai_Linear__save_issue"
+    config = map_toml_to_config({"autonomy": {"new_issue": "alone"}})
+    base: dict[str, object] = {"session_id": "conv-t", "cwd": str(tmp_path), "tool_name": tool}
+    create = {"title": "Bug", "team": "PROJ", "description": "Export fails"}
+
+    projectless = find_text_denial(None, {**base, "tool_input": create}, config)
+    blank = find_text_denial(None, {**base, "tool_input": {**create, "project": " "}}, config)
+    with_project = find_text_denial(None, {**base, "tool_input": {**create, "project": "App"}}, config)
+    update = find_text_denial(None, {**base, "tool_input": {"id": "PROJ-1", "description": "x"}}, config)
+
+    assert "needs a project" in projectless and "needs a project" in blank
+    assert with_project == "" and update == ""

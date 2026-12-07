@@ -2021,10 +2021,12 @@ def find_text_denial(
     """The refusals that need no bridge DB (conn only names the caller), so they hold when it cannot be read."""
     from bridge.title_guard import (
         CREATE_RULE,
+        PROJECT_RULE,
         find_leak_refusal,
         find_owner_label_writes,
         find_prefixed_linear_title,
         find_prefixed_titles,
+        find_projectless_linear_create,
         find_unbased_linear_create,
         find_unsourced_owner_refusal,
         map_label_write_to_denial,
@@ -2038,6 +2040,8 @@ def find_text_denial(
         return _deny(map_titles_to_denial([linear_title]))
     if config.autonomy_for("new_issue") == "ask" and find_unbased_linear_create(tool, tool_input):
         return _deny(CREATE_RULE)
+    if find_projectless_linear_create(tool, tool_input):
+        return _deny(PROJECT_RULE)
     cwd = _str(payload, "cwd") or os.getcwd()
     if unsourced := find_unsourced_owner_refusal(config, tool, tool_input, cwd, read_files=host_checkout is None):
         return _deny(unsourced)

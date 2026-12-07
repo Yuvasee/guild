@@ -316,12 +316,13 @@ def test_create_finds_team_and_project_and_keeps_the_description_unprefixed(monk
         create_issue(api, args(team="ACME", title="🤖 Claude: x", project=None, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
     none = FakeLinear({"teams(": {"teams": {"nodes": []}}})
     with pytest.raises(LinearCliError, match="no team with the key NOPE"):
-        create_issue(none, args(team="nope", title="x", project=None, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
+        create_issue(none, args(team="nope", title="x", project="Exports", description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
 
 
 def test_create_is_refused_without_the_owners_card_and_records_the_basis() -> None:
     created: dict[str, object] = {
         "teams(": {"teams": {"nodes": [{"id": "team-1"}]}},
+        "projects(": {"projects": {"nodes": [{"id": "proj-1"}]}},
         "issueCreate": {"issueCreate": {"success": True, "issue": {"identifier": "ACME-14", "url": "u"}}},
     }
     api = FakeLinear(created)
@@ -329,20 +330,29 @@ def test_create_is_refused_without_the_owners_card_and_records_the_basis() -> No
         with pytest.raises(LinearCliError, match="no new Linear issue without the owner's OK: pass --ok Q#N"):
             create_issue(api, args(team="acme", title="x", project=None, description=None, ok=ok), CONFIG)  # type: ignore[arg-type]
     assert api.calls == []
-    create_issue(api, args(team="acme", title="x", project=None, description="Why.", ok="Q#12"), CONFIG)  # type: ignore[arg-type]
+    create_issue(api, args(team="acme", title="x", project="Exports", description="Why.", ok="Q#12"), CONFIG)  # type: ignore[arg-type]
     assert api.calls[-1][1]["input"]["description"] == "Why.\n\nBasis: Q#12"  # type: ignore[index]
+
+
+def test_create_without_a_project_is_refused_before_any_call() -> None:
+    api = FakeLinear({})
+    for project in (None, ""):
+        with pytest.raises(LinearCliError, match="needs --project"):
+            create_issue(api, args(team="acme", title="x", project=project, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
+    assert api.calls == []
 
 
 def test_new_issue_alone_lifts_only_the_card_and_a_given_card_is_still_checked_and_recorded() -> None:
     created: dict[str, object] = {
         "teams(": {"teams": {"nodes": [{"id": "team-1"}]}},
+        "projects(": {"projects": {"nodes": [{"id": "proj-1"}]}},
         "issueCreate": {"issueCreate": {"success": True, "issue": {"identifier": "ACME-15", "url": "u"}}},
     }
     alone = replace(CONFIG, autonomy=MappingProxyType({"new_issue": "alone"}))
     api = FakeLinear(created)
-    create_issue(api, args(team="acme", title="x", project=None, description="Why.", ok=None), alone)  # type: ignore[arg-type]
+    create_issue(api, args(team="acme", title="x", project="Exports", description="Why.", ok=None), alone)  # type: ignore[arg-type]
     assert api.calls[-1][1]["input"]["description"] == "Why."  # type: ignore[index]
-    create_issue(api, args(team="acme", title="x", project=None, description=None, ok="Q#3"), alone)  # type: ignore[arg-type]
+    create_issue(api, args(team="acme", title="x", project="Exports", description=None, ok="Q#3"), alone)  # type: ignore[arg-type]
     assert api.calls[-1][1]["input"]["description"] == "Basis: Q#3"  # type: ignore[index]
     sent = len(api.calls)
     with pytest.raises(LinearCliError, match="pass --ok Q#N"):

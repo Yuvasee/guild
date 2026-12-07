@@ -198,6 +198,19 @@ def find_unbased_linear_create(tool: str, tool_input: dict[str, object]) -> bool
     )
 
 
+PROJECT_RULE = (
+    "bridge: a new Linear issue needs a project, or it shows on no project's page. Pick one the team already uses "
+    "(list_projects with the team) and pass it as project."
+)
+
+
+def find_projectless_linear_create(tool: str, tool_input: dict[str, object]) -> bool:
+    project = tool_input.get("project")
+    return (
+        tool in LINEAR_ISSUE_TOOLS and not tool_input.get("id") and not (isinstance(project, str) and project.strip())
+    )
+
+
 def map_titles_to_denial(titles: list[str]) -> str:
     shown = titles[0].strip().splitlines()[0][:120]
     return (

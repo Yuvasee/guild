@@ -60,7 +60,7 @@ def add_linear_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser
     p = linear_sub.add_parser("create", help="a new issue; prints its key and link. Search for a duplicate first")
     p.add_argument("--team", required=True, help="a team key, e.g. ACME")
     p.add_argument("--title", required=True)
-    p.add_argument("--project", help="the project's name")
+    p.add_argument("--project", help="the project's name, required: pick one the team already uses in Linear")
     p.add_argument("--description", help="its text, or - to read it from stdin")
     p.add_argument("--ok", help="the Q#N of the owner's card that approved it")
     p.set_defaults(func=run_linear, linear_run=create_issue)
@@ -140,6 +140,10 @@ def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> li
         basis = f"Basis: {args.ok}"
     else:
         raise LinearCliError("no new Linear issue without the owner's OK: pass --ok Q#N (their card)")
+    if not args.project:
+        raise LinearCliError(
+            "a new issue needs --project, or it shows on no project's page: pick one the team uses in Linear"
+        )
     team = str(args.team).upper()
     teams = _nodes(_get(api.query(_TEAM, {"key": team}), "teams"))
     if len(teams) != 1:
