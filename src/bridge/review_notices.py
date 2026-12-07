@@ -48,6 +48,7 @@ BOT_WAIT_OWNER_GRACE_MS = 60 * 60 * 1000
 BOT_WAIT_LINKS_MAX = 5
 BOT_ROUND_CAP = 3
 OVERLAP_KEY = "overlap:"
+OVERLAP_SEEN_KEY = "overlap-seen:"
 OVERLAP_PATHS_SHOWN = 3
 OVERLAP_NAME_MAX_CHARS = 120
 """A path or title in the overlap notice is cut to this, so the notice stays under the board's message limit."""
@@ -424,18 +425,37 @@ def tell_issue_missing(conn: sqlite3.Connection, config: Config, now: int) -> li
 
 def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """Two open PRs changing the same files: the owner of each is told once per pair, in one message when one owns
-    both. A PR with no owner yet waits for one; a pair that no longer overlaps is forgotten."""
+    both. A PR with no owner yet waits for one; a pair that no longer overlaps is forgotten. A pair is told only when
+    the poll before also found it: a PR opened on the default branch and retargeted seconds later shows its parent's
+    files until the next poll."""
     rows = conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall()
     by_ref = {str(r["ref"]): r for r in rows}
     overlaps = map_rows_to_overlaps(rows, config)
-    keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}": ((a, b), ref) for a, b in overlaps for ref in (a, b)}
+    seen_before = {
+        str(r[0]).removeprefix(OVERLAP_SEEN_KEY)
+        for r in conn.execute(
+            "SELECT key FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(OVERLAP_SEEN_KEY), OVERLAP_SEEN_KEY)
+        )
+    }
+    pairs_now = {f"{a}|{b}" for a, b in overlaps}
+    conn.executemany(
+        "DELETE FROM signal_posts WHERE key = ?", [(f"{OVERLAP_SEEN_KEY}{p}",) for p in seen_before - pairs_now]
+    )
+    conn.executemany(
+        "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
+        [(f"{OVERLAP_SEEN_KEY}{p}", now) for p in pairs_now - seen_before],
+    )
+    all_keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}" for a, b in overlaps for ref in (a, b)}
+    keys = {
+        f"{OVERLAP_KEY}{a}|{b}|{ref}": ((a, b), ref) for a, b in overlaps if f"{a}|{b}" in seen_before for ref in (a, b)
+    }
     told = {
         str(r[0])
         for r in conn.execute(
             "SELECT key FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(OVERLAP_KEY), OVERLAP_KEY)
         )
     }
-    conn.executemany("DELETE FROM signal_posts WHERE key = ?", [(key,) for key in told - keys.keys()])
+    conn.executemany("DELETE FROM signal_posts WHERE key = ?", [(key,) for key in told - all_keys])
     due: dict[tuple[tuple[str, str], str, str], tuple[Owner, list[str]]] = {}
     for key, (pair, ref) in keys.items():
         if key in told:
