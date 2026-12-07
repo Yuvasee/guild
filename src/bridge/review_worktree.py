@@ -1030,6 +1030,7 @@ def register_doc(
         limits,
         str(row["base"]),
         read_reader_rounds(str(source)),
+        config.doc_naming_check,
     )
     wt = Path(str(row["wt_path"])) if row["wt_path"] else None
     images = list_doc_images(text, source.parent)

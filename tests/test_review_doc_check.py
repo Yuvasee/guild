@@ -338,6 +338,45 @@ def test_a_doc_whose_first_reader_did_not_pass_is_refused() -> None:
     assert problems(make_top("<p>x.</p>", verified=cells)) == []
 
 
+NAMED = "<p>Naming check: passed; renamed <code>walk</code> to <code>read_all_rows</code>.</p>"
+
+
+def test_where_the_install_asks_a_doc_without_the_naming_check_line_under_checks_is_refused() -> None:
+    def naming(page: bytes) -> list[str]:
+        return find_doc_problems(page, False, "Sam", None, LIMITS, "main", CLEAN_ROUND, naming_check=True)
+
+    assert problems(make_top("<p>x.</p>")) == [], "off by default"
+    (refused,) = naming(make_top("<p>x.</p>"))
+    assert refused.startswith("Checks does not say 'naming check: passed'")
+    assert naming(make_top("<p>x.</p>", verified=PASSED + NAMED)) == []
+    assert naming(make_doc(last=NAMED)) == [], "anywhere in Checks, folds included"
+    assert len(naming(make_top(f"<p>x.</p>{NAMED}"))) == 1, "In short is not Checks"
+    assert map_toml_to_config({"doc_naming_check": True}).doc_naming_check
+
+
+def test_registration_and_the_lone_script_ask_for_the_naming_check_line_where_the_install_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    source = tmp_path / "doc.html"
+    record_reader_round(str(source), 1, [], "right")
+    naming_config = dataclasses.replace(REVIEWS_CONFIG, doc_naming_check=True)
+    source.write_bytes(make_doc())
+    with pytest.raises(DocError, match="naming check: passed"), transaction(conn):
+        register_doc(conn, naming_config, REF, source, NOW)
+    with transaction(conn):
+        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
+    source.write_bytes(make_doc(last=NAMED))
+    with transaction(conn):
+        register_doc(conn, naming_config, REF, source, NOW)
+    config_file = tmp_path / "config.toml"
+    config_file.write_text("doc_naming_check = true\n")
+    monkeypatch.setenv("BRIDGE_CONFIG", str(config_file))
+    done = run_standalone(tmp_path, make_doc(), "--pr", "7")
+    assert done.returncode == 1 and "naming check: passed" in done.stdout
+
+
 def test_the_limits_must_be_at_least_one() -> None:
     assert map_toml_to_config({"doc_sentence_max_words": 40}).doc_sentence_max_words == 40
     with pytest.raises(ValueError, match="doc_sentence_max_words must be at least 1"):
@@ -754,8 +793,8 @@ def test_the_checks_run_as_a_lone_script_find_what_registration_finds(
     done = run_standalone(tmp_path, make_doc(), "--repo", str(repo))
     assert (done.returncode, done.stdout.strip()) == (
         0,
-        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change (no guild config file "
-        "here); other PR numbers (pass --pr)",
+        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change and the naming check "
+        "line (no guild config file here); other PR numbers (pass --pr)",
     ), "a pass names each check it could not run"
     config = tmp_path / "config.toml"
     config.write_text("")
@@ -785,8 +824,8 @@ def test_the_lone_script_without_tomllib_or_with_a_bad_ui_setting_names_the_ui_c
 
     assert (done.returncode, done.stdout.strip()) == (
         0,
-        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change (reading guild's config "
-        "needs Python 3.11 or newer)",
+        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change and the naming check "
+        "line (reading guild's config needs Python 3.11 or newer)",
     ), "a python3 older than 3.11 still runs every other check"
     for bad in ('review_ui_paths = "src/app/run.py"', 'review_generated_files = [""]', "review_ui_paths = ["):
         config.write_text(bad + "\n")

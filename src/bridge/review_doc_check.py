@@ -85,6 +85,7 @@ _INLINE_TAGS = frozenset(
 _FIRST_READER_PASSED_RE = re.compile(
     r"\bfirst[- ]reader\b(?![^.;]*\b(?:not|never|failed|pending)\b)[^.;]*\b(?:pass|explain(?:s|ed)? right)", re.I
 )
+_NAMING_CHECK_PASSED_RE = re.compile(r"\bnaming check:\s*passed\b", re.I)
 # After this round, a reader's further findings are listed in the doc instead of rewritten away.
 READER_ROUND_CAP = 3
 _TOP_SECTIONS = ("short", "story", "changes")
@@ -650,6 +651,18 @@ def find_section_problems(body: DocBody, headings: list[str]) -> list[str]:
             "verdict"
         )
     return problems
+
+
+def find_naming_check_problems(body: DocBody) -> list[str]:
+    checks = next((text for name, text in body.sections.items() if _OWN_CHECKS_RE.match(name)), "")
+    if _NAMING_CHECK_PASSED_RE.search(checks):
+        return []
+    return [
+        f"{CHECKS} does not say 'naming check: passed': before registering, a fresh reader gets only the diff and "
+        "lists every name the PR adds or renames, with the codebase's existing term for it, whether it is plain "
+        f"common English and whether a new term is needed; rename what fails, then say it under {CHECKS} with the "
+        "renames made"
+    ]
 
 
 def find_layer_problems(body: DocBody, limits: "PlainLimits") -> list[str]:
@@ -1299,10 +1312,9 @@ def find_change_problems(
     return problems + find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
 
 
-def read_install_ui_settings() -> tuple[tuple[str, ...], tuple[str, ...]] | str:
-    """The install's review_ui_paths and review_generated_files, from the config file registration reads (its path as
-    bridge.config.config_path gives it, each a list of non-empty strings as bridge.config requires); otherwise why
-    they cannot be read here."""
+def read_install_config() -> dict[str, object] | str:
+    """The config file registration reads (its path as bridge.config.config_path gives it); otherwise why it cannot be
+    read here."""
     path = Path(os.environ.get("BRIDGE_CONFIG") or Path.home() / ".config/bridge/config.toml")
     if not path.is_file():
         return "no guild config file here"
@@ -1312,9 +1324,16 @@ def read_install_ui_settings() -> tuple[tuple[str, ...], tuple[str, ...]] | str:
         return "reading guild's config needs Python 3.11 or newer"
     try:
         with path.open("rb") as f:
-            raw = tomllib.load(f)
+            return tomllib.load(f)
     except (OSError, tomllib.TOMLDecodeError) as exc:
         return f"guild's config cannot be read: {exc}"
+
+
+def read_install_ui_settings(raw: dict[str, object] | str) -> tuple[tuple[str, ...], tuple[str, ...]] | str:
+    """The install's review_ui_paths and review_generated_files, each a list of non-empty strings as bridge.config
+    requires; otherwise why they cannot be read here."""
+    if isinstance(raw, str):
+        return raw
     settings: list[tuple[str, ...]] = []
     for key in ("review_ui_paths", "review_generated_files"):
         value: object = raw.get(key, [])
@@ -1921,6 +1940,7 @@ def find_doc_problems(
     limits: PlainLimits,
     base: str,
     rounds: list[tuple[int, list[str], str]],
+    naming_check: bool = False,
 ) -> list[str]:
     """What breaks the spec's order, plainness and Where to look rules, one plain line each. `files` holds every file
     and directory of the commit the doc describes; None when that commit cannot be read, so paths are not looked up."""
@@ -1944,6 +1964,8 @@ def find_doc_problems(
     body = read_doc_body(text)
     problems.extend(find_top_problems(body))
     problems.extend(find_section_problems(body, headings))
+    if naming_check:
+        problems.extend(find_naming_check_problems(body))
     top, verified = read_visible_top(page)
     problems.extend(find_story_problems(headings, top.story_steps))
     problems.extend(find_first_reader_problems(verified, rounds, text))
@@ -2247,8 +2269,17 @@ def main(argv: list[str] | None = None) -> int:
     # As registration does: the paths at the commit the doc names, else at the PR's head, here the checkout's.
     commit = read_doc_head(page) or "HEAD"
     files = list_files_at(args.repo, commit)
+    install_config = read_install_config()
+    naming_check = isinstance(install_config, dict) and install_config.get("doc_naming_check") is True
     problems = find_doc_problems(
-        page, args.owner_reviewed, "the owner", files, DEFAULT_LIMITS, args.base, read_reader_rounds(args.file)
+        page,
+        args.owner_reviewed,
+        "the owner",
+        files,
+        DEFAULT_LIMITS,
+        args.base,
+        read_reader_rounds(args.file),
+        naming_check,
     )
     if args.pr is not None:
         own_repo, _, own_number = args.pr.rpartition("#")
@@ -2256,9 +2287,12 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("--pr takes OWNER/REPO#N or N")
         problems.extend(find_other_pr_problems(page.decode("utf-8", "replace"), int(own_number), own_repo))
     not_run: list[str] = []
-    ui_settings = read_install_ui_settings()
+    ui_settings = read_install_ui_settings(install_config)
     if isinstance(ui_settings, str):
-        not_run.append(f"the screenshot and sandbox checks of a UI change ({ui_settings})")
+        skipped = "the screenshot and sandbox checks of a UI change"
+        if isinstance(install_config, str):
+            skipped += " and the naming check line"
+        not_run.append(f"{skipped} ({ui_settings})")
         problems.extend(find_data_image_problems(page.decode("utf-8", "surrogateescape")))
     else:
         text = page.decode("utf-8", "surrogateescape")

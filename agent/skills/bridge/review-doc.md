@@ -223,6 +223,10 @@ a line number after it (`run.py:40-52`) is fine.
   or whose **What else could break**, for a model / contract or new feature PR, has no Reuse line;
 - that has **Tests**, **Reviews** or **Verified and not verified** as an `h2`, no **Checks** `h2`, or no **Where to
   look** `h2`;
+- where the install sets `doc_naming_check`, whose **Checks** section (folds included) does not say
+  `naming check: passed`: before registering, a fresh reader gets only the diff and lists every name the PR adds or
+  renames, with the codebase's existing term for it, whether it is plain common English and whether a new term is
+  needed; the author renames what fails and lists the renames next to that line;
 - that has a **User story** anywhere but as the second `h2`, or whose story has fewer than three visible top-level
   items of a numbered list (`<ol>`; bullets, a table, a closed fold's body or a nested list do not count);
 - that has **Changes since the last review** before the owner's review or anywhere but last;
