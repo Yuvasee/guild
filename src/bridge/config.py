@@ -175,7 +175,8 @@ class Config:
     guard off. Leads, the assistant and bridge's own polling keep this reserve for themselves."""
     assistant_result_block: bool = False
     """The assistant's turn that ends with a link or a PR/issue key and posted nothing to the feed is blocked once, to
-    post a result or to `bridge post skip` it; off, it gets a hint at its next prompt."""
+    post a result or to `bridge post skip` it; a skip does not end a reply to the owner of more than three lines.
+    Off, it gets a hint at its next prompt."""
     review_post_dry_run: bool = True
     """Writes the Slack post to a log instead of sending it."""
     review_channel_id: str = ""
