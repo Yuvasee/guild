@@ -984,11 +984,11 @@ def test_linears_history_gives_the_newest_state_change(monkeypatch: pytest.Monke
 DAY = 24 * 3_600_000
 
 
-def in_progress(key: str, days_quiet: int, assignee: str | None = "Kai Doe") -> IssueInProgress:
-    return IssueInProgress(key, None, assignee, NOW - days_quiet * DAY)
+def in_progress(key: str, days_quiet: int, mine: bool = True) -> IssueInProgress:
+    return IssueInProgress(key, None, mine, NOW - days_quiet * DAY)
 
 
-def test_issues_in_progress_with_no_pr_and_quiet_7_days_are_listed_from_a_recent_sweep(
+def test_our_issues_in_progress_with_no_pr_and_quiet_7_days_are_listed_from_a_recent_sweep(
     conn: sqlite3.Connection,
 ) -> None:
     config = replace(CONFIG, issue_idle_list=True)
@@ -996,14 +996,15 @@ def test_issues_in_progress_with_no_pr_and_quiet_7_days_are_listed_from_a_recent
     linear.in_progress = [
         in_progress("PROJ-1", 30),
         in_progress("PROJ-5", 10),
-        in_progress("PROJ-7", 8, assignee=None),
+        in_progress("PROJ-7", 8),
+        in_progress("PROJ-8", 9, mine=False),
         in_progress("PROJ-6", 2),
     ]
     run_issue_sync(conn, config, NOW, dry_run=False, fetch_prs=lambda _c, _n: sweep_prs(), linear=linear)
     assert issue_sync.list_idle_issue_lines(conn, NOW) == [
-        "- PROJ-5, assignee Kai Doe, 10d",
-        "- PROJ-7, no lead's project, no assignee, 8d",
-    ], "PROJ-1 has an open PR; PROJ-6 changed 2 days ago"
+        "- PROJ-5, no lead's project, 10d",
+        "- PROJ-7, no lead's project, 8d",
+    ], "PROJ-1 has an open PR; PROJ-8 is a colleague's, whose PRs are not read; PROJ-6 changed 2 days ago"
     assert issue_sync.list_idle_issue_lines(conn, NOW + 3 * 3_600_000) == [], "no sweep for 3 h: rows are old news"
 
 
@@ -1016,13 +1017,13 @@ def test_a_failed_read_keeps_the_last_rows_and_with_the_key_off_nothing_is_read(
     failed = run_issue_sync(conn, config, NOW + 1000, dry_run=False, fetch_prs=lambda _c, _n: [], linear=linear)
     off = run_issue_sync(conn, CONFIG, NOW + 2000, dry_run=False, fetch_prs=lambda _c, _n: [], linear=linear)
     assert [s.key for s in failed.errors] == ["in progress"] and not off.errors
-    assert issue_sync.list_idle_issue_lines(conn, NOW + 2000) == ["- PROJ-5, assignee Kai Doe, 10d"]
+    assert issue_sync.list_idle_issue_lines(conn, NOW + 2000) == ["- PROJ-5, no lead's project, 10d"]
 
 
 def test_linear_is_asked_for_the_issues_in_progress_page_by_page(monkeypatch: pytest.MonkeyPatch) -> None:
     pages = [
         {"issues": {"nodes": [{"identifier": "PROJ-5", "updatedAt": "2026-11-20T09:00:00.000Z",
-                               "assignee": {"name": "Kai Doe"}, "project": {"name": "Shop"}}],
+                               "assignee": {"isMe": True}, "project": {"name": "Shop"}}],
                     "pageInfo": {"hasNextPage": True, "endCursor": "c1"}}},
         {"issues": {"nodes": [{"identifier": "PROJ-6", "updatedAt": "2026-11-21T09:00:00.000Z", "assignee": None,
                                "project": None}], "pageInfo": {"hasNextPage": False}}},
@@ -1036,7 +1037,7 @@ def test_linear_is_asked_for_the_issues_in_progress_page_by_page(monkeypatch: py
     monkeypatch.setattr(issue_sync.LinearApi, "query", answer)
     found = issue_sync.LinearApi("key").fetch_issues_in_progress(("PROJ",))
     assert found == [
-        IssueInProgress("PROJ-5", "Shop", "Kai Doe", 1_795_165_200_000),
-        IssueInProgress("PROJ-6", None, None, 1_795_251_600_000),
+        IssueInProgress("PROJ-5", "Shop", True, 1_795_165_200_000),
+        IssueInProgress("PROJ-6", None, False, 1_795_251_600_000),
     ]
     assert [a["after"] for a in asked] == [None, "c1"] and asked[0]["state"] == "In Progress"

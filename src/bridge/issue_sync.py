@@ -107,7 +107,7 @@ query($teams: [String!], $state: String!, $after: String) {{
     filter: {{ team: {{ key: {{ in: $teams }} }}, state: {{ name: {{ eqIgnoreCase: $state }} }} }}
   ) {{
     pageInfo {{ hasNextPage endCursor }}
-    nodes {{ identifier updatedAt assignee {{ name }} project {{ name }} }}
+    nodes {{ identifier updatedAt assignee {{ isMe }} project {{ name }} }}
   }}
 }}
 """
@@ -171,7 +171,8 @@ class Evidence:
 class IssueInProgress:
     key: str
     project: str | None
-    assignee: str | None
+    assigned_to_me: bool
+    """Assigned to the Linear key's account: the account our PRs are opened under."""
     updated_at: int
     """Linear's last change to the issue: a comment, an edit or a move."""
 
@@ -551,8 +552,9 @@ def record_issues_without_prs(
     now: int,
     report: SyncReport,
 ) -> None:
-    """Each issue In Progress that no open or merged PR of the window names, with its assignee and Linear's last
-    change, for the assistant's daily list; the sweep's time beside them. A failed read keeps the last rows."""
+    """Each issue In Progress assigned to us that no open or merged PR of the window names, with Linear's last change,
+    for the assistant's daily list; the sweep's time beside them. A failed read keeps the last rows. Only our own
+    issues: the PRs read are only those of our account, so a colleague's PR would not be seen."""
     try:
         issues = linear.fetch_issues_in_progress(config.issue_prefixes)
     except LinearError as exc:
@@ -560,12 +562,16 @@ def record_issues_without_prs(
         _log_failure(False, f"issue sync: reading the issues In Progress failed: {exc}")
         return
     store_issue_projects(conn, {i.key: i.project for i in issues}, now)
-    without = [i for i in issues if not any(p.state in ("OPEN", "MERGED") for p in evidence.get(i.key, Evidence()).prs)]
+    without = [
+        i
+        for i in issues
+        if i.assigned_to_me and not any(p.state in ("OPEN", "MERGED") for p in evidence.get(i.key, Evidence()).prs)
+    ]
     with transaction(conn):
         conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(ISSUE_IDLE_KEY), ISSUE_IDLE_KEY))
         conn.executemany(
             "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
-            [(f"{ISSUE_IDLE_KEY}{i.key}|{i.assignee or ''}", i.updated_at) for i in without],
+            [(f"{ISSUE_IDLE_KEY}{i.key}", i.updated_at) for i in without],
         )
         conn.execute(
             "INSERT OR REPLACE INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
@@ -574,8 +580,8 @@ def record_issues_without_prs(
 
 
 def list_idle_issue_lines(conn: sqlite3.Connection, now: int) -> list[str]:
-    """For the assistant's daily list: each issue In Progress with no open or merged PR naming it and no change in
-    Linear for 7 days, oldest first, with the lead whose project holds it, else its assignee."""
+    """For the assistant's daily list: each of our issues In Progress with no open or merged PR naming it and no change
+    in Linear for 7 days, oldest first, with the lead whose project holds it."""
     read = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (ISSUE_IDLE_READ_KEY,)).fetchone()
     if read is None or now - int(read["posted_at"]) > ISSUE_IDLE_READ_WITHIN_MS:
         return []
@@ -584,15 +590,9 @@ def list_idle_issue_lines(conn: sqlite3.Connection, now: int) -> list[str]:
         "SELECT key, posted_at FROM signal_posts WHERE substr(key, 1, ?) = ? AND posted_at <= ? ORDER BY posted_at",
         (len(ISSUE_IDLE_KEY), ISSUE_IDLE_KEY, now - ISSUE_IDLE_LISTED_MS),
     ):
-        key, assignee = str(row["key"]).removeprefix(ISSUE_IDLE_KEY).split("|", 1)
+        key = str(row["key"]).removeprefix(ISSUE_IDLE_KEY)
         owner = find_domain_owner(conn, key)
-        who = (
-            f"{owner.lead.display_name}'s project"
-            if owner
-            else f"assignee {assignee}"
-            if assignee
-            else "no lead's project, no assignee"
-        )
+        who = f"{owner.lead.display_name}'s project" if owner else "no lead's project"
         lines.append(f"- {key}, {who}, {(now - int(row['posted_at'])) // (24 * 3_600_000)}d")
     return lines
 
@@ -1152,12 +1152,12 @@ class LinearApi:
                 key, updated = _dig(node, "identifier"), _dig(node, "updatedAt")
                 if not (isinstance(key, str) and isinstance(updated, str)):
                     continue
-                project, assignee = _dig(node, "project", "name"), _dig(node, "assignee", "name")
+                project = _dig(node, "project", "name")
                 found.append(
                     IssueInProgress(
                         key,
                         project if isinstance(project, str) and project else None,
-                        assignee if isinstance(assignee, str) and assignee else None,
+                        _dig(node, "assignee", "isMe") is True,
                         int(datetime.fromisoformat(updated).timestamp() * 1000),
                     )
                 )

@@ -1,10 +1,13 @@
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 from test_reviews import CONFIG, add_lead, add_session, make_pr, setup_pr
 
+from bridge import asks, pages
 from bridge.asks import add_ask
 from bridge.db import transaction
 from bridge.review_classify import HOUR_MS
@@ -302,3 +305,39 @@ def test_gates_and_asks_share_one_daily_message(tmp_path: Path) -> None:
     [(_, body)] = run(conn, config, 4 * DAY_MS)
     assert body.startswith("PRs ready on GitHub but held out of the owner's review order for over 24 h:\n- ")
     assert "\nAsks with no note or state change for 3 days:\n- #1 alex" in body
+
+
+def test_a_long_section_cannot_hide_the_others_and_each_says_where_the_rest_are(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    config = replace(CONFIG, review_gate_list=True, ask_idle_list=True)
+    prs = [
+        make_pr(ref=f"pr:Org/app#{n}", number=n, url=f"https://x/{n}", checks="FAILURE", bot_cleared=True)
+        for n in range(10, 80)
+    ]
+    with transaction(conn):
+        store_open_prs(conn, prs, 900)
+        for n in range(60):
+            add_ask(conn, "alex", "aide", f"words {n}", "tab", [], 0)
+        conn.execute("UPDATE asks SET wait_on = 'release' WHERE id > 10")
+    run(conn, config, 1000)
+    [(_, body)] = run(conn, config, 1000 + 4 * DAY_MS)
+    assert len(body) <= 2000
+    assert "more: guild review list shows every one\nAsks with no note or state change for 3 days:\n- #1 alex" in body
+    assert "\n- waiting on release (50): #11 alex" in body and "\n- waiting on release (50): #31 alex" in body
+
+
+def test_a_page_link_cut_in_an_asks_words_does_not_stop_the_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unready(_conn: Any, text: str) -> list[str]:
+        return [slug for slug in re.findall(r"/p/([\w-]+)", text) if slug != "export-dashboard"]
+
+    monkeypatch.setattr(pages, "find_unready_citations", unready)
+    monkeypatch.setattr(asks, "find_unready_citations", unready)
+    conn = setup_pr(tmp_path)
+    words = "Please finish the export settings, then check every one of the screens in /p/export-dashboard"
+    with transaction(conn):
+        add_session(conn, "c-aide", "aide")
+        add_ask(conn, "alex", "aide", words, "tab", [], 0)
+    [(_, body)] = run(conn, replace(CONFIG, ask_idle_list=True), 4 * DAY_MS)
+    assert body.endswith("in (page ex, no local file)…")

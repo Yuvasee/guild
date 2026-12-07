@@ -10,6 +10,7 @@ from bridge.board import (
     BODY_MAX_CHARS,
     SYSTEM_CONVERSATION,
     AddressError,
+    MessageStateError,
     Party,
     Recipient,
     resolve_handle,
@@ -675,30 +676,41 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
     last = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (STALE_LIST_KEY,)).fetchone()
     if last is not None and now - int(last["posted_at"]) < STALE_LIST_EVERY_MS:
         return []
-    sections: list[tuple[str, list[str]]] = []
+    sections: list[tuple[str, list[str], str]] = []
     if config.review_gate_list:
         sections.append(
             (
                 f"PRs ready on GitHub but held out of {config.owner_name}'s review order for over 24 h:",
                 list_old_gate_lines(conn, config, now),
+                "more: guild review list shows every one",
             )
         )
     if config.issue_idle_list:
         sections.append(
-            ("Issues In Progress with no PR and no change in Linear for 7 days:", list_idle_issue_lines(conn, now))
+            (
+                "Your issues In Progress with no PR and no change in Linear for 7 days:",
+                list_idle_issue_lines(conn, now),
+                "more, each newer than those above",
+            )
         )
     if config.ask_idle_list:
         sections.append(
-            ("Asks with no note or state change for 3 days:", list_idle_ask_lines(conn, config.owner_name, now))
+            (
+                "Asks with no note or state change for 3 days:",
+                list_idle_ask_lines(conn, config.owner_name, now),
+                "more: guild ask list shows every one",
+            )
         )
-    lines = [line for head, found in sections if found for line in (head, *found)]
-    if not lines:
+    found = [section for section in sections if section[1]]
+    if not found:
         return []
-    text, _ = _fit_lines(lines[0], lines[1:], "more: guild review list shows every one")
+    # Each section gets an equal share, so a long one cannot hide the others.
+    share = (BODY_MAX_CHARS - len(found) + 1) // len(found)
+    text = "\n".join(_fit_lines(head, lines, rest, share)[0] for head, lines, rest in found)
     try:
         message_id, recipient = send_to_handle(conn, config.assistant_handle, text, now)
-    except AddressError as exc:
-        print(f"stale list: nobody to tell: {exc}", flush=True)
+    except (AddressError, MessageStateError) as exc:
+        print(f"stale list: not sent: {exc}", flush=True)
         return []
     record_signal_post(conn, STALE_LIST_KEY, message_id, now)
     return [(message_id, recipient)]
@@ -721,15 +733,16 @@ def list_old_gate_lines(conn: sqlite3.Connection, config: Config, now: int) -> l
     return lines
 
 
-def _fit_lines(head: str, lines: list[str], rest: str) -> tuple[str, int]:
-    """The head and, each cut to a line's limit, as many lines as fit the board's message limit, the rest counted with
-    what happens to them; and how many lines it shows."""
-    lines = [line if len(line) <= NOTICE_LINE_MAX_CHARS else line[: NOTICE_LINE_MAX_CHARS - 1] + "…" for line in lines]
+def _fit_lines(head: str, lines: list[str], rest: str, limit: int = BODY_MAX_CHARS) -> tuple[str, int]:
+    """The head and, each cut to a line's limit, as many lines as fit `limit`, the rest counted with what happens to
+    them; and how many lines it shows. The cut leaves room for the head, one line and the count."""
+    longest = min(NOTICE_LINE_MAX_CHARS, limit - len(head) - len(rest) - 20)
+    lines = [line if len(line) <= longest else line[: longest - 1] + "…" for line in lines]
     shown = 0
     while shown < len(lines):
         hidden = len(lines) - shown - 1
         more = f"\n…and {hidden} {rest}" if hidden else ""
-        if len("\n".join([head, *lines[: shown + 1]])) + len(more) > BODY_MAX_CHARS:
+        if len("\n".join([head, *lines[: shown + 1]])) + len(more) > limit:
             break
         shown += 1
     hidden = len(lines) - shown

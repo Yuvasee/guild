@@ -238,10 +238,12 @@ class Config:
     review_stale_drafts: bool = False
     """A GitHub draft with no push, comment or edit for 7 days is told once to its lead: finish or close."""
     issue_idle_list: bool = False
-    """The issue sweep also reads the issues In Progress, and the assistant's daily list names those with no open or
-    merged PR naming them and no change in Linear for 7 days."""
+    """The issue sweep also reads the issues In Progress, and the assistant's daily list names ours with no open or
+    merged PR naming them and no change in Linear for 7 days. The daily list goes out from the review poll, which runs
+    only with review_org and review_author set."""
     ask_idle_list: bool = False
-    """The assistant's daily list also names every live ask with no note or state change for 3 days."""
+    """The assistant's daily list also names every live ask with no note or state change for 3 days; it goes out from
+    the review poll, which runs only with review_org and review_author set."""
     linear_require_project: bool = False
     """A new Linear issue without a project is refused (the save_issue hook and guild linear create); off by default."""
     grooming_states: tuple[str, ...] = ()

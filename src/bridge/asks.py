@@ -620,6 +620,7 @@ def convert_ms_to_day(ms: int) -> str:
 
 ASK_IDLE_LISTED_MS = 3 * DAY_MS
 ASK_IDLE_WORDS_CHARS = 80
+ASK_IDLE_IDS_PER_LINE = 20
 
 
 def list_idle_ask_lines(conn: sqlite3.Connection, owner_name: str, now: int) -> list[str]:
@@ -636,7 +637,8 @@ def list_idle_ask_lines(conn: sqlite3.Connection, owner_name: str, now: int) -> 
     asks = [map_row_to_ask(r) for r in rows]
     lines = [
         f"- #{a.id} {a.owner}, {a.state.replace('_', ' ')}, {(now - a.updated_at) // DAY_MS}d: "
-        + _cut(map_words_to_sendable(conn, a.summary or a.words), ASK_IDLE_WORDS_CHARS)
+        # Cut first: a cut can break a page link, and the board refuses a message citing a page that opens nothing.
+        + map_words_to_sendable(conn, _cut(a.summary or a.words, ASK_IDLE_WORDS_CHARS))
         for a in asks
         if a.wait_on is None
     ]
@@ -645,7 +647,11 @@ def list_idle_ask_lines(conn: sqlite3.Connection, owner_name: str, now: int) -> 
         if a.wait_on is not None:
             on = owner_name if a.wait_on == "owner" else a.wait_on
             waiting.setdefault(on, []).append(f"#{a.id} {a.owner}")
-    lines += [f"- waiting on {on} ({len(ids)}): {', '.join(ids)}" for on, ids in sorted(waiting.items())]
+    lines += [
+        f"- waiting on {on} ({len(ids)}): {', '.join(ids[start : start + ASK_IDLE_IDS_PER_LINE])}"
+        for on, ids in sorted(waiting.items())
+        for start in range(0, len(ids), ASK_IDLE_IDS_PER_LINE)
+    ]
     return lines
 
 
