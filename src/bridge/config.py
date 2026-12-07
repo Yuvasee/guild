@@ -65,6 +65,9 @@ class RestrictedPath:
     """A repo-relative file or directory another team owns, e.g. services/pricing/."""
     label: str
     owner: str
+    refusal: str = ""
+    """When set, the area is closed and this text is its refusal: a PR into it opens only as a draft and merges only
+    with an approval waiver; no why or OK opens it."""
 
     def covers(self, file: str) -> bool:
         prefix = self.path.strip("/")
@@ -804,7 +807,12 @@ def map_table_to_restricted_path(table: dict[str, object]) -> RestrictedPath:
     normal = PurePosixPath(path).as_posix().strip("/")
     if normal in ("", ".") or not label or not owner or path.startswith("/") or ".." in normal.split("/"):
         raise ValueError("each [[restricted_paths]] needs a repo-relative path, a label and an owner")
-    return RestrictedPath(path=normal + "/" if path.endswith("/") else normal, label=label, owner=owner)
+    return RestrictedPath(
+        path=normal + "/" if path.endswith("/") else normal,
+        label=label,
+        owner=owner,
+        refusal=_str(table, "refusal", "").strip(),
+    )
 
 
 def map_table_to_link(table: dict[str, object]) -> PageLink:

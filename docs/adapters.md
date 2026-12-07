@@ -259,6 +259,20 @@ auto_merge_decision = "Q#41"              # your decision that set that rule, ci
 auto_merge_failures_to = "lead-x"         # told of a failed auto-merge, a failing review poll, a review stalled by bridge itself (not one only waiting on its owner) or a serve loop; default: the assistant
 ```
 
+**Another team's code** (`[[restricted_paths]]`, none by default): a `gh pr create`, a body edit and a merge of a
+PR changing a path listed here are refused until its body has a `<label>: why` section of 1-5 lines and `OK: #N`,
+N a bridge message from the assistant saying OK. With `refusal` set the area is closed: a `gh pr create` (here or on
+a worker host, from the files its gbridge reports) and a merge or auto-merge are refused with that text until the
+body has a line `Area waiver: Q#N`, N your answered decision or blocked post; the answer itself is not read.
+
+```toml
+[[restricted_paths]]
+path = "services/pricing/"
+label = "Pricing service"
+owner = "Sam"
+refusal = "Sam's area: file an issue for Sam instead; a PR here needs your waiver"
+```
+
 **House texts** (`overlay_dir`): one `<slot>.md` per slot replaces or adds a passage of the roles and briefs. A
 missing file keeps the generic text, or drops the line. `{owner}` and `{assistant}` are filled in where noted.
 

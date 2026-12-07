@@ -25,10 +25,16 @@ from bridge.colleague_comments import SUBSTANTIVE, list_unhandled_colleague_comm
 from bridge.config import Config
 from bridge.domains import find_issue_keys
 from bridge.gitinfo import RepoFacts, read_repo_facts
-from bridge.guard import SHELL_KEYWORDS, SHELLS, RepoReader, Target, segment_command
+from bridge.guard import SHELL_KEYWORDS, SHELLS, HostRepoReader, RepoReader, Target, segment_command
 from bridge.leads import find_lead_name_of_conversation
 from bridge.refs import names_issue, needs_issue
-from bridge.restricted import find_restricted_block, find_session_surface, list_touched, map_row_to_files
+from bridge.restricted import (
+    find_closed_area_block,
+    find_restricted_block,
+    find_session_surface,
+    list_touched,
+    map_row_to_files,
+)
 from bridge.review_doc_check import find_unsourced_owner_words, map_owner_words_to_refusal
 
 _HEREDOC_SUBSTITUTION_RE = re.compile(r"^\$\(\s*cat\s+<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n\s*\2\s*\)$", re.DOTALL)
@@ -587,10 +593,20 @@ def _check_pr_restricted(
         return None
     # A create without one fills its body from commits the guard does not read: it is judged as empty.
     body = _read_body(values, call.directory, command)
-    if not body.known:
-        return None
     facts = read_repo(call.directory) if call.directory else None
     branch = facts.branch if facts and not call.branch_moved else None
+    files: list[str] = []
+    if positional[1] != "edit":
+        listed = _list_create_files(call, values, facts, read_repo, command, deadline)
+        if listed is None:
+            return None
+        files, branch = listed
+        if closed := find_closed_area_block(conn, config, list_touched(config, files), body.text):
+            return f"bridge: {closed}" if body.known else f"bridge: {closed} {_UNREAD_BODY_HINT}"
+        if not command:
+            return None  # a host's create is judged for closed areas only, as the why-and-OK rule never read one
+    if not body.known:
+        return None
     if positional[1] == "edit":
         selector = positional[2] if len(positional) > 2 else branch
         repo = _read_repo(values.get("repo", [])[-1:] or [call.env.get("GH_REPO", "")], facts)
@@ -601,24 +617,45 @@ def _check_pr_restricted(
             return None
         files = map_row_to_files(row)
         branch = str(row["head"])
-    else:
-        if not command or call.directory is None or call.branch_moved:
-            return None
-        heads = values.get("head")
-        head = heads[-1] if heads else None
-        # A fork's branch (owner:branch) is not this checkout's.
-        if (head and (":" in head or _is_shell_value(head))) or any(_is_shell_value(b) for b in values.get("base", [])):
-            return None
-        listed = _list_changed_files(call.directory, values.get("base", [""])[-1], head, deadline)
-        if listed is None:
-            return None
-        files, branch = listed, head or branch
     touched = list_touched(config, files)
     if not touched:
         return None
     surface = find_session_surface(conn, conversation_id)
     block = find_restricted_block(conn, config, touched, body.text, branch, surface)
     return f"bridge: {block}" if block else None
+
+
+_UNREAD_BODY_HINT = (
+    "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "
+    "plain --body."
+)
+
+
+def _list_create_files(
+    call: "_GhCall",
+    values: dict[str, list[str]],
+    facts: RepoFacts | None,
+    read_repo: RepoReader,
+    command: str,
+    deadline: float,
+) -> tuple[list[str], str | None] | None:
+    """The files a gh pr create would open its PR with, and its branch; None when the guard cannot tell. Here git
+    reads the checkout; for a host worker, its gbridge's report, counted from the default branch."""
+    if call.directory is None or call.branch_moved:
+        return None
+    heads = values.get("head")
+    head = heads[-1] if heads else None
+    # A fork's branch (owner:branch) is not this checkout's.
+    if (head and (":" in head or _is_shell_value(head))) or any(_is_shell_value(b) for b in values.get("base", [])):
+        return None
+    if command:
+        listed = _list_changed_files(call.directory, values.get("base", [""])[-1], head, deadline)
+    elif isinstance(read_repo, HostRepoReader) and facts and head in (None, facts.branch):
+        reported = read_repo.read_changed_files(call.directory)
+        listed = list(reported) if reported is not None else None
+    else:
+        return None
+    return None if listed is None else (listed, head or (facts.branch if facts else None))
 
 
 def _list_changed_files(directory: str, base: str, head: str | None, deadline: float) -> list[str] | None:

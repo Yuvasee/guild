@@ -117,7 +117,13 @@ def map_json_to_host_checkouts(raw: object, git: object, cwd: str) -> list[HostC
             listed = (
                 tuple(d for d in cast(list[object], dirty) if isinstance(d, str)) if isinstance(dirty, list) else None
             )
-            found.append(HostCheckout(directory, facts, real_root, empty, listed))
+            raw_changed = data.get("changed_files")
+            changed = (
+                tuple(f for f in cast(list[object], raw_changed) if isinstance(f, str))
+                if isinstance(raw_changed, list)
+                else None
+            )
+            found.append(HostCheckout(directory, facts, real_root, empty, listed, changed))
     return found
 
 

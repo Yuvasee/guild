@@ -200,6 +200,8 @@ class HostCheckout:
     """For a push command: raw diffs of the empty files the checkout's branch adds, per remote commit it builds on."""
     dirty: tuple[str, ...] | None = None
     """For a git checkout or restore: up to 5 tracked files with uncommitted changes, () if clean, None if unread."""
+    changed_files: tuple[str, ...] | None = None
+    """For a gh pr create: the files a PR from it would change since the default branch; None if unread."""
 
 
 @dataclass(frozen=True)
@@ -230,10 +232,18 @@ class HostRepoReader:
         return None
 
     def read_dirty(self, directory: str) -> tuple[str, ...] | None:
+        checkout = self._find_checkout(directory)
+        return checkout.dirty if checkout else None
+
+    def read_changed_files(self, directory: str) -> tuple[str, ...] | None:
+        checkout = self._find_checkout(directory)
+        return checkout.changed_files if checkout else None
+
+    def _find_checkout(self, directory: str) -> HostCheckout | None:
         if self(directory) is None:
             return None
         path = PurePosixPath(os.path.normpath(directory))
-        return next((c.dirty for c in self.checkouts if PurePosixPath(os.path.normpath(c.directory)) == path), None)
+        return next((c for c in self.checkouts if PurePosixPath(os.path.normpath(c.directory)) == path), None)
 
 
 def _is_under(path: str, roots: tuple[str, ...]) -> bool:
@@ -1454,7 +1464,8 @@ def find_live_restricted_block(
         body = read_body(str(row["repo"]), int(row["number"]))
     except GitHubError as exc:
         return (
-            f"it changes another team's code and its body, which must carry a why and an OK, could not be read ({exc})"
+            f"it changes another team's code and its body, which must carry a why and an OK or an area waiver, could "
+            f"not be read ({exc})"
         )
     block = find_pr_restricted_block(conn, config, row, body)
     return block.rstrip(".") if block else None

@@ -77,6 +77,7 @@ LOCAL_GIT_TIMEOUT_S = 3
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 _PUSH_RE = re.compile(r"\bpush\b")
+PR_CREATE_RE = re.compile(r"\bpr\b.*\b(?:create|new)\b", re.S)
 
 
 class GuardDeadline(Exception):
@@ -464,6 +465,8 @@ def read_guard_checkouts(
             entry = {**facts, "dir": directory, "real_root": real_root}
             if facts["branch"] and _PUSH_RE.search(command):
                 entry["empty_diffs"] = read_empty_diffs(directory, facts["branch"])
+            if PR_CREATE_RE.search(command) and (changed := read_changed_files(directory)) is not None:
+                entry["changed_files"] = changed
             if _OVERWRITE_RE.search(command):
                 done = run_local_git(directory, "status", "--porcelain", "--untracked-files=no")
                 if done is not None and done.returncode == 0:
@@ -502,6 +505,21 @@ def read_empty_diffs(directory: str, branch: str) -> list[str]:
                 kept.append(f"{meta}\0{path}\0")
         diffs.append("".join(kept))
     return diffs
+
+
+def read_changed_files(directory: str) -> list[str] | None:
+    """The files a PR from this checkout would change since the default branch: its commits, and the index and
+    working tree for a commit earlier in the same command; a revert left uncommitted hides no committed file."""
+    for ref in ("origin/HEAD", "origin/main", "origin/master"):
+        found: set[str] = set()
+        for span in (["--merge-base", ref], ["--cached", "--merge-base", ref], [f"{ref}...HEAD"]):
+            done = run_local_git(directory, "diff", "--name-only", "-z", "--no-renames", "--no-relative", *span, "--")
+            if done is None or done.returncode != 0:
+                break
+            found.update(name for name in done.stdout.split("\0") if name)
+        else:
+            return sorted(found)
+    return None
 
 
 def read_real_roots(home: Path) -> dict[str, str]:

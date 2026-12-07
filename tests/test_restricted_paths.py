@@ -15,14 +15,16 @@ from test_reviews import REF, add_session, make_pr
 
 from bridge.config import RestrictedPath, map_toml_to_config
 from bridge.db import connect, transaction
+from bridge.gbridge import PR_CREATE_RE, read_changed_files
 from bridge.gitinfo import RepoFacts
-from bridge.guard import Target, find_merge_blocks
+from bridge.guard import HostCheckout, HostRepoReader, RepoReader, Target, find_merge_blocks, make_host_repo_reader
 from bridge.hooks import handle_pre_tool_use
 from bridge.restricted import is_ok_message
 from bridge.review_github import GitHubError
 from bridge.review_queue import map_db_to_reviews
 from bridge.reviews import store_open_prs
 from bridge.title_guard import find_restricted_path_refusal
+from bridge.worker_api import map_json_to_host_checkouts
 
 PRICING = RestrictedPath(path="services/pricing/", label="Pricing service", owner="Mira")
 CONFIG = replace(REVIEW_CONFIG, restricted_paths=(PRICING,), assistant_handle="aide")
@@ -318,3 +320,129 @@ def test_an_ok_follows_the_conversation_it_went_to_not_a_handle_passed_on(tmp_pa
     to_old_holder = send(conn, "aide", "OK", "worker", conversation="c-before")
     command = f"gh pr create -t Round -F {body_file(tmp_path, WHY + f'OK: #{to_old_holder}')}"
     assert refusal(conn, command, checkout) is not None
+
+
+CLOSED = RestrictedPath(
+    path="services/pricing/", label="Pricing service", owner="Mira", refusal="Mira's area: file an issue for her."
+)
+CLOSED_CONFIG = replace(CONFIG, restricted_paths=(CLOSED,))
+CLOSED_REFUSAL = (
+    "bridge: this PR changes services/pricing/: Mira's area: file an issue for her. A PR here needs a line "
+    f"'Area waiver: Q#N' in its body, Q#N {CLOSED_CONFIG.owner_name}'s answered decision allowing it."
+)
+
+
+def add_decision(conn: sqlite3.Connection, number: int, answer: str | None, kind: str = "decision") -> None:
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO user_items (id, created_at, severity, text, source, kind, answer) "
+            "VALUES (?, 0, 'action', 'A PR into services/pricing?', 'agent', ?, ?)",
+            (number, kind, answer),
+        )
+
+
+def closed_refusal(
+    conn: sqlite3.Connection, command: str, directory: Path, read_repo: RepoReader | None = None, local: bool = True
+) -> str | None:
+    facts = RepoFacts(str(directory), "dev/x", {"origin": "Org/app"})
+    reader: RepoReader = read_repo if read_repo is not None else (lambda _d: facts)
+    return find_restricted_path_refusal(conn, CLOSED_CONFIG, command, str(directory), "c-worker", reader, local)
+
+
+def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_decision(
+    tmp_path: Path, checkout: Path
+) -> None:
+    conn = connect(tmp_path / "t.db")
+    assert closed_refusal(conn, "gh pr create -t Round -b 'Rounds once'", checkout) == CLOSED_REFUSAL
+    ok = send(conn, "aide", "OK for dev/x", "worker")
+    with_ok = f"gh pr create -t Round -F {body_file(tmp_path, WHY + f'OK: #{ok}')}"
+    assert closed_refusal(conn, with_ok, checkout) == CLOSED_REFUSAL, "a why and an OK do not open a closed area"
+    assert closed_refusal(conn, "gh pr create --draft -t Round -b x", checkout) == CLOSED_REFUSAL, "a draft too"
+    add_decision(conn, 40, None)
+    add_decision(conn, 41, "Yes", kind="info")
+    add_decision(conn, 42, "Yes, this once")
+    for number in (40, 41, 999):
+        assert closed_refusal(conn, f"gh pr create -t Round -b 'Area waiver: Q#{number}'", checkout), number
+    assert closed_refusal(conn, "gh pr create -t Round -b 'Rounds once\n\nArea waiver: Q#42'", checkout) is None
+    assert closed_refusal(conn, "gh pr create -t Round -b 'Area waiver: #42'", checkout) is None
+    unread = closed_refusal(conn, 'gh pr create -t Round -b "$(cat body.md)"', checkout)
+    assert unread == f"{CLOSED_REFUSAL} {UNREAD_HINT}"
+    assert closed_refusal(conn, "gh pr edit 7 --body 'Rounds once'", checkout) is None, "a body edit is not judged"
+    other = replace(CLOSED, path="services/billing/")
+    config = replace(CLOSED_CONFIG, restricted_paths=(other,))
+    facts = RepoFacts(str(checkout), "dev/x", {"origin": "Org/app"})
+    command = "gh pr create -t Round -b x"
+    assert find_restricted_path_refusal(conn, config, command, str(checkout), "c", lambda _d: facts) is None
+
+
+UNREAD_HINT = (
+    "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "
+    "plain --body."
+)
+
+
+def test_a_host_create_is_judged_for_closed_areas_by_its_gbridges_files(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.db")
+    facts = RepoFacts("/home/dev/app", "dev/x", {"origin": "Org/app"})
+
+    def host(changed: tuple[str, ...] | None) -> HostRepoReader:
+        checkout = HostCheckout("/home/dev/app", facts, facts.repo_root, changed_files=changed)
+        return make_host_repo_reader([checkout], ("/home/dev",))
+
+    app = Path("/home/dev/app")
+    command = "gh pr create -t Round -F /home/dev/body.md"
+    touched = host(("services/pricing/round.py",))
+    assert closed_refusal(conn, command, app, touched, local=False) == f"{CLOSED_REFUSAL} {UNREAD_HINT}"
+    add_decision(conn, 42, "Yes")
+    waived = "gh pr create -t Round -b 'Area waiver: Q#42'"
+    assert closed_refusal(conn, waived, app, touched, local=False) is None
+    assert closed_refusal(conn, command, app, host(("app/x.py",)), local=False) is None
+    assert closed_refusal(conn, command, app, host(None), local=False) is None, "an older gbridge: as before"
+    assert closed_refusal(conn, command + " --head dev/y", app, touched, local=False) is None, "another branch"
+    plain = "gh pr create -t Round -b 'Rounds once'"
+    assert find_restricted_path_refusal(conn, CONFIG, plain, str(app), "c", touched, False) is None, "an open area"
+
+
+def test_merge_and_auto_merge_hold_a_closed_area_pr_until_its_body_has_an_area_waiver(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.db")
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(files=("services/pricing/round.py",), approved_by=("mira",))], 500)
+        conn.execute("INSERT OR REPLACE INTO review_poll (id, ok_at) VALUES (1, 1000)")
+    add_decision(conn, 42, "Yes")
+
+    def closed_waits(body: str) -> list[str]:
+        with (
+            mock.patch("bridge.review_github.fetch_merge_facts", return_value=MERGE_FACTS),
+            mock.patch("bridge.review_github.fetch_pr_body", return_value=body),
+        ):
+            refusals = find_merge_blocks(conn, CLOSED_CONFIG, [Target(REF, "gh pr merge")], 1000)
+        return [w for r in refusals for w in r.waits if "Mira's area" in w]
+
+    assert len(closed_waits("Rounds once")) == 1
+    assert closed_waits("Rounds once\nArea waiver: Q#42") == []
+    on = replace(AUTO_ON, restricted_paths=(CLOSED,))
+    auto = auto_setup(tmp_path / "auto", make_pr(**CLEAN, files=("services/pricing/round.py",)))
+    add_decision(auto, 42, "Yes")
+    assert auto_run(auto, config=on, live=replace(LIVE, body="Rounds once")).merges == []
+    assert len(auto_run(auto, config=on, live=replace(LIVE, body="Area waiver: Q#42")).merges) == 1
+
+
+def test_config_reads_a_closed_areas_refusal() -> None:
+    table = {"path": "services/pricing/", "label": "Pricing service", "owner": "Mira", "refusal": " Mira's area "}
+    closed = replace(CLOSED, refusal="Mira's area")
+    assert map_toml_to_config({"restricted_paths": [table]}).restricted_paths == (closed,)
+
+
+def test_gbridge_reports_the_files_a_pr_from_a_checkout_would_change(tmp_path: Path, checkout: Path) -> None:
+    assert read_changed_files(str(checkout)) == ["services/pricing/round.py"]
+    (checkout / "app.py").write_text("y\n")
+    subprocess.run(["git", "-C", str(checkout), "add", "app.py"], check=True)
+    assert read_changed_files(str(checkout)) == ["app.py", "services/pricing/round.py"], "a commit in the same command"
+    subprocess.run(["git", "-C", str(checkout), "rm", "-q", "services/pricing/round.py"], check=True)
+    (checkout / "app.py").unlink()
+    assert read_changed_files(str(checkout)) == ["app.py", "services/pricing/round.py"], "committed and index-only"
+    assert read_changed_files(str(tmp_path)) is None
+    assert PR_CREATE_RE.search("gh pr --repo Org/app create -t x") and not PR_CREATE_RE.search("git push")
+    reported = {"repo_root": "/r", "branch": "dev/x", "dir": "/r", "real_root": "/r", "changed_files": ["a.py", 3]}
+    [parsed] = map_json_to_host_checkouts([reported], None, "/r")
+    assert parsed.changed_files == ("a.py",)

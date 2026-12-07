@@ -9,6 +9,7 @@ from bridge.review_deps import NEGATED_RE
 
 WHY_LINES_MAX = 5
 _OK_LINE_RE = re.compile(r"^\s*OK:\s*#(\d{1,15})\s*$", re.MULTILINE)
+_AREA_WAIVER_RE = re.compile(r"^\s*Area waiver:\s*Q?#(\d{1,15})\s*$", re.MULTILINE | re.IGNORECASE)
 _OK_WORD_RE = re.compile(r"\bOK\b", re.IGNORECASE)
 _REFUSAL_RE = re.compile(r"\b(?:no|not\s+yet|hold)\b", re.IGNORECASE)
 _SECTION_END_RE = re.compile(r"^\s*(#{1,6}\s|\*\*.*\*\*\s*$|<details|---|[^\n:]{1,80}:\s*why\s*:?\s*$)", re.IGNORECASE)
@@ -26,6 +27,31 @@ def list_touched(config: Config, files: list[str]) -> list[RestrictedPath]:
     return [r for r in config.restricted_paths if any(r.covers(f) for f in files)]
 
 
+def find_closed_area_block(
+    conn: sqlite3.Connection, config: Config, touched: list[RestrictedPath], body: str
+) -> str | None:
+    """Why a PR into a closed area may not open or merge: its body has no 'Area waiver: Q#N' line naming an answered
+    decision or blocked post. The answer is not judged: citing a no would be the citer's lie, not the guard's call."""
+    closed = [r for r in touched if r.refusal]
+    if not closed or _has_area_waiver(conn, body):
+        return None
+    return (
+        f"this PR changes {closed[0].path}: {closed[0].refusal.rstrip('.')}. A PR here needs a line "
+        f"'Area waiver: Q#N' in its body, Q#N {config.owner_name}'s answered decision allowing it."
+    )
+
+
+def _has_area_waiver(conn: sqlite3.Connection, body: str) -> bool:
+    return any(
+        conn.execute(
+            "SELECT 1 FROM user_items WHERE id = ? AND kind IN ('decision', 'blocked') "
+            "AND trim(coalesce(answer, '')) != ''",
+            (int(number),),
+        ).fetchone()
+        for number in _AREA_WAIVER_RE.findall(body)
+    )
+
+
 def find_restricted_block(
     conn: sqlite3.Connection,
     config: Config,
@@ -38,6 +64,8 @@ def find_restricted_block(
     1-5 lines or a valid 'OK: #N'. None: it may."""
     assistant = config.assistant_handle
     for restricted in touched:
+        if restricted.refusal:
+            continue  # a closed area opens only with a waiver, never with a why and an OK
         why = _read_why(body, restricted.label)
         if why is None:
             missing = f"its body has no section '{restricted.label}: why'"
@@ -139,6 +167,8 @@ def find_pr_restricted_block(conn: sqlite3.Connection, config: Config, row: sqli
     touched = list_touched(config, map_row_to_files(row))
     if not touched:
         return None
+    if closed := find_closed_area_block(conn, config, touched, body):
+        return closed
     # reviews imports guard, which imports this module.
     from bridge.review_owner import find_owner
 
