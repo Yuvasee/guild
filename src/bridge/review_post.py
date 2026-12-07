@@ -631,7 +631,7 @@ def ask_to_mark_drafts_ready(conn: sqlite3.Connection, config: Config, now: int)
     ).fetchall():
         if is_backport_base(config.backport_bases, str(row["base"])):
             continue
-        owner = find_owner(conn, config, str(row["ref"]), str(row["repo"]), str(row["head"]))
+        owner = _find_owning_lead(conn, config, row)
         if owner is None:
             continue
         conn.execute("UPDATE review_prs SET draft_asked_at = ? WHERE ref = ?", (now, row["ref"]))

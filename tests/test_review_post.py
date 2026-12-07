@@ -326,6 +326,20 @@ def test_each_draft_spell_asks_its_owner_once_to_mark_it_ready_on_github(tmp_pat
         assert len(ask_to_mark_drafts_ready(conn, CONFIG, 4000)) == 1
 
 
+def test_a_draft_asks_the_owner_above_its_session_not_the_session(tmp_path: Path) -> None:
+    from bridge.review_post import ask_to_mark_drafts_ready
+
+    conn = setup_pr(tmp_path, draft=True)
+    with transaction(conn):
+        add_lead(conn, "Alex", "s-alex")
+        add_session(conn, "c-lead", "alex", surface="s-alex", session="tab-alex")
+        add_session(conn, "c1", "worker", branch="dev/x", session="tab-worker")
+        conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('tab-worker', 'tab-alex')")
+        sent = ask_to_mark_drafts_ready(conn, CONFIG, 1000)
+    assert [r.handle for _, r in sent] == ["alex"]
+    assert "gh pr ready 7 --repo Org/app" in conn.execute("SELECT body FROM messages").fetchone()[0]
+
+
 def test_publish_on_a_draft_marks_it_ready_and_posts(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, draft=True)
     add_sentence(conn)
