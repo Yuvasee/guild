@@ -170,6 +170,9 @@ class Config:
     gh_quota_reserve: int = 1500
     """Core GitHub quota a worker's gh call must leave: below it the call is refused until the reset; 0 turns the
     guard off. Leads, the assistant and bridge's own polling keep this reserve for themselves."""
+    assistant_result_block: bool = False
+    """The assistant's turn that ends with a link or a PR/issue key and posted nothing to the feed is blocked once, to
+    post a result or to `bridge post skip` it; off, it gets a hint at its next prompt."""
     review_post_dry_run: bool = True
     """Writes the Slack post to a log instead of sending it."""
     review_channel_id: str = ""
@@ -485,6 +488,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         codex_usage_homes=_str_list(raw, "codex_usage_homes", defaults.codex_usage_homes),
         heavy_job_load_per_core=_non_negative(raw, "heavy_job_load_per_core", defaults.heavy_job_load_per_core),
         gh_quota_reserve=int(_non_negative(raw, "gh_quota_reserve", defaults.gh_quota_reserve)),
+        assistant_result_block=_bool(raw, "assistant_result_block", defaults.assistant_result_block),
         review_post_dry_run=_bool(raw, "review_post_dry_run", defaults.review_post_dry_run),
         review_ignored_posts=_str_list(raw, "review_ignored_posts", defaults.review_ignored_posts),
         agent_prefix_from_ms=_int(raw, "agent_prefix_from_ms", defaults.agent_prefix_from_ms),

@@ -1072,6 +1072,16 @@ MIGRATIONS: tuple[str, ...] = (
     """,
     # One plain sentence of what an ask is about, for the owner's list; the owner's words stay as recorded.
     "ALTER TABLE asks ADD COLUMN summary TEXT;",
+    # Why the assistant ended a turn with a link and posted no result: `bridge post skip`, kept for that turn only.
+    """
+    CREATE TABLE result_skips (
+        id INTEGER PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        reason TEXT NOT NULL
+    );
+    CREATE INDEX result_skips_conversation ON result_skips (conversation_id, at);
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

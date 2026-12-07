@@ -229,6 +229,54 @@ def test_the_assistant_is_reminded_once_of_a_result_it_gave_the_owner_without_a_
     assert "posted nothing" not in team.prompt(team.a, "conv-a", "ok"), "only the assistant gets it"
 
 
+def _stop_output(env: BridgeEnv, pid: int, pane: str, conv: str, reply: str, again: bool = False) -> str:
+    payload = {"session_id": conv, "cwd": str(env.root), "last_assistant_message": reply, "stop_hook_active": again}
+    done = env.hook("Stop", payload, pid, {"AGTERM_PANE_ID": pane})
+    assert done.returncode == 0
+    return done.stdout
+
+
+def test_with_the_block_on_the_assistant_cannot_end_a_turn_with_a_link_and_no_post(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    write_assistant(bridge_env, "old-b")
+    config = bridge_env.root / "config.toml"
+    config.write_text(config.read_text() + "assistant_result_block = true\n")
+
+    team.prompt(team.b, "conv-b", "is the export fixed?")
+    blocked = json.loads(_stop_output(bridge_env, team.b, "PANE-B", "conv-b", "Yes, see https://x.example/r/1"))
+    assert blocked["decision"] == "block" and "bridge post skip" in blocked["reason"]
+    assert _stop_output(bridge_env, team.b, "PANE-B", "conv-b", "Still https://x.example/r/1", again=True) == ""
+    assert "posted nothing" not in team.prompt(team.b, "conv-b", "ok")
+
+    team.prompt(team.b, "conv-b", "and the key one?")
+    assert "block" in _stop_output(bridge_env, team.b, "PANE-B", "conv-b", "Fixed in XYZ-12 and web#7")
+    bridge_env.cli("post", "done", "Fixed", "--link", "https://x.example/r/2", pid=team.b)
+    assert _stop_output(bridge_env, team.b, "PANE-B", "conv-b", "Fixed: https://x.example/r/2", again=True) == ""
+
+    team.prompt(team.b, "conv-b", "and the weekly one?")
+    assert "block" in _stop_output(bridge_env, team.b, "PANE-B", "conv-b", "See https://x.example/r/3")
+    skipped = bridge_env.cli("post", "skip", "a link the owner pasted", pid=team.b)
+    assert skipped.returncode == 0, skipped.stderr
+    assert _stop_output(bridge_env, team.b, "PANE-B", "conv-b", "Same https://x.example/r/3", again=True) == ""
+    with bridge_env.connect() as db:
+        assert [r["reason"] for r in db.execute("SELECT reason FROM result_skips")] == ["a link the owner pasted"]
+        assert db.execute("SELECT count(*) FROM user_items WHERE text = 'a link the owner pasted'").fetchone()[0] == 0
+
+    team.prompt(team.a, "conv-a", "where is the report?")
+    assert _stop_output(bridge_env, team.a, "PANE-A", "conv-a", "Here: https://x.example/r/4") == ""
+
+
+def test_with_the_block_off_a_link_without_a_post_blocks_nothing(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    write_assistant(bridge_env, "old-b")
+    team.prompt(team.b, "conv-b", "is the export fixed?")
+    assert _stop_output(bridge_env, team.b, "PANE-B", "conv-b", "See https://x.example/r/1 and XYZ-12") == ""
+
+
 def test_a_bridge_typed_prompt_is_not_the_owners(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     write_assistant(bridge_env, "old-b")

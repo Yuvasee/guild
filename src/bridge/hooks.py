@@ -202,6 +202,8 @@ _HOOK_RUNS_KEPT = 5000
 _MAIL_MIN_ROOM = 300
 TASK_NOTIFICATION = "<task-notification>"
 _RESULT_LINK_RE = re.compile(r"https?://\S|(?<![\w/])/p/[a-z0-9]")
+_RESULT_KEY_RE = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b|\b[a-z][\w.-]*#\d+\b")
+"""A Linear-style issue key (XYZ-12) or a repo's PR (web#7): a result's mark when assistant_result_block is on."""
 _HARNESS_PROMPT_PREFIXES = (
     TASK_NOTIFICATION, "<system-reminder>", "<local-command", "<command-name>", "[bridge]",
 )  # fmt: skip
@@ -2392,6 +2394,7 @@ def handle_hook(
     starting = event == "SessionStart"
     start_recorded = False
     contexts: list[str] = []
+    stop_reason: str | None = None
     restored: Part | None = None
     worker_compacted = False
     reopened = 0
@@ -2507,8 +2510,12 @@ def handle_hook(
                 record_reply(conn, conversation_id, text, at_ms)
                 add_refs(conn, conversation_id, refs, "reply", at_ms)
             if conversation_id and observed.current and not in_subagent:
-                reminder = take_answers_reminder(conn, config, conversation_id, surface, text or "")
-                if reminder:
+                reminder, stops_turn = take_answers_reminder(
+                    conn, config, conversation_id, surface, text or "", payload.get("stop_hook_active") is True
+                )
+                if stops_turn:
+                    stop_reason = reminder
+                elif reminder:
                     save_later_parts(conn, conversation_id, [*take_later_parts(conn, conversation_id), Part(reminder)])
         elif event == "StopFailure" and conversation_id and observed.current and not in_subagent:
             # No Stop follows: without this the tab stays "active", so no probe may tell its grey suggestion apart.
@@ -2676,6 +2683,8 @@ def handle_hook(
             log_error("compact-drive", traceback.format_exc())
     text = packed.text if packed else "\n\n".join(contexts)
     output = convert_context_to_hook_output(event, cap_context(text)) if text else ""
+    if stop_reason:
+        output = json.dumps({"decision": "block", "reason": stop_reason})
     return HookResult(instance_id, output, "ok", pin_conversation, hint_due)
 
 
@@ -2789,29 +2798,48 @@ def handle_failed_start(
 
 
 def take_answers_reminder(
-    conn: sqlite3.Connection, config: Config, conversation_id: str, surface: str | None, reply: str
-) -> str | None:
-    """The assistant's turn that answered the owner's own prompt with a link and posted nothing to the feed gets one
-    line at its next prompt or tool call. Every turn's end clears the prompt's mark, so it is said once."""
+    conn: sqlite3.Connection,
+    config: Config,
+    conversation_id: str,
+    surface: str | None,
+    reply: str,
+    blocked_already: bool,
+) -> tuple[str | None, bool]:
+    """What the assistant's turn that answered the owner's own prompt with a link and posted nothing to the feed is
+    told, and whether that stops the turn from ending: with `assistant_result_block` once, else a line at its next
+    prompt or tool call. The prompt's mark stays until the turn ends for good, so the said-once rule holds."""
     row = conn.execute(
         "SELECT owner_prompt_at FROM conversations WHERE conversation_id = ?", (conversation_id,)
     ).fetchone()
     if row is None or row["owner_prompt_at"] is None:
-        return None
+        return None, False
     asked_at = int(row["owner_prompt_at"])
-    conn.execute("UPDATE conversations SET owner_prompt_at = NULL WHERE conversation_id = ?", (conversation_id,))
-    if not _RESULT_LINK_RE.search(reply) or not is_assistant_surface(conn, config, surface):
-        return None
-    posted = conn.execute(
-        "SELECT 1 FROM user_items WHERE from_conversation = ? AND created_at >= ? LIMIT 1", (conversation_id, asked_at)
-    ).fetchone()
-    if posted:
-        return None
+    unanswered = (
+        (_RESULT_LINK_RE.search(reply) or (config.assistant_result_block and _RESULT_KEY_RE.search(reply)))
+        and is_assistant_surface(conn, config, surface)
+        and not conn.execute(
+            "SELECT 1 FROM user_items WHERE from_conversation = ? AND created_at >= ? "
+            "UNION ALL SELECT 1 FROM result_skips WHERE conversation_id = ? AND at >= ? LIMIT 1",
+            (conversation_id, asked_at, conversation_id, asked_at),
+        ).fetchone()
+    )
+    blocks = bool(unanswered) and config.assistant_result_block and not blocked_already
+    if not blocks:
+        conn.execute("UPDATE conversations SET owner_prompt_at = NULL WHERE conversation_id = ?", (conversation_id,))
+    if not unanswered or (config.assistant_result_block and blocked_already):
+        return None, False
+    if config.assistant_result_block:
+        return (
+            f"[bridge] Your reply to {config.owner_name} carried a link or a PR/issue key and this turn posted nothing "
+            "to the feed: `bridge post done '<title>' --body - --link URL` puts it in their Answers, or "
+            "`bridge post skip '<why this is not a result>'` ends the turn without one.",
+            True,
+        )
     return (
         f"[bridge] Your reply to {config.owner_name} carried a link and this turn posted nothing to the feed: if it is "
         "a result they will want again, `bridge post done '<title>' --body - --link URL [--ask N] [--pin]` puts it "
         "in their Answers. Not a refusal; skip it when it is not a result."
-    )
+    ), False
 
 
 def is_harness_prompt(text: str) -> bool:

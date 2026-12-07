@@ -80,6 +80,7 @@ from bridge.watcher import (
 
 USER_TARGET = "user"
 POST_RESOLVE = "resolve"
+POST_SKIP = "skip"
 NOW_HELP = (
     "send at once instead of with the next batch: only for a prod alarm (--prod-alarm) "
     "or, from the assistant, the owner's word (--owner-said)"
@@ -128,9 +129,11 @@ def add_board_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]
     p.set_defaults(func=cmd_show)
 
     p = sub.add_parser(
-        "post", help="a post in the user's feed: blocked, decision, done or insight; `post resolve N` withdraws yours"
+        "post",
+        help="a post in the user's feed: blocked, decision, done or insight; `post resolve N` withdraws yours; "
+        "`post skip WHY` says this turn's reply is no result, to the assistant's Stop check only",
     )
-    p.add_argument("kind", choices=[*sorted(FEED_KINDS), POST_RESOLVE])
+    p.add_argument("kind", choices=[*sorted(FEED_KINDS), POST_RESOLVE, POST_SKIP])
     p.add_argument("title", help="one line; the dashboard shows it first (with resolve: the post's number)")
     p.add_argument("--body", default="", help="details, as Markdown (numbers in a table); '-' reads stdin")
     p.add_argument("--link", action="append", default=[], help="label=https://… (repeatable)")
@@ -393,6 +396,14 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     me = current_party(conn)
     if args.kind == POST_RESOLVE:
         return _withdraw_post(conn, me, str(args.title), config.assistant_handle)
+    if args.kind == POST_SKIP:
+        with transaction(conn):
+            conn.execute(
+                "INSERT INTO result_skips (conversation_id, at, reason) VALUES (?, ?, ?)",
+                (me.conversation_id, now_ms(), str(args.title)),
+            )
+        print("skipped: no result post for this turn")
+        return 0
     structured = bool(args.what or args.why or args.cost or args.pick is not None or args.pick_why)
     if structured and args.kind not in OPEN_KINDS:
         raise UsageError("--what, --why, --cost and --pick are for blocked and decision posts")
