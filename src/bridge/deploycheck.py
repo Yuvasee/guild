@@ -18,7 +18,7 @@ from bridge.board import HINT_SENT
 from bridge.compaction import map_screen_to_busy, map_screen_to_draft, map_screen_to_transcript
 from bridge.config import Config, state_dir
 from bridge.feed import convert_user_message_to_typed_text
-from bridge.install import map_waiter_to_hook_groups
+from bridge.install import REWAKE_SUMMARY, map_waiter_to_hook_groups
 from bridge.procinfo import process_args
 from bridge.rewake_marks import install_waiter_script
 from bridge.tabinput import AGTERM_SLOW_S, ENTER, run_agterm, type_when_idle
@@ -273,12 +273,16 @@ def _wake_and_see(config: Config, session: str, work: Path, state: Path) -> Chec
         screen = run_agterm(config, ["session", "text", "--target", session]) or ""
         # Only the answer can hold the word in capitals, but a model sometimes answers it in lowercase: the mail's
         # own text never shows on screen, so either case proves the delivered message was read.
+        answered = (
+            f"an idle Claude answered a message its waiter delivered in {time.monotonic() - sent:.1f} s "
+            f"({time.monotonic() - started:.0f} s with its start)"
+        )
         if word.upper() in screen or _shows_answer(screen, word):
-            return CheckResult(
-                True,
-                f"an idle Claude answered a message its waiter delivered in {time.monotonic() - sent:.1f} s "
-                f"({time.monotonic() - started:.0f} s with its start)",
-            )
+            return CheckResult(True, answered)
+        # A model sometimes declines to repeat a word that came by hook rather than from its user: the reply still
+        # proves the waiter woke it, which is what this check is for.
+        if _shows_reply(screen) and not map_screen_to_busy(screen):
+            return CheckResult(True, f"{answered}, but not with its word: {_tail(screen)}")
         time.sleep(0.5)
     taken = "took the message" if not (state / "mail").exists() else "never took the message"
     return CheckResult(False, f"the waiter {taken}; no answer within {ANSWER_WITHIN_S:.0f} s: {_tail(screen)}")
@@ -451,6 +455,12 @@ def _list_named(node: object) -> list[tuple[str, str]]:
         for value in fields.values():
             found += _list_named(value)
     return found
+
+
+def _shows_reply(screen: str) -> bool:
+    """A line of the turn (⏺ text or tool) other than the one naming the delivered mail; a fresh Claude shows none."""
+    lines = (line.strip() for line in screen.splitlines())
+    return any(line.startswith("⏺") and line.removeprefix("⏺").strip() != REWAKE_SUMMARY for line in lines)
 
 
 def _shows_answer(screen: str, word: str) -> bool:

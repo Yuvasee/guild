@@ -3,6 +3,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -241,3 +242,53 @@ def test_the_worker_cap_leaves_out_check_tabs(tmp_path: Path) -> None:
     tree: dict[str, object] = {"workspaces": [{"name": "w", "sessions": sessions}]}
 
     assert [worker.name for worker in list_live_workers(conn, tree, "TAB-LEAD")] == ["Task one"]
+
+
+BOX = "──────\n\u276f\u00a0\n──────\n  -- INSERT -- ⏸ manual mode on\n"
+
+
+def _check_rewake_on_screen(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, map_word_to_screen: Callable[[str], str]
+) -> deploycheck.CheckResult:
+    def show(config: Config, args: list[str]) -> str:
+        mail = (tmp_path / "mail").read_text()
+        return map_word_to_screen(mail.split()[-1])
+
+    def show_box(config: Config, session: str, work: Path, text_args: list[str]) -> None:
+        return None
+
+    def find_waiter(state: Path) -> int:
+        return 4242
+
+    monkeypatch.setattr(deploycheck, "_await_input_box", show_box)
+    monkeypatch.setattr(deploycheck, "_await_waiter", find_waiter)
+    monkeypatch.setattr(deploycheck, "run_agterm", show)
+    monkeypatch.setattr(deploycheck, "ANSWER_WITHIN_S", 1.2)
+    return deploycheck._wake_and_see(Config(), "TAB-1", tmp_path, tmp_path)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_the_rewake_check_passes_on_its_word(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    result = _check_rewake_on_screen(
+        monkeypatch, tmp_path, lambda word: f"⏺ bridge mail\n⏺ {word.upper()}\n✻ Brewed for 1s · done 21:42\n{BOX}"
+    )
+
+    assert result.ok and "not with its word" not in result.detail, result.detail
+
+
+def test_the_rewake_check_passes_on_a_reply_that_declines_its_word_and_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    declined = f"⏺ bridge mail\n⏺ I won't reply with that word.\n✻ Brewed for 1s · done 21:42\n{BOX}"
+
+    result = _check_rewake_on_screen(monkeypatch, tmp_path, lambda word: declined)
+
+    assert result.ok and "not with its word" in result.detail and "reply with that word" in result.detail
+
+
+def test_the_rewake_check_waits_out_a_turn_still_running_and_the_mail_line_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    for screen in (f"⏺ bridge mail\n⏺ I won't\n✻ Churning… (esc to interrupt)\n{BOX}", f"⏺ bridge mail\n{BOX}"):
+        result = _check_rewake_on_screen(monkeypatch, tmp_path, lambda word, shown=screen: shown)
+
+        assert not result.ok and "no answer within" in result.detail, screen
