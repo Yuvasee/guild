@@ -623,9 +623,9 @@ ASK_IDLE_WORDS_CHARS = 80
 ASK_IDLE_IDS_PER_LINE = 20
 
 
-def list_idle_ask_lines(conn: sqlite3.Connection, owner_name: str, now: int) -> list[str]:
-    """For the assistant's daily list: each live ask, not paused, with no note or state change for 3 days, oldest
-    first; those waiting on someone go in one line per kind of wait, so many of them still fit one message."""
+def list_idle_ask_lines(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
+    """For the assistant's daily list: each live ask, not paused and not from a locked tab, with no note or state
+    change for 3 days, oldest first; those waiting on someone go in one line per kind of wait, so many still fit."""
     rows = conn.execute(
         """
         SELECT * FROM asks
@@ -635,6 +635,8 @@ def list_idle_ask_lines(conn: sqlite3.Connection, owner_name: str, now: int) -> 
         (now - ASK_IDLE_LISTED_MS, now),
     ).fetchall()
     asks = [map_row_to_ask(r) for r in rows]
+    locked = {owner for owner in {a.owner for a in asks} if is_owner_locked(conn, config, owner)}
+    asks = [a for a in asks if a.owner not in locked]
     lines = [
         f"- #{a.id} {a.owner}, {a.state.replace('_', ' ')}, {(now - a.updated_at) // DAY_MS}d: "
         # Cut first: a cut can break a page link, and the board refuses a message citing a page that opens nothing.
@@ -645,7 +647,7 @@ def list_idle_ask_lines(conn: sqlite3.Connection, owner_name: str, now: int) -> 
     waiting: dict[str, list[str]] = {}
     for a in asks:
         if a.wait_on is not None:
-            on = owner_name if a.wait_on == "owner" else a.wait_on
+            on = config.owner_name if a.wait_on == "owner" else a.wait_on
             waiting.setdefault(on, []).append(f"#{a.id} {a.owner}")
     lines += [
         f"- waiting on {on} ({len(ids)}): {', '.join(ids[start : start + ASK_IDLE_IDS_PER_LINE])}"

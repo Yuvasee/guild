@@ -341,3 +341,15 @@ def test_a_page_link_cut_in_an_asks_words_does_not_stop_the_list(
         add_ask(conn, "alex", "aide", words, "tab", [], 0)
     [(_, body)] = run(conn, replace(CONFIG, ask_idle_list=True), 4 * DAY_MS)
     assert body.endswith("in (page ex, no local file)…")
+
+
+def test_asks_of_a_locked_tab_stay_off_the_daily_list(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "c-aide", "aide")
+        add_session(conn, "c-alex", "alex")
+        conn.execute("UPDATE surfaces SET workspace_name = '🔒 Private' WHERE handle = 'alex'")
+        add_ask(conn, "alex", "aide", "private plans", "tab", [], 0)
+        add_ask(conn, "kim", "aide", "open plans", "tab", [], 0)
+    [(_, body)] = run(conn, replace(CONFIG, ask_idle_list=True), 4 * DAY_MS)
+    assert "open plans" in body and "private plans" not in body

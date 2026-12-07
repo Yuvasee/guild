@@ -688,7 +688,7 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
     if config.issue_idle_list:
         sections.append(
             (
-                "Your issues In Progress with no PR and no change in Linear for 7 days:",
+                "Your issues In Progress with no change in Linear for 7 days and no PR found naming them:",
                 list_idle_issue_lines(conn, now),
                 "more, each newer than those above",
             )
@@ -697,7 +697,7 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
         sections.append(
             (
                 "Asks with no note or state change for 3 days:",
-                list_idle_ask_lines(conn, config.owner_name, now),
+                list_idle_ask_lines(conn, config, now),
                 "more: guild ask list shows every one",
             )
         )

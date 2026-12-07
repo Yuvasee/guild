@@ -457,8 +457,6 @@ def run_issue_sync(
             return report
         linear = LinearApi(key)
     ready = find_ready_issues(conn, config, linear, now, report, dry_run)
-    if config.issue_idle_list and not dry_run:
-        record_issues_without_prs(conn, config, linear, evidence, now, report, search_prs or _search_prs)
     keys = sorted({*evidence, *ready})
     issues: dict[str, LinearIssue | str] = {}
     for start in range(0, len(keys), LINEAR_BATCH):
@@ -496,6 +494,8 @@ def run_issue_sync(
         report.sent += tell_leads_of_grooming(conn, config, report.skips, evidence, now)
         sent, report.questions = tell_of_questions(conn, config, notices, now)
         report.sent += sent
+        if config.issue_idle_list:
+            record_issues_without_prs(conn, config, linear, evidence, now, report, search_prs or _search_prs)
     return report
 
 
