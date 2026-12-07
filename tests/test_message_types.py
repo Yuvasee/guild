@@ -421,8 +421,8 @@ const box = new Node("div");
 showSection = () => box;
 renderAnswers();
 eq(box.children.map((n) => n.className).join(), "answer-group-heading,other-posts");
-eq(otherPosts.children.map((n) => n.className).join(), ",card answer correction,fyi");
-const row = otherPosts.children[2];
+eq(findAnswerGroupNodes().otherPosts.children.map((n) => n.className).join(), ",card answer correction,fyi");
+const row = findAnswerGroupNodes().otherPosts.children[2];
 eq(row.tag + " " + row.className + " " + row.open, "details fyi false");
 const summary = find(row, (n) => n.tag === "summary");
 eq(text(summary).startsWith("\\u24d8FYI2 status linessince 00:41"), true);
@@ -437,8 +437,8 @@ const fyiFix = { ...correction, to_you: true, corrects: { id: 8, refs: ["A#8"], 
 state.answers = [fyiFix, { ...fyi(8, "pushed abc1234", 41), corrected_by: "A#5" }, mergedNotice];
 renderAnswers();
 eq(shown.children.map((n) => n.className).join(), "answer-group-heading,card answer correction,other-posts");
-eq(otherPosts.children.map((n) => n.className).join(), ",card answer fyi corrected,fyi");
-eq(otherPosts.children[1].id, "answer-8");
+eq(findAnswerGroupNodes().otherPosts.children.map((n) => n.className).join(), ",card answer fyi corrected,fyi");
+eq(findAnswerGroupNodes().otherPosts.children[1].id, "answer-8");
 const linkedCard = shown.children[1];
 eq(find(linkedCard, (n) => n.tag === "a").href, "#answer-8");
 state.answers = [fyiFix, mergedNotice];
@@ -529,16 +529,16 @@ state.answers = [answerOf(1, true, true), answerOf(2, true, false), answerOf(3, 
 const { toYou, other, statusLines } = groupAnswers(state.answers);
 eq([toYou, other, statusLines].map((part) => part.map((a) => a.id).join()).join(" | "), "1,2 | 3 | 4");
 renderAnswerGroupCounts();
-eq(textOf(answersToYouHeading), "Answers to you2 posts · 1 unread");
-eq(textOf(otherPostsSummary), "Other posts1 post · 1 unread · 1 status line");
+eq(textOf(findAnswerGroupNodes().answersToYouHeading), "Answers to you2 posts · 1 unread");
+eq(textOf(findAnswerGroupNodes().otherPostsSummary), "Other posts1 post · 1 unread · 1 status line");
 state.answers = [answerOf(3, false, false)];
 renderAnswerGroupCounts();
-eq(textOf(answersToYouHeading), "Answers to younone waiting");
-eq(textOf(otherPostsSummary), "Other posts1 post · none unread");
+eq(textOf(findAnswerGroupNodes().answersToYouHeading), "Answers to younone waiting");
+eq(textOf(findAnswerGroupNodes().otherPostsSummary), "Other posts1 post · none unread");
 state.answers = [answerOf(5, true, true)];
 const keptFromAnEarlierRefresh = { ...state.answers[0] };
 openAnswer(keptFromAnEarlierRefresh, new Node("div"));
-eq(textOf(answersToYouHeading), "Answers to you1 post · none unread");
+eq(textOf(findAnswerGroupNodes().answersToYouHeading), "Answers to you1 post · none unread");
 """
 
 

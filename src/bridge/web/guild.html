@@ -1552,14 +1552,21 @@ function convertCardsToCountParts(cards) {
   return [plural(cards.length, "post"), unread ? el("span", "unread-count", unread + " unread") : "none unread"];
 }
 
-// Built once, so the folded section keeps its open state between refreshes.
-const answersToYouHeading = el("div", "answer-group-heading");
-const otherPosts = el("details", "other-posts");
-const otherPostsSummary = el("summary");
-otherPosts.append(otherPostsSummary);
-otherPosts.addEventListener("toggle", () => renderBoxes());
+// Built once, on first use, so the folded part keeps its open state between refreshes.
+let answerGroupNodes = null;
+function findAnswerGroupNodes() {
+  if (!answerGroupNodes) {
+    const otherPosts = el("details", "other-posts");
+    const otherPostsSummary = el("summary");
+    otherPosts.append(otherPostsSummary);
+    otherPosts.addEventListener("toggle", () => renderBoxes());
+    answerGroupNodes = { answersToYouHeading: el("div", "answer-group-heading"), otherPosts, otherPostsSummary };
+  }
+  return answerGroupNodes;
+}
 
 function renderAnswerGroupCounts() {
+  const { answersToYouHeading, otherPostsSummary } = findAnswerGroupNodes();
   const { toYou, other, statusLines } = groupAnswers(state.answers);
   const toYouParts = toYou.length ? convertCardsToCountParts(toYou) : ["none waiting"];
   answersToYouHeading.replaceChildren(el("b", "", "Answers to you"), ...withDots(toYouParts));
@@ -1580,6 +1587,7 @@ function renderAnswers() {
   const box = showSection("answers", state.answers.length);
   const more = state.answers_more || 0;
   document.getElementById("answers-more").textContent = more ? plural(more, "older answer") + " wait below these; OK some to see them" : "";
+  const { answersToYouHeading, otherPosts, otherPostsSummary } = findAnswerGroupNodes();
   const keep = new Map([...box.children, ...otherPosts.children].map((node) => [node.dataset.key, node]));
   const { toYou, other, statusLines } = groupAnswers(state.answers);
   const shownCards = new Map();
