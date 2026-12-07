@@ -457,9 +457,9 @@ def find_bot_wait_since(conn: sqlite3.Connection, config: Config, row: sqlite3.R
 
 def find_rereview_since(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> dict[str, int]:
     """Each colleague whose changes-requested review still stands though we answered it: their last word on the PR is
-    older than a push or a reply of ours, and no thread or comment of theirs waits on us. By login, since our first
-    push or reply after that word. GitHub keeps such a PR blocked until they re-review it, an approval from someone
-    else or not."""
+    older than a commit still on the PR or a reply of ours, and no thread or comment of theirs waits on us. By login,
+    since our last such commit or reply: the time we spent answering is not theirs. GitHub keeps such a PR blocked
+    until they re-review it, an approval from someone else or not."""
     ref = str(row["ref"])
     # The stored time of an inline comment is when it was drafted, so a review sent after our push can look older.
     owed = {login.casefold() for login in json.loads(str(row["colleague_threads"] or "[]"))}
@@ -475,13 +475,14 @@ def find_rereview_since(conn: sqlite3.Connection, config: Config, row: sqlite3.R
             continue
         answered_at = conn.execute(
             """
-            SELECT min(at) FROM (
-                SELECT committed_at AS at FROM review_heads WHERE ref = ? AND committed_at > ?
+            SELECT max(at) FROM (
+                SELECT committed_at AS at FROM review_heads
+                WHERE ref = ? AND committed_at > ? AND oid IN (SELECT value FROM json_each(?))
                 UNION ALL
                 SELECT created_at FROM review_comments WHERE ref = ? AND lower(author) = ? AND created_at > ?
             )
             """,
-            (ref, said_at, ref, config.review_author.casefold(), said_at),
+            (ref, said_at, str(row["commit_oids"]), ref, config.review_author.casefold(), said_at),
         ).fetchone()[0]
         if answered_at is not None:
             since[login] = int(answered_at)

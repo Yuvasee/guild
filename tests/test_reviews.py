@@ -4131,7 +4131,7 @@ def test_peer_review_says_whom_we_wait_on_to_re_review_once_we_answered_their_ch
     assert ready_view(conn)[0]["peer_review"] == "changes by cy", "their newer word is ours to answer"
 
 
-def test_a_push_after_a_changes_request_counts_as_our_answer_and_one_before_it_does_not(tmp_path: Path) -> None:
+def test_a_commit_after_a_changes_request_counts_as_our_answer_unless_it_left_the_pr(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, changes_requested_by=("cy",), commits=(("a1", 1000),))
     with transaction(conn):
         conn.execute(
@@ -4139,7 +4139,13 @@ def test_a_push_after_a_changes_request_counts_as_our_answer_and_one_before_it_d
             "VALUES (?, 'r1', 2000, 'Please fix', 'https://x/r', 'cy', 'CHANGES_REQUESTED', 'colleague', 1)",
             (REF,),
         )
-    assert ready_view(conn)[0]["rereview_since"] == {}
+    assert ready_view(conn)[0]["rereview_since"] == {}, "a commit older than the review answers nothing"
     with transaction(conn):
         store_open_prs(conn, [make_pr(changes_requested_by=("cy",), head_oid="a2", commits=(("a2", 2500),))], 600)
     assert ready_view(conn)[0]["rereview_since"] == {"cy": 2500}
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(changes_requested_by=("cy",), head_oid="a3", commits=(("a3", 2600),))], 700)
+    assert ready_view(conn)[0]["rereview_since"] == {"cy": 2600}, "the wait counts from our last answer"
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(changes_requested_by=("cy",))], 800)
+    assert ready_view(conn)[0]["rereview_since"] == {}, "commits force-pushed away answer nothing"
