@@ -451,7 +451,11 @@ def test_gbridge_reports_the_files_a_pr_from_a_checkout_would_change(
     assert read_changed_files(str(checkout)) == ["app.py", "services/pricing/round.py"], "committed and index-only"
     assert read_changed_files(str(tmp_path)) is None
     assert PR_CREATE_RE.search("gh pr --repo Org/app create -t x") and not PR_CREATE_RE.search("git push")
-    monkeypatch.setattr(gbridge, "read_roots", lambda _home: None)
+
+    def no_roots(_home: Path) -> None:
+        return None
+
+    monkeypatch.setattr(gbridge, "read_roots", no_roots)
     [quoted] = gbridge.read_guard_checkouts(tmp_path, 'gh pr cr""eate -t Round -b x', str(checkout))
     assert quoted["changed_files"] == ["app.py", "services/pricing/round.py"], "the shell drops the quotes"
     reported = {"repo_root": "/r", "branch": "dev/x", "dir": "/r", "real_root": "/r", "changed_files": ["a.py", 3]}
