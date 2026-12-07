@@ -269,7 +269,7 @@ def cmd_send(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     # A warning, not a refusal: relays of the owner's live words often cite no message id, and refusing them
     # would block a few in every hundred sends.
     if unsourced := find_unsourced_owner_words(str(args.text), config.owner_names):
-        print(f"warning: {map_owner_words_to_refusal(unsourced, config.owner_name)} Sent as written.", file=sys.stderr)
+        print(f"{map_owner_words_to_refusal(unsourced, config.owner_name)} Sent anyway: a warning.", file=sys.stderr)
     print_wake_lines(conn, config, me, result.message_id, recipients)
     return 0
 
