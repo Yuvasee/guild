@@ -160,7 +160,9 @@ folded blocks, not `h3`s.
    `git diff --numstat` gives them for the PR), leaving out docs, images, lockfiles and generated files. **Tests** are
    files in a `tests`, `test`, `__tests__`, `e2e` or `__snapshots__` folder or named as tests (`test_*`, `*_test.*`,
    `*.test.*`, `*.spec.*`); **production** is every other file. The author counts; the checker checks only the form.
-2. `You decide: …`, only when the owner has something to decide: what it is, in plain sentences. No decision, no line.
+2. `You decide: …`, only when the owner has something to decide. Write it as a plain question, then each answer as
+   what the owner would see or what would happen, then the author's pick and why; no code or in-house terms. No
+   decision, no line.
 
 No test or pass counts, risk or "could break" summary there: **What else could break**, **Costs and risks** and
 **Checks** hold those, and a failing or skipped test shows in the **Checks** summary line. The PR's type is not shown:
@@ -269,7 +271,9 @@ fallback for reading the file outside the viewer applies only without it.
   lowercase, with a space for the hyphen.
 - **Top:** `<meta name="pr-type" content="bug fix">` in the head; then
   `<h1>Title</h1><p>Lines changed: 240 production · 130 tests</p>` and, only with a decision,
-  `<p><b>You decide:</b> whether the retry stays on by default. I recommend yes.</p>`, before the first `h2`.
+  `<p><b>You decide:</b> Should a failed upload be retried by itself? Yes: the user sees a short delay and the
+  upload usually goes through. No: the user sees an error at once and uploads again by hand. I pick yes: most
+  failures are a brief network drop.</p>`, before the first `h2`.
 - **Folded block:** one per decision, cost or risk, review, update and long test detail:
   `<details class="item"><summary><b>Metrics keep 12 snapshots</b> - all-time counts come from the evidence rows
   <span class="mark decided">decided</span></summary> body: bullets, tables, evidence </details>`. Nothing but the
