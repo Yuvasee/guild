@@ -51,9 +51,12 @@ from bridge.review_notices import (
     tell_bot_round_cap,
     tell_bot_waits,
     tell_issue_missing,
+    tell_open_gates,
     tell_overlaps,
     tell_ready_to_merge,
     tell_review_waits,
+    tell_stale_drafts,
+    tell_stale_list,
 )
 from bridge.review_owner import record_tab_parents
 from bridge.review_queue import (
@@ -276,6 +279,9 @@ def poll_review_queue(
             *take_comment_wakes(conn, config, now),
             *tell_ready_to_merge(conn, config, now),
             *tell_review_waits(conn, config, now),
+            *tell_open_gates(conn, config, now),
+            *tell_stale_list(conn, config, now),
+            *tell_stale_drafts(conn, config, now),
             *tell_bot_waits(conn, config, now),
             *tell_issue_missing(conn, config, now),
             *tell_overlaps(conn, config, now),

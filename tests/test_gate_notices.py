@@ -1,0 +1,194 @@
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from test_reviews import CONFIG, add_lead, add_session, make_pr, setup_pr
+
+from bridge.db import transaction
+from bridge.review_classify import HOUR_MS
+from bridge.review_notices import tell_open_gates, tell_stale_drafts, tell_stale_list
+from bridge.reviews import store_open_prs
+
+DAY_MS = 24 * HOUR_MS
+ALL_ON = replace(CONFIG, review_gate_reminders=True, review_gate_list=True, review_stale_drafts=True)
+
+
+def run(conn: Any, config: Any, now: int, **changes: Any) -> list[tuple[str, str]]:
+    """One poll's notices of this change: (to whom, what), after storing the PR as changed."""
+    with transaction(conn):
+        if changes:
+            store_open_prs(conn, [make_pr(**changes)], now)
+        sent = [
+            *tell_open_gates(conn, config, now),
+            *tell_stale_list(conn, config, now),
+            *tell_stale_drafts(conn, config, now),
+        ]
+    return [
+        (recipient.handle, str(conn.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()[0]))
+        for message_id, recipient in sent
+    ]
+
+
+def setup_red_pr(tmp_path: Path) -> Any:
+    conn = setup_pr(tmp_path, checks="FAILURE", bot_cleared=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        add_session(conn, "c-aide", "aide")
+    return conn
+
+
+def test_with_every_key_off_no_gate_or_draft_is_told_again(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    told = [run(conn, CONFIG, at) for at in (1000, 1000 + 5 * HOUR_MS, 1000 + 2 * DAY_MS, 1000 + 30 * DAY_MS)]
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(draft=True)], 2000)
+    told.append(run(conn, CONFIG, 1000 + 30 * DAY_MS))
+    assert told == [[], [], [], [], []]
+    assert conn.execute("SELECT count(*) FROM signal_posts").fetchone()[0] == 0
+
+
+def test_a_gate_is_told_to_its_owner_again_after_4_h_then_at_most_once_a_day(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    config = replace(CONFIG, review_gate_reminders=True)
+    times = [0, 4 * HOUR_MS - 1, 4 * HOUR_MS, 5 * HOUR_MS, 28 * HOUR_MS - 1, 28 * HOUR_MS, 30 * HOUR_MS, 52 * HOUR_MS]
+    told = {at: run(conn, config, 1000 + at) for at in times}
+    assert {at: len(sent) for at, sent in told.items()} == {
+        0: 0, 4 * HOUR_MS - 1: 0, 4 * HOUR_MS: 1, 5 * HOUR_MS: 0,
+        28 * HOUR_MS - 1: 0, 28 * HOUR_MS: 1, 30 * HOUR_MS: 0, 52 * HOUR_MS: 1,
+    }  # fmt: skip
+    assert told[4 * HOUR_MS] == [
+        (
+            "worker",
+            "Ready on GitHub but still out of the owner's review order; clear what holds each and it gets a place. "
+            "bridge reminds you once a day while it stays:\n"
+            "- https://github.com/Org/app/pull/7 (T): waits for CI (failure), 4h",
+        )
+    ]
+
+
+def test_a_fixed_gate_is_not_told_again_and_one_back_later_starts_its_clock_over(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    config = replace(CONFIG, review_gate_reminders=True)
+    run(conn, config, 1000)
+    fixed = [
+        run(conn, config, 1000 + HOUR_MS, checks="SUCCESS", bot_cleared=True),
+        run(conn, config, 1000 + 5 * HOUR_MS),
+    ]
+    assert conn.execute("SELECT count(*) FROM signal_posts WHERE key LIKE 'gate-%'").fetchone()[0] == 0
+    red_again = run(conn, config, 1000 + 6 * HOUR_MS, checks="FAILURE", bot_cleared=True)
+    soon = run(conn, config, 1000 + 9 * HOUR_MS)
+    due = run(conn, config, 1000 + 10 * HOUR_MS)
+    assert fixed == [[], []] and red_again == [] and soon == []
+    assert len(due) == 1
+
+
+def test_a_gate_that_changes_words_is_a_new_gate(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    config = replace(CONFIG, review_gate_reminders=True)
+    run(conn, config, 1000)
+    ci_error = run(conn, config, 1000 + 3 * HOUR_MS, checks="ERROR", bot_cleared=True)
+    old_clock = run(conn, config, 1000 + 4 * HOUR_MS)
+    new_clock = run(conn, config, 1000 + 7 * HOUR_MS)
+    assert ci_error == [] and old_clock == []
+    assert len(new_clock) == 1 and "waits for CI (error), 4h" in new_clock[0][1]
+
+
+def test_a_pr_with_no_owner_waits_for_one_and_drafts_have_no_gate(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, checks="FAILURE", bot_cleared=True)
+    config = replace(CONFIG, review_gate_reminders=True)
+    run(conn, config, 1000)
+    unowned = run(conn, config, 1000 + 5 * HOUR_MS)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    owned = run(conn, config, 1000 + 6 * HOUR_MS)
+    as_draft = run(conn, config, 1000 + 40 * HOUR_MS, draft=True, checks="FAILURE", bot_cleared=True)
+    assert unowned == [] and len(owned) == 1 and as_draft == []
+
+
+def test_one_reminder_per_owner_lists_each_of_their_prs(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    config = replace(CONFIG, review_gate_reminders=True)
+    with transaction(conn):
+        store_open_prs(
+            conn,
+            [
+                make_pr(checks="FAILURE", bot_cleared=True),
+                make_pr(ref="pr:Org/app#8", number=8, title="U", url="https://x/8", checks="FAILURE", bot_cleared=True),
+            ],
+            900,
+        )
+    run(conn, config, 1000)
+    told = run(conn, config, 1000 + 4 * HOUR_MS)
+    assert len(told) == 1
+    assert "pull/7 (T): waits for CI" in told[0][1] and "https://x/8 (U): waits for CI" in told[0][1]
+
+
+def test_the_assistant_gets_one_list_a_day_of_gates_open_over_24_h(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    config = replace(CONFIG, review_gate_list=True)
+    times = [0, 24 * HOUR_MS - 1, 24 * HOUR_MS, 30 * HOUR_MS, 48 * HOUR_MS - 1, 48 * HOUR_MS]
+    told = {at: run(conn, config, 1000 + at) for at in times}
+    assert {at: len(sent) for at, sent in told.items()} == {
+        0: 0, 24 * HOUR_MS - 1: 0, 24 * HOUR_MS: 1, 30 * HOUR_MS: 0, 48 * HOUR_MS - 1: 0, 48 * HOUR_MS: 1,
+    }  # fmt: skip
+    assert told[24 * HOUR_MS] == [
+        (
+            "aide",
+            "PRs ready on GitHub but held out of the owner's review order for over 24 h:\n"
+            "- https://github.com/Org/app/pull/7 (T), owner worker: waits for CI (failure), 24h",
+        )
+    ]
+    run(conn, config, 1000 + 50 * HOUR_MS, checks="SUCCESS", bot_cleared=True)
+    assert run(conn, config, 1000 + 80 * HOUR_MS) == [], "nothing open: no list"
+
+
+def test_a_long_list_fits_one_message_and_counts_the_rest(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    config = replace(CONFIG, review_gate_list=True)
+    prs = [
+        make_pr(ref=f"pr:Org/app#{n}", number=n, title="T" * 100, url=f"https://x/{n}", checks="FAILURE")
+        for n in range(10, 40)
+    ]
+    with transaction(conn):
+        store_open_prs(conn, prs, 900)
+    run(conn, config, 1000)
+    [(_, body)] = run(conn, config, 1000 + DAY_MS)
+    assert len(body) <= 2000 and body.endswith(" more")
+
+
+def test_a_draft_untouched_for_7_days_is_told_once_to_its_lead(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, draft=True)
+    config = replace(CONFIG, review_stale_drafts=True)
+    with transaction(conn):
+        add_lead(conn, "Alex", "s-alex")
+        add_session(conn, "c-lead", "alex", surface="s-alex", session="tab-alex")
+        add_session(conn, "c1", "worker", branch="dev/x", session="tab-worker")
+        conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('tab-worker', 'tab-alex')")
+    early = run(conn, config, 1000 + 7 * DAY_MS - 1)
+    stale = run(conn, config, 1000 + 7 * DAY_MS)
+    again = run(conn, config, 1000 + 20 * DAY_MS)
+    assert early == [] and again == []
+    assert stale == [
+        (
+            "alex",
+            "These GitHub drafts have had no new commit for 7 days or more. Finish each and mark it ready "
+            "(gh pr ready <url>), or close it with a one-line reason:\n"
+            "- https://github.com/Org/app/pull/7 (T): 7d",
+        )
+    ]
+
+
+def test_a_new_push_or_marking_it_ready_restarts_the_drafts_7_days(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, draft=True)
+    config = replace(CONFIG, review_stale_drafts=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    run(conn, config, 1000 + 7 * DAY_MS)
+    pushed = (8 * DAY_MS, dict(draft=True, head_oid="a2", commits=(("a2", 8 * DAY_MS),)))
+    after_push = run(conn, config, pushed[0] + DAY_MS, **pushed[1])
+    stale_again = run(conn, config, pushed[0] + 7 * DAY_MS)
+    ready = run(conn, config, pushed[0] + 8 * DAY_MS, head_oid="a2", commits=(("a2", 8 * DAY_MS),))
+    draft_again = run(conn, config, pushed[0] + 9 * DAY_MS, **pushed[1])
+    assert after_push == [] and ready == []
+    assert [handle for handle, _ in stale_again] == ["worker"]
+    assert [handle for handle, _ in draft_again] == ["worker"], "marked ready forgets what was told"

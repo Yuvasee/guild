@@ -13,6 +13,7 @@ from bridge.board import (
     resolve_handle,
     send_message,
 )
+from bridge.cli_asks import convert_ms_to_age
 from bridge.config import Config, read_overlay
 from bridge.feed import REVIEW_QUEUE, resolve_tab
 from bridge.guard import READY
@@ -30,14 +31,19 @@ from bridge.review_classify import (
     WAKES_PER_HOUR_MAX,
     is_his_account,
 )
-from bridge.review_merge import map_row_to_approval_words
+from bridge.review_merge import is_resolving_all_that_is_left, map_row_to_approval_words, map_row_to_threads_to_resolve
 from bridge.review_owner import Owner, find_lead_above, find_owner
 from bridge.review_queue import (
+    WAITING_FOR_YOU,
     find_bot_blocking_review_at,
     find_bot_wait_since,
     find_review_wait,
     list_refs_lacking_related_line,
     map_row_to_bot_threads,
+    map_row_to_group,
+    map_row_to_related_gap,
+    map_row_to_reviews_gap,
+    map_row_to_usage_gap,
     map_rows_to_overlaps,
 )
 
@@ -52,6 +58,15 @@ OVERLAP_SEEN_KEY = "overlap-seen:"
 OVERLAP_PATHS_SHOWN = 3
 OVERLAP_NAME_MAX_CHARS = 120
 """A path or title in the overlap notice is cut to this, so the notice stays under the board's message limit."""
+GATE_SEEN_KEY = "gate-seen:"
+GATE_TOLD_KEY = "gate-told:"
+GATE_REMIND_AFTER_MS = 4 * HOUR_MS
+GATE_REMIND_EVERY_MS = 24 * HOUR_MS
+GATE_LISTED_AFTER_MS = 24 * HOUR_MS
+STALE_LIST_KEY = "stale-list"
+STALE_LIST_EVERY_MS = 24 * HOUR_MS
+STALE_DRAFT_KEY = "stale-draft:"
+STALE_DRAFT_AFTER_MS = 7 * 24 * HOUR_MS
 
 
 @dataclass(frozen=True)
@@ -541,3 +556,207 @@ def record_signal_post(conn: sqlite3.Connection, key: str, message_id: int, now:
     conn.execute(
         "INSERT OR REPLACE INTO signal_posts (key, message_id, posted_at) VALUES (?, ?, ?)", (key, message_id, now)
     )
+
+
+def list_gates(
+    conn: sqlite3.Connection, config: Config, row: sqlite3.Row, overlaps: dict[tuple[str, str], tuple[str, ...]]
+) -> list[str]:
+    """What its owner must fix that keeps a PR ready on GitHub out of the owner's review order, as the queue page
+    holds it there: a red CI, the review bot's block, no doc, a review missing, no How-used section, no Related line."""
+    if map_row_to_group(row, config)[0] != WAITING_FOR_YOU:
+        return []
+    wait = find_review_wait(conn, config, row)
+    gaps = [
+        gap
+        for gap in (
+            map_row_to_reviews_gap(row, config),
+            map_row_to_usage_gap(row),
+            map_row_to_related_gap(row, overlaps),
+        )
+        if gap
+    ]
+    if wait is None and not gaps:
+        return []
+    if map_row_to_threads_to_resolve(conn, config, row) and is_resolving_all_that_is_left(row):
+        return []
+    return [*(wait.to_fix.split("; ") if wait and wait.to_fix else []), *gaps]
+
+
+def tell_open_gates(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """Each gate is timed from the poll that first found it, and forgotten once it clears or changes words; with
+    review_gate_reminders its owner hears of it again after 4 h and then at most once per 24 h."""
+    if not (config.review_gate_reminders or config.review_gate_list):
+        # Times kept from before a key was off would be wrong once it is on again.
+        conn.executemany(
+            "DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?",
+            [(len(prefix), prefix) for prefix in (GATE_SEEN_KEY, GATE_TOLD_KEY)],
+        )
+        return []
+    rows = conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall()
+    overlaps = map_rows_to_overlaps(rows, config)
+    by_ref = {str(r["ref"]): r for r in rows}
+    gates = {f"{ref}|{gate}" for ref, row in by_ref.items() for gate in list_gates(conn, config, row, overlaps)}
+    seen = _load_signal_times(conn, GATE_SEEN_KEY)
+    told = _load_signal_times(conn, GATE_TOLD_KEY)
+    gone = [f"{GATE_SEEN_KEY}{g}" for g in seen.keys() - gates] + [f"{GATE_TOLD_KEY}{g}" for g in told.keys() - gates]
+    conn.executemany("DELETE FROM signal_posts WHERE key = ?", [(key,) for key in gone])
+    conn.executemany(
+        "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
+        [(f"{GATE_SEEN_KEY}{g}", now) for g in gates - seen.keys()],
+    )
+    if not config.review_gate_reminders:
+        return []
+    return _remind_owners_of_gates(conn, config, by_ref, {g: seen.get(g, now) for g in gates}, told, now)
+
+
+def _load_signal_times(conn: sqlite3.Connection, prefix: str) -> dict[str, int]:
+    return {
+        str(r["key"]).removeprefix(prefix): int(r["posted_at"])
+        for r in conn.execute(
+            "SELECT key, posted_at FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(prefix), prefix)
+        )
+    }
+
+
+def _remind_owners_of_gates(
+    conn: sqlite3.Connection,
+    config: Config,
+    by_ref: dict[str, sqlite3.Row],
+    since: dict[str, int],
+    told: dict[str, int],
+    now: int,
+) -> list[tuple[int, Recipient]]:
+    """One message per owner per poll, a line per PR with its gates due."""
+    due_by_ref: dict[str, list[str]] = {}
+    for gate, at in since.items():
+        last = told.get(gate)
+        if now - at >= GATE_REMIND_AFTER_MS and (last is None or now - last >= GATE_REMIND_EVERY_MS):
+            due_by_ref.setdefault(gate.split("|", 1)[0], []).append(gate)
+    due: dict[tuple[str, str], tuple[Owner, list[tuple[list[str], str]]]] = {}
+    for ref, gates in due_by_ref.items():
+        row = by_ref[ref]
+        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
+        if owner is None:
+            continue
+        held = "; ".join(f"{g.split('|', 1)[1]}, {convert_ms_to_age(now - since[g])}" for g in gates)
+        line = f"- {row['url']} ({_cut_title(str(row['title']))}): {held}"
+        due.setdefault((owner.handle, owner.conversation_id), (owner, []))[1].append((gates, line))
+    sent: list[tuple[int, Recipient]] = []
+    for owner, prs in due.values():
+        head = (
+            f"Ready on GitHub but still out of {config.owner_name}'s review order; clear what holds each and it gets "
+            "a place. bridge reminds you once a day while it stays:"
+        )
+        text, shown = _fit_lines(head, [line for _, line in prs])
+        message_id, recipient = tell_owner(conn, owner, text, now)
+        sent.append((message_id, recipient))
+        # What did not fit is told on the next poll.
+        for gates, _ in prs[:shown]:
+            for gate in gates:
+                record_signal_post(conn, f"{GATE_TOLD_KEY}{gate}", message_id, now)
+    return sent
+
+
+def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """One message a day to the assistant of what has stood still too long, a section per source that is switched on;
+    none is sent while every section is empty."""
+    last = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (STALE_LIST_KEY,)).fetchone()
+    if last is not None and now - int(last["posted_at"]) < STALE_LIST_EVERY_MS:
+        return []
+    sections: list[tuple[str, list[str]]] = []
+    if config.review_gate_list:
+        sections.append(
+            (
+                f"PRs ready on GitHub but held out of {config.owner_name}'s review order for over 24 h:",
+                list_old_gate_lines(conn, config, now),
+            )
+        )
+    lines = [line for head, found in sections if found for line in (head, *found)]
+    if not lines:
+        return []
+    text, _ = _fit_lines(lines[0], lines[1:])
+    try:
+        message_id, recipient = send_to_handle(conn, config.assistant_handle, text, now)
+    except AddressError as exc:
+        print(f"stale list: nobody to tell: {exc}", flush=True)
+        return []
+    record_signal_post(conn, STALE_LIST_KEY, message_id, now)
+    return [(message_id, recipient)]
+
+
+def list_old_gate_lines(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
+    """A line per PR with a gate tell_open_gates has timed for over 24 h: its gates, their ages and its owner."""
+    old: dict[str, list[str]] = {}
+    for gate, at in sorted(_load_signal_times(conn, GATE_SEEN_KEY).items(), key=lambda item: item[1]):
+        if now - at >= GATE_LISTED_AFTER_MS:
+            ref, words = gate.split("|", 1)
+            old.setdefault(ref, []).append(f"{words}, {convert_ms_to_age(now - at)}")
+    lines: list[str] = []
+    for ref, gates in old.items():
+        row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (ref,)).fetchone()
+        if row is None:
+            continue
+        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
+        lines.append(
+            f"- {row['url']} ({_cut_title(str(row['title']))}), owner {owner.handle if owner else 'none'}: "
+            + "; ".join(gates)
+        )
+    return lines
+
+
+def _fit_lines(head: str, lines: list[str]) -> tuple[str, int]:
+    """The head and as many lines as fit the board's message limit, the rest counted; and how many lines it shows."""
+    shown = 0
+    while shown < len(lines):
+        hidden = len(lines) - shown - 1
+        more = f"\n…and {hidden} more" if hidden else ""
+        if len("\n".join([head, *lines[: shown + 1]])) + len(more) > BODY_MAX_CHARS:
+            break
+        shown += 1
+    hidden = len(lines) - shown
+    return "\n".join([head, *lines[:shown]]) + (f"\n…and {hidden} more" if hidden else ""), shown
+
+
+def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """A GitHub draft with no new commit for 7 days: its owner's lead, or the owner with no live lead above it, hears
+    once per head, in one message per lead per poll. A draft marked ready is forgotten."""
+    if not config.review_stale_drafts:
+        return []
+    due: dict[tuple[str, str], tuple[Owner, list[tuple[str, str]]]] = {}
+    for row in conn.execute(
+        """
+        SELECT p.*, coalesce(max(h.committed_at), p.first_seen_at) AS touched_at
+        FROM review_prs p LEFT JOIN review_heads h ON h.ref = p.ref
+        WHERE p.closed_at IS NULL GROUP BY p.ref
+        """
+    ).fetchall():
+        ref = str(row["ref"])
+        prefix = f"{STALE_DRAFT_KEY}{ref}|"
+        if not row["draft"]:
+            conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(prefix), prefix))
+            continue
+        key = f"{prefix}{row['head_oid']}"
+        if (
+            now - int(row["touched_at"]) < STALE_DRAFT_AFTER_MS
+            or conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone()
+        ):
+            continue
+        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
+        lead = None if owner is None else find_lead_above(conn, config, owner) or owner
+        if lead is None:
+            continue
+        line = f"{row['url']} ({_cut_title(str(row['title']))}): {convert_ms_to_age(now - int(row['touched_at']))}"
+        due.setdefault((lead.handle, lead.conversation_id), (lead, []))[1].append((key, line))
+    sent: list[tuple[int, Recipient]] = []
+    for lead, drafts in due.values():
+        head = (
+            "These GitHub drafts have had no new commit for 7 days or more. Finish each and mark it ready "
+            "(gh pr ready <url>), or close it with a one-line reason:"
+        )
+        text, shown = _fit_lines(head, [f"- {line}" for _, line in drafts])
+        message_id, recipient = tell_owner(conn, lead, text, now)
+        sent.append((message_id, recipient))
+        # What did not fit is told on the next poll.
+        for key, _ in drafts[:shown]:
+            record_signal_post(conn, key, message_id, now)
+    return sent

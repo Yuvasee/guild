@@ -229,6 +229,12 @@ class Config:
     """How texts name the chat channel of review posts (review_channel_id)."""
     review_owner_label: str = ""
     """GitHub label bridge puts on a queue PR once the owner pressed Publish, and refuses to agents; empty is off."""
+    review_gate_reminders: bool = False
+    """A gate holding a ready PR out of the owner's review order is told to its owner again after 4 h, then daily."""
+    review_gate_list: bool = False
+    """The assistant gets one list a day of every gate holding a ready PR for over 24 h."""
+    review_stale_drafts: bool = False
+    """A GitHub draft with no new commit for 7 days is told once to its lead: finish or close."""
     linear_require_project: bool = False
     """A new Linear issue without a project is refused (the save_issue hook and guild linear create); off by default."""
     grooming_states: tuple[str, ...] = ()
@@ -507,6 +513,9 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_stall_status=_str(raw, "review_stall_status", defaults.review_stall_status),
         review_channel_name=_str(raw, "review_channel_name", defaults.review_channel_name),
         review_owner_label=_str(raw, "review_owner_label", defaults.review_owner_label).strip(),
+        review_gate_reminders=_bool(raw, "review_gate_reminders", defaults.review_gate_reminders),
+        review_gate_list=_bool(raw, "review_gate_list", defaults.review_gate_list),
+        review_stale_drafts=_bool(raw, "review_stale_drafts", defaults.review_stale_drafts),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
         grooming_states=tuple(s.lower() for s in _str_list(raw, "grooming_states", defaults.grooming_states)),
         ready_states=tuple(s.lower() for s in _str_list(raw, "ready_states", defaults.ready_states)),
