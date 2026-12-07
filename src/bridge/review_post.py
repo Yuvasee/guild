@@ -583,13 +583,16 @@ def is_working_time(now: int, config: Config) -> bool:
 def ask_to_resolve_conflicts(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """On every poll in working hours (work_days in work_timezone), the lead owning each PR GitHub calls conflicting,
     or behind where the base must be merged in, is asked once per head to merge it: a PR another merge has just put in
-    conflict is told within a poll. GitHub reports BEHIND only where that is required."""
+    conflict is told within a poll. GitHub reports BEHIND only where that is required. A held PR, or one keeping its
+    sandbox, is not asked: a merge and push would redeploy the sandbox under the owner's try-out; the ask comes when
+    the hold ends."""
     if not is_working_time(now, config):
         return []
     told: list[tuple[int, Recipient]] = []
     for row in conn.execute(
         """
         SELECT * FROM review_prs WHERE closed_at IS NULL AND NOT draft AND merge_state IN (?, ?)
+        AND held_at IS NULL AND NOT persist_sandbox
         AND (conflict_asked_oid IS NULL OR conflict_asked_oid != head_oid)
         """,
         (CONFLICTING, BEHIND),

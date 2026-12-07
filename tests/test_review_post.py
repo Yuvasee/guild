@@ -966,6 +966,21 @@ def test_behind_asks_too_and_drafts_and_clean_prs_do_not(tmp_path: Path) -> None
             assert ask_to_resolve_conflicts(conn, CONFIG, TUESDAY_10) == []
 
 
+@pytest.mark.parametrize("hold_column, hold_value", [("held_at", 1000), ("persist_sandbox", 1)])
+def test_a_held_pr_or_one_keeping_its_sandbox_is_not_asked_until_the_hold_ends(
+    tmp_path: Path, hold_column: str, hold_value: int
+) -> None:
+    from bridge.review_post import ask_to_resolve_conflicts
+
+    conn = setup_pr(tmp_path, merge_state="DIRTY")
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        conn.execute(f"UPDATE review_prs SET {hold_column} = ?", (hold_value,))
+        assert ask_to_resolve_conflicts(conn, CONFIG, TUESDAY_10) == []
+        conn.execute(f"UPDATE review_prs SET {hold_column} = ?", (None if hold_column == "held_at" else 0,))
+        assert len(ask_to_resolve_conflicts(conn, CONFIG, TUESDAY_10 + 90_000)) == 1
+
+
 def test_owners_publish_frees_an_approved_merge_and_a_post_elsewhere_does_not(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
