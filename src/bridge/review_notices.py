@@ -4,6 +4,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
+from bridge.asks import list_idle_ask_lines
 from bridge.backport import is_backport_base
 from bridge.board import (
     BODY_MAX_CHARS,
@@ -680,6 +681,10 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
                 f"PRs ready on GitHub but held out of {config.owner_name}'s review order for over 24 h:",
                 list_old_gate_lines(conn, config, now),
             )
+        )
+    if config.ask_idle_list:
+        sections.append(
+            ("Asks with no note or state change for 3 days:", list_idle_ask_lines(conn, config.owner_name, now))
         )
     lines = [line for head, found in sections if found for line in (head, *found)]
     if not lines:

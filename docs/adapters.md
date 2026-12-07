@@ -228,6 +228,7 @@ linear_require_project = true      # refuse a new Linear issue with no project (
 review_gate_reminders = true       # a gate holding a ready PR is told to its owner again after 4 h, then daily (default false)
 review_gate_list = true            # one list a day to the assistant of every gate open over 24 h (default false)
 review_stale_drafts = true         # a draft GitHub saw no change to for 7 days is told once to its lead (default false)
+ask_idle_list = true               # the daily list also names asks with no note or state change for 3 days (default false)
 review_owner_label = "owner-reviewed"     # label put on a PR once you press Publish; agents may not set it; empty is off
 review_ignored_posts = ["1700000000.000100"]  # Slack ts of review-channel posts that publish nothing (a digest)
 agent_prefix_from_ms = 1700000000000      # when agents began prefixing GitHub posts; older unprefixed ones stay unclear

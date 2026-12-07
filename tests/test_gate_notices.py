@@ -5,6 +5,7 @@ from typing import Any
 
 from test_reviews import CONFIG, add_lead, add_session, make_pr, setup_pr
 
+from bridge.asks import add_ask
 from bridge.db import transaction
 from bridge.review_classify import HOUR_MS
 from bridge.review_notices import tell_open_gates, tell_stale_drafts, tell_stale_list
@@ -258,3 +259,46 @@ def test_each_gate_is_cut_so_a_pr_with_every_gate_is_shown_whole(tmp_path: Path)
     [(_, body)] = run(conn, config, 1000 + 4 * HOUR_MS)
     assert "no doc yet, 4h" in body and "How this will be used, 4h" in body
     assert run(conn, config, 1000 + 5 * HOUR_MS) == []
+
+
+def add_idle_asks(conn: Any) -> None:
+    with transaction(conn):
+        for words, owner in (("ship the export", "alex"), ("fix login", "boris"), ("wait a", "alex"), ("new", "alex")):
+            add_ask(conn, owner, "aide", words, "tab", [], 0)
+        add_ask(conn, "alex", "aide", "paused", "tab", [], 0)
+        add_ask(conn, "alex", "aide", "closed", "tab", [], 0)
+        conn.execute("UPDATE asks SET wait_on = 'owner' WHERE words = 'wait a'")
+        conn.execute("UPDATE asks SET updated_at = ? WHERE words = 'new'", (2 * DAY_MS,))
+        conn.execute("UPDATE asks SET wait_until = ? WHERE words = 'paused'", (30 * DAY_MS,))
+        conn.execute("UPDATE asks SET state = 'closed', closed_how = 'owner' WHERE words = 'closed'")
+        conn.execute("UPDATE asks SET state = 'in_progress', updated_at = 1000 WHERE words = 'fix login'")
+
+
+def test_the_daily_list_names_asks_idle_3_days_and_groups_those_waiting(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        add_session(conn, "c-aide", "aide")
+    add_idle_asks(conn)
+    config = replace(CONFIG, ask_idle_list=True)
+    assert run(conn, CONFIG, 4 * DAY_MS) == [], "key off: no list"
+    told = run(conn, config, 4 * DAY_MS)
+    assert told == [
+        (
+            "aide",
+            "Asks with no note or state change for 3 days:\n"
+            "- #1 alex, open, 4d: ship the export\n"
+            "- #2 boris, in progress, 3d: fix login\n"
+            "- waiting on the owner (1): #3 alex",
+        )
+    ]
+    assert run(conn, config, 4 * DAY_MS + HOUR_MS) == [], "one list a day"
+
+
+def test_gates_and_asks_share_one_daily_message(tmp_path: Path) -> None:
+    conn = setup_red_pr(tmp_path)
+    add_idle_asks(conn)
+    config = replace(CONFIG, review_gate_list=True, ask_idle_list=True)
+    run(conn, config, 3 * DAY_MS)
+    [(_, body)] = run(conn, config, 4 * DAY_MS)
+    assert body.startswith("PRs ready on GitHub but held out of the owner's review order for over 24 h:\n- ")
+    assert "\nAsks with no note or state change for 3 days:\n- #1 alex" in body

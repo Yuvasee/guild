@@ -618,6 +618,37 @@ def convert_ms_to_day(ms: int) -> str:
     return day if (when.hour, when.minute) == (0, 0) else f"{day} {when:%H:%M}"
 
 
+ASK_IDLE_LISTED_MS = 3 * DAY_MS
+ASK_IDLE_WORDS_CHARS = 80
+
+
+def list_idle_ask_lines(conn: sqlite3.Connection, owner_name: str, now: int) -> list[str]:
+    """For the assistant's daily list: each live ask, not paused, with no note or state change for 3 days, oldest
+    first; those waiting on someone go in one line per kind of wait, so many of them still fit one message."""
+    rows = conn.execute(
+        """
+        SELECT * FROM asks
+        WHERE state NOT IN ('verified', 'closed') AND updated_at <= ? AND (wait_until IS NULL OR wait_until <= ?)
+        ORDER BY updated_at, id
+        """,
+        (now - ASK_IDLE_LISTED_MS, now),
+    ).fetchall()
+    asks = [map_row_to_ask(r) for r in rows]
+    lines = [
+        f"- #{a.id} {a.owner}, {a.state.replace('_', ' ')}, {(now - a.updated_at) // DAY_MS}d: "
+        + _cut(map_words_to_sendable(conn, a.summary or a.words), ASK_IDLE_WORDS_CHARS)
+        for a in asks
+        if a.wait_on is None
+    ]
+    waiting: dict[str, list[str]] = {}
+    for a in asks:
+        if a.wait_on is not None:
+            on = owner_name if a.wait_on == "owner" else a.wait_on
+            waiting.setdefault(on, []).append(f"#{a.id} {a.owner}")
+    lines += [f"- waiting on {on} ({len(ids)}): {', '.join(ids)}" for on, ids in sorted(waiting.items())]
+    return lines
+
+
 def list_ask_events(conn: sqlite3.Connection, ask_id: int) -> list[sqlite3.Row]:
     return conn.execute("SELECT * FROM ask_events WHERE ask_id = ? ORDER BY at, id", (ask_id,)).fetchall()
 
