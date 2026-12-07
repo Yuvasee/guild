@@ -222,6 +222,7 @@ review_bot_name = "ReviewBot"             # your review bot as people name it; i
 required_reviews = ["Codex"]              # reviews a large PR's doc must name before it reaches you
 review_bot_ssh = "reviewbot-host"         # ssh host where gh is logged in as the bot, for `guild review force-approve`
 review_stall_status = "reviewbot/stall"   # the commit status your bot sets red when it stalls; empty watches none
+linear_require_project = true      # refuse a new Linear issue with no project (default false)
 review_owner_label = "owner-reviewed"     # label put on a PR once you press Publish; agents may not set it; empty is off
 review_ignored_posts = ["1700000000.000100"]  # Slack ts of review-channel posts that publish nothing (a digest)
 agent_prefix_from_ms = 1700000000000      # when agents began prefixing GitHub posts; older unprefixed ones stay unclear

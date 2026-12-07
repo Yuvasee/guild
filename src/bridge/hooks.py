@@ -2040,7 +2040,7 @@ def find_text_denial(
         return _deny(map_titles_to_denial([linear_title]))
     if config.autonomy_for("new_issue") == "ask" and find_unbased_linear_create(tool, tool_input):
         return _deny(CREATE_RULE)
-    if find_projectless_linear_create(tool, tool_input):
+    if config.linear_require_project and find_projectless_linear_create(tool, tool_input):
         return _deny(PROJECT_RULE)
     cwd = _str(payload, "cwd") or os.getcwd()
     if unsourced := find_unsourced_owner_refusal(config, tool, tool_input, cwd, read_files=host_checkout is None):

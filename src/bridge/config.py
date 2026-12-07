@@ -229,6 +229,8 @@ class Config:
     """How texts name the chat channel of review posts (review_channel_id)."""
     review_owner_label: str = ""
     """GitHub label bridge puts on a queue PR once the owner pressed Publish, and refuses to agents; empty is off."""
+    linear_require_project: bool = False
+    """A new Linear issue without a project is refused (the save_issue hook and guild linear create); off by default."""
     grooming_states: tuple[str, ...] = ()
     """Tracker states issue sync never moves an issue out of, lowercase; their leads are told once instead."""
     ready_states: tuple[str, ...] = ()
@@ -505,6 +507,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_stall_status=_str(raw, "review_stall_status", defaults.review_stall_status),
         review_channel_name=_str(raw, "review_channel_name", defaults.review_channel_name),
         review_owner_label=_str(raw, "review_owner_label", defaults.review_owner_label).strip(),
+        linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
         grooming_states=tuple(s.lower() for s in _str_list(raw, "grooming_states", defaults.grooming_states)),
         ready_states=tuple(s.lower() for s in _str_list(raw, "ready_states", defaults.ready_states)),
         ready_handoff_days=_positive(raw, "ready_handoff_days", defaults.ready_handoff_days),

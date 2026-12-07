@@ -287,7 +287,8 @@ def test_the_hook_denies_a_linear_create_without_a_basis_and_lets_the_rest_throu
 
 def test_a_linear_create_without_a_project_is_refused_and_an_update_is_not(tmp_path: Path) -> None:
     tool = "mcp__claude_ai_Linear__save_issue"
-    config = map_toml_to_config({"autonomy": {"new_issue": "alone"}})
+    config = map_toml_to_config({"autonomy": {"new_issue": "alone"}, "linear_require_project": True})
+    default = map_toml_to_config({"autonomy": {"new_issue": "alone"}})
     base: dict[str, object] = {"session_id": "conv-t", "cwd": str(tmp_path), "tool_name": tool}
     create = {"title": "Bug", "team": "PROJ", "description": "Export fails"}
 
@@ -298,3 +299,4 @@ def test_a_linear_create_without_a_project_is_refused_and_an_update_is_not(tmp_p
 
     assert "needs a project" in projectless and "needs a project" in blank
     assert with_project == "" and update == ""
+    assert find_text_denial(None, {**base, "tool_input": create}, default) == ""

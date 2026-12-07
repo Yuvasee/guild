@@ -334,12 +334,21 @@ def test_create_is_refused_without_the_owners_card_and_records_the_basis() -> No
     assert api.calls[-1][1]["input"]["description"] == "Why.\n\nBasis: Q#12"  # type: ignore[index]
 
 
-def test_create_without_a_project_is_refused_before_any_call() -> None:
+def test_create_without_a_project_is_refused_before_any_call_only_when_the_key_is_on() -> None:
+    strict = replace(CONFIG, linear_require_project=True)
     api = FakeLinear({})
     for project in (None, ""):
         with pytest.raises(LinearCliError, match="needs --project"):
-            create_issue(api, args(team="acme", title="x", project=project, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
+            create_issue(api, args(team="acme", title="x", project=project, description=None, ok="Q#1"), strict)  # type: ignore[arg-type]
     assert api.calls == []
+    api = FakeLinear(
+        {
+            "teams(": {"teams": {"nodes": [{"id": "team-1"}]}},
+            "issueCreate": {"issueCreate": {"success": True, "issue": {"identifier": "ACME-16", "url": "u"}}},
+        }
+    )
+    create_issue(api, args(team="acme", title="x", project=None, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
+    assert "projectId" not in api.calls[-1][1]["input"]  # type: ignore[index]
 
 
 def test_new_issue_alone_lifts_only_the_card_and_a_given_card_is_still_checked_and_recorded() -> None:
