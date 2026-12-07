@@ -430,6 +430,7 @@ MIN = 60_000
 def conn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[sqlite3.Connection]:
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(status_watchers, "_awake", {})
+    monkeypatch.setattr(status_watchers, "_slept_spans", [])
     c = connect(tmp_path / "bridge.db")
     add_session(c, "tooling", "TAB-T", "idle", 0, pid=901)
     add_session(c, "aide", "TAB-A", "idle", 0, pid=902)
@@ -467,16 +468,18 @@ def test_an_ok_watcher_tells_nobody(conn: sqlite3.Connection, tmp_path: Path) ->
 def test_leaving_ok_tells_once_then_the_assistant_once_then_both_hear_it_is_back(
     conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
+    stay_awake(NOW - MIN, NOW)
     alert_watchers(conn, _job(tmp_path, "ok", NOW), NOW)
     config = _job(tmp_path, "failed", NOW + MIN, summary="2 of 3 checks failed", detail="db unreachable")
     assert len(alert_watchers(conn, config, NOW + MIN)) == 1
     [(handle, body)] = _told(conn)
     assert handle == "tooling"
     assert re.fullmatch(
-        r"nightly sync watch: failed: 2 of 3 checks failed \(since [\d-]+ [\d:]+\)\. db unreachable", body
+        r"nightly sync watch: failed: 2 of 3 checks failed \(since [\d-]+ [\d:]+Z\)\. db unreachable", body
     )
 
     for minutes in (30, 60):
+        stay_awake(NOW, NOW + minutes * MIN)
         config = _job(tmp_path, "failed", NOW + minutes * MIN, summary="3 of 3 checks failed")
         assert alert_watchers(conn, config, NOW + minutes * MIN) == [], "a new summary is not a new alert"
     config = _job(tmp_path, "failed", NOW + 61 * MIN, summary="3 of 3 checks failed")
@@ -484,13 +487,14 @@ def test_leaving_ok_tells_once_then_the_assistant_once_then_both_hear_it_is_back
     handle, body = _told(conn)[-1]
     assert handle == "aide"
     assert body.startswith("nightly sync watch is still not ok after 60 min: failed: 3 of 3 checks failed (since ")
-    assert re.search(r"tooling was told at [\d-]+ [\d:]+\.$", body)
+    assert re.search(r"tooling was told at [\d-]+ [\d:]+Z\.$", body)
+    stay_awake(NOW + 61 * MIN, NOW + 200 * MIN)
     assert alert_watchers(conn, _job(tmp_path, "failed", NOW + 200 * MIN), NOW + 200 * MIN) == []
 
     assert len(alert_watchers(conn, _job(tmp_path, "ok", NOW + 201 * MIN), NOW + 201 * MIN)) == 2
     back = _told(conn)[-2:]
     assert sorted(h for h, _ in back) == ["aide", "tooling"]
-    assert all(re.fullmatch(r"nightly sync watch is back to ok \(not ok since [\d-]+ [\d:]+\)\.", b) for _, b in back)
+    assert all(re.fullmatch(r"nightly sync watch is back to ok \(not ok since [\d-]+ [\d:]+Z\)\.", b) for _, b in back)
     assert_given_at_next_turn(conn, "conv-tooling", "nightly sync watch is back to ok")
     assert_given_at_next_turn(conn, "conv-aide", "nightly sync watch is back to ok")
     assert alert_watchers(conn, _job(tmp_path, "ok", NOW + 202 * MIN), NOW + 202 * MIN) == []
@@ -506,6 +510,26 @@ def test_back_to_ok_before_the_escalation_tells_only_the_first_one(conn: sqlite3
     assert [h for h, _ in _told(conn)] == ["tooling", "tooling"]
 
 
+def test_each_notice_of_a_spell_the_mac_slept_through_says_how_long_it_slept(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    stay_awake(NOW - MIN, NOW)
+    alert_watchers(conn, _job(tmp_path, "failed", NOW), NOW)
+    assert _told(conn)[-1][1].endswith("(since 11-04 12:00Z)."), "awake so far: no sleep note"
+    stay_awake(NOW + 50 * MIN, NOW + 61 * MIN)
+    alert_watchers(conn, _job(tmp_path, "failed", NOW + 61 * MIN), NOW + 61 * MIN)
+    assert _told(conn)[-1] == (
+        "aide",
+        "nightly sync watch is still not ok after 61 min: failed: 3 checks (since 11-04 12:00Z). "
+        "tooling was told at 11-04 12:00Z. This Mac was asleep 50 of those 61 min.",
+    )
+    stay_awake(NOW + 90 * MIN, NOW + 95 * MIN)
+    alert_watchers(conn, _job(tmp_path, "ok", NOW + 95 * MIN), NOW + 95 * MIN)
+    assert {body for _, body in _told(conn)[-2:]} == {
+        "nightly sync watch is back to ok (not ok since 11-04 12:00Z). This Mac was asleep 79 of those 95 min."
+    }
+
+
 def test_stale_and_missing_count_as_not_ok(conn: sqlite3.Connection, tmp_path: Path) -> None:
     config = _job(tmp_path, "ok", NOW - 30 * MIN)
     assert alert_watchers(conn, config, NOW) == [], "stale waits one grace: a Mac waking from sleep reads stale"
@@ -514,7 +538,7 @@ def test_stale_and_missing_count_as_not_ok(conn: sqlite3.Connection, tmp_path: P
     stay_awake(NOW + 10 * MIN, NOW + 20 * MIN)
     assert len(alert_watchers(conn, config, NOW + 20 * MIN)) == 1
     assert re.match(
-        r"nightly sync watch: stale: last run [\d-]+ [\d:]+, over its 20-min limit \(since ", _told(conn)[0][1]
+        r"nightly sync watch: stale: last run [\d-]+ [\d:]+Z, over its 20-min limit \(since ", _told(conn)[0][1]
     )
     (tmp_path / "job.json").unlink()
     assert alert_watchers(conn, config, NOW + 21 * MIN) == [], "stale to missing is the same spell"
@@ -579,10 +603,12 @@ def test_switching_alerts_off_forgets_the_spell(conn: sqlite3.Connection, tmp_pa
 def test_an_alert_that_gets_through_as_the_escalation_falls_due_is_named_so(
     conn: sqlite3.Connection, tmp_path: Path
 ) -> None:
+    stay_awake(NOW - MIN, NOW)
     alert_watchers(conn, replace(_job(tmp_path, "failed", NOW), watcher_alert_to="nobody-here"), NOW)
+    stay_awake(NOW, NOW + 60 * MIN)
     renamed = replace(_job(tmp_path, "failed", NOW + 60 * MIN), watcher_alert_to="tooling")
     assert len(alert_watchers(conn, renamed, NOW + 60 * MIN)) == 2
-    assert re.search(r"tooling was told at [\d-]+ [\d:]+\.$", _told(conn)[-1][1])
+    assert re.search(r"tooling was told at [\d-]+ [\d:]+Z\.$", _told(conn)[-1][1])
 
 
 def _utc(at: int) -> str:
@@ -600,7 +626,7 @@ def test_a_failure_with_a_known_end_is_told_once_and_not_escalated_before_it(
     [(handle, body)] = _told(conn)
     assert handle == "tooling"
     assert re.fullmatch(
-        rf"nightly sync watch: failed: {LIMIT} \(since [\d-]+ [\d:]+\)\. Expected back by [\d-]+ [\d:]+\.", body
+        rf"nightly sync watch: failed: {LIMIT} \(since [\d-]+ [\d:]+Z\)\. Expected back by [\d-]+ [\d:]+Z\.", body
     )
     for minutes in (61, 120, 179):
         at = NOW + minutes * MIN

@@ -123,8 +123,11 @@ KNOWN = "known "
 STALE_GRACE_MS = 10 * 60_000
 SLEPT_GAP_MS = 2 * 60_000
 """A longer pause between two alert rounds means the Mac slept (rounds run every 30 s)."""
+SLEPT_SPANS_KEPT = 2000
 _awake: dict[str, int] = {}
 """When this process last ran a round, and since when it has run without a sleep-sized gap."""
+_slept_spans: list[tuple[int, int]] = []
+"""(start, end) of each sleep-sized gap between rounds since this process started."""
 
 
 def note_awake(now: int) -> int:
@@ -132,8 +135,19 @@ def note_awake(now: int) -> int:
     last = _awake.get("last")
     if last is None or now - last > SLEPT_GAP_MS:
         _awake["since"] = now
+        if last is not None:
+            _slept_spans.append((last, now))
+            del _slept_spans[:-SLEPT_SPANS_KEPT]
     _awake["last"] = now
     return _awake["since"]
+
+
+def _describe_mac_sleep(since: int, now: int) -> str:
+    """A host reads unreachable from a sleeping Mac, so a reader must not blame the host for the Mac's sleep."""
+    slept = sum(max(0, min(now, gap_end) - max(since, gap_start)) for gap_start, gap_end in _slept_spans)
+    if slept < SLEPT_GAP_MS:
+        return ""
+    return f" This Mac was asleep {slept // 60_000} of those {(now - since) // 60_000} min."
 
 
 def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
@@ -176,8 +190,10 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
         if state == "ok":
             if row is None:
                 continue
+            not_ok_since = int(row[0])
+            slept = _describe_mac_sleep(not_ok_since, now)
             for handle in sorted({k.split(" ", 1)[1] for k in told}):
-                text = f"{name} watch is back to ok (not ok since {_clock(int(row[0]))})."
+                text = f"{name} watch is back to ok (not ok since {_clock(not_ok_since)}).{slept}"
                 sent += send_from_bridge(conn, config, handle, text, now, wakes=False)
             # Only a told outage silences its flaps: one nobody heard must be told when it fails again.
             kept = f"{spell}\n{known[0]}" if known and told else ""
@@ -206,7 +222,10 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
         if alert_key not in told:
             detail = f" {shown['detail']}" if state == "failed" and shown.get("detail") else ""
             back_by = f" Expected back by {_clock(until)}." if until > now else ""
-            text = f"{name} watch: {state}: {summary} (since {_clock(since)}).{detail}{back_by}"
+            text = (
+                f"{name} watch: {state}: {summary} (since {_clock(since)}).{detail}{back_by}"
+                f"{_describe_mac_sleep(since, now)}"
+            )
             alerted = _send_once(conn, config, f"{spell}\n{alert_key}", config.watcher_alert_to, text, now)
             if alerted:
                 told[alert_key] = now
@@ -221,7 +240,7 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
             )
             text = (
                 f"{name} watch is still not ok after {(now - since) // 60_000} min: {state}: {summary} "
-                f"(since {_clock(since)}). {who}"
+                f"(since {_clock(since)}). {who}{_describe_mac_sleep(since, now)}"
             )
             sent += _send_once(conn, config, f"{spell}\n{escalation_key}", config.assistant_handle, text, now)
     return sent
@@ -255,4 +274,5 @@ def _summarize(shown: dict[str, object]) -> str:
 
 
 def _clock(at_ms: int) -> str:
-    return time.strftime("%m-%d %H:%M", time.localtime(at_ms / 1000))
+    """UTC with its Z: a clock without a zone was read as UTC when the Mac's zone was not."""
+    return time.strftime("%m-%d %H:%MZ", time.gmtime(at_ms / 1000))
