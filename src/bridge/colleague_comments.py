@@ -383,12 +383,14 @@ class ChosenReply:
 
 _PLACEHOLDER_RE = re.compile(
     r"<(?!/?(?:details|summary|br|code|pre|sub|sup|kbd|b|i|em|strong|p|ul|ol|li)\b)[a-z][a-z0-9 _.-]{0,30}>"
+    r"|<[A-Z][A-Z_]+>|\{\{[^{}\n]*\}\}"
     r"|\b[A-Z]{2,}-[xX#?]{2,}\b|\b(?:TODO|TBD|FIXME|XXX)\b"
 )
 
 
 def find_placeholders(text: str) -> list[str]:
-    """Template slots a reply still holds, such as '<sha>', 'ACME-xxxx' or 'TODO': text no colleague should receive."""
+    """Template slots a reply still holds, such as '<sha>', '<ISSUE_LINK>', '{{link}}', 'ACME-xxxx' or 'TODO': text
+    no colleague should receive."""
     return list(dict.fromkeys(match.group(0) for match in _PLACEHOLDER_RE.finditer(text)))
 
 

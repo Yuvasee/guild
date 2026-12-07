@@ -521,11 +521,19 @@ def test_a_draft_or_an_edited_reply_with_an_unfilled_slot_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     conn, _, item = drafted(tmp_path, monkeypatch, comment("p1", author="mira"), comment("p2", author="mira"))
-    for text in ("Fixed in <sha>.", "See <link>", "Tracked in ACME-xxxx", "TODO: answer"):
+    for text in (
+        "Fixed in <sha>.",
+        "See <link>",
+        "Tracked in ACME-xxxx",
+        "TODO: answer",
+        "Tracked in <ISSUE_LINK>",
+        "Fixed in {{commit}}",
+    ):
         with transaction(conn), pytest.raises(UsageError, match="fill it in"):
             record_draft(conn, CONFIG, REF, "p2", text, "plan", LEAD, NOW)
     with transaction(conn):
-        record_draft(conn, CONFIG, REF, "p2", "Fixed in a1b2c3d, tracked in ACME-12.", "plan", LEAD, NOW)
+        fine = "Fixed in a1b2c3d, tracked in ACME-12; Map<K, V> and <br> stay."
+        record_draft(conn, CONFIG, REF, "p2", fine, "plan", LEAD, NOW)
     with transaction(conn), pytest.raises(UsageError, match="<sha>"):
         claim_choice(conn, item, "edited", "Fixed in <sha>.", now_ms())
     assert feed(conn)["p1"]["status"] != "edited"
