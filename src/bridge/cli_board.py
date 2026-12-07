@@ -509,7 +509,7 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
 
 # The dashboard puts the assistant's answers on top only by the owner's ask, so one posted without it is lost below.
 ASSISTANT_ANSWER_REFUSAL = (
-    "pass --ask N of the owner's question (record it first: guild ask add <your handle> --question), "
+    "pass --ask N of the owner's question (record it first: guild ask add <your handle> --question --summary '…'), "
     "--corrects A#N for a correction, or --fyi for a status line"
 )
 
