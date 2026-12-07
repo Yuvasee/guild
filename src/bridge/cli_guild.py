@@ -373,6 +373,11 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument(
         "--model", required=True, choices=list(WORKER_MODELS), help="its Claude model; the tab shows O, S or H"
     )
+    p.add_argument(
+        "--engine",
+        choices=("claude", "codex"),
+        help="default: Codex while your own tab runs Codex and a Codex home is configured for you, else Claude",
+    )
     p.add_argument("--cwd", help="default: this directory")
     p.add_argument("--local", action="store_true", help="run Claude on this Mac even when a worker host is configured")
     p.set_defaults(func=cmd_worker)
@@ -915,6 +920,13 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     model = WORKER_MODELS[args.model]
     tab_name = map_task_name_to_worker_tab_name(name, args.model)
     codex_home = find_worker_codex_home(conn, config, me)
+    if args.engine == "claude":
+        codex_home = None
+    elif args.engine == "codex" and codex_home is None:
+        raise UsageError(
+            f"--engine codex needs a Codex home for {me.handle} in worker_codex_homes and your own tab running Codex"
+        )
+    engine = "codex" if codex_home is not None else "claude"
     if codex_home is not None and not (codex_home / "auth.json").exists():
         raise UsageError(
             f"{me.handle}'s workers run Codex, and its home has no login yet. The owner logs in once, its own login: "
@@ -925,14 +937,15 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     elif config.worker_host and not args.local:
         down = find_down_worker_host(config, now_ms())
         if down is None:
-            return _start_host_worker(conn, config, me.handle, parent, name, tab_name, model, prompt, cwd)
+            return _start_host_worker(conn, config, me.handle, parent, name, tab_name, model, prompt, cwd, args.model)
         print(f"starting {name!r} on this Mac: {down}")
     # Claude's trust record is the owner's list of trusted folders, for Codex workers too: their launcher trusts cwd.
     if marked := ensure_worker_folder_trusted(cwd, config.worker_trust_roots):
         print(marked)
     brief = state_dir() / "worker-briefs" / f"{uuid.uuid4().hex}.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
-    brief.write_text(build_worker_brief(conn, config, prompt, f"bridge send {me.handle}"))
+    engine_model = f"{engine}, {args.model}"
+    brief.write_text(build_worker_brief(conn, config, prompt, f"bridge send {me.handle}", engine=engine_model))
     first_prompt = f"Your brief is in {brief}. Read it and do it."
     if codex_home is not None:
         launcher = write_worker_launcher(state_dir() / "worker-launchers", codex_home, *CODEX_WORKER_MODELS[args.model])
@@ -953,7 +966,7 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         )
         return 0
     session_id = start_worker_tab(conn, config, parent, tab_name, cwd, command)
-    print(f"tab {session_id}: {tab_name}")
+    print(f"tab {session_id}: {tab_name} ({engine}, {args.model})")
     if codex_home is not None:
         return _await_host_worker_start(conn, config, session_id, codex=True)
     return _await_worker_start(config, session_id)
@@ -985,12 +998,13 @@ def find_down_worker_host(config: Config, now: int) -> str | None:
 
 
 def build_worker_brief(
-    conn: sqlite3.Connection, config: Config, prompt: str, report_command: str, where: str = ""
+    conn: sqlite3.Connection, config: Config, prompt: str, report_command: str, where: str = "", engine: str = ""
 ) -> str:
     report = f'Report to the lead that started you when done or stuck: {report_command} "…"'
     rules = map_names_to_brief_rules(list_internal_names(conn, config), config)
     constitution = CONSTITUTION_PATH.read_text(encoding="utf-8").strip()
     place = f"{where}\n" if where else ""
+    place += f"Your engine and model: {engine}. Say it in your report.\n" if engine else ""
     return (
         f"{constitution}\n\n{place}# Your task\n\n{prompt.strip()}\n\n{rules}\n"
         f"{WORKER_BROWSER_RULE.format(owner=config.owner_name)}\n{WORKER_PAGES_RULE}\n{WORKER_SIZES_RULE}\n"
@@ -1009,6 +1023,7 @@ def _start_host_worker(
     model: str,
     prompt: str,
     cwd: Path,
+    model_alias: str,
 ) -> int:
     """Claude runs on the host in tmux; the tab here only reattaches, so closing it or a lost link never ends it."""
     remote = find_remote(config, config.worker_host)
@@ -1022,7 +1037,7 @@ def _start_host_worker(
     token = new_token()
     mapped_root = find_mapped_root(remote_cwd, dict(config.worker_path_map)) or remote_cwd
     note = build_host_brief_note(config, remote.name, worker, lead, mapped_root)
-    brief = build_worker_brief(conn, config, prompt, f"gbridge send {lead}", note)
+    brief = build_worker_brief(conn, config, prompt, f"gbridge send {lead}", note, f"claude, {model_alias}")
     record = HostWorker(
         worker=worker, name=tab_name, host=remote.name, ssh=remote.ssh, cwd=str(cwd), remote_cwd=remote_cwd,
         remote_dir="", lead=lead, parent=parent, token_sha256=hash_token(token), created_at=now_ms(),
@@ -1031,7 +1046,7 @@ def _start_host_worker(
     session_id = _launch_host_worker(
         conn, config, remote, record, {"token": token, "cwd": remote_cwd, "brief": brief, "mapped_root": mapped_root}
     )
-    print(f"tab {session_id}: {tab_name} (Claude on {remote.name}, tmux -L gbridge session {worker})")
+    print(f"tab {session_id}: {tab_name} (claude, {model_alias}, on {remote.name}, tmux -L gbridge session {worker})")
     return _await_host_worker_start(conn, config, session_id)
 
 

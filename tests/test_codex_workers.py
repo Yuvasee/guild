@@ -28,11 +28,14 @@ def _use_codex_home(bridge_env: BridgeEnv, home: Path, agent: str = "codex", log
         conn.execute("UPDATE instances SET agent = ? WHERE conversation_id = 'conv-a'", (agent,))
 
 
-def _run_worker(bridge_env: BridgeEnv, team: Team, monkeypatch: pytest.MonkeyPatch, model: str = "opus") -> int:
+def _run_worker(
+    bridge_env: BridgeEnv, team: Team, monkeypatch: pytest.MonkeyPatch, model: str = "opus", *extra: str
+) -> int:
     for key, value in {**bridge_env.env, "CLAUDE_PID": str(team.a), "AGTERM_SESSION_ID": "TAB-A"}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(cli_guild, "_await_host_worker_start", lambda *_args, **_kwargs: 0)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
-    argv = ["worker", "Check claims", "--cwd", str(bridge_env.root), "--prompt", "Verify the claim", "--model", model]
+    argv = ["worker", "Check claims", "--cwd", str(bridge_env.root), "--prompt", "Verify the claim"]
+    argv += ["--model", model, *extra]
     return cli_guild.main(argv)
 
 
@@ -112,6 +115,55 @@ def test_a_lead_back_on_claude_starts_claude_workers_though_a_codex_home_is_set(
     assert _run_worker(bridge_env, team, monkeypatch) == 0
 
     assert not bridge_env.stub_log.exists() or "session new" not in bridge_env.stub_log.read_text(), "went to host"
+
+
+def test_engine_claude_gives_a_codex_lead_a_claude_worker_at_the_given_model_and_the_output_names_it(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    _use_codex_home(bridge_env, bridge_env.root / "codex-workers")
+    monkeypatch.setattr(cli_guild, "_await_worker_start", lambda *_args, **_kwargs: 0)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
+
+    assert _run_worker(bridge_env, team, monkeypatch, "sonnet", "--engine", "claude", "--local") == 0
+
+    assert "(claude, sonnet)" in capsys.readouterr().out
+    launch = _launch_line(bridge_env)
+    assert "claude " in launch and "--model claude-sonnet-5-5" in launch and "worker-launchers" not in launch
+    [brief] = (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / "worker-briefs").glob("*.md")
+    assert "Your engine and model: claude, sonnet." in brief.read_text()
+
+
+def test_engine_codex_is_named_in_the_output_and_the_brief_for_a_codex_lead(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    _use_codex_home(bridge_env, bridge_env.root / "codex-workers")
+
+    assert _run_worker(bridge_env, team, monkeypatch, "opus", "--engine", "codex") == 0
+
+    assert "(codex, opus)" in capsys.readouterr().out
+    [brief] = (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / "worker-briefs").glob("*.md")
+    assert "Your engine and model: codex, opus." in brief.read_text()
+
+
+def test_engine_codex_is_refused_where_no_codex_home_applies(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    team = Team(bridge_env, spawn_process)
+
+    assert _run_worker(bridge_env, team, monkeypatch, "opus", "--engine", "codex") == 2
+
+    assert "--engine codex needs a Codex home" in capsys.readouterr().err
+    assert not bridge_env.stub_log.exists() or "session new" not in bridge_env.stub_log.read_text()
 
 
 def _write_fake_codex(bin_dir: Path, out: Path) -> None:

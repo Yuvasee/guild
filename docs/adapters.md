@@ -150,6 +150,8 @@ A lead whose own tab runs Codex CLI can have Codex workers too: `worker_codex_ho
 names a Codex home with its own `codex login` and bridge's hooks (`bridge install-codex-hooks <home>`). While that lead
 runs Codex, `guild worker` starts Codex there, on this Mac, at `--model`'s effort (opus high, sonnet medium, haiku low);
 until the home has a login it refuses and prints the login command. A lead back on Claude gets Claude workers again.
+`guild worker --engine claude|codex` overrides that for one worker: `claude` gives a Codex lead a Claude worker at `--model`; `codex`
+refuses where no Codex home is configured for the lead or its tab runs Claude. The launch line and the brief name the engine.
 `codex_usage_homes = ["~/.codex"]` adds a line to `guild day`: the account's Codex limits as its newest rollout in those
 homes recorded them.
 
