@@ -393,6 +393,25 @@ class _GhCall:
     env: dict[str, str]
     directory: str | None
     branch_moved: bool
+    # A git command before it may change what the branch holds after the guard read its files.
+    files_changed: bool = False
+
+
+# git commands that leave the branch's commits, index and working tree as they are.
+_READ_ONLY_GIT = frozenset(
+    {"push", "fetch", "status", "log", "diff", "show", "rev-parse", "ls-files", "remote", "config"}
+)
+
+
+def _read_git_command(tokens: list[str]) -> str | None:
+    """git's command word: the first word after git that is not an option or an option's value."""
+    words = iter(tokens[1:])
+    for word in words:
+        if word in ("-C", "-c"):
+            next(words, None)
+        elif not word.startswith("-"):
+            return word
+    return None
 
 
 def _list_gh_calls(command: str, cwd: str | None) -> list[_GhCall]:
@@ -400,6 +419,7 @@ def _list_gh_calls(command: str, cwd: str | None) -> list[_GhCall]:
     calls: list[_GhCall] = []
     directory = cwd
     branch_moved = False
+    files_changed = False
     depth = 0
     leading_cds = True
     prefixes: list[list[str]] = []
@@ -415,11 +435,12 @@ def _list_gh_calls(command: str, cwd: str | None) -> list[_GhCall]:
             directory = _change_dir(directory, tokens[1:]) if sure else None
             continue
         leading_cds = False
-        if tokens[0] == "git" and any(word in ("checkout", "switch", "branch") for word in tokens[1:]):
-            branch_moved = True
+        if tokens[0] == "git":
+            branch_moved = branch_moved or any(word in ("checkout", "switch", "branch") for word in tokens[1:])
+            files_changed = files_changed or _read_git_command(tokens) not in _READ_ONLY_GIT
         elif tokens[0] == "gh":
             env = dict(w.split("=", 1) for w in prefixes[index] if "=" in w)
-            calls.append(_GhCall(tokens[1:], env, directory, branch_moved))
+            calls.append(_GhCall(tokens[1:], env, directory, branch_moved, files_changed))
     return calls
 
 
@@ -597,11 +618,14 @@ def _check_pr_restricted(
     branch = facts.branch if facts and not call.branch_moved else None
     files: list[str] = []
     if positional[1] != "edit":
+        closed_areas = any(r.refusal for r in config.restricted_paths)
+        if call.files_changed and closed_areas:
+            return f"bridge: {_UNREAD_CREATE}"  # the files read now are not the ones the PR opens with
         listed = _list_create_files(call, values, facts, read_repo, command, deadline)
         if listed is None:
             # A host reports only the checked-out branch's files, and a branch switch in the same command leaves
             # the files unknown here too: such a create would open its PR unread.
-            if (not command or call.branch_moved) and any(r.refusal for r in config.restricted_paths):
+            if (not command or call.branch_moved) and closed_areas:
                 return f"bridge: {_UNREAD_CREATE}"
             return None
         files, branch = listed
@@ -631,9 +655,10 @@ def _check_pr_restricted(
 
 
 _UNREAD_CREATE = (
-    "a closed area is configured, and this create's files could not be read: a git checkout, switch or branch earlier "
-    "in the same command hides them, and on a worker host so does any branch but the checked-out one. Check the PR's "
-    "branch out, then run gh pr create alone, with no --head naming another branch."
+    "a closed area is configured, and this create's files could not be read: a git command earlier in the same "
+    "command that may change the branch or what it holds (checkout, add, commit, pull…) hides them, and on a worker "
+    "host so does any branch but the checked-out one. Commit, check the PR's branch out, then run gh pr create alone, "
+    "with no --head naming another branch."
 )
 _UNREAD_BODY_HINT = (
     "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "

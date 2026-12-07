@@ -381,6 +381,15 @@ def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_dec
     facts = RepoFacts(str(checkout), "dev/x", {"origin": "Org/app"})
     command = "gh pr create -t Round -b x"
     assert find_restricted_path_refusal(conn, config, command, str(checkout), "c", lambda _d: facts) is None
+    # A new file in the closed area, added and committed in the same command as the create: unread before it runs.
+    (checkout / "services" / "billing").mkdir(parents=True)
+    (checkout / "services" / "billing" / "late.py").write_text("y = 2\n")
+    sent = "git " + "pu" + "sh -u origin HEAD"
+    for chained in ("git add services && git commit -qm late", f"git add services && git commit -qm late && {sent}"):
+        refusal = find_restricted_path_refusal(conn, config, f"{chained} && {command}", str(checkout), "c", None)
+        assert refusal == UNREAD_CREATE, chained
+    after_push = find_restricted_path_refusal(conn, config, f"{sent} && {command}", str(checkout), "c", None)
+    assert after_push is None, "a push leaves the files the guard read"
 
 
 UNREAD_HINT = (
@@ -388,9 +397,10 @@ UNREAD_HINT = (
     "plain --body."
 )
 UNREAD_CREATE = (
-    "bridge: a closed area is configured, and this create's files could not be read: a git checkout, switch or "
-    "branch earlier in the same command hides them, and on a worker host so does any branch but the checked-out one. "
-    "Check the PR's branch out, then run gh pr create alone, with no --head naming another branch."
+    "bridge: a closed area is configured, and this create's files could not be read: a git command earlier in the "
+    "same command that may change the branch or what it holds (checkout, add, commit, pull…) hides them, and on a "
+    "worker host so does any branch but the checked-out one. Commit, check the PR's branch out, then run gh pr create "
+    "alone, with no --head naming another branch."
 )
 
 
@@ -415,6 +425,8 @@ def test_a_host_create_is_judged_for_closed_areas_by_its_gbridges_files(tmp_path
         assert closed_refusal(conn, command + other, app, host(()), local=False) == unread, other
     switched = f"git checkout dev/y && {command}"
     assert closed_refusal(conn, switched, app, touched, local=False) == unread, "a branch switch in the same command"
+    committed = f"git add services && git -C /home/dev/app commit -qm late && {command}"
+    assert closed_refusal(conn, committed, app, host(("app/x.py",)), local=False) == unread, "a commit before it"
     assert closed_refusal(conn, command, Path("/home/dev/other"), touched, local=False) == unread, "not reported"
     assert closed_refusal(conn, command, app, host(None), local=False) == unread, "an older gbridge"
     same_head = closed_refusal(conn, command + " --head dev/x", app, touched, local=False)
