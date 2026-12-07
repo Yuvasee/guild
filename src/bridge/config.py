@@ -237,6 +237,9 @@ class Config:
     """The assistant gets one list a day of every gate holding a ready PR for over 24 h."""
     review_stale_drafts: bool = False
     """A GitHub draft with no push, comment or edit for 7 days is told once to its lead: finish or close."""
+    issue_idle_list: bool = False
+    """The issue sweep also reads the issues In Progress, and the assistant's daily list names those with no open or
+    merged PR naming them and no change in Linear for 7 days."""
     ask_idle_list: bool = False
     """The assistant's daily list also names every live ask with no note or state change for 3 days."""
     linear_require_project: bool = False
@@ -521,6 +524,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_gate_reminders=_bool(raw, "review_gate_reminders", defaults.review_gate_reminders),
         review_gate_list=_bool(raw, "review_gate_list", defaults.review_gate_list),
         review_stale_drafts=_bool(raw, "review_stale_drafts", defaults.review_stale_drafts),
+        issue_idle_list=_bool(raw, "issue_idle_list", defaults.issue_idle_list),
         ask_idle_list=_bool(raw, "ask_idle_list", defaults.ask_idle_list),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
         grooming_states=tuple(s.lower() for s in _str_list(raw, "grooming_states", defaults.grooming_states)),

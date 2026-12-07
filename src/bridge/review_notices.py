@@ -19,6 +19,7 @@ from bridge.cli_asks import convert_ms_to_age
 from bridge.config import Config, read_overlay
 from bridge.feed import REVIEW_QUEUE, resolve_tab
 from bridge.guard import READY
+from bridge.issue_sync import list_idle_issue_lines
 from bridge.review_classify import (
     _WAKING,  # pyright: ignore[reportPrivateUsage]
     AGENT_PREFIX,
@@ -681,6 +682,10 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
                 f"PRs ready on GitHub but held out of {config.owner_name}'s review order for over 24 h:",
                 list_old_gate_lines(conn, config, now),
             )
+        )
+    if config.issue_idle_list:
+        sections.append(
+            ("Issues In Progress with no PR and no change in Linear for 7 days:", list_idle_issue_lines(conn, now))
         )
     if config.ask_idle_list:
         sections.append(

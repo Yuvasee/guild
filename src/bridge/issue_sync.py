@@ -37,6 +37,11 @@ HISTORY_READ = 50
 """Newest entries of an issue's history read for its last state change; none among them reads as no hand-off."""
 READY_PAGES_MAX = 10
 EVIDENCE_SHOWN = 3
+ISSUE_IDLE_KEY = "issue-idle:"
+ISSUE_IDLE_READ_KEY = "issue-idle-read"
+ISSUE_IDLE_LISTED_MS = 7 * 24 * 3_600_000
+ISSUE_IDLE_READ_WITHIN_MS = 2 * 3_600_000
+"""The daily list names idle issues only from a sweep this recent: while Linear reads fail, the rows are old news."""
 QUESTION_COMMENTS_READ = 5
 """Enough to see past the bot's own follow-ups: a split assessment, a note that it moved the issue back."""
 QUESTIONS_REMINDER_MS = 2 * 3600 * 1000
@@ -95,6 +100,17 @@ query($teams: [String!], $states: [WorkflowStateFilter!], $after: String) {{
   }}
 }}
 """
+_IN_PROGRESS_QUERY = f"""
+query($teams: [String!], $state: String!, $after: String) {{
+  issues(
+    first: {READY_PAGE_SIZE}, after: $after,
+    filter: {{ team: {{ key: {{ in: $teams }} }}, state: {{ name: {{ eqIgnoreCase: $state }} }} }}
+  ) {{
+    pageInfo {{ hasNextPage endCursor }}
+    nodes {{ identifier updatedAt assignee {{ name }} project {{ name }} }}
+  }}
+}}
+"""
 _STATE_CHANGE_FIELDS = (
     f"history(first: {HISTORY_READ}) {{ nodes {{ createdAt fromState {{ name }} toState {{ name }} "
     "actor { name displayName } botActor { name } } }"
@@ -149,6 +165,15 @@ class Evidence:
     """A lead's live work naming the issue: a plan, not proof that anyone works on it."""
     sessions: list[str] = field(default_factory=list[str])
     """Live sessions on a branch naming the issue."""
+
+
+@dataclass(frozen=True)
+class IssueInProgress:
+    key: str
+    project: str | None
+    assignee: str | None
+    updated_at: int
+    """Linear's last change to the issue: a comment, an edit or a move."""
 
 
 @dataclass(frozen=True)
@@ -237,6 +262,8 @@ class Linear(Protocol):
     def fetch_keys_in_states(self, states: tuple[str, ...], teams: tuple[str, ...]) -> dict[str, str | None]: ...
 
     def fetch_issue_projects(self, keys: list[str]) -> dict[str, str | None]: ...
+
+    def fetch_issues_in_progress(self, teams: tuple[str, ...]) -> list[IssueInProgress]: ...
 
     def fetch_last_state_changes(self, keys: list[str]) -> dict[str, StateChange | None]: ...
 
@@ -426,6 +453,8 @@ def run_issue_sync(
             return report
         linear = LinearApi(key)
     ready = find_ready_issues(conn, config, linear, now, report, dry_run)
+    if config.issue_idle_list and not dry_run:
+        record_issues_without_prs(conn, config, linear, evidence, now, report)
     keys = sorted({*evidence, *ready})
     issues: dict[str, LinearIssue | str] = {}
     for start in range(0, len(keys), LINEAR_BATCH):
@@ -512,6 +541,60 @@ def find_ready_issues(
                 f"at {at}; {owner.project} is {owner.lead.display_name}'s project",
             )
     return ready
+
+
+def record_issues_without_prs(
+    conn: sqlite3.Connection,
+    config: Config,
+    linear: Linear,
+    evidence: dict[str, Evidence],
+    now: int,
+    report: SyncReport,
+) -> None:
+    """Each issue In Progress that no open or merged PR of the window names, with its assignee and Linear's last
+    change, for the assistant's daily list; the sweep's time beside them. A failed read keeps the last rows."""
+    try:
+        issues = linear.fetch_issues_in_progress(config.issue_prefixes)
+    except LinearError as exc:
+        report.errors.append(Skip("in progress", f"reading the issues In Progress failed: {exc}"))
+        _log_failure(False, f"issue sync: reading the issues In Progress failed: {exc}")
+        return
+    store_issue_projects(conn, {i.key: i.project for i in issues}, now)
+    without = [i for i in issues if not any(p.state in ("OPEN", "MERGED") for p in evidence.get(i.key, Evidence()).prs)]
+    with transaction(conn):
+        conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(ISSUE_IDLE_KEY), ISSUE_IDLE_KEY))
+        conn.executemany(
+            "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
+            [(f"{ISSUE_IDLE_KEY}{i.key}|{i.assignee or ''}", i.updated_at) for i in without],
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
+            (ISSUE_IDLE_READ_KEY, now),
+        )
+
+
+def list_idle_issue_lines(conn: sqlite3.Connection, now: int) -> list[str]:
+    """For the assistant's daily list: each issue In Progress with no open or merged PR naming it and no change in
+    Linear for 7 days, oldest first, with the lead whose project holds it, else its assignee."""
+    read = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (ISSUE_IDLE_READ_KEY,)).fetchone()
+    if read is None or now - int(read["posted_at"]) > ISSUE_IDLE_READ_WITHIN_MS:
+        return []
+    lines: list[str] = []
+    for row in conn.execute(
+        "SELECT key, posted_at FROM signal_posts WHERE substr(key, 1, ?) = ? AND posted_at <= ? ORDER BY posted_at",
+        (len(ISSUE_IDLE_KEY), ISSUE_IDLE_KEY, now - ISSUE_IDLE_LISTED_MS),
+    ):
+        key, assignee = str(row["key"]).removeprefix(ISSUE_IDLE_KEY).split("|", 1)
+        owner = find_domain_owner(conn, key)
+        who = (
+            f"{owner.lead.display_name}'s project"
+            if owner
+            else f"assignee {assignee}"
+            if assignee
+            else "no lead's project, no assignee"
+        )
+        lines.append(f"- {key}, {who}, {(now - int(row['posted_at'])) // (24 * 3_600_000)}d")
+    return lines
 
 
 def find_ready_reason(ready: dict[str, tuple[str, str]], issue: LinearIssue) -> str | None:
@@ -1055,6 +1138,33 @@ class LinearApi:
                 return found
             after = str(_dig(data, "issues", "pageInfo", "endCursor"))
         raise LinearError(f"more than {READY_PAGES_MAX * READY_PAGE_SIZE} issues in the ready states")
+
+    def fetch_issues_in_progress(self, teams: tuple[str, ...]) -> list[IssueInProgress]:
+        """Every issue of the teams In Progress; raises rather than return part of them."""
+        found: list[IssueInProgress] = []
+        after: str | None = None
+        for _ in range(READY_PAGES_MAX):
+            data = self.query(_IN_PROGRESS_QUERY, {"teams": list(teams), "state": IN_PROGRESS, "after": after})
+            nodes = _dig(data, "issues", "nodes")
+            if not isinstance(nodes, list):
+                raise LinearError("unexpected issues answer from Linear")
+            for node in cast(list[object], nodes):
+                key, updated = _dig(node, "identifier"), _dig(node, "updatedAt")
+                if not (isinstance(key, str) and isinstance(updated, str)):
+                    continue
+                project, assignee = _dig(node, "project", "name"), _dig(node, "assignee", "name")
+                found.append(
+                    IssueInProgress(
+                        key,
+                        project if isinstance(project, str) and project else None,
+                        assignee if isinstance(assignee, str) and assignee else None,
+                        int(datetime.fromisoformat(updated).timestamp() * 1000),
+                    )
+                )
+            if _dig(data, "issues", "pageInfo", "hasNextPage") is not True:
+                return found
+            after = str(_dig(data, "issues", "pageInfo", "endCursor"))
+        raise LinearError(f"more than {READY_PAGES_MAX * READY_PAGE_SIZE} issues In Progress")
 
     def fetch_last_state_changes(self, keys: list[str]) -> dict[str, StateChange | None]:
         """Each issue's newest state change; None when its newest history holds none, one it cannot read, or the issue
