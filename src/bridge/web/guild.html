@@ -3186,7 +3186,7 @@ function renderQueueTableRow(pr) {
   }
   if (pr.issue_missing) {
     const mark = el("span", "mark", "no Linear issue");
-    mark.title = "No issue key where one counts (its branch, title or, unless the config asks for title or branch, body); its CI needs one";
+    mark.title = "Its branch, title and body (or only branch and title, where the config says so) name no issue key; its CI needs one";
     name.append(mark);
   }
   for (const restricted of pr.restricted || []) {

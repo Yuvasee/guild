@@ -358,10 +358,11 @@ def find_missing_issue_refusal(
     read_repo: RepoReader | None = None,
     read_files: bool = True,
 ) -> str | None:
-    """Why a gh pr create, or a gh pr edit of a PR's body, would leave a review_org PR naming no issue in its branch,
-    title or body, or aimed at a base other than main or a release branch; None when it is fine or the guard cannot
-    tell. read_files is False where the command runs on
-    another machine: a body file there is not read here."""
+    """Why a gh pr create, or a gh pr edit of a PR's body (or title, under pr_issue_in_title_or_branch), would leave a
+    review_org PR naming no issue in its branch, title or body (under that setting: branch or title), or naming only
+    issues in no Linear project (linear_require_project), or aimed at a base other than main or a release branch; None
+    when it is fine or the guard cannot tell. read_files is False where the command runs on another machine: a body
+    file there is not read here."""
     if not config.issue_prefixes or not config.review_org or "gh" not in command:
         return None
     for call in _list_gh_calls(command, cwd):

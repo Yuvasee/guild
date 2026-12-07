@@ -363,6 +363,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
     review_threads: Any = node.get("reviewThreads") or {}
     threads: list[Any] = review_threads.get("nodes") or []
     body = str(node.get("body") or "")
+    # Loaded here: the backport module reads GitHub through this one.
     from bridge.backport import is_backport_base
 
     backport = is_backport_base(config.backport_bases, str(node["baseRefName"]))
