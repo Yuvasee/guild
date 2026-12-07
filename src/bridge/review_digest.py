@@ -8,7 +8,7 @@ from typing import Any, cast
 from bridge.attention import convert_items_to_parent_order
 from bridge.config import Config
 from bridge.review_post import EXTERNAL, POSTED, POSTED_NO_LINK
-from bridge.review_queue import PUBLISHED, WAITING_LONG_DAYS, map_db_to_reviews
+from bridge.review_queue import PUBLISHED, WAITING_LONG_DAYS, map_db_to_reviews, map_logins_to_rereview_text
 
 TITLE_MAX = 70
 NO_ISSUE = "no issue"
@@ -18,9 +18,9 @@ _POSTED_STATES = (POSTED, POSTED_NO_LINK, EXTERNAL)
 
 
 def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
-    """Open PRs with a post in the channel that no colleague has approved, by issue, a stack's
-    parent first and each child 'on #N'. A stack is read from the whole open queue: a settled PR in its middle
-    still links the PRs around it."""
+    """Open PRs with a post in the channel that no colleague has approved, or, with review_digest_rereview, that wait
+    on a colleague to review again, by issue, a stack's parent first and each child 'on #N'. A stack is read from the
+    whole open queue: a settled PR in its middle still links the PRs around it."""
     people = {slack_id: name for name, slack_id in config.review_mention_people}
     queue = sorted(
         cast(list[dict[str, Any]], map_db_to_reviews(conn, config, now)["prs"]), key=lambda pr: pr["first_seen_at"]
@@ -29,13 +29,13 @@ def build_digest(conn: sqlite3.Connection, config: Config, now: int) -> str:
     parents = {_key(pr["ref"]): _key(pr["stack_parent"]) for pr in queue if pr["stack_parent"]}
     groups: dict[str, list[dict[str, Any]]] = {}
     for pr in convert_items_to_parent_order(queue, lambda pr: _key(pr["ref"]), parents):
-        if _is_unsettled(conn, pr):
+        if _is_unsettled(pr, config):
             root = by_ref[_find_root(_key(pr["ref"]), parents, by_ref)]
             groups.setdefault(", ".join(root["issue_keys"]) or NO_ISSUE, []).append(pr)
     lines: list[str] = []
     for key in sorted(groups, key=lambda k: (k == NO_ISSUE, k)):
         lines.append(f"*{key}*")
-        lines.extend(_map_pr_to_line(conn, pr, people) for pr in groups[key])
+        lines.extend(_map_pr_to_line(conn, config, pr, people) for pr in groups[key])
     if not lines:
         return "Nothing waiting."
     if any(line.startswith(WAITING_MARK) for line in lines):
@@ -57,13 +57,13 @@ def _find_root(ref: str, parents: dict[str, str], by_ref: dict[str, dict[str, An
     return path[-1]
 
 
-def _is_unsettled(conn: sqlite3.Connection, pr: dict[str, Any]) -> bool:
+def _is_unsettled(pr: dict[str, Any], config: Config) -> bool:
     if pr["draft"] or pr["group"] != PUBLISHED or pr["post_state"] not in _POSTED_STATES:
         return False
-    return not (pr["approved_by"] or pr["bot_approved"])
+    return not (pr["approved_by"] or pr["bot_approved"]) or (config.review_digest_rereview and pr["rereview_waits"])
 
 
-def _map_pr_to_line(conn: sqlite3.Connection, pr: dict[str, Any], people: dict[str, str]) -> str:
+def _map_pr_to_line(conn: sqlite3.Connection, config: Config, pr: dict[str, Any], people: dict[str, str]) -> str:
     row = conn.execute(
         "SELECT post_direct, post_mentions, changes_requested_by FROM review_prs WHERE ref = ?", (pr["ref"],)
     ).fetchone()
@@ -73,7 +73,11 @@ def _map_pr_to_line(conn: sqlite3.Connection, pr: dict[str, Any], people: dict[s
     stack = f" (on #{str(pr['stack_parent']).rpartition('#')[2]})" if pr["stack_parent"] else ""
     title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     asked = json.loads(str(row["changes_requested_by"]))
+    rereview_waits = cast(dict[str, int], pr["rereview_waits"]) if config.review_digest_rereview else {}
+    asked = [login for login in asked if login not in rereview_waits]
     changes = f" - changes requested by {', '.join(asked)}" if asked else ""
+    if rereview_waits:
+        changes += f" - {map_logins_to_rereview_text(f'@{login}' for login in rereview_waits)}"
     waiting = f"{WAITING_MARK} *{pr['waiting_days']} days* " if pr["waiting_days"] else ""
     return f"{waiting}<{pr['url']}|{pr['label']}> - {title}{stack} - {_map_audience_to_text(row, people)}{changes}"
 

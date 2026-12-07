@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from test_reviews import CONFIG, make_pr, setup_pr
+from test_reviews import CONFIG, add_answered_changes_request, make_pr, setup_pr
 
 from bridge.db import transaction
 from bridge.review_digest import build_digest
@@ -71,6 +71,20 @@ def test_a_pr_with_changes_requested_is_listed_and_says_so(tmp_path: Path) -> No
     assert build_digest(conn, CONFIG_PEOPLE, NOW).splitlines()[-1] == (
         "<https://github.com/Org/app/pull/10|app#10> - Lonely - audience unknown - changes requested by kai"
     )
+
+
+def test_with_the_key_on_an_approved_pr_waiting_on_a_re_review_is_listed_and_names_who(tmp_path: Path) -> None:
+    conn = seed(tmp_path)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET changes_requested_by = '[\"nina\"]' WHERE number IN (9, 10)")
+        add_answered_changes_request(conn, "pr:Org/app#9", "nina", 1200, 1300)
+        add_answered_changes_request(conn, "pr:Org/app#10", "nina", 1200, 1300)
+    assert "app#9" not in build_digest(conn, CONFIG_PEOPLE, NOW), "off by default: an approved PR stays out"
+    lines = build_digest(conn, replace(CONFIG_PEOPLE, review_digest_rereview=True), NOW).splitlines()
+    assert lines[-2:] == [
+        "<https://github.com/Org/app/pull/9|app#9> - Approved one - audience unknown - waiting on @nina to re-review",
+        "<https://github.com/Org/app/pull/10|app#10> - Lonely - audience unknown - waiting on @nina to re-review",
+    ]
 
 
 def test_a_pr_with_no_post_is_left_out_and_an_empty_digest_says_so(tmp_path: Path) -> None:

@@ -22,6 +22,7 @@ from bridge.capacity import (
     convert_load_to_signal,
     convert_loads_to_team_line,
     map_chunk_to_verdict,
+    map_pr_to_verdict,
     park_room,
     read_owner_presence,
     record_owner_off,
@@ -142,6 +143,13 @@ def test_a_chunk_waits_only_when_no_ref_is_busy() -> None:
     assert verdict("pr:o/r#5", "issue:PROJ-3") == FINISHED
     assert verdict("pr:o/r#77") == BUSY
     assert verdict() == BUSY
+
+
+def test_a_published_pr_waiting_on_a_re_review_names_who_in_its_chunk_verdict() -> None:
+    queue: dict[str, dict[str, object]] = {
+        "pr:o/r#2": {"group": PUBLISHED, "state": "published", "rereview_waits": {"cy": 1000}},
+    }
+    assert map_pr_to_verdict("pr:o/r#2", queue, {}, CONFIG) == (WAITS, "published, waiting on cy to re-review")
 
 
 def test_an_idle_lead_under_the_planned_cap_gets_unclaimed_items_of_its_domains(conn: sqlite3.Connection) -> None:

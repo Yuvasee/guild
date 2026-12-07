@@ -37,6 +37,7 @@ from bridge.review_queue import (
     WAITING_FOR_OWNER,
     WAITING_FOR_YOU,
     map_db_to_reviews,
+    map_logins_to_rereview_text,
 )
 from bridge.workers import (
     WORKER_CAP,
@@ -302,6 +303,9 @@ def map_pr_to_verdict(
     if pr is not None:
         group, state = pr.get("group"), pr.get("state")
         if group == PUBLISHED:
+            rereview_waits = cast(dict[str, int], pr.get("rereview_waits") or {})
+            if rereview_waits:
+                return WAITS, f"published, {map_logins_to_rereview_text(rereview_waits)}"
             return WAITS, "published, waiting on reviewers"
         if group == WAITING_FOR_YOU and state in (WAITING_FOR_OWNER, FIXED) and not pr.get("reviews_gap"):
             return WAITS, f"waiting for {config.owner_name}'s review"

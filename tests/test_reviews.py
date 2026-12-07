@@ -380,6 +380,18 @@ def setup_pr(tmp_path: Path, **changes: Any) -> Any:
     return conn
 
 
+def add_answered_changes_request(conn: Any, ref: str, login: str, requested_at: int, answered_at: int) -> None:
+    """`login`'s changes-requested review, then a reply of ours; the PR's changes_requested_by is set by the caller."""
+    conn.execute(
+        """
+        INSERT INTO review_comments (ref, comment_id, created_at, body, url, author, state, verdict, told_at)
+        VALUES (?, ?, ?, 'Please fix', 'https://x/r', ?, 'CHANGES_REQUESTED', 'colleague', 1),
+               (?, ?, ?, 'Fixed', 'https://x/c', 'me', NULL, 'agent', 1)
+        """,
+        (ref, f"r-{login}", requested_at, login, ref, f"c-{login}", answered_at),
+    )
+
+
 def setup_reviewed_pr(tmp_path: Path, **changes: Any) -> Any:
     """A PR the owner has reviewed (pressed Publish): only then can an approval make it ready."""
     conn = setup_pr(tmp_path, **changes)
@@ -4093,3 +4105,36 @@ def test_peer_review_says_changes_over_approval_over_a_bare_request_and_lists_al
         "changes by cy",
         "changes requested by cy; approved by ann; 1 review request open",
     )
+
+
+def test_peer_review_says_whom_we_wait_on_to_re_review_once_we_answered_their_changes_request(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, approved_by=("ann",), changes_requested_by=("cy",))
+    with transaction(conn):
+        add_answered_changes_request(conn, REF, "cy", 2000, 3000)
+    view = ready_view(conn)[0]
+    assert (view["peer_review"], view["peer_review_why"], view["rereview_waits"]) == (
+        "waiting on cy to re-review",
+        "waiting on cy to re-review; changes requested by cy; approved by ann",
+        {"cy": 3000},
+    )
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO review_comments (ref, comment_id, created_at, body, url, author, verdict, told_at) "
+            "VALUES (?, 'c2', 4000, 'Still wrong', 'https://x/c2', 'cy', 'colleague', 1)",
+            (REF,),
+        )
+    assert ready_view(conn)[0]["peer_review"] == "changes by cy", "their newer word is ours to answer"
+
+
+def test_a_push_after_a_changes_request_counts_as_our_answer_and_one_before_it_does_not(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, changes_requested_by=("cy",), commits=(("a1", 1000),))
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO review_comments (ref, comment_id, created_at, body, url, author, state, verdict, told_at) "
+            "VALUES (?, 'r1', 2000, 'Please fix', 'https://x/r', 'cy', 'CHANGES_REQUESTED', 'colleague', 1)",
+            (REF,),
+        )
+    assert ready_view(conn)[0]["rereview_waits"] == {}
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(changes_requested_by=("cy",), head_oid="a2", commits=(("a2", 2500),))], 600)
+    assert ready_view(conn)[0]["rereview_waits"] == {"cy": 2500}

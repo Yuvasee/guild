@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_reviews import CONFIG, add_lead, add_session, make_pr, setup_pr
+from test_reviews import CONFIG, add_answered_changes_request, add_lead, add_session, make_pr, setup_pr
 
 from bridge import asks, pages
 from bridge.asks import add_ask
@@ -145,6 +145,23 @@ def test_the_assistant_gets_one_list_a_day_of_gates_open_over_24_h(tmp_path: Pat
     ]
     run(conn, config, 1000 + 50 * HOUR_MS, checks="SUCCESS", bot_cleared=True)
     assert run(conn, config, 1000 + 80 * HOUR_MS) == [], "nothing open: no list"
+
+
+def test_the_daily_list_names_prs_waiting_over_24_h_on_a_colleague_to_re_review(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, bot_cleared=True, approved_by=("ann",), changes_requested_by=("cy",))
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        add_session(conn, "c-aide", "aide")
+        add_answered_changes_request(conn, "pr:Org/app#7", "cy", 2000, 3000)
+    config = replace(CONFIG, review_gate_list=True)
+    assert run(conn, config, 3000 + DAY_MS - 1) == []
+    assert run(conn, config, 3000 + 3 * DAY_MS) == [
+        (
+            "aide",
+            "PRs GitHub keeps blocked on a changes-requested review we answered over 24 h ago:\n"
+            "- https://github.com/Org/app/pull/7 (T), owner worker: waiting on cy to re-review, 3d",
+        )
+    ]
 
 
 def test_a_long_list_fits_one_message_and_counts_the_rest(tmp_path: Path) -> None:

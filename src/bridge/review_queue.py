@@ -455,6 +455,37 @@ def find_bot_wait_since(conn: sqlite3.Connection, config: Config, row: sqlite3.R
     return min(since, default=None)
 
 
+def list_rereview_waits(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> dict[str, int]:
+    """Each colleague whose changes-requested review still stands though we answered it: their last word on the PR is
+    older than a push or a reply of ours. By login, since our first push or reply after that word. GitHub keeps such a
+    PR blocked until they review it again, an approval from someone else or not."""
+    ref = str(row["ref"])
+    waits: dict[str, int] = {}
+    for login in json.loads(str(row["changes_requested_by"] or "[]")):
+        said_at = conn.execute(
+            "SELECT max(created_at) FROM review_comments WHERE ref = ? AND lower(author) = ?", (ref, login.casefold())
+        ).fetchone()[0]
+        if said_at is None:
+            continue
+        answered_at = conn.execute(
+            """
+            SELECT min(at) FROM (
+                SELECT committed_at AS at FROM review_heads WHERE ref = ? AND committed_at > ?
+                UNION ALL
+                SELECT created_at FROM review_comments WHERE ref = ? AND lower(author) = ? AND created_at > ?
+            )
+            """,
+            (ref, said_at, ref, config.review_author.casefold(), said_at),
+        ).fetchone()[0]
+        if answered_at is not None:
+            waits[login] = int(answered_at)
+    return waits
+
+
+def map_logins_to_rereview_text(logins: Iterable[str]) -> str:
+    return f"waiting on {', '.join(logins)} to re-review"
+
+
 def map_row_to_bot_threads(row: sqlite3.Row) -> list[dict[str, Any]]:
     return json.loads(str(row["bot_threads"] or "[]"))
 
@@ -516,7 +547,8 @@ def map_row_to_review(
     holds = map_row_to_holds(config, row, gate) if group == DRAFTS else []
     issue_keys = _load_issue_keys_of_pr(conn, config, row, owner)
     project = find_project_of_issues(conn, issue_keys)
-    peer_review, peer_why = map_row_to_peer_review(row)
+    rereview_waits = list_rereview_waits(conn, config, row)
+    peer_review, peer_why = map_row_to_peer_review(row, rereview_waits)
     return {
         "ref": ref,
         "label": map_ref_to_label(ref),
@@ -552,6 +584,7 @@ def map_row_to_review(
         "holds": holds,
         "held_since": max(heads, default=row["first_seen_at"]),
         "approved_by": json.loads(str(row["approved_by"])),
+        "rereview_waits": rereview_waits,
         "approvers": map_row_to_approvers(row, config),
         "approval_left": map_row_to_approval_left(config, row, len(resolve_threads), waits_on),
         "waits_on": waits_on,
@@ -647,18 +680,22 @@ def map_project_to_short(project: str | None, names: Mapping[str, str]) -> str |
     return project[: PROJECT_SHORT_CHARS - 1] + "…"
 
 
-def map_row_to_peer_review(row: sqlite3.Row) -> tuple[str | None, str | None]:
+def map_row_to_peer_review(row: sqlite3.Row, rereview_waits: Mapping[str, int]) -> tuple[str | None, str | None]:
     """What colleagues (not the owner, not the review bot) said on GitHub: the word for the cell, and all of it for the
-    hover. Changes outrank approvals, which outrank a bare request; request names are not stored, only their count."""
+    hover. A re-review we wait for outranks changes, which outrank approvals, which outrank a bare request; request
+    names are not stored, only their count."""
     changes: list[str] = json.loads(str(row["changes_requested_by"] or "[]"))
     approved: list[str] = json.loads(str(row["approved_by"] or "[]"))
     requested = int(row["requested"] or 0)
     parts = [
+        *([map_logins_to_rereview_text(rereview_waits)] if rereview_waits else []),
         *([f"changes requested by {', '.join(changes)}"] if changes else []),
         *([f"approved by {', '.join(approved)}"] if approved else []),
         *([f"{requested} review request{'s' if requested != 1 else ''} open"] if requested else []),
     ]
-    if changes:
+    if rereview_waits:
+        word = map_logins_to_rereview_text(rereview_waits)
+    elif changes:
         word = f"changes by {changes[0]}" + (f" +{len(changes) - 1}" if len(changes) > 1 else "")
     elif approved:
         word = f"approved by {approved[0]}" + (f" +{len(approved) - 1}" if len(approved) > 1 else "")

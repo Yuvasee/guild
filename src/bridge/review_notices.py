@@ -43,6 +43,8 @@ from bridge.review_queue import (
     find_bot_wait_since,
     find_review_wait,
     list_refs_lacking_related_line,
+    list_rereview_waits,
+    map_logins_to_rereview_text,
     map_row_to_bot_threads,
     map_row_to_group,
     map_row_to_related_gap,
@@ -329,6 +331,7 @@ def send_to_handle(conn: sqlite3.Connection, handle: str, text: str, now: int) -
     result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", text, now)
     conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (REVIEW_QUEUE, result.message_id))
     return result.message_id, recipient
+
 
 KEPT_SANDBOX_HOLD = "keeps its sandbox: remove the keep-sandbox flag from the body, or merge by hand"
 """A merge's clean-up deletes the PR's sandbox and its seeded data."""
@@ -696,6 +699,13 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
                 "more: guild review list shows every one",
             )
         )
+        sections.append(
+            (
+                "PRs GitHub keeps blocked on a changes-requested review we answered over 24 h ago:",
+                list_rereview_wait_lines(conn, config, now),
+                "more: guild review list shows every one",
+            )
+        )
     if config.issue_idle_list:
         sections.append(
             (
@@ -741,6 +751,29 @@ def list_old_gate_lines(conn: sqlite3.Connection, config: Config, now: int) -> l
             continue
         owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
         lines.append(f"- {row['url']}, owner {owner.handle if owner else 'none'}: " + "; ".join(gates))
+    return lines
+
+
+def list_rereview_wait_lines(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
+    """A line per open PR that waits over 24 h on a colleague to review again: who, since when, and its owner."""
+    lines: list[str] = []
+    for row in conn.execute(
+        "SELECT * FROM review_prs WHERE closed_at IS NULL AND draft = 0 AND changes_requested_by != '[]' "
+        "ORDER BY first_seen_at"
+    ).fetchall():
+        waits = {
+            login: at
+            for login, at in list_rereview_waits(conn, config, row).items()
+            if now - at >= GATE_LISTED_AFTER_MS
+        }
+        if not waits:
+            continue
+        owner = find_owner(conn, config, str(row["ref"]), str(row["repo"]), str(row["head"]))
+        since = convert_ms_to_age(now - min(waits.values()))
+        lines.append(
+            f"- {row['url']} ({_cut_title(str(row['title']))}), owner {owner.handle if owner else 'none'}: "
+            f"{map_logins_to_rereview_text(waits)}, {since}"
+        )
     return lines
 
 
