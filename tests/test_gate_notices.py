@@ -190,9 +190,10 @@ def test_a_draft_untouched_for_7_days_is_told_once_to_its_lead(tmp_path: Path) -
         add_session(conn, "c-lead", "alex", surface="s-alex", session="tab-alex")
         add_session(conn, "c1", "worker", branch="dev/x", session="tab-worker")
         conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('tab-worker', 'tab-alex')")
-    early = run(conn, config, 1000 + 7 * DAY_MS - 1)
-    stale = run(conn, config, 1000 + 7 * DAY_MS)
-    again = run(conn, config, 1000 + 20 * DAY_MS)
+    same = {"draft": True, "updated_at": iso(1000)}
+    early = run(conn, config, 1000 + 7 * DAY_MS - 1, **same)
+    stale = run(conn, config, 1000 + 7 * DAY_MS, **same)
+    again = run(conn, config, 1000 + 20 * DAY_MS, **same)
     assert early == [] and again == []
     assert stale == [
         (
@@ -204,16 +205,28 @@ def test_a_draft_untouched_for_7_days_is_told_once_to_its_lead(tmp_path: Path) -
     ]
 
 
+def test_a_draft_is_not_judged_while_github_reads_fail(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, draft=True, updated_at=iso(1000))
+    config = replace(CONFIG, review_stale_drafts=True)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+    read_a_day_ago = 8 * DAY_MS
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(draft=True, updated_at=iso(1000))], read_a_day_ago)
+    assert run(conn, config, read_a_day_ago + DAY_MS) == []
+    assert len(run(conn, config, read_a_day_ago + DAY_MS, draft=True, updated_at=iso(1000))) == 1
+
+
 def test_a_push_of_an_old_commit_or_marking_it_ready_restarts_the_drafts_7_days(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, draft=True, updated_at=iso(1000))
     config = replace(CONFIG, review_stale_drafts=True)
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
-    run(conn, config, 1000 + 7 * DAY_MS)
+    run(conn, config, 1000 + 7 * DAY_MS, draft=True, updated_at=iso(1000))
     pushed_at = 10 * DAY_MS
     pushed = {"draft": True, "head_oid": "a2", "commits": (("a2", 2 * DAY_MS),), "updated_at": iso(pushed_at)}
     after_push = run(conn, config, pushed_at + DAY_MS, **pushed)
-    stale_again = run(conn, config, pushed_at + 7 * DAY_MS)
+    stale_again = run(conn, config, pushed_at + 7 * DAY_MS, **pushed)
     ready = run(conn, config, pushed_at + 8 * DAY_MS, **{**pushed, "draft": False})
     draft_again = run(conn, config, pushed_at + 9 * DAY_MS, **pushed)
     assert after_push == [] and ready == []

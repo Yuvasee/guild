@@ -73,6 +73,8 @@ NOTICE_LINE_MAX_CHARS = 1500
 """A line of a listing notice is cut to this, so one line always fits the board's message limit with its head."""
 STALE_DRAFT_KEY = "stale-draft:"
 STALE_DRAFT_AFTER_MS = 7 * 24 * HOUR_MS
+STALE_DRAFT_READ_WITHIN_MS = HOUR_MS
+"""A draft is judged only on a read of GitHub this recent: while reads fail, its stored last change is old news."""
 
 
 @dataclass(frozen=True)
@@ -740,6 +742,7 @@ def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> lis
         touched_at = map_iso_to_ms(row["updated_at"]) or int(row["first_seen_at"])
         if (
             now - touched_at < STALE_DRAFT_AFTER_MS
+            or now - int(row["fetched_at"]) > STALE_DRAFT_READ_WITHIN_MS
             or conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone()
         ):
             continue
