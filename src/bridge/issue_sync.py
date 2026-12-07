@@ -37,11 +37,11 @@ HISTORY_READ = 50
 """Newest entries of an issue's history read for its last state change; none among them reads as no hand-off."""
 READY_PAGES_MAX = 10
 EVIDENCE_SHOWN = 3
-ISSUE_IDLE_KEY = "issue-idle:"
-ISSUE_IDLE_READ_KEY = "issue-idle-read"
-ISSUE_IDLE_LISTED_MS = 7 * 24 * 3_600_000
-ISSUE_IDLE_READ_WITHIN_MS = 2 * 3_600_000
-"""The daily list names idle issues only from a sweep this recent: while Linear reads fail, the rows are old news."""
+ISSUE_STALE_KEY = "issue-stale:"
+ISSUE_STALE_SWEEP_KEY = "issue-stale-sweep"
+ISSUE_STALE_LIST_AFTER_MS = 7 * 24 * 3_600_000
+ISSUE_STALE_SWEEP_WITHIN_MS = 2 * 3_600_000
+"""The daily list names stale issues only from a sweep this recent: while Linear reads fail, the rows are old news."""
 QUESTION_COMMENTS_READ = 5
 """Enough to see past the bot's own follow-ups: a split assessment, a note that it moved the issue back."""
 QUESTIONS_REMINDER_MS = 2 * 3600 * 1000
@@ -494,7 +494,7 @@ def run_issue_sync(
         report.sent += tell_leads_of_grooming(conn, config, report.skips, evidence, now)
         sent, report.questions = tell_of_questions(conn, config, notices, now)
         report.sent += sent
-        if config.issue_idle_list:
+        if config.issue_stale_list:
             record_issues_without_prs(conn, config, linear, evidence, now, report, search_prs or _search_prs)
     return report
 
@@ -570,7 +570,7 @@ def record_issues_without_prs(
     without: list[IssueInProgress] = []
     for issue in issues:
         ours = evidence.get(issue.key, Evidence()).prs
-        if issue.updated_at > now - ISSUE_IDLE_LISTED_MS or any(p.state in ("OPEN", "MERGED") for p in ours):
+        if issue.updated_at > now - ISSUE_STALE_LIST_AFTER_MS or any(p.state in ("OPEN", "MERGED") for p in ours):
             continue
         try:
             found = search_prs(f'is:pr org:{config.review_org} "{issue.key}" in:title,body')
@@ -584,29 +584,29 @@ def record_issues_without_prs(
         if not any(pr.state in ("OPEN", "MERGED") for pr in named):
             without.append(issue)
     with transaction(conn):
-        conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(ISSUE_IDLE_KEY), ISSUE_IDLE_KEY))
+        conn.execute("DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?", (len(ISSUE_STALE_KEY), ISSUE_STALE_KEY))
         conn.executemany(
             "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
-            [(f"{ISSUE_IDLE_KEY}{i.key}", i.updated_at) for i in without],
+            [(f"{ISSUE_STALE_KEY}{i.key}", i.updated_at) for i in without],
         )
         conn.execute(
             "INSERT OR REPLACE INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
-            (ISSUE_IDLE_READ_KEY, now),
+            (ISSUE_STALE_SWEEP_KEY, now),
         )
 
 
-def list_idle_issue_lines(conn: sqlite3.Connection, now: int) -> list[str]:
+def list_stale_issue_lines(conn: sqlite3.Connection, now: int) -> list[str]:
     """For the assistant's daily list: each of our issues In Progress with no open or merged PR naming it and no change
     in Linear for 7 days, oldest first, with the lead whose project holds it."""
-    read = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (ISSUE_IDLE_READ_KEY,)).fetchone()
-    if read is None or now - int(read["posted_at"]) > ISSUE_IDLE_READ_WITHIN_MS:
+    read = conn.execute("SELECT posted_at FROM signal_posts WHERE key = ?", (ISSUE_STALE_SWEEP_KEY,)).fetchone()
+    if read is None or now - int(read["posted_at"]) > ISSUE_STALE_SWEEP_WITHIN_MS:
         return []
     lines: list[str] = []
     for row in conn.execute(
         "SELECT key, posted_at FROM signal_posts WHERE substr(key, 1, ?) = ? AND posted_at <= ? ORDER BY posted_at",
-        (len(ISSUE_IDLE_KEY), ISSUE_IDLE_KEY, now - ISSUE_IDLE_LISTED_MS),
+        (len(ISSUE_STALE_KEY), ISSUE_STALE_KEY, now - ISSUE_STALE_LIST_AFTER_MS),
     ):
-        key = str(row["key"]).removeprefix(ISSUE_IDLE_KEY)
+        key = str(row["key"]).removeprefix(ISSUE_STALE_KEY)
         owner = find_domain_owner(conn, key)
         who = f"{owner.lead.display_name}'s project" if owner else "no lead's project"
         lines.append(f"- {key}, {who}, {(now - int(row['posted_at'])) // (24 * 3_600_000)}d")

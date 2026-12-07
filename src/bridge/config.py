@@ -247,11 +247,11 @@ class Config:
     stands though we answered it, naming who must re-review."""
     review_stale_drafts: bool = False
     """A GitHub draft with no push, comment or edit for 7 days is told once to its lead: finish or close."""
-    issue_idle_list: bool = False
+    issue_stale_list: bool = False
     """The issue sweep also reads the issues In Progress, and the assistant's daily list names ours with no open or
     merged PR naming them and no change in Linear for 7 days. The daily list goes out from the review poll, which runs
     only with review_org and review_author set."""
-    ask_idle_list: bool = False
+    ask_stale_list: bool = False
     """The assistant's daily list also names every live ask with no note or state change for 3 days; it goes out from
     the review poll, which runs only with review_org and review_author set."""
     linear_require_project: bool = False
@@ -548,8 +548,8 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_gate_list=_bool(raw, "review_gate_list", defaults.review_gate_list),
         review_digest_rereview=_bool(raw, "review_digest_rereview", defaults.review_digest_rereview),
         review_stale_drafts=_bool(raw, "review_stale_drafts", defaults.review_stale_drafts),
-        issue_idle_list=_bool(raw, "issue_idle_list", defaults.issue_idle_list),
-        ask_idle_list=_bool(raw, "ask_idle_list", defaults.ask_idle_list),
+        issue_stale_list=_bool(raw, "issue_stale_list", defaults.issue_stale_list),
+        ask_stale_list=_bool(raw, "ask_stale_list", defaults.ask_stale_list),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
         pr_issue_in_title_or_branch=_bool(raw, "pr_issue_in_title_or_branch", defaults.pr_issue_in_title_or_branch),
         issue_no_project_recheck_minutes=_non_negative_int(

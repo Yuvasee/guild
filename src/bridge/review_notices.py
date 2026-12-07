@@ -4,7 +4,7 @@ import sqlite3
 import time
 from dataclasses import dataclass
 
-from bridge.asks import list_idle_ask_lines
+from bridge.asks import list_stale_ask_lines
 from bridge.backport import is_backport_base
 from bridge.board import (
     BODY_MAX_CHARS,
@@ -20,7 +20,7 @@ from bridge.cli_asks import convert_ms_to_age
 from bridge.config import Config, read_overlay
 from bridge.feed import REVIEW_QUEUE, resolve_tab
 from bridge.guard import READY
-from bridge.issue_sync import list_idle_issue_lines
+from bridge.issue_sync import list_stale_issue_lines
 from bridge.review_classify import (
     _WAKING,  # pyright: ignore[reportPrivateUsage]
     AGENT_PREFIX,
@@ -706,19 +706,19 @@ def tell_stale_list(conn: sqlite3.Connection, config: Config, now: int) -> list[
                 "more: guild review list shows every one",
             )
         )
-    if config.issue_idle_list:
+    if config.issue_stale_list:
         sections.append(
             (
                 "Your issues In Progress with no change in Linear for 7 days and no PR found naming them:",
-                list_idle_issue_lines(conn, now),
+                list_stale_issue_lines(conn, now),
                 "more, each newer than those above",
             )
         )
-    if config.ask_idle_list:
+    if config.ask_stale_list:
         sections.append(
             (
                 "Asks with no note or state change for 3 days:",
-                list_idle_ask_lines(conn, config, now),
+                list_stale_ask_lines(conn, config, now),
                 "more: guild ask list shows every one",
             )
         )

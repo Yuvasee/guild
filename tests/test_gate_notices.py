@@ -284,7 +284,7 @@ def test_each_gate_is_cut_so_a_pr_with_every_gate_is_shown_whole(tmp_path: Path)
     assert run(conn, config, 1000 + 5 * HOUR_MS) == []
 
 
-def add_idle_asks(conn: Any) -> None:
+def add_stale_asks(conn: Any) -> None:
     with transaction(conn):
         for words, owner in (("ship the export", "alex"), ("fix login", "boris"), ("wait a", "alex"), ("new", "alex")):
             add_ask(conn, owner, "aide", words, "tab", [], 0)
@@ -297,12 +297,12 @@ def add_idle_asks(conn: Any) -> None:
         conn.execute("UPDATE asks SET state = 'in_progress', updated_at = 1000 WHERE words = 'fix login'")
 
 
-def test_the_daily_list_names_asks_idle_3_days_and_groups_those_waiting(tmp_path: Path) -> None:
+def test_the_daily_list_names_asks_with_no_change_for_3_days_and_groups_those_waiting(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
         add_session(conn, "c-aide", "aide")
-    add_idle_asks(conn)
-    config = replace(CONFIG, ask_idle_list=True)
+    add_stale_asks(conn)
+    config = replace(CONFIG, ask_stale_list=True)
     assert run(conn, CONFIG, 4 * DAY_MS) == [], "key off: no list"
     told = run(conn, config, 4 * DAY_MS)
     assert told == [
@@ -319,8 +319,8 @@ def test_the_daily_list_names_asks_idle_3_days_and_groups_those_waiting(tmp_path
 
 def test_gates_and_asks_share_one_daily_message(tmp_path: Path) -> None:
     conn = setup_red_pr(tmp_path)
-    add_idle_asks(conn)
-    config = replace(CONFIG, review_gate_list=True, ask_idle_list=True)
+    add_stale_asks(conn)
+    config = replace(CONFIG, review_gate_list=True, ask_stale_list=True)
     run(conn, config, 3 * DAY_MS)
     [(_, body)] = run(conn, config, 4 * DAY_MS)
     assert body.startswith("PRs ready on GitHub but held out of the owner's review order for over 24 h:\n- ")
@@ -329,7 +329,7 @@ def test_gates_and_asks_share_one_daily_message(tmp_path: Path) -> None:
 
 def test_a_long_section_cannot_hide_the_others_and_each_says_where_the_rest_are(tmp_path: Path) -> None:
     conn = setup_red_pr(tmp_path)
-    config = replace(CONFIG, review_gate_list=True, ask_idle_list=True)
+    config = replace(CONFIG, review_gate_list=True, ask_stale_list=True)
     prs = [
         make_pr(ref=f"pr:Org/app#{n}", number=n, url=f"https://x/{n}", checks="FAILURE", bot_cleared=True)
         for n in range(10, 80)
@@ -359,7 +359,7 @@ def test_a_page_link_cut_in_an_asks_words_does_not_stop_the_list(
     with transaction(conn):
         add_session(conn, "c-aide", "aide")
         add_ask(conn, "alex", "aide", words, "tab", [], 0)
-    [(_, body)] = run(conn, replace(CONFIG, ask_idle_list=True), 4 * DAY_MS)
+    [(_, body)] = run(conn, replace(CONFIG, ask_stale_list=True), 4 * DAY_MS)
     assert body.endswith("in (page ex, no local file)…")
 
 
@@ -371,5 +371,5 @@ def test_asks_of_a_locked_tab_stay_off_the_daily_list(tmp_path: Path) -> None:
         conn.execute("UPDATE surfaces SET workspace_name = '🔒 Private' WHERE handle = 'alex'")
         add_ask(conn, "alex", "aide", "private plans", "tab", [], 0)
         add_ask(conn, "kim", "aide", "open plans", "tab", [], 0)
-    [(_, body)] = run(conn, replace(CONFIG, ask_idle_list=True), 4 * DAY_MS)
+    [(_, body)] = run(conn, replace(CONFIG, ask_stale_list=True), 4 * DAY_MS)
     assert "open plans" in body and "private plans" not in body

@@ -983,15 +983,15 @@ def test_linears_history_gives_the_newest_state_change(monkeypatch: pytest.Monke
         issue_sync.LinearApi("key").fetch_last_state_changes(["PROJ-7"])
 
 
-DAY = 24 * 3_600_000
+DAY_MS = 24 * 3_600_000
 
 
 def in_progress(key: str, days_quiet: int) -> IssueInProgress:
-    return IssueInProgress(key, None, NOW - days_quiet * DAY)
+    return IssueInProgress(key, None, NOW - days_quiet * DAY_MS)
 
 
 def test_our_issues_quiet_7_days_with_no_pr_by_anyone_are_listed_from_a_recent_sweep(conn: sqlite3.Connection) -> None:
-    config = replace(CONFIG, issue_idle_list=True)
+    config = replace(CONFIG, issue_stale_list=True)
     linear = FakeLinear({})
     linear.in_progress = [
         in_progress(key, days)
@@ -1014,15 +1014,15 @@ def test_our_issues_quiet_7_days_with_no_pr_by_anyone_are_listed_from_a_recent_s
     assert searched == [f'is:pr org:Org "{key}" in:title,body' for key in ("PROJ-5", "PROJ-7", "PROJ-8", "PROJ-9")], (
         "PROJ-1 has our open PR from the sweep; PROJ-6 changed 2 days ago"
     )
-    assert issue_sync.list_idle_issue_lines(conn, NOW) == [
+    assert issue_sync.list_stale_issue_lines(conn, NOW) == [
         "- PROJ-5, no lead's project, 10d",
         "- PROJ-8, no lead's project, 9d",
     ], "a colleague's open PR names PROJ-7 and an old merged one PROJ-9, in prose; PROJ-8 has only a closed PR"
-    assert issue_sync.list_idle_issue_lines(conn, NOW + 3 * 3_600_000) == [], "no sweep for 3 h: rows are old news"
+    assert issue_sync.list_stale_issue_lines(conn, NOW + 3 * 3_600_000) == [], "no sweep for 3 h: rows are old news"
 
 
 def test_a_failed_read_keeps_the_last_rows_and_with_the_key_off_nothing_is_read(conn: sqlite3.Connection) -> None:
-    config = replace(CONFIG, issue_idle_list=True)
+    config = replace(CONFIG, issue_stale_list=True)
     linear = FakeLinear({})
     linear.in_progress = [in_progress("PROJ-5", 10)]
     github: list[GitHubPr] | GitHubError = []
@@ -1045,7 +1045,7 @@ def test_a_failed_read_keeps_the_last_rows_and_with_the_key_off_nothing_is_read(
     off = sync(NOW + 3000, CONFIG)
     assert [s.key for s in failed_linear.errors] == ["in progress"] and not off.errors
     assert [s.key for s in failed_github.errors] == ["PROJ-5"]
-    assert issue_sync.list_idle_issue_lines(conn, NOW + 3000) == ["- PROJ-5, no lead's project, 10d"]
+    assert issue_sync.list_stale_issue_lines(conn, NOW + 3000) == ["- PROJ-5, no lead's project, 10d"]
 
 
 def test_linear_is_asked_for_the_issues_in_progress_page_by_page(monkeypatch: pytest.MonkeyPatch) -> None:

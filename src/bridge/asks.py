@@ -618,12 +618,12 @@ def convert_ms_to_day(ms: int) -> str:
     return day if (when.hour, when.minute) == (0, 0) else f"{day} {when:%H:%M}"
 
 
-ASK_IDLE_LISTED_MS = 3 * DAY_MS
-ASK_IDLE_WORDS_CHARS = 80
-ASK_IDLE_IDS_PER_LINE = 20
+ASK_STALE_LIST_AFTER_MS = 3 * DAY_MS
+ASK_STALE_LIST_WORDS_CHARS = 80
+ASK_STALE_LIST_IDS_PER_LINE = 20
 
 
-def list_idle_ask_lines(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
+def list_stale_ask_lines(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
     """For the assistant's daily list: each live ask, not paused and not from a locked tab, with no note or state
     change for 3 days, oldest first; those waiting on someone go in one line per kind of wait, so many still fit."""
     rows = conn.execute(
@@ -632,7 +632,7 @@ def list_idle_ask_lines(conn: sqlite3.Connection, config: Config, now: int) -> l
         WHERE state NOT IN ('verified', 'closed') AND updated_at <= ? AND (wait_until IS NULL OR wait_until <= ?)
         ORDER BY updated_at, id
         """,
-        (now - ASK_IDLE_LISTED_MS, now),
+        (now - ASK_STALE_LIST_AFTER_MS, now),
     ).fetchall()
     asks = [map_row_to_ask(r) for r in rows]
     locked = {owner for owner in {a.owner for a in asks} if is_owner_locked(conn, config, owner)}
@@ -640,7 +640,7 @@ def list_idle_ask_lines(conn: sqlite3.Connection, config: Config, now: int) -> l
     lines = [
         f"- #{a.id} {a.owner}, {a.state.replace('_', ' ')}, {(now - a.updated_at) // DAY_MS}d: "
         # Cut first: a cut can break a page link, and the board refuses a message citing a page that opens nothing.
-        + map_words_to_sendable(conn, _cut(a.summary or a.words, ASK_IDLE_WORDS_CHARS))
+        + map_words_to_sendable(conn, _cut(a.summary or a.words, ASK_STALE_LIST_WORDS_CHARS))
         for a in asks
         if a.wait_on is None
     ]
@@ -650,9 +650,9 @@ def list_idle_ask_lines(conn: sqlite3.Connection, config: Config, now: int) -> l
             on = config.owner_name if a.wait_on == "owner" else a.wait_on
             waiting.setdefault(on, []).append(f"#{a.id} {a.owner}")
     lines += [
-        f"- waiting on {on} ({len(ids)}): {', '.join(ids[start : start + ASK_IDLE_IDS_PER_LINE])}"
+        f"- waiting on {on} ({len(ids)}): {', '.join(ids[start : start + ASK_STALE_LIST_IDS_PER_LINE])}"
         for on, ids in sorted(waiting.items())
-        for start in range(0, len(ids), ASK_IDLE_IDS_PER_LINE)
+        for start in range(0, len(ids), ASK_STALE_LIST_IDS_PER_LINE)
     ]
     return lines
 
