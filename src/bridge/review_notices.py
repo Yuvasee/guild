@@ -759,7 +759,8 @@ def list_old_rereview_lines(conn: sqlite3.Connection, config: Config, now: int) 
     lines: list[str] = []
     for row in conn.execute(
         "SELECT * FROM review_prs WHERE closed_at IS NULL AND draft = 0 AND changes_requested_by != '[]' "
-        "ORDER BY first_seen_at"
+        "AND merge_path IS NOT ? ORDER BY first_seen_at",
+        (READY,),
     ).fetchall():
         since = {
             login: at

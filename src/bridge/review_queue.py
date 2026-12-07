@@ -457,10 +457,18 @@ def find_bot_wait_since(conn: sqlite3.Connection, config: Config, row: sqlite3.R
 
 def find_rereview_since(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> dict[str, int]:
     """Each colleague whose changes-requested review still stands though we answered it: their last word on the PR is
-    older than a commit still on the PR or a reply of ours, and no thread or comment of theirs waits on us. By login,
-    since our last such commit or reply: the time we spent answering is not theirs. GitHub keeps such a PR blocked
-    until they re-review it, an approval from someone else or not."""
+    older than a commit still on the PR or a reply of ours, and no thread or comment of theirs waits on us. Nobody
+    until the PR's current threads and comments are read. By login, since our last such commit or reply: the time we
+    spent answering is not theirs. GitHub keeps such a PR blocked until they re-review it, an approval from someone
+    else or not."""
     ref = str(row["ref"])
+    if (
+        row["colleague_threads"] is None
+        or row["colleague_comments"] is None
+        or row["threads_read_for"] != row["threads_key"]
+        or row["comments_read_for"] != row["updated_at"]
+    ):
+        return {}
     # The stored time of an inline comment is when it was drafted, so a review sent after our push can look older.
     owed = {login.casefold() for login in json.loads(str(row["colleague_threads"] or "[]"))}
     owed |= {login.casefold() for login in json.loads(str(row["colleague_comments"] or "[]"))}

@@ -162,6 +162,9 @@ def test_the_daily_list_names_prs_waiting_over_24_h_on_a_colleague_to_re_review(
             "- https://github.com/Org/app/pull/7 (T), owner worker: waiting on cy to re-review, 3d",
         )
     ]
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET merge_path = 'ready'")
+    assert run(conn, config, 3000 + 5 * DAY_MS) == [], "GitHub lets it merge: the request does not block it"
 
 
 def test_a_long_list_fits_one_message_and_counts_the_rest(tmp_path: Path) -> None:

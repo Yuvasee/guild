@@ -380,8 +380,20 @@ def setup_pr(tmp_path: Path, **changes: Any) -> Any:
     return conn
 
 
+def mark_colleague_words_read(conn: Any, ref: str) -> None:
+    conn.execute(
+        """
+        UPDATE review_prs SET colleague_threads = coalesce(colleague_threads, '[]'), threads_read_for = threads_key,
+                              colleague_comments = coalesce(colleague_comments, '[]'), comments_read_for = updated_at
+        WHERE ref = ?
+        """,
+        (ref,),
+    )
+
+
 def add_answered_changes_request(conn: Any, ref: str, login: str, requested_at: int, answered_at: int) -> None:
-    """`login`'s changes-requested review, then a reply of ours; the PR's changes_requested_by is set by the caller."""
+    """`login`'s changes-requested review, then a reply of ours, all read; the caller sets changes_requested_by."""
+    mark_colleague_words_read(conn, ref)
     conn.execute(
         """
         INSERT INTO review_comments (ref, comment_id, created_at, body, url, author, state, verdict, told_at)
@@ -4111,6 +4123,11 @@ def test_peer_review_says_whom_we_wait_on_to_re_review_once_we_answered_their_ch
     conn = setup_pr(tmp_path, approved_by=("ann",), changes_requested_by=("cy",))
     with transaction(conn):
         add_answered_changes_request(conn, REF, "cy", 2000, 3000)
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET comments_read_for = NULL")
+    assert ready_view(conn)[0]["rereview_since"] == {}, "unread comments may hold theirs"
+    with transaction(conn):
+        mark_colleague_words_read(conn, REF)
     view = ready_view(conn)[0]
     assert (view["peer_review"], view["peer_review_why"], view["rereview_since"]) == (
         "re-review by cy",
@@ -4139,6 +4156,7 @@ def test_a_commit_after_a_changes_request_counts_as_our_answer_unless_it_left_th
             "VALUES (?, 'r1', 2000, 'Please fix', 'https://x/r', 'cy', 'CHANGES_REQUESTED', 'colleague', 1)",
             (REF,),
         )
+        mark_colleague_words_read(conn, REF)
     assert ready_view(conn)[0]["rereview_since"] == {}, "a commit older than the review answers nothing"
     with transaction(conn):
         store_open_prs(conn, [make_pr(changes_requested_by=("cy",), head_oid="a2", commits=(("a2", 2500),))], 600)
