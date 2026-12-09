@@ -69,7 +69,13 @@ from bridge.review_github import (
     map_reviews_to_change_requesters,
     map_threads_to_review_threads,
 )
-from bridge.review_merge import MergeOkRefused, can_ok_merge, record_merge_ok, store_merge_blocks
+from bridge.review_merge import (
+    MergeOkRefused,
+    can_ok_merge,
+    map_merge_block_to_label,
+    record_merge_ok,
+    store_merge_blocks,
+)
 from bridge.review_notices import (
     take_comment_wakes,
     tell_bot_round_cap,
@@ -1689,6 +1695,8 @@ def test_an_unanswered_card_linking_the_pr_blocks_the_merge_until_it_is_answered
     with transaction(conn):
         waiting_card = card("blocked", url)
     assert block() == f"Q#{waiting_card} for the owner is still open"
+    view = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
+    assert view["merge_block_label"] == f"Waiting on your answer: Q#{waiting_card}"  # type: ignore[index]
     with transaction(conn):
         conn.execute("UPDATE user_items SET answered_at = 9 WHERE id = ?", (waiting_card,))
     assert block() is None
@@ -1701,6 +1709,15 @@ def test_an_unanswered_card_linking_the_pr_blocks_the_merge_until_it_is_answered
     assert block() is None, "an open ask naming the PR does not hold it: the ask is usually delivered by the PR"
 
 
+def test_merge_block_label_names_its_cause() -> None:
+    assert map_merge_block_to_label(None) is None
+    assert map_merge_block_to_label("1 review thread is unresolved") == "Your comments: 1 review thread is unresolved"
+    assert map_merge_block_to_label("Q#12 for the owner is still open") == "Waiting on your answer: Q#12"
+    assert map_merge_block_to_label("1 review thread is unresolved; Q#12 for the owner is still open") == (
+        "Your comments: 1 review thread is unresolved; Waiting on your answer: Q#12"
+    )
+
+
 def test_owners_open_thread_or_unanswered_comment_blocks_the_merge_whatever_the_approvals(tmp_path: Path) -> None:
     pr = make_pr(approved_by=("bot",), open_threads=1, thread_flags="o")
     conn = setup_pr(tmp_path, **{"approved_by": ("bot",), "open_threads": 1, "thread_flags": "o"})
@@ -1709,6 +1726,7 @@ def test_owners_open_thread_or_unanswered_comment_blocks_the_merge_whatever_the_
         store_merge_blocks(conn, Config())
     view = map_db_to_reviews(conn, CONFIG, 2000)["prs"][0]  # type: ignore[index]
     assert view["merge_block"] == "1 review thread is unresolved"  # type: ignore[index]
+    assert view["merge_block_label"] == "Your comments: 1 review thread is unresolved"  # type: ignore[index]
     with transaction(conn):
         store_open_prs(conn, [make_pr(approved_by=("bot",))], 600)
         store_merge_blocks(conn, Config())

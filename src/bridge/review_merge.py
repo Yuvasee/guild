@@ -38,6 +38,7 @@ ANSWERED_SHOWN_MS = 24 * HOUR_MS
 """How long an agent's answer to one of the owner's threads stays on the page: the day the owner looks back on."""
 THREADS_PAGE = 100
 HELD_FOR_REVIEW = "held for your review"
+OWNER_CARD_OPEN_SUFFIX = " for the owner is still open"
 _SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
@@ -67,8 +68,22 @@ def map_url_to_open_owner_cards(conn: sqlite3.Connection, url: str) -> list[str]
     ):
         links: list[Any] = json.loads(item["links"])
         if any(isinstance(link, dict) and cast(dict[str, Any], link).get("url") == url for link in links):
-            reasons.append(f"{convert_item_id_to_question_ref(item['id'])} for the owner is still open")
+            reasons.append(f"{convert_item_id_to_question_ref(item['id'])}{OWNER_CARD_OPEN_SUFFIX}")
     return reasons
+
+
+def map_merge_block_to_label(merge_block: str | None) -> str | None:
+    """The page's words for a stored merge block: open question cards wait on an answer, the rest are the owner's
+    comments."""
+    if not merge_block:
+        return None
+    reasons = merge_block.split("; ")
+    cards = [r.removesuffix(OWNER_CARD_OPEN_SUFFIX) for r in reasons if r.endswith(OWNER_CARD_OPEN_SUFFIX)]
+    comments = [r for r in reasons if not r.endswith(OWNER_CARD_OPEN_SUFFIX)]
+    labels = ([f"Your comments: {'; '.join(comments)}"] if comments else []) + (
+        [f"Waiting on your answer: {', '.join(cards)}"] if cards else []
+    )
+    return "; ".join(labels)
 
 
 def _are_threads_current(row: sqlite3.Row) -> bool:

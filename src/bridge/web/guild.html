@@ -3054,12 +3054,12 @@ function queueFold(key, summary) {
 function queueReviewWord(pr) {
   if (pr.resolve_threads.length) return "resolve " + pr.resolve_threads.length;
   if (pr.his_open_threads) return pr.his_open_threads + " open";
-  return pr.merge_block ? "comment open" : "–";
+  return pr.merge_block ? (pr.merge_block_label.startsWith("Your") ? "comment open" : "answer open") : "–";
 }
 
 function queueReviewWhy(pr) {
   const history = queueReviewHistory(pr);
-  const blocked = pr.merge_block && !pr.resolve_threads.length ? "Your comments: " + pr.merge_block + ". " : "";
+  const blocked = pr.merge_block && !pr.resolve_threads.length ? pr.merge_block_label + ". " : "";
   const others = pr.open_threads > pr.his_open_threads ? "; " + plural(pr.open_threads, "unresolved review thread") + " in all" : "";
   return blocked + history + others;
 }
@@ -3127,7 +3127,7 @@ function queueApprovalWhy(pr) {
 }
 
 function queueMergeWord(pr) {
-  if (pr.merge_block) return "your comments";
+  if (pr.merge_block) return pr.merge_block_label.startsWith("Your") ? "your comments" : "your answer";
   if (pr.approvers.length && pr.merge_state === "BLOCKED") return "blocked on GitHub";
   return pr.merge_state === "BEHIND" ? "behind " + pr.base : QUEUE_MERGE[pr.merge_state] || "–";
 }
@@ -3141,7 +3141,7 @@ function queueMergeCellWhy(pr) {
 }
 
 function queueMergeWhy(pr) {
-  if (pr.merge_block) return "Your comments: " + pr.merge_block + "; whatever the approvals, it is not merged until they are settled";
+  if (pr.merge_block) return pr.merge_block_label + "; whatever the approvals, it is not merged until they are settled";
   const botOnly = pr.merge_state === "BLOCKED" && pr.bot_approved && !pr.approved_by.length;
   const why = botOnly ? "branch protection needs a person's review; " + state.review_bot + " doesn't count here" : QUEUE_MERGE_WHY[pr.merge_state] || null;
   const asked = why && pr.conflict_asked_at ? "; its owner was asked to merge " + pr.base + " into it at " + fullTime(pr.conflict_asked_at) : "";
