@@ -542,9 +542,9 @@ def test_lead_role_says_the_urgent_criteria_and_stays_short() -> None:
 def test_no_issue_repos_clause_is_in_the_lead_role_and_worker_rules_within_the_cap() -> None:
     from bridge.leads import map_names_to_brief_rules
 
-    clause = "(PRs in acme/tool: no issue id)"
+    clause = "(PRs in owner/tool: no issue id)"
     base = Config(owner_name="Sam", assistant_handle="aide", user_alias="sam")
-    marked = replace(base, no_issue_repos=("acme/tool",))
+    marked = replace(base, no_issue_repos=("owner/tool",))
     lead = Lead(
         name="alex", display_name="Alex", scope="s", linear_refs=(), tint="blue", alias=None, surface=None,
         previous_handle=None, previous_handle_explicit=False, previous_tab_name=None, previous_workspace=None,
