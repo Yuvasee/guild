@@ -206,8 +206,8 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             f"{', '.join(list_loc_excluded(config))}.",
             f"At {REVIEW_LARGE_LOC} lines or more a PR gets a document and a worktree: non-draft, not yet "
             "published, updated in the last 14 days.",
-            f"Agents post under your account too, and start each comment and description with '{AGENT_PREFIX}' "
-            "(never a title); every other comment under it is yours.",
+            f"Agents post under your account too, and start each comment with '{AGENT_PREFIX}' (never a PR "
+            "description or a title); every other comment under it is yours.",
             "Your comments, the comments and change requests of colleagues and the review bot, and a PR a "
             f"colleague approved wake the PR's owner; at most {WAKES_PER_HOUR_MAX} wakes a PR an hour.",
             "Open: not a draft on GitHub, not published and not ready to merge, or held by its lead for your own "

@@ -541,8 +541,8 @@ def test_lead_role_says_the_urgent_criteria_and_stays_short() -> None:
 
 def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     role = render_role()
-    assert "On GitHub, comments and descriptions start with '🤖 Claude:'; on Linear only replies do" in role
-    assert "never titles (nor Slack)" in role
+    assert "GitHub comments and issue bodies start with '🤖 Claude:'; on Linear only replies do" in role
+    assert "never PR bodies, titles or Slack" in role
     assert "name nothing of ours (no lead's or aide's name" in role
     assert "No new issue without Sam's OK (Q#N or verbatim words)" in role and "out of scope too" in role
     assert render_role(new_issue="ask") == role

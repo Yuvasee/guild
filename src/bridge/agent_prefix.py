@@ -4,8 +4,9 @@ from typing import cast
 ROBOT = "🤖"
 CLAUDE_PREFIX = f"{ROBOT} Claude:"
 TITLE_RULE = (
-    f"'{CLAUDE_PREFIX}' goes only at the start of comment and description bodies on GitHub and of replies on Linear "
-    "(not a Linear description or an issue's first comment), never at the start of a PR, issue or commit title"
+    f"'{CLAUDE_PREFIX}' goes only at the start of comment and issue description bodies on GitHub and of replies on "
+    "Linear (not a PR description, a Linear description or an issue's first comment), never at the start of a PR, "
+    "issue or commit title"
 )
 LINEAR_ISSUE_TOOLS = ("mcp__claude_ai_Linear__save_issue",)
 LINEAR_WRITE_TOOLS = (*LINEAR_ISSUE_TOOLS, "mcp__claude_ai_Linear__save_comment")

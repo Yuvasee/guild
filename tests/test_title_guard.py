@@ -13,6 +13,7 @@ from bridge.install import convert_event_to_command, install_hooks
 from bridge.title_guard import (
     find_owner_label_writes,
     find_prefixed_linear_title,
+    find_prefixed_pr_body,
     find_prefixed_titles,
     find_unbased_linear_create,
 )
@@ -90,6 +91,46 @@ def test_bodies_and_other_commands_pass(command: str) -> None:
     assert find_prefixed_titles(command) == []
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --title 'Fix x' --body '🤖 Claude: Fixes the export.'",
+        "gh pr create -t 'Fix x' -b ' 🤖 Fixes the export.'",
+        "gh -R acme/web pr new --title 'Fix x' --body='🤖 Claude: Fixes'",
+        "gh pr edit 7 --body '🤖 Claude: Fixes the export.'",
+        "gh pr create --title 'Fix x' --body \"$(cat <<'EOF'\n🤖 Claude: Fixes $PATH handling\nEOF\n)\"",
+        "cd sub && gh pr create --title 'Fix x' --body-file body.md",
+    ],
+)
+def test_a_pr_description_with_the_prefix_is_found(command: str, tmp_path: Path) -> None:
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "body.md").write_text("🤖 Claude: Fixes the export.\n")
+    assert find_prefixed_pr_body(command, str(tmp_path))
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "gh pr create --title 'Fix x' --body 'Fixes the export. 🤖 Claude: was here'",
+        "gh pr edit 7 --title 'Fix x'",
+        "gh pr edit 7 --body-file body.md",
+        "gh pr comment 7 --body '🤖 Claude: Fixed in 93e.'",
+        "gh pr review 7 --comment --body '🤖 Claude: Looks fine.'",
+        "gh issue create -t 'Bug' -b '🤖 Claude: Steps'",
+        "gh api repos/acme/web/issues/7/comments -f 'body=🤖 Claude: Done'",
+        "echo \"gh pr create --body '🤖 Claude: Fixes'\"",
+    ],
+)
+def test_comments_issues_and_plain_pr_descriptions_pass(command: str, tmp_path: Path) -> None:
+    (tmp_path / "body.md").write_text("Fixes the export.\n")
+    assert not find_prefixed_pr_body(command, str(tmp_path))
+
+
+def test_a_body_file_on_another_machine_is_not_read(tmp_path: Path) -> None:
+    (tmp_path / "body.md").write_text("🤖 Claude: Fixes the export.\n")
+    assert not find_prefixed_pr_body("gh pr create -t 'Fix x' -F body.md", str(tmp_path), read_files=False)
+
+
 def test_a_linear_issue_title_with_the_robot_is_found_and_a_body_is_not() -> None:
     tool = "mcp__claude_ai_Linear__save_issue"
     assert find_prefixed_linear_title(tool, {"title": "🤖 Claude: Export fails", "team": "PROJ"}) is not None
@@ -128,7 +169,8 @@ def test_the_hook_denies_a_robot_title_with_no_claim_held(bridge_env: BridgeEnv,
         bridge_env, tmp_path, "mcp__claude_ai_Linear__save_issue", {"title": "🤖 Claude: Bug", "team": "PROJ"}
     )
     body = _run_guard(bridge_env, tmp_path, "Bash", {"command": "gh pr comment 7 -b '🤖 Claude: Fixed.'"})
-    plain = _run_guard(bridge_env, tmp_path, "Bash", {"command": "gh pr create -t 'Fix x' -b '🤖 Claude: Fixes'"})
+    plain = _run_guard(bridge_env, tmp_path, "Bash", {"command": "gh pr create -t 'Fix x' -b 'Fixes'"})
+    described = _run_guard(bridge_env, tmp_path, "Bash", {"command": "gh pr edit 7 -b '🤖 Claude: Fixes'"})
 
     output = json.loads(denied)["hookSpecificOutput"]
     assert output["permissionDecision"] == "deny"
@@ -136,6 +178,9 @@ def test_the_hook_denies_a_robot_title_with_no_claim_held(bridge_env: BridgeEnv,
     assert "Retitle it without the prefix ('Fix x')" in output["permissionDecisionReason"]
     assert json.loads(linear)["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert body == "" and plain == ""
+    output = json.loads(described)["hookSpecificOutput"]
+    assert output["permissionDecision"] == "deny"
+    assert "a PR description no longer starts with '🤖 Claude:'" in output["permissionDecisionReason"]
 
 
 def test_a_robot_payload_runs_the_hook_once_with_a_claim_flag_present(bridge_env: BridgeEnv, tmp_path: Path) -> None:

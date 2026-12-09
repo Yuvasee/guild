@@ -2025,10 +2025,12 @@ def find_text_denial(
     """The refusals that need no bridge DB (conn only names the caller), so they hold when it cannot be read."""
     from bridge.title_guard import (
         CREATE_RULE,
+        PR_BODY_RULE,
         PROJECT_RULE,
         find_leak_refusal,
         find_owner_label_writes,
         find_prefixed_linear_title,
+        find_prefixed_pr_body,
         find_prefixed_titles,
         find_projectless_linear_create,
         find_unbased_linear_create,
@@ -2065,6 +2067,7 @@ def find_text_denial(
         or find_overwrite_refusal(command, _str(payload, "cwd") or os.getcwd(), host_checkout)
         or (find_mac_suite_refusal(conn, config, command, _str(payload, "session_id"), env or {}) if local else None)
         or (map_titles_to_denial(titles) if (titles := find_prefixed_titles(command)) else None)
+        or (PR_BODY_RULE if find_prefixed_pr_body(command, cwd, read_files=local) else None)
         or (find_leak_refusal(conn, command, cwd) if local else None)
         or (
             map_label_write_to_denial(config.review_owner_label, config.owner_name, writes[0])

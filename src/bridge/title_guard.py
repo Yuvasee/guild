@@ -185,6 +185,29 @@ def _names_label(values: list[str], wanted: str, text: str) -> bool:
     return wanted in parts or (any("$" in part for part in parts) and wanted in text)
 
 
+PR_BODY_RULE = (
+    f"bridge: a PR description no longer starts with '{CLAUDE_PREFIX}'; comments and issue descriptions still do. "
+    "Drop it from the start of the body."
+)
+_GH_PR_BODY_COMMANDS = frozenset(("pr", action) for action in ("create", "new", "edit"))
+
+
+def find_prefixed_pr_body(command: str, cwd: str | None, read_files: bool = True) -> bool:
+    """A gh pr create or edit whose body starts with the robot. read_files is False where the command runs on another
+    machine: a body file there is not read here."""
+    for call in _list_gh_calls(command, cwd):
+        found, positional = _scan(call.args, _GH_ISSUE_PR)
+        if tuple(positional[:2]) not in _GH_PR_BODY_COMMANDS:
+            continue
+        values: dict[str, list[str]] = {}
+        for key, value in found:
+            values.setdefault(key, []).append(value)
+        # A $ later in the text leaves its start as written.
+        if is_prefixed(_read_body(values, call.directory, command if read_files else "").text):
+            return True
+    return False
+
+
 def find_prefixed_linear_title(tool: str, tool_input: dict[str, object]) -> str | None:
     title = tool_input.get("title")
     if tool in LINEAR_ISSUE_TOOLS and isinstance(title, str) and is_prefixed(title):
@@ -223,7 +246,7 @@ def map_titles_to_denial(titles: list[str]) -> str:
     shown = titles[0].strip().splitlines()[0][:120]
     return (
         f"bridge: {TITLE_RULE}. This would title something '{shown}'. Retitle it without the prefix "
-        f"('{strip_agent_prefix(shown)[:120]}') and keep '{CLAUDE_PREFIX}' at the start of the body."
+        f"('{strip_agent_prefix(shown)[:120]}')."
     )
 
 

@@ -275,7 +275,7 @@ def map_items_to_wake(url: str, title: str, items: list[WakeItem], config: Confi
         rule = read_overlay(config, "merge-rule", "the merge rule")
         lines.append(f"{', '.join(approvers)} approved: apply {rule}.")
     lines.append(
-        f"Each comment or description body you post on GitHub starts with '{AGENT_PREFIX}' (a title never does). "
+        f"Each comment you post on GitHub starts with '{AGENT_PREFIX}'; a PR description and a title never do. "
         "Run gh in plain sight in a Bash command, not "
         f"from a script, so bridge can tell your words from {config.owner_name}'s."
     )

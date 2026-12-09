@@ -41,8 +41,8 @@ DOMAIN_MAX_CHARS = 64
 
 INTERNAL_WORDS = ("worker", "lead", "Guild", "bridge")
 CLAUDE_RULE = (
-    f"- On GitHub, comments and descriptions start with '{CLAUDE_PREFIX}'; on Linear only replies do (not a "
-    f"description or an issue's first comment); never titles (nor Slack); "
+    f"- GitHub comments and issue bodies start with '{CLAUDE_PREFIX}'; on Linear only replies do (not a "
+    f"description or first comment); never PR bodies, titles or Slack; "
     f"name nothing of ours (no lead's or {{assistant}}'s name, nor {', '.join(INTERNAL_WORDS)})."
 )
 NEW_ISSUE_RULES = MappingProxyType(
@@ -224,9 +224,9 @@ def map_names_to_brief_rules(names: list[str], config: Config) -> str:
     """The rules every worker starts with, its own names spelled out."""
     assistant, owner = config.assistant_handle.capitalize(), config.owner_name
     claude = (
-        f"On GitHub, each comment and description body you write to colleagues starts with '{CLAUDE_PREFIX}'; on "
-        f"Linear only a reply does, not a description or an issue's first comment; a PR, issue or commit title never "
-        f"does, nor anything on Slack. "
+        f"On GitHub, each comment and issue description you write to colleagues starts with '{CLAUDE_PREFIX}'; a PR "
+        f"description does not. On Linear only a reply does, not a description or an issue's first comment; a PR, "
+        f"issue or commit title never does, nor anything on Slack. "
         f"On all three it names nothing of ours: not {', '.join(names)}."
     )
     grooming = read_overlay(config, "grooming", owner=owner, assistant=assistant)
