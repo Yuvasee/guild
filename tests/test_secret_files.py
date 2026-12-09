@@ -50,6 +50,11 @@ REFUSED = [
     "cd $HOME && sed -n 1p vault/api-key",
     "cd /home/dev/vault; grep KEY api-key",
     "echo ok; cat ~/vault/api-key",
+    "grep -e -c ~/vault/api-key",
+    "grep -- -c ~/vault/api-key",
+    "bash -c 'cat ~/vault/api-key'",
+    "cd ~/vault && sh -c 'head api-key'",
+    "cd -P ~/vault && cat api-key",
 ]
 
 
@@ -63,6 +68,7 @@ def test_a_command_printing_a_secret_file_is_refused(command: str) -> None:
 def test_a_relative_path_counts_when_the_session_already_runs_inside_the_directory() -> None:
     assert refusal("cat api-key", cwd="/home/dev/vault") is not None
     assert refusal("cat ../vault/api-key", cwd="/home/dev/other") is not None
+    assert refusal("cd -- /work; cat api-key", cwd="/home/dev/vault") is None
 
 
 ALLOWED = [
@@ -91,6 +97,7 @@ ALLOWED = [
     "cd ~/vault; cd /work; cat api-key",
     "cd $DIR && cat api-key",
     "echo ~/vault/api-key",
+    "bash -c 'ls ~/vault'",
 ]
 
 
@@ -115,6 +122,18 @@ def test_the_read_tool_on_a_file_in_a_secret_directory_is_refused(monkeypatch: p
     assert find_secret_read_refusal(VAULT, "Read", {"file_path": f"{HOME}/vault/api-key"}, "/w") is not None
     assert find_secret_read_refusal(VAULT, "Read", {"file_path": f"{HOME}/notes.md"}, "/w") is None
     assert find_secret_read_refusal((), "Read", {"file_path": f"{HOME}/vault/api-key"}, "/w") is None
+
+
+def test_the_grep_tool_is_refused_only_when_it_prints_lines_from_a_secret_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", HOME)
+    vault = f"{HOME}/vault"
+
+    assert find_secret_read_refusal(VAULT, "Grep", {"path": vault, "output_mode": "content"}, "/w") is not None
+    assert find_secret_read_refusal(VAULT, "Grep", {"output_mode": "content"}, vault) is not None
+    assert find_secret_read_refusal(VAULT, "Grep", {"path": vault}, "/w") is None
+    assert find_secret_read_refusal(VAULT, "Grep", {"path": vault, "output_mode": "count"}, "/w") is None
 
 
 def test_the_hook_denies_on_the_mac_and_for_a_host_worker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,7 +186,7 @@ def test_install_hooks_puts_the_secret_directories_in_the_gates(tmp_path: Path) 
     groups = json.loads(settings.read_text())["hooks"]["PreToolUse"]
 
     assert "*vault*" in groups[0]["hooks"][0]["command"]
-    assert [g["matcher"] for g in groups][1:] == ["Read"]
+    assert [g["matcher"] for g in groups][1:] == ["Read|Grep"]
     install_hooks(settings, "/home/u/.local/bin/bridge-hook")
     assert [g.get("matcher") for g in json.loads(settings.read_text())["hooks"]["PreToolUse"]][1:] == []
 

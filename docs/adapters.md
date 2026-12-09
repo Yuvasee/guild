@@ -175,10 +175,14 @@ chained in one command; empty, the default, marks none.
 
 `secret_dirs = ["~/vault"]` names directories of secret files. The guard refuses a shell command that prints a file
 in one, under rule R1j: cat, less, more, head, tail, sed, awk, cut, xxd, od, strings and base64 with the file as an
-argument or on stdin, and grep or rg unless -c, -l, -q (grep also -L) or a long form of them keeps lines out. It also
-refuses the Read tool on such a file. `~`, `$HOME` and a relative path after `cd` are resolved; on a worker host `~` is
-the host's home. ls, stat, wc -c, `test -f`, `source` and `set -a` pass. Each directory's last name joins the shell
-gate at `bridge install-hooks`, so run it again after a change. Empty, the default, refuses nothing.
+argument or on stdin, and grep or rg unless -c, -l, -q (grep also -L) or a long form of them keeps lines out, also
+inside `sh -c`. `~`, `$HOME` and a relative path after `cd` are resolved; on a worker host `~` is the host's home.
+ls, stat, wc -c, `test -f`, `source` and `set -a` pass. On this Mac it also refuses the Read tool on such a file and
+the Grep tool printing lines from one; a worker host's Read and Grep are not checked. It is a list of printing
+programs, not an allow list: other programs (jq, sort, diff), a recursive search of a parent directory, a symlinked
+path and, on a worker host, a command that names no secret directory but runs inside one are not seen. Each
+directory's last name joins the shell gate at `bridge install-hooks`, so run it again after a change. Empty, the
+default, refuses nothing.
 
 `prod_kube_contexts = ["acme-prod", "*-production"]` names production kube contexts (fnmatch patterns): there the
 guard lets kubectl and helm only read there (kubectl get, describe, logs, top, explain, api-resources, api-versions,

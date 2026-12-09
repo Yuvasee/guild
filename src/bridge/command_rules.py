@@ -14,6 +14,7 @@ from typing import cast
 from bridge.config import state_dir
 
 RULES_PATH = Path(__file__).with_name("command_rules.toml")
+RULE_REFUSED = "bridge rule {id}: {says} (Refused. To change the rule, ask your lead.)"
 CONFIRMS_LOG = "command-confirms.jsonl"
 CONFIRM_ENV = "BRIDGE_CONFIRM"
 MIN_REASON_WORDS = 6

@@ -44,6 +44,7 @@ from bridge.codex_reads import find_codex_read_refusal, find_overwrite_refusal
 from bridge.command_rules import (
     CONFIRM_ENV,
     MIN_REASON_WORDS,
+    RULE_REFUSED,
     TOOL_CONFIRM_MS,
     CommandRule,
     append_confirm,
@@ -841,7 +842,6 @@ def find_rule_refusal(command: str, config: Config, depth: int = 0, chained_outs
     return None
 
 
-_RULE_REFUSED = "bridge rule {id}: {says} (Refused. To change the rule, ask your lead.)"
 _RULE_CONFIRM = (
     "bridge rule {id} needs confirmation: {says} If you checked and it is right, run the same command again prefixed "
     f"with {CONFIRM_ENV}='{{id}}: <what you checked and what you found>'. Your reason is logged for review."
@@ -889,7 +889,7 @@ def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str
         if not value or str(value).casefold() in (u.casefold() for u in rule.unless):
             continue
         if rule.action == "refuse":
-            return _RULE_REFUSED.format(id=rule.id, says=rule.says)
+            return RULE_REFUSED.format(id=rule.id, says=rule.says)
         if not take_tool_confirm(session, rule.id, tool):
             return _TOOL_RULE_CONFIRM.format(id=rule.id, says=rule.says)
     return None
@@ -908,7 +908,7 @@ def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: 
     if not fired:
         return None
     if refused := next((r for r in fired if r.action == "refuse"), None):
-        return _RULE_REFUSED.format(id=refused.id, says=refused.says)
+        return RULE_REFUSED.format(id=refused.id, says=refused.says)
     rule = next((r for r in fired if confirm is None or r.id != confirm[0]), fired[0])
     request = (_TOOL_RULE_CONFIRM if rule.tool else _RULE_CONFIRM).format(id=rule.id, says=rule.says)
     if len(fired) > 1:

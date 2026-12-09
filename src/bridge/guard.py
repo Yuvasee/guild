@@ -6,7 +6,7 @@ import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
+from itertools import dropwhile, pairwise
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
@@ -2068,7 +2068,7 @@ def _has_inner_parent(path: str) -> bool:
 
 
 def list_commands_by_directory(
-    command: str, cwd: str, home: str | None = None
+    command: str, cwd: str | None, home: str | None = None
 ) -> list[tuple[list[str], str | None, list[str]]]:
     """Each simple command with the directory it runs in, following cd, and its redirections; the directory is None
     after a cd to a path the shell builds. With home, paths are a worker host's, as in _resolve."""
@@ -2079,7 +2079,8 @@ def list_commands_by_directory(
         while tokens and tokens[0] in SHELL_KEYWORDS:
             tokens = tokens[1:]
         if tokens[:1] == ["cd"]:
-            destination = _expand_home_variable(tokens[1] if len(tokens) > 1 else "~")
+            operands = list(dropwhile(lambda w: w.startswith("-") and w != "-", tokens[1:]))
+            destination = _expand_home_variable(operands[0] if operands else "~")
             hidden = destination == "-" or any(c in destination for c in "$`")
             directory = None if directory is None or hidden else _resolve(directory, destination, home)
             continue
@@ -2087,7 +2088,7 @@ def list_commands_by_directory(
     return found
 
 
-def is_inside(directory: str | None, path: str, roots: Sequence[str], home: str | None = None) -> bool:
+def is_path_under(directory: str | None, path: str, roots: Sequence[str], home: str | None = None) -> bool:
     """Whether path, read in directory, is one of roots or inside one; ~ and $HOME count in both. With no directory
     only a path from / or ~ is read."""
     path = _expand_home_variable(path)

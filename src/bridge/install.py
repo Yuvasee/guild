@@ -15,7 +15,7 @@ from bridge.config import state_dir
 from bridge.guard import DEFAULT_TRIGGERS, PUSH_TRIGGER, convert_trigger_to_glob
 from bridge.hooks import ARTIFACT_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
 from bridge.rewake_marks import WAITER_SCRIPT
-from bridge.secret_files import list_secret_dir_names
+from bridge.secret_files import list_secret_dir_globs
 
 HOOK_TIMEOUT_S = 5
 # A waiter lives as long as its idle tab; Claude Code ends it with the session.
@@ -120,12 +120,12 @@ def install_hooks(
         ],
     }
     hooks["PostToolUse"] = [*_groups(hooks, "PostToolUse"), artifact]
-    if names := list_secret_dir_names(secret_dirs):
+    if secret_dirs:
         # Its own group: the shell gate's globs would start Python for many plain reads.
-        cases = "|".join(f"*{shlex.quote(name)}*" for name in names)
+        cases = "|".join(list_secret_dir_globs(secret_dirs, quote=True))
         read = f"""p=$(cat); case "$p" in {cases}) printf '%s' "$p" | {shlex.quote(executable)} PreToolUse;; esac"""
         entry: JsonObject = {"type": "command", "command": read, "timeout": HOOK_TIMEOUT_S}
-        hooks["PreToolUse"] = [*_groups(hooks, "PreToolUse"), {"matcher": "Read", "hooks": [entry]}]
+        hooks["PreToolUse"] = [*_groups(hooks, "PreToolUse"), {"matcher": "Read|Grep", "hooks": [entry]}]
     if waiter_script is not None:
         for event, group in map_waiter_to_hook_groups(waiter_script, executable).items():
             hooks[event] = [*_groups(hooks, event), group]
@@ -191,7 +191,7 @@ def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str
         # exec in a pipeline replaces only its subshell, so exit before the claims gate runs the hook again.
         run = f"printf '%s' \"$p\" | {direct}; exit 0;;"
         push = convert_trigger_to_glob(PUSH_TRIGGER)
-        secret = [f"*{shlex.quote(name)}*" for name in list_secret_dir_names(secret_dirs)]
+        secret = list_secret_dir_globs(secret_dirs, quote=True)
         always = "|".join([
             _ROBOT_GLOBS, _ARTIFACT_GLOBS, _SKILL_GLOBS, _SEND_MESSAGE_GLOBS, _LINEAR_GLOBS, push, *_PYTHON_GLOBS,
             *secret,
@@ -229,7 +229,7 @@ def list_guard_globs(secret_dirs: tuple[str, ...] = ()) -> list[str]:
         f"*{ROBOT}*",
         *plain,
         *(f"{g}|*" for g in _PIPE_GLOBS),
-        *(f"*{name}*" for name in list_secret_dir_names(secret_dirs)),
+        *list_secret_dir_globs(secret_dirs),
     ]
 
 
