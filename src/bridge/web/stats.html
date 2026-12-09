@@ -101,7 +101,7 @@ const UNITS = { count: "per day", kloc: "kLOC", hours: "hours", mtok: "M tokens"
 const STORE = "guild-stats-hidden-2";
 // The page that counts from the sources has days only.
 const PERIOD = DATA.period || "day";
-const LABELS = DATA.labels || DATA.days.map(d => d.slice(5));
+const PERIOD_LABELS = DATA.period_labels || DATA.days.map(d => d.slice(5));
 if (PERIOD !== "day") UNITS.count = `per ${PERIOD}`;
 const OPEN_STORE = "guild-stats-open";
 const svgNS = "http://www.w3.org/2000/svg";
@@ -176,8 +176,7 @@ function drawPeriod() {
     box.appendChild(a);
   }
 }
-// A sum over part of its period: how many of its days it covers.
-function coverage(line, i) {
+function coveredDaysText(line, i) {
   const blank = line.blank_days ? line.blank_days[i] : 0;
   return blank && line.values[i] !== null ? ` (${DATA.period_days[i] - blank} of ${DATA.period_days[i]} days)` : "";
 }
@@ -287,7 +286,7 @@ function drawChart() {
     const last = i === days.length - 1;
     if (last ? i % every && i % every < every / 2 : i % every) return;
     const t = el("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, svg);
-    t.textContent = LABELS[start + i].split(" - ")[0].replace(", to date", "");
+    t.textContent = PERIOD_LABELS[start + i].split(" - ")[0].replace(", to date", "");
   });
   for (const line of shown) {
     const vals = line.values.slice(start);
@@ -300,7 +299,8 @@ function drawChart() {
     if (!path) continue;
     el("path", { d: path, fill: "none", stroke: css(line.color), "stroke-width": 2, "stroke-dasharray": line.dash, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
     const partial = (i) => line.blank_days && line.blank_days[start + i] > 0;
-    if (days.length <= 31) vals.forEach((v, i) => { if (v !== null) el("circle", partial(i)
+    // Past 31 points the dots are left out, but a partial sum keeps its hollow mark.
+    vals.forEach((v, i) => { if (v !== null && (days.length <= 31 || partial(i))) el("circle", partial(i)
       ? { cx: x(i), cy: y(v, line.unit), r: 3, fill: css("--raise"), stroke: css(line.color), "stroke-width": 1.5 }
       : { cx: x(i), cy: y(v, line.unit), r: 2.5, fill: css(line.color) }, svg); });
   }
@@ -313,11 +313,11 @@ function drawChart() {
     const i = Math.max(0, Math.min(days.length - 1, Math.round(((px - M.l) / iw) * (days.length - 1))));
     hair.setAttribute("x1", x(i)); hair.setAttribute("x2", x(i)); hair.setAttribute("visibility", "visible");
     tip.textContent = "";
-    const head = document.createElement("div"); head.className = "day"; head.textContent = LABELS[start + i]; tip.appendChild(head);
+    const head = document.createElement("div"); head.className = "day"; head.textContent = PERIOD === "day" ? days[i] : PERIOD_LABELS[start + i]; tip.appendChild(head);
     for (const line of shown) {
       const r = document.createElement("div"); r.className = "r";
       const b = document.createElement("b"); b.textContent = fmt(line.values[start + i], line.unit);
-      const s = document.createElement("span"); s.textContent = `${line.group} · ${line.label}${coverage(line, start + i)}`;
+      const s = document.createElement("span"); s.textContent = `${line.group} · ${line.label}${coveredDaysText(line, start + i)}`;
       r.append(key(line), b, s); tip.appendChild(r);
     }
     tip.style.display = "block";
@@ -340,8 +340,8 @@ function drawTable() {
   }
   for (let i = DATA.days.length - 1; i >= 0; i--) {
     const row = table.insertRow();
-    row.insertCell().textContent = PERIOD === "day" ? DATA.days[i] : LABELS[i];
-    for (const line of DATA.lines) row.insertCell().textContent = fmt(line.values[i], line.unit) + coverage(line, i);
+    row.insertCell().textContent = PERIOD === "day" ? DATA.days[i] : PERIOD_LABELS[i];
+    for (const line of DATA.lines) row.insertCell().textContent = fmt(line.values[i], line.unit) + coveredDaysText(line, i);
   }
 }
 

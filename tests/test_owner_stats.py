@@ -41,7 +41,7 @@ from bridge.owner_stats import (
     map_conversations_to_agents,
     map_counts_to_values,
     map_daily_stats_to_page,
-    map_day_lines_to_period_lines,
+    map_day_page_to_period_page,
     map_db_to_stats,
     map_json_to_day_tokens,
     map_measures_to_values,
@@ -879,7 +879,9 @@ def test_with_stats_from_daily_stats_the_page_reads_only_the_table_and_off_it_co
     assert data["days"] == ["2026-11-26", "2026-11-27"]
     assert by_key["msg_all"]["values"] == [1, 1], "the message sent after the recording waits for the next one"
     week = stats_page_data(state, "week")
-    assert week["period"] == "week" and week["labels"] == ["Nov 22 - Nov 28, to date"], "a week reads the table too"
+    assert week["period"] == "week" and week["period_labels"] == ["Nov 22 - Nov 28, to date"], (
+        "a week reads the table too"
+    )
     assert {line["key"]: line for line in week["lines"]}["msg_all"]["values"] == [2]
     assert by_key["pr_opened"]["values"] == [1, 0]
     assert by_key["loc_written"]["values"] == [0.01, 0]
@@ -1024,19 +1026,21 @@ def test_weeks_run_sunday_to_saturday_and_months_by_calendar_with_blank_days_cou
     days = list_days("2026-11-26", "2026-12-02")
     line: dict[str, object] = {"key": "pr_merged", "unit": "count", "values": [1.0, 2.0, None, 4.0, 5.0, 0.0, None]}
     hours: dict[str, object] = {"key": "q_hours", "unit": "hours", "values": [1.0] * 7}
-    page, lines = map_day_lines_to_period_lines(days, [line, hours], "week")
+    page, lines = map_day_page_to_period_page(days, [line, hours], "week")
     assert page["days"] == ["2026-11-22", "2026-11-29"], "Saturday 11-28 ends a week, Sunday 11-29 starts one"
-    assert page["labels"] == ["Nov 22 - Nov 28", "Nov 29 - Dec 5, to date"]
+    assert page["period_labels"] == ["Nov 22 - Nov 28", "Nov 29 - Dec 5, to date"]
     assert page["period_days"] == [7, 4], "the current week counts its days up to today"
     assert [line["key"] for line in lines] == ["pr_merged"], "a median per day is not summed"
     assert lines[0]["values"] == [3.0, 9.0]
     assert lines[0]["blank_days"] == [5, 1], "four days before the page's first day and one blank day; then one blank"
-    page, lines = map_day_lines_to_period_lines(days, [line], "month")
-    assert page["labels"] == ["Nov 2026", "Dec 2026, to date"]
+    page, lines = map_day_page_to_period_page(days, [line], "month")
+    assert page["period_labels"] == ["Nov 2026", "Dec 2026, to date"]
     assert page["period_days"] == [30, 2]
     assert lines[0]["values"] == [12.0, 0.0] and lines[0]["blank_days"] == [26, 1]
+    saturday = map_day_page_to_period_page(list_days("2026-11-29", "2026-12-05"), [], "week")[0]
+    assert saturday["period_labels"] == ["Nov 29 - Dec 5, to date"], "today, its last day, still grows"
     blank: dict[str, object] = {"key": "comments", "unit": "count", "values": [None] * 7}
-    assert map_day_lines_to_period_lines(days, [blank], "week")[1][0]["values"] == [None, None]
+    assert map_day_page_to_period_page(days, [blank], "week")[1][0]["values"] == [None, None]
 
 
 def test_the_page_groups_recorded_days_by_the_work_time_zone_and_scales_after_summing(conn: sqlite3.Connection) -> None:
@@ -1052,11 +1056,11 @@ def test_the_page_groups_recorded_days_by_the_work_time_zone_and_scales_after_su
     ahead_of_utc = Config(review_author="me", assistant_handle="aide", work_timezone="Asia/Tokyo")
     saturday_night_utc = T0 + 2 * DAY + 22 * HOUR + HOUR // 2
     data = map_daily_stats_to_page(conn, ahead_of_utc, saturday_night_utc, {}, "week")
-    assert data["period"] == "week" and data["labels"] == ["Nov 22 - Nov 28", "Nov 29 - Dec 5, to date"]
+    assert data["period"] == "week" and data["period_labels"] == ["Nov 22 - Nov 28", "Nov 29 - Dec 5, to date"]
     assert data["period_days"] == [7, 1], "07:30 on Sunday in the work time zone starts a new week"
     lines = {line["key"]: line for line in cast(list[dict[str, Any]], data["lines"])}
     assert lines["msg_all"]["values"] == [5, 2] and lines["msg_all"]["blank_days"] == [6, 0]
     assert lines["loc_merged"]["values"][0] == 2.47, "1234 + 1234 lines in thousands, not 1.23 + 1.23"
     assert "q_hours" not in lines
-    days = map_daily_stats_to_page(conn, ahead_of_utc, saturday_night_utc, {})
-    assert days["period"] == "day" and cast(list[str], days["labels"])[-2:] == ["11-28", "11-29"]
+    day_page = map_daily_stats_to_page(conn, ahead_of_utc, saturday_night_utc, {})
+    assert day_page["period"] == "day" and cast(list[str], day_page["period_labels"])[-2:] == ["11-28", "11-29"]

@@ -168,7 +168,7 @@ def test_the_stats_page_carries_its_numbers_and_the_guild_page_links_it(dashboar
     assert data["skipped_records"] == 0
     assert 'href="/stats"' in http_request(f"{dashboard}/")
     for query in ("?period=week", "?period=nonsense"):
-        grouped = http_request(f"{dashboard}/stats{query}")
-        assert "period" not in json.loads(grouped.split("const DATA = ", 1)[1].split(";\n", 1)[0]), (
+        page_html = http_request(f"{dashboard}/stats{query}")
+        assert "period" not in json.loads(page_html.split("const DATA = ", 1)[1].split(";\n", 1)[0]), (
             "only the recorded page groups"
         )
