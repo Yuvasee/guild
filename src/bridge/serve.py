@@ -143,6 +143,7 @@ from bridge.owner_stats import (
     PR_CACHE_FILE,
     PromptReader,
     PrStore,
+    convert_stats_page_to_daily_stats,
     count_stats,
     find_oldest_transcript_at,
     map_daily_stats_to_page,
@@ -531,6 +532,8 @@ class DashboardState:
                 )
         stats["skipped_records"] = self._prompts.skipped
         template = files("bridge").joinpath("web/stats.html").read_text()
+        if self.config.stats_from_daily_stats:
+            template = convert_stats_page_to_daily_stats(template)
         return template.replace(STATS_PLACEHOLDER, json.dumps(stats).replace("</", "<\\/"), 1)
 
     def record_stats_once(self) -> None:

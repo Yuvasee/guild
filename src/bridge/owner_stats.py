@@ -981,6 +981,27 @@ def record_daily_stats(
     )
 
 
+STATS_PAGE_TEXTS_FROM_DAILY_STATS = (
+    (
+        "Claude Code keeps transcripts 180 days, so these lines cover the last 180 days of logs, and older days blank "
+        "out as their logs are deleted.",
+        "Each day's count is kept for good an hour after the day ends, so it stays when Claude Code deletes its "
+        "transcripts. Days whose transcripts were gone before recording began are blank.",
+    ),
+    (
+        "Loading GitHub: the PR and code lines fill in on reload.",
+        "Loading GitHub: the PR and code lines fill in at the next recording, within 30 minutes.",
+    ),
+)
+"""The stats page's texts that say how its numbers are read, and what they say when the page reads daily_stats."""
+
+
+def convert_stats_page_to_daily_stats(page: str) -> str:
+    for today, recorded in STATS_PAGE_TEXTS_FROM_DAILY_STATS:
+        page = page.replace(today, recorded)
+    return page
+
+
 def map_daily_stats_to_page(
     conn: sqlite3.Connection, config: Config, now: int, page_header: dict[str, object]
 ) -> dict[str, object]:

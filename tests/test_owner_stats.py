@@ -17,6 +17,7 @@ from bridge.db import connect, transaction
 from bridge.gh_quota import CoreQuota
 from bridge.owner_stats import (
     OTHER,
+    STATS_PAGE_TEXTS_FROM_DAILY_STATS,
     OwnerPr,
     PrCache,
     PromptReader,
@@ -879,3 +880,18 @@ def test_with_stats_from_daily_stats_the_page_reads_only_the_table_and_off_it_co
     monkeypatch.setattr("bridge.serve.map_daily_stats_to_page", fail_on_read)
     by_key = {line["key"]: line for line in stats_page_data(off)["lines"]}
     assert by_key["msg_all"]["values"] == [1, 2]
+
+
+def test_the_page_texts_say_how_its_numbers_are_read_with_the_setting_on_and_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_lines(*_: object) -> dict[str, object]:
+        return {"lines": []}
+
+    monkeypatch.setattr("bridge.serve.map_daily_stats_to_page", no_lines)
+    monkeypatch.setattr("bridge.serve.map_db_to_stats", no_lines)
+    on = DashboardState(replace(CONFIG, stats_from_daily_stats=True)).stats_page()
+    off = DashboardState(CONFIG).stats_page()
+    for today, recorded in STATS_PAGE_TEXTS_FROM_DAILY_STATS:
+        assert today in off and recorded not in off
+        assert recorded in on and today not in on
