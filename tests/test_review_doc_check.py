@@ -1296,3 +1296,41 @@ def test_a_failed_git_read_is_no_warning_and_a_path_with_spaces_is_read(
 
     monkeypatch.setattr(review_doc_check.subprocess, "run", timing_out)
     assert find(page, str(repo), "HEAD") == []
+
+
+def test_an_abbr_title_defines_a_term_like_an_ins_title() -> None:
+    def refused(body: str) -> list[str]:
+        return find_doc_problems(
+            make_doc(last=body), False, "Sam", None, LIMITS, "main", [(3, ["Brightcast"], "right")]
+        )
+
+    assert refused('<p>a <abbr title="a sync tool">Brightcast</abbr> run</p>') == []
+    assert refused('<p>a <ins title="a sync tool">Brightcast</ins> run</p>') == []
+    (bare,) = refused("<p>a Brightcast run</p>")
+    assert "wrap each as <abbr title=...>term</abbr>" in bare
+
+
+ORIGIN_LEAD = "<p><b>Where this came from:</b> The 3 March sync failed for two tenants. The next sync is Friday.</p>"
+
+
+def test_where_the_install_asks_a_doc_without_a_where_this_came_from_part_is_refused() -> None:
+    def origin(page: bytes) -> list[str]:
+        return find_doc_problems(page, False, "Sam", None, LIMITS, "main", CLEAN_ROUND, origin_check=True)
+
+    assert problems(make_top("<p>x.</p>")) == [], "off by default"
+    (refused,) = origin(make_top("<p>x.</p>"))
+    assert refused.startswith("it has no 'Where this came from' part")
+    with_lead = make_top("<p>x.</p>").replace(b"<h2>In short</h2>", ORIGIN_LEAD.encode() + b"<h2>In short</h2>", 1)
+    assert origin(with_lead) == []
+    assert map_toml_to_config({"doc_origin_check": True}).doc_origin_check
+
+
+def test_the_reference_markup_in_the_skill_passes_the_checker_with_the_origin_check_on() -> None:
+    spec = (Path(review_doc_check.__file__).parents[2] / "agent/skills/bridge/review-doc.md").read_text()
+    example = spec[spec.index("<p><b>Where this came from:</b>") :]
+    example = example[: example.index("</p>") + 4].replace("\n", " ")
+    page = make_top("<p>x.</p>").replace(
+        b"<h2>In short</h2>", " ".join(example.split()).encode() + b"<h2>In short</h2>", 1
+    )
+    assert find_doc_problems(page, False, "Sam", None, LIMITS, "main", CLEAN_ROUND, origin_check=True) == []
+    assert 'abbr title="' in example and example.count("<abbr") == 2

@@ -32,7 +32,7 @@ the full version, so change it here first.
    the doc: `python3 ~/.claude/skills/bridge/review_doc_check.py <doc> --reader-round N --explained right|wrong --term T ...`
    (one `--term` per term it flagged, none when it flagged none). `guild review doc` accepts that line only when the
    last recorded round's explain-back is right and each of its flagged terms is now absent from the doc or wrapped as
-   a click term (`<ins title=...>`). Round 4 and above are refused unless `--allow-rounds N --reason '...'` was
+   a click term (`<abbr title=...>` or `<ins title=...>`). Round 4 and above are refused unless `--allow-rounds N --reason '...'` was
    recorded for the doc first.
 
 ## The PR description
@@ -277,7 +277,17 @@ fallback for reading the file outside the viewer applies only without it.
   `<h1>Title</h1><p>Lines changed: 240 production · 130 tests</p>` and, only with a decision,
   `<p><b>You decide:</b> Should a failed upload be retried by itself? Yes: the user sees a short delay and the
   upload usually goes through. No: the user sees an error at once and uploads again by hand. I pick yes: most
-  failures are a brief network drop.</p>`, before the first `h2`.
+  failures are a brief network drop.</p>`, before the first `h2`. Where the install sets `doc_origin_check`, a
+  bold-lead paragraph follows, before **In short**: who or what raised the task (an
+  incident, an alert, a customer, the owner's ask, a finding in another task) with its date and link, the harm seen
+  and why now. `<p><b>Where this came from:</b> On 3 March the nightly <abbr title="a third-party tool that sends
+  files to the CDN">Brightcast</abbr> sync failed for two tenants (<a href="#">alert</a>). The failed upload sat in
+  the <abbr title="our own queue that holds uploads until they are sent">Upload Queue</abbr> and was never retried.
+  We fix it now because the next sync is on Friday.</p>`
+- **Terms:** every name a reader outside engineering would not know (a third-party product, a cloud or Kubernetes
+  term, an in-house component, an abbreviation) is wrapped as `<abbr title="what it is, in plain words">term</abbr>`
+  at its first use in each section, as in the example above. When unsure, define it. The checker counts `<abbr>` and
+  `<ins>` alike as a definition.
 - **Folded block:** one per decision, cost or risk, review, update and long test detail:
   `<details class="item"><summary><b>Metrics keep 12 snapshots</b> - all-time counts come from the evidence rows
   <span class="mark decided">decided</span></summary> body: bullets, tables, evidence </details>`. Nothing but the

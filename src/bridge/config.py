@@ -335,6 +335,8 @@ class Config:
     gets each night's new dreams to find candidate rules in (empty: nobody)."""
     doc_naming_check: bool = False
     """guild review doc refuses a review doc whose Checks section does not say 'naming check: passed'."""
+    doc_origin_check: bool = False
+    """guild review doc refuses a review doc with no 'Where this came from' part right after the top lines."""
     doc_screen: bool = False
     """Sends each visible sentence of a registered review doc to the classifier (shadow_filter_url) and prints the
     sentences it flags as warnings. Needs shadow_filter_key_file."""
@@ -599,6 +601,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         verifier_lead=_str(raw, "verifier_lead", defaults.verifier_lead).strip().lower(),
         doc_screen=_bool(raw, "doc_screen", defaults.doc_screen),
         doc_naming_check=_bool(raw, "doc_naming_check", defaults.doc_naming_check),
+        doc_origin_check=_bool(raw, "doc_origin_check", defaults.doc_origin_check),
         doc_in_short_max_bullets=_positive(raw, "doc_in_short_max_bullets", defaults.doc_in_short_max_bullets),
         doc_bullet_max_words=_positive(raw, "doc_bullet_max_words", defaults.doc_bullet_max_words),
         doc_sentence_max_words=_positive(raw, "doc_sentence_max_words", defaults.doc_sentence_max_words),

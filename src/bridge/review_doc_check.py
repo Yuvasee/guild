@@ -18,6 +18,7 @@ from typing import cast
 from urllib.parse import urlsplit
 
 IN_SHORT = "In short"
+ORIGIN = "Where this came from"
 USER_STORY = "User story"
 MIN_STORY_STEPS = 3
 CHANGES_SINCE = "Changes since the last review"
@@ -85,6 +86,7 @@ _INLINE_TAGS = frozenset(
 _FIRST_READER_PASSED_RE = re.compile(
     r"\bfirst[- ]reader\b(?![^.;]*\b(?:not|never|failed|pending)\b)[^.;]*\b(?:pass|explain(?:s|ed)? right)", re.I
 )
+_ORIGIN_RE = re.compile(r"^\W*where this came from\b", re.I)
 _NAMING_CHECK_PASSED_RE = re.compile(r"\bnaming check:\s*passed\b", re.I)
 # After this round, a reader's further findings are listed in the doc instead of rewritten away.
 READER_ROUND_CAP = 3
@@ -651,6 +653,16 @@ def find_section_problems(body: DocBody, headings: list[str]) -> list[str]:
             "verdict"
         )
     return problems
+
+
+def find_origin_problems(body: DocBody) -> list[str]:
+    if any(_ORIGIN_RE.match(paragraph) for paragraph in body.intro):
+        return []
+    return [
+        f"it has no '{ORIGIN}' part right after the top lines: a bold lead paragraph before '{IN_SHORT}', "
+        "saying who or what raised the task (with date and link), the harm seen and why now; each term an outsider "
+        'would not know is wrapped as <abbr title="plain words">term</abbr> at first use'
+    ]
 
 
 def find_naming_check_problems(body: DocBody) -> list[str]:
@@ -1528,12 +1540,12 @@ def record_round_allowance(doc: str, up_to: int, reason: str) -> None:
         f.write(json.dumps({"allow_rounds": up_to, "reason": reason}) + "\n")
 
 
-_CLICK_TERM_RE = re.compile(r"<ins\b[^>]*>.*?</ins>", re.I | re.S)
+_CLICK_TERM_RE = re.compile(r"<(ins|abbr)\b[^>]*>.*?</\1>", re.I | re.S)
 _TAG_RE = re.compile(r"<[^>]*>")
 
 
 def find_bare_terms(text: str, terms: list[str]) -> list[str]:
-    """The terms the doc still has outside a click term (<ins title=...>)."""
+    """The terms the doc still has outside a click term (<abbr title=...> or <ins title=...>)."""
     plain = html.unescape(_TAG_RE.sub(" ", _CLICK_TERM_RE.sub(" ", text))).casefold()
     return [term for term in terms if term.casefold() in plain]
 
@@ -1554,7 +1566,7 @@ def find_first_reader_problems(verified: str, rounds: list[tuple[int, list[str],
         if number <= READER_ROUND_CAP and (bare := find_bare_terms(text, terms)):
             return [
                 f"{CHECKS} says the first reader passed, but round {number} flagged terms the doc still uses bare "
-                f"({', '.join(bare[:3])}): wrap each as <ins title=...>term</ins> or drop it"
+                f"({', '.join(bare[:3])}): wrap each as <abbr title=...>term</abbr> or drop it"
             ]
         return []
     return [
@@ -1941,6 +1953,7 @@ def find_doc_problems(
     base: str,
     rounds: list[tuple[int, list[str], str]],
     naming_check: bool = False,
+    origin_check: bool = False,
 ) -> list[str]:
     """What breaks the spec's order, plainness and Where to look rules, one plain line each. `files` holds every file
     and directory of the commit the doc describes; None when that commit cannot be read, so paths are not looked up."""
@@ -1966,6 +1979,8 @@ def find_doc_problems(
     problems.extend(find_section_problems(body, headings))
     if naming_check:
         problems.extend(find_naming_check_problems(body))
+    if origin_check:
+        problems.extend(find_origin_problems(body))
     top, verified = read_visible_top(page)
     problems.extend(find_story_problems(headings, top.story_steps))
     problems.extend(find_first_reader_problems(verified, rounds, text))
@@ -2271,6 +2286,7 @@ def main(argv: list[str] | None = None) -> int:
     files = list_files_at(args.repo, commit)
     install_config = read_install_config()
     naming_check = isinstance(install_config, dict) and install_config.get("doc_naming_check") is True
+    origin_check = isinstance(install_config, dict) and install_config.get("doc_origin_check") is True
     problems = find_doc_problems(
         page,
         args.owner_reviewed,
@@ -2280,6 +2296,7 @@ def main(argv: list[str] | None = None) -> int:
         args.base,
         read_reader_rounds(args.file),
         naming_check,
+        origin_check,
     )
     if args.pr is not None:
         own_repo, _, own_number = args.pr.rpartition("#")
