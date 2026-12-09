@@ -21,14 +21,14 @@ def find_new_empty_files(targets: list[Target]) -> list[str]:
         if target.action != "git push" or target.pushed is None:
             continue
         directory, revision = target.pushed
-        listed = _run_git(directory, "rev-list", "--boundary", revision, "--not", "--remotes")
+        listed = run_git(directory, "rev-list", "--boundary", revision, "--not", "--remotes")
         if not listed:
             continue
         # Each remote commit the pushed ones build on; none when no remote has any of its history.
         bases = [line[1:] for line in listed.splitlines() if line.startswith("-")] or [EMPTY_TREE]
         diffs: list[str] = []
         for base in bases:
-            diff = _run_git(
+            diff = run_git(
                 directory, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AD", base, revision
             )
             if diff is None:
@@ -104,7 +104,7 @@ def map_empty_files_to_denial(paths: list[str]) -> str:
     )
 
 
-def _run_git(directory: str, *args: str) -> str | None:
+def run_git(directory: str, *args: str) -> str | None:
     try:
         done = subprocess.run(
             ["git", "-C", directory, *args], capture_output=True, text=True, timeout=GIT_TIMEOUT_S, check=False

@@ -173,6 +173,9 @@ class Config:
     gh_quota_reserve: int = 1500
     """Core GitHub quota a worker's gh call must leave: below it the call is refused until the reset; 0 turns the
     guard off. Leads, the assistant and bridge's own polling keep this reserve for themselves."""
+    actionlint_on_push: bool = False
+    """Whether the guard runs actionlint on the workflow files a git push changes and refuses the push when it
+    fails; a machine without actionlint passes."""
     assistant_result_block: bool = False
     """The assistant's turn that ends with a link or a PR/issue key and posted nothing to the feed is blocked once, to
     post a result or to `bridge post skip` it; a skip does not end a reply to the owner of more than three lines.
@@ -522,6 +525,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         codex_usage_homes=_str_list(raw, "codex_usage_homes", defaults.codex_usage_homes),
         heavy_job_load_per_core=_non_negative(raw, "heavy_job_load_per_core", defaults.heavy_job_load_per_core),
         gh_quota_reserve=int(_non_negative(raw, "gh_quota_reserve", defaults.gh_quota_reserve)),
+        actionlint_on_push=_bool(raw, "actionlint_on_push", defaults.actionlint_on_push),
         assistant_result_block=_bool(raw, "assistant_result_block", defaults.assistant_result_block),
         answers_to_you=_bool(raw, "answers_to_you", defaults.answers_to_you),
         ask_claim_not_built=_bool(raw, "ask_claim_not_built", defaults.ask_claim_not_built),
