@@ -1,23 +1,21 @@
 """Rule R1j for the files in the config's secret_dirs, whose names need not say they hold secrets."""
 
 import os
-import re
 import shlex
-from itertools import pairwise
 
 from bridge.command_rules import RULE_REFUSED, load_command_rules
-from bridge.guard import is_path_under, list_commands_by_directory, read_short_cluster
+from bridge.guard import SHELLS, is_path_under, list_commands_with_directory, list_input_files, read_short_cluster
 
 _SECRET_DIR_HINT = "{path} is in a secret directory: ls, wc -c, grep -c or -l, and set -a; source pass."
-_PRINTERS = frozenset({"cat", "less", "more", "head", "tail", "sed", "awk", "cut", "xxd", "od", "strings", "base64"})
-_SEARCHERS = {"grep": "clLq", "rg": "clq"}
+_PRINTING_PROGRAMS = frozenset(
+    {"cat", "less", "more", "head", "tail", "sed", "awk", "cut", "xxd", "od", "strings", "base64"}
+)
+_SEARCH_PROGRAMS = {"grep": "clLq", "rg": "clq"}
 """Each search program's short flags that print no matched line; rg -L follows links instead."""
 _SILENT_LONG_FLAGS = frozenset({
     "--count", "--count-matches", "--files-with-matches", "--files-without-match", "--quiet", "--silent",
 })  # fmt: skip
 _SEARCH_VALUE_LETTERS = frozenset("efmABCgt")
-_SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
-_INPUT_RE = re.compile(r"\d*<(?![<>&])")
 
 
 def find_secret_read_refusal(
@@ -35,25 +33,26 @@ def find_secret_read_refusal(
         return _map_path_to_refusal(path)
     command = tool_input.get("command")
     return (
-        _find_printed_secret(command, secret_dirs, cwd, home) if tool == "Bash" and isinstance(command, str) else None
+        _find_secret_print_refusal(command, secret_dirs, cwd, home)
+        if tool == "Bash" and isinstance(command, str)
+        else None
     )
 
 
-def _find_printed_secret(
+def _find_secret_print_refusal(
     command: str, secret_dirs: tuple[str, ...], cwd: str | None, home: str | None, depth: int = 0
 ) -> str | None:
-    for words, directory, redirected in list_commands_by_directory(command, cwd, home):
+    for words, directory, redirected in list_commands_with_directory(command, cwd, home):
         program, args = (os.path.basename(words[0]), words[1:]) if words else ("", [])
-        if program in _SHELLS and "-c" in args[:-1] and depth < 2:
-            if found := _find_printed_secret(args[args.index("-c") + 1], secret_dirs, directory, home, depth + 1):
+        if program in SHELLS and "-c" in args[:-1] and depth < 2:
+            if found := _find_secret_print_refusal(args[args.index("-c") + 1], secret_dirs, directory, home, depth + 1):
                 return found
             continue
-        if program in _SEARCHERS and _prints_nothing(args, _SEARCHERS[program]):
+        if program in _SEARCH_PROGRAMS and _prints_nothing(args, _SEARCH_PROGRAMS[program]):
             continue
-        if program not in (*_PRINTERS, *_SEARCHERS, "tee"):
+        if program not in (*_PRINTING_PROGRAMS, *_SEARCH_PROGRAMS, "tee"):
             continue
-        inputs = [_INPUT_RE.sub("", r, count=1) for r in redirected if _INPUT_RE.match(r)]
-        inputs += [after for sign, after in pairwise(redirected) if _INPUT_RE.fullmatch(sign)]
+        inputs = list_input_files(redirected)
         # tee prints its stdin; its arguments are files it writes.
         for word in inputs if program == "tee" else [*args, *inputs]:
             if word and not word.startswith("-") and is_path_under(directory, word, secret_dirs, home):

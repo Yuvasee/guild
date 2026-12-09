@@ -2067,7 +2067,17 @@ def _has_inner_parent(path: str) -> bool:
     return ".." in parts
 
 
-def list_commands_by_directory(
+def list_input_files(redirections: list[str]) -> list[str]:
+    """The files a command's input redirections read: <f, < f, 0<f, never a heredoc."""
+    files = [_INPUT_REDIRECTION_RE.sub("", r, count=1) for r in redirections if _INPUT_REDIRECTION_RE.match(r)]
+    files += [after for sign, after in pairwise(redirections) if _INPUT_REDIRECTION_RE.fullmatch(sign)]
+    return [f for f in files if f]
+
+
+_INPUT_REDIRECTION_RE = re.compile(r"\d*<(?![<>&])")
+
+
+def list_commands_with_directory(
     command: str, cwd: str | None, home: str | None = None
 ) -> list[tuple[list[str], str | None, list[str]]]:
     """Each simple command with the directory it runs in, following cd, and its redirections; the directory is None

@@ -11,7 +11,7 @@ import traceback
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from itertools import pairwise, takewhile
+from itertools import takewhile
 from pathlib import Path
 from typing import cast
 
@@ -102,6 +102,7 @@ from bridge.guard import (
     find_held_writes,
     find_merge_blocks,
     find_substitution_end,
+    list_input_files,
     list_wrapped_runs,
     map_command_to_targets,
     map_held_writes_to_lines,
@@ -947,9 +948,7 @@ def _list_rule_lines(command: str) -> list[tuple[list[str], str]]:
         if words[:1] == ["export"] and sets:
             exported = sets[-1]
         profile = sets[-1] if sets else exported
-        inputs = [_INPUT_RE.sub("", r, count=1) for r in redirected if _INPUT_RE.match(r)]
-        inputs += [after for sign, after in pairwise(redirected) if _INPUT_RE.fullmatch(sign)]
-        files = [f for f in inputs if f]
+        files = list_input_files(redirected)
         # After --, an input file is read as an argument, never as a flag (git commit -m x < --allow-empty).
         run = [*prefix, *words]
         envs = [at for at, w in enumerate(run) if os.path.basename(w) == "env"]
@@ -958,9 +957,6 @@ def _list_rule_lines(command: str) -> list[tuple[list[str], str]]:
             own[-1] = ([*own[-1][0], "--", *files], profile)
     inner = [(words, exported) for line, _ in list(_list_command_lines(command))[1:] for words, _ in line]
     return [(words, profile) for words, profile in (*own, *inner) if words]
-
-
-_INPUT_RE = re.compile(r"\d*<(?![<>&])")
 
 
 def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config, aws_profile: str = "") -> str | None:

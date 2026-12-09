@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 
 from bridge.gitinfo import read_git_info
-from bridge.guard import GIT_VALUE_OPTIONS, HostRepoReader, list_commands_by_directory
+from bridge.guard import GIT_VALUE_OPTIONS, HostRepoReader, list_commands_with_directory
 
 # Written by the owner's codex-slot.py, which every `codex exec|e|review` on the Mac goes through: one file per slot,
 # "pid <pid> since <HH:MM:SS> in <dir>", locked with flock for as long as that run lives.
@@ -111,7 +111,7 @@ def _list_tree_moves(
     """Each git command of verbs with the directory it runs in and its arguments, following cd and git -C; none
     after a cd to a path the shell builds."""
     moves: list[tuple[str, str, list[str]]] = []
-    for tokens, directory, _ in list_commands_by_directory(command, cwd, home):
+    for tokens, directory, _ in list_commands_with_directory(command, cwd, home):
         if not tokens or os.path.basename(tokens[0]) != "git" or directory is None:
             continue
         here, at = directory, 1
