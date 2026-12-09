@@ -16,7 +16,7 @@ the full version, so change it here first.
 2. **First reader.** Before `guild review doc`, give a fresh subagent the install's reader profile (who the reader is
    and what they already know; `house.md` names the file), the doc's **In short**, **User story** (when it has one),
    **What changes and why** and **Fields** (when it has one), the top of the PR's description (its three opening parts,
-   see **The PR description** below), **You decide** and **What else could break** (when it has them), and the
+   see **The PR description** below), **You decide**, **What else could break** and **Rollout** (when it has them), and the
    PR's diff, and ask it to retell the user story, if there is one, in its own words, step by step, today and after;
    to explain back from the doc and the diff what changes, why and how, and what each field in **Fields** is for and
    whether its example value looks real; to say whether the lines above **In short** agree with the doc and the diff,
