@@ -2436,13 +2436,18 @@ def test_an_unapproved_or_draft_pr_has_no_approval_words(tmp_path: Path) -> None
     assert draft["merge_path"] is None and draft["group"] == "drafts"
 
 
-def test_only_the_review_bots_latest_verdict_counts_as_its_approval() -> None:
-    def review(login: str, state: str) -> dict[str, object]:
-        return {"state": state, "author": {"__typename": "User", "login": login}}
+def test_only_the_review_bots_latest_verdict_on_the_head_counts_as_its_approval() -> None:
+    def review(login: str, state: str, oid: str = "head") -> dict[str, object]:
+        return {"state": state, "commit": {"oid": oid}, "author": {"__typename": "User", "login": login}}
 
-    assert is_approved_by_review_bot([review("Bot", "APPROVED"), review("bot", "COMMENTED")], CONFIG)
-    assert not is_approved_by_review_bot([review("bot", "APPROVED"), review("bot", "CHANGES_REQUESTED")], CONFIG)
-    assert not is_approved_by_review_bot([review("mira", "APPROVED")], CONFIG)
+    assert is_approved_by_review_bot([review("Bot", "APPROVED"), review("bot", "COMMENTED")], "head", CONFIG)
+    assert not is_approved_by_review_bot(
+        [review("bot", "APPROVED"), review("bot", "CHANGES_REQUESTED")], "head", CONFIG
+    )
+    assert not is_approved_by_review_bot([review("mira", "APPROVED")], "head", CONFIG)
+    old_approval_then_comment = [review("bot", "APPROVED", "old"), review("bot", "COMMENTED")]
+    assert not is_approved_by_review_bot(old_approval_then_comment, "head", CONFIG), "an approval of an old head"
+    assert is_approved_by_review_bot([review("bot", "APPROVED", "old"), review("bot", "APPROVED")], "head", CONFIG)
 
 
 def test_the_review_bot_clears_a_head_it_reviewed_without_asking_for_changes() -> None:

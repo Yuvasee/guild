@@ -388,7 +388,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
         requested=count_real_review_requests(node["reviewRequests"]["nodes"], config),
         approved_by=map_reviews_to_approvers(node["reviews"]["nodes"], config),
         changes_requested_by=map_reviews_to_change_requesters(node["latestOpinionatedReviews"]["nodes"], config),
-        bot_approved=is_approved_by_review_bot(node["reviews"]["nodes"], config),
+        bot_approved=is_approved_by_review_bot(node["reviews"]["nodes"], head_oid, config),
         bot_cleared=is_cleared_by_review_bot(
             node["reviews"]["nodes"], head_oid, config, map_commits_to_status_contexts(node.get("headStatuses"))
         ),
@@ -557,7 +557,7 @@ def read_live_merge_facts(
         return LiveMergeFacts(
             draft=bool(pr["isDraft"]),
             approvers=map_reviews_to_approvers(reviews, config),
-            bot_approved=is_approved_by_review_bot(reviews, config) and bot_cleared,
+            bot_approved=is_approved_by_review_bot(reviews, head_oid, config) and bot_cleared,
             bot_cleared=bot_cleared,
             checks=rollup.get("state"),
             merge_state=pr.get("mergeStateStatus"),
@@ -938,16 +938,24 @@ def has_review_by_others(nodes: list[Any], config: Config) -> bool:
     return False
 
 
-def is_approved_by_review_bot(nodes: list[Any], config: Config) -> bool:
-    """Whether a review bot's latest verdict is APPROVED; a comment changes no verdict, as for people."""
+def is_approved_by_review_bot(nodes: list[Any], head_oid: str, config: Config) -> bool:
+    """Whether a review bot's latest verdict is APPROVED and is of the head; a comment changes no verdict, as for
+    people. The bot decides per commit, and GitHub keeps its old approval after a push."""
     bots = {login.casefold() for login in config.review_bot_logins}
-    verdicts: dict[str, str] = {}
+    verdicts: dict[str, Any] = {}
     for node in nodes:
         author: Any = node.get("author") or {}
         login = str(author.get("login") or "").casefold()
         if login in bots and node.get("state") != "COMMENTED":
-            verdicts[login] = str(node.get("state"))
-    return APPROVED_STATE in verdicts.values()
+            verdicts[login] = node
+    return any(
+        node.get("state") == APPROVED_STATE and _read_review_commit(node) == head_oid for node in verdicts.values()
+    )
+
+
+def _read_review_commit(node: Any) -> str:
+    commit: Any = node.get("commit") or {}
+    return str(commit.get("oid"))
 
 
 def map_rollup_to_status_contexts(rollup: Any) -> list[Any]:

@@ -89,6 +89,18 @@ def test_with_review_digest_rereview_an_approved_pr_waiting_on_a_re_review_is_li
     ]
 
 
+def test_a_pr_the_review_bot_approved_at_its_head_is_left_out_and_one_it_approved_at_an_old_head_is_listed(
+    tmp_path: Path,
+) -> None:
+    conn = seed(tmp_path)
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(ref="pr:Org/app#10", number=10, head_oid="new", bot_approved=True)], 600)
+    assert "app#10" not in build_digest(conn, CONFIG_PEOPLE, NOW)
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(ref="pr:Org/app#10", number=10, head_oid="newer", bot_approved=False)], 700)
+    assert "app#10" in build_digest(conn, CONFIG_PEOPLE, NOW)
+
+
 def test_a_pr_with_no_post_is_left_out_and_an_empty_digest_says_so(tmp_path: Path) -> None:
     conn = seed(tmp_path)
     with transaction(conn):
