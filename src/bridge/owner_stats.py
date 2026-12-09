@@ -1006,8 +1006,12 @@ def map_daily_stats_to_page(
     conn: sqlite3.Connection, config: Config, now: int, page_header: dict[str, object]
 ) -> dict[str, object]:
     """The page's data from the daily_stats table alone; a day with no record is blank. page_header: what the last
-    recording read from GitHub and the transcripts."""
+    recording read from GitHub and the transcripts. Days start at the first message or the first recorded day, as
+    token counts can be recorded for days before any message."""
     days = list_stats_days(conn, map_config_to_zone(config), now)
+    first_recorded_day = conn.execute("SELECT min(day) FROM daily_stats").fetchone()[0]
+    if first_recorded_day is not None and str(first_recorded_day) < days[0]:
+        days = list_days(str(first_recorded_day), days[-1])
     recorded = {
         (str(day), str(key)): float(value)
         for day, key, value in conn.execute("SELECT day, line_key, value FROM daily_stats WHERE day >= ?", (days[0],))

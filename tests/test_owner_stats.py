@@ -999,3 +999,15 @@ def test_the_page_shows_tokens_in_millions_with_folds_per_provider_and_model(con
         )
         if line["group"] == "Tokens"
     ], "only the recorded page shows tokens"
+
+
+def test_tokens_recorded_before_the_first_message_or_with_no_message_still_show(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        record_daily_tokens(conn, CONFIG, [DayTokens("2026-11-26", "claude", "opus", (1_000_000, 0, 0, 0))], T0)
+    data = map_daily_stats_to_page(conn, CONFIG, T0 + 2 * DAY, {})
+    assert data["days"] == ["2026-11-26", "2026-11-27", "2026-11-28"]
+    with transaction(conn):
+        add_message(conn, 1, T0 + DAY + HOUR)
+    data = map_daily_stats_to_page(conn, CONFIG, T0 + 2 * DAY, {})
+    tokens = [line for line in cast(list[dict[str, Any]], data["lines"]) if line["key"] == "tokens_new"]
+    assert cast(list[str], data["days"])[0] == "2026-11-26" and tokens[0]["values"] == [1, None, None]
