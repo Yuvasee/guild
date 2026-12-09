@@ -818,24 +818,55 @@ def test_messages_cover_days_after_the_oldest_transcript_and_always_yesterday_an
     assert recorded(conn, "msg_all") == {"2026-11-27": (1, 1), "2026-11-28": (1, 1), "2026-11-29": (1, 0)}
     record(conn, now, oldest_transcript_at=None)
     assert len(recorded(conn, "msg_all")) == 3
-    assert recorded(conn, "q_typed") == {f"2026-11-{26 + n}": (1, 0) for n in range(4)}, "the database keeps every day"
+    assert recorded(conn, "q_typed") == {f"2026-11-{26 + n}": (1, int(n < 3)) for n in range(4)}, (
+        "the database keeps every day, each frozen after it ends"
+    )
     assert recorded(conn, "pr_opened") == {}, "no GitHub read yet: blank, not 0"
 
 
-def test_lines_other_than_messages_follow_their_source_each_time(conn: sqlite3.Connection) -> None:
+def test_a_day_of_github_lines_stays_open_until_github_was_read_after_it_froze(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         add_message(conn, 1, T0 + HOUR)
     now = T0 + 2 * DAY + 5 * HOUR
     first = OwnerPr(created_at=T0 + HOUR, merged_at=None, closed_at=None, loc=1200)
-    record(conn, now, PrCache({"o/r#1": first}, fetched_at=T0 + HOUR, incomplete="capped"))
-    assert recorded(conn, "pr_opened") == {"2026-11-26": (1, 0), "2026-11-27": (0, 0), "2026-11-28": (0, 0)}
+    record(conn, now, PrCache({"o/r#1": first}, fetched_at=T0 + DAY + HOUR // 2, incomplete="capped"))
+    assert recorded(conn, "pr_opened")["2026-11-26"] == (1, 0), "read before the day's freeze time"
     second = OwnerPr(created_at=T0 + 2 * HOUR, merged_at=None, closed_at=None, loc=10)
-    record(conn, now, PrCache({"o/r#1": first, "o/r#2": second}, fetched_at=now))
-    assert recorded(conn, "pr_opened")["2026-11-26"] == (2, 0), "a complete read corrects a capped one"
-    assert recorded(conn, "loc_written")["2026-11-26"] == (1210, 0)
-    later = OwnerPr(created_at=T0 + DAY + HOUR, merged_at=None, closed_at=None, loc=5)
-    record(conn, now, PrCache({"o/r#3": later}, fetched_at=now))
-    assert recorded(conn, "pr_opened") == {"2026-11-27": (1, 0), "2026-11-28": (0, 0)}, "another account's PRs"
+    record(conn, now, PrCache({"o/r#1": first, "o/r#2": second}, fetched_at=T0 + DAY + 2 * HOUR))
+    assert recorded(conn, "pr_opened")["2026-11-26"] == (2, 1), "a later read corrects it and freezes it"
+    assert recorded(conn, "loc_written")["2026-11-26"] == (1210, 1)
+    assert recorded(conn, "pr_opened")["2026-11-27"] == (0, 0), "read before this day's freeze time"
+    record(conn, now, PrCache({"o/r#3": second}, fetched_at=now))
+    assert recorded(conn, "pr_opened")["2026-11-26"] == (2, 1), "a PR GitHub stops returning stays counted"
+    assert recorded(conn, "loc_written")["2026-11-26"] == (1210, 1)
+    assert recorded(conn, "pr_opened")["2026-11-27"] == (0, 1)
+    assert recorded(conn, "pr_opened")["2026-11-28"] == (0, 0), "today stays open"
+
+
+def test_a_blank_value_does_not_delete_a_frozen_row(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        add_message(conn, 1, T0 + HOUR)
+    now = T0 + 2 * DAY + 5 * HOUR
+    pr = OwnerPr(created_at=T0 + HOUR, merged_at=None, closed_at=None, loc=7)
+    record(conn, now, PrCache({"o/r#1": pr}, fetched_at=now))
+    with transaction(conn):
+        conn.execute("UPDATE daily_stats SET value = 5 WHERE line_key = 'q_typed'")
+    stats = count_stats(conn, CONFIG, now, PromptReader().read, lambda _: PrCache(fetched_at=now))
+    for line in cast(list[dict[str, Any]], stats["lines"]):
+        line["values"] = [None] * len(cast(list[object], line["values"]))
+    with transaction(conn):
+        record_daily_stats(conn, CONFIG, stats, now, 0)
+    assert recorded(conn, "pr_opened")["2026-11-26"] == (1, 1)
+
+
+def test_other_groups_freeze_an_hour_after_their_day_ends(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        add_message(conn, 1, T0 + HOUR)
+        add_item(conn, answer="mine", answered_at=T0 + HOUR)
+        add_item(conn, answer="mine", answered_at=T0 + DAY + HOUR)
+    record(conn, T0 + DAY + 2 * HOUR, PrCache(fetched_at=T0 + DAY + 2 * HOUR))
+    assert recorded(conn, "q_typed") == {"2026-11-26": (1, 1), "2026-11-27": (1, 0)}
+    assert recorded(conn, "q_answered") == {"2026-11-26": (1, 1), "2026-11-27": (1, 0)}
 
 
 def stats_page_data(state: DashboardState, period: str = "day") -> dict[str, Any]:

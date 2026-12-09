@@ -940,12 +940,12 @@ def record_daily_stats(
     conn: sqlite3.Connection, config: Config, stats: dict[str, object], now: int, oldest_transcript_at: int | None
 ) -> None:
     """Writes each line's counted value for each day its source still fully covers; a day with no value has no row.
-    Messages are the one source that loses old days: their values freeze an hour after the day ends and are never
-    written again, and they cover only the days that start after the oldest transcript on disk, or from yesterday.
-    The other lines are written anew each time; PRs and lines of code only once GitHub was read."""
+    Every line's day freezes an hour after it ends and is never written again, not even blank. PRs and lines of code
+    freeze it only if GitHub was read after that hour, so an earlier read leaves the day open. Messages cover only
+    the days that start after the oldest transcript on disk, or from yesterday."""
     zone = map_config_to_zone(config)
     days = cast(list[str], stats["days"])
-    github_fetched_at = cast(dict[str, Any], stats["github"])["fetched_at"]
+    github_fetched_at = cast(int | None, cast(dict[str, Any], stats["github"])["fetched_at"])
     day_starts = [convert_day_to_ms(day, zone) for day in days]
     day_after = (datetime.strptime(days[-1], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
     day_ends = [*day_starts[1:], convert_day_to_ms(day_after, zone)]
@@ -967,7 +967,9 @@ def record_daily_stats(
             if value is None:
                 blank.append((day, key))
                 continue
-            frozen = group == "Messages" and now >= end + FREEZE_DAY_AFTER_MS
+            frozen_at = end + FREEZE_DAY_AFTER_MS
+            from_github = group in ("PRs", "Lines of code")
+            frozen = now >= frozen_at and (not from_github or (github_fetched_at or 0) >= frozen_at)
             written.append((day, key, float(value), now, int(frozen)))
     conn.executemany("DELETE FROM daily_stats WHERE day = ? AND line_key = ? AND frozen = 0", blank)
     conn.executemany(
@@ -991,6 +993,12 @@ STATS_PAGE_TEXTS_FROM_DAILY_STATS = (
     (
         "Loading GitHub: the PR and code lines fill in on reload.",
         "Loading GitHub: the PR and code lines fill in at the next recording, within 30 minutes.",
+    ),
+    (
+        "agents' included, read from GitHub at most hourly.",
+        "agents' included, from GitHub, read at most hourly. Every line's day is kept for good an hour after it ends; "
+        "for these two only if GitHub was read after that hour, and a PR GitHub stops returning later stays in the "
+        "days kept.",
     ),
 )
 """The stats page's texts that say how its numbers are read, and what they say when the page reads daily_stats."""
