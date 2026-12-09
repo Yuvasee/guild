@@ -421,7 +421,7 @@ table.pipeline { width: 100%; min-width: 1330px; table-layout: fixed; border-col
 .pipeline td.pr .title { color: var(--soft); }
 .pipeline td.pr .mark { margin-left: 6px; color: var(--faint); }
 .pipeline td.pr .waiting-long { margin-right: 6px; color: var(--waiting); font-weight: 600; }
-.pipeline td.pr .mark.hold { display: block; margin: 1px 0 0; color: var(--ink); }
+.pipeline td.pr .mark.hold { color: var(--ink); }
 .pipeline td.pr .mark.asked { color: var(--you); font-weight: 600; }
 .pipeline td.num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 14px; }
 .pipeline td.none { color: var(--faint); }
@@ -3275,12 +3275,14 @@ function renderQueueTableRow(pr) {
     mark.title = "It changes another team's code; its body carries a why and the assistant's OK";
     name.append(mark);
   }
-  name.append(" ", el("span", "title", pr.title));
   if (pr.group === "drafts" && pr.holds.length) {
-    const mark = el("span", "mark hold", pr.holds.join(", ") + " · " + age(state.now - pr.held_since));
-    mark.title = pr.group_why + ". The age counts from its newest commit.";
+    const held_age = age(state.now - pr.held_since);
+    const same_as_waiting = pr.waiting_days && held_age === pr.waiting_days + "d";
+    const mark = el("span", "mark hold", pr.holds.join(", ") + (same_as_waiting ? "" : " · " + held_age));
+    mark.title = pr.group_why + ". The age counts from its newest commit: " + held_age + ".";
     name.append(mark);
   }
+  name.append(" ", el("span", "title", pr.title));
   const stackedOn = pr.stack_parent && state.reviews.prs.find((other) => other.ref === pr.stack_parent);
   name.title = pr.repo + "#" + pr.number + ": " + pr.title + " · " + pr.group_why
     + (stackedOn ? " · stacked on " + stackedOn.label : "")
