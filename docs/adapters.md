@@ -234,6 +234,7 @@ work_timezone = "Europe/Lisbon"           # working hours (09-19) for daytime-on
 work_days = [0, 1, 2, 3, 4]               # Monday is 0 (the default)
 review_bot_name = "ReviewBot"             # your review bot as people name it; its approval counts
 required_reviews = ["Codex"]              # reviews a large PR's doc must name before it reaches you
+no_issue_repos = ["owner/tool"]           # repos whose PRs carry no issue id; the lead role and worker rules say so
 doc_naming_check = true                   # a review doc's Checks must say "naming check: passed" (default false)
 doc_origin_check = true                   # a review doc must have a "Where this came from" part right after the top lines (default false)
 review_bot_ssh = "reviewbot-host"         # ssh host where gh is logged in as the bot, for `guild review force-approve`

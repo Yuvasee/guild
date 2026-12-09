@@ -240,6 +240,8 @@ class Config:
     """The task's text; '{week}' in it becomes the week, e.g. 2026-w47."""
     review_bot_name: str = "ReviewBot"
     """The review bot as people name it: its approval counts, and a review doc's Reviews section may name it."""
+    no_issue_repos: tuple[str, ...] = ()
+    """Repos whose PRs carry no issue id: the lead role and the worker rules say so."""
     required_reviews: tuple[str, ...] = ()
     """Reviews a large PR's doc must name in its Reviews section before it is ready for the owner."""
     review_bot_ssh: str = ""
@@ -559,6 +561,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         weekly_task_file=_str(raw, "weekly_task_file", defaults.weekly_task_file),
         review_bot_name=_str(raw, "review_bot_name", defaults.review_bot_name),
         review_bot_ssh=_str(raw, "review_bot_ssh", defaults.review_bot_ssh).strip(),
+        no_issue_repos=_str_list(raw, "no_issue_repos", defaults.no_issue_repos),
         required_reviews=_str_list(raw, "required_reviews", defaults.required_reviews),
         review_stall_status=_str(raw, "review_stall_status", defaults.review_stall_status),
         review_channel_name=_str(raw, "review_channel_name", defaults.review_channel_name),

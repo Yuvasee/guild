@@ -69,6 +69,13 @@ WORKER_ISSUE_RULE = (
     "issue needs an observed harm (a failure, user impact, real cost or lost time) with its artifact; a could-happen "
     "or one self-caused occurrence: one line in your report, no issue, no PR."
 )
+
+
+def say_no_issue_repos(config: Config) -> str:
+    """The clause naming the repos whose PRs need no issue id; empty when none."""
+    return f" (PRs in {', '.join(config.no_issue_repos)}: no issue id)" if config.no_issue_repos else ""
+
+
 REVIEW_DOC_SPEC = "~/.claude/skills/bridge/review-doc.md"
 ROLE_TEMPLATE = "\n".join(
     (
@@ -230,7 +237,7 @@ def map_names_to_brief_rules(names: list[str], config: Config) -> str:
         f"On all three it names nothing of ours: not {', '.join(names)}."
     )
     grooming = read_overlay(config, "grooming", owner=owner, assistant=assistant)
-    linear = "\n".join(t for t in (WORKER_ISSUE_RULE, grooming) if t)
+    linear = "\n".join(t for t in (WORKER_ISSUE_RULE + say_no_issue_repos(config), grooming) if t)
     reviews = read_overlay(config, "brief-reviews", BRIEF_REVIEWS_RULE, owner=owner)
     review_doc = (
         f"A PR's review doc follows {REVIEW_DOC_SPEC}: its sections, order and rules. It opens with the plain story "
@@ -662,7 +669,7 @@ def convert_lead_to_role(lead: Lead, config: Config) -> str:
         reviews=read_overlay(config, "lead-reviews", **names),
         bot=config.review_bot_name,
         pages_dir=config.pages_dir,
-        new_issue=NEW_ISSUE_RULES[config.autonomy_for("new_issue")].format(**names),
+        new_issue=NEW_ISSUE_RULES[config.autonomy_for("new_issue")].format(**names) + say_no_issue_repos(config),
         verify=VERIFY_RULES[config.autonomy_for("verify")].format(**names),
         **names,
     )

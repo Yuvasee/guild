@@ -539,6 +539,26 @@ def test_lead_role_says_the_urgent_criteria_and_stays_short() -> None:
                 assert len(render_role(owner, new_issue=new_issue, verify=verify)) <= ROLE_MAX_CHARS
 
 
+def test_no_issue_repos_clause_is_in_the_lead_role_and_worker_rules_within_the_cap() -> None:
+    from bridge.leads import map_names_to_brief_rules
+
+    clause = "(PRs in acme/tool: no issue id)"
+    base = Config(owner_name="Sam", assistant_handle="aide", user_alias="sam")
+    marked = replace(base, no_issue_repos=("acme/tool",))
+    lead = Lead(
+        name="alex", display_name="Alex", scope="s", linear_refs=(), tint="blue", alias=None, surface=None,
+        previous_handle=None, previous_handle_explicit=False, previous_tab_name=None, previous_workspace=None,
+        previous_context=None, created_at=0, retired_at=None, label=None,
+    )  # fmt: skip
+    assert clause not in convert_lead_to_role(lead, base)
+    assert clause not in map_names_to_brief_rules(["Alex"], base)
+    for new_issue in ("ask", "alone"):
+        config = replace(marked, autonomy=MappingProxyType({"new_issue": new_issue}))
+        role = convert_lead_to_role(lead, config)
+        assert clause in role and len(role) <= ROLE_MAX_CHARS
+    assert clause in map_names_to_brief_rules(["Alex"], marked)
+
+
 def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     role = render_role()
     assert "GitHub comments and issue bodies start with '🤖 Claude:'; on Linear only replies do" in role
