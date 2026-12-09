@@ -929,22 +929,47 @@ def test_passed_in_the_checks_line_needs_a_last_round_explained_right_with_every
     assert "round 2 is not recorded as explained right" in unrecorded
 
 
-def test_round_four_and_above_need_a_recorded_allowance_with_its_reason(tmp_path: Path) -> None:
+def test_a_wrong_round_four_and_above_needs_a_recorded_allowance_with_its_reason(tmp_path: Path) -> None:
     page = make_doc()
     for number in (1, 2, 3):
         done = run_standalone(tmp_path, page, "--no-rounds", "--reader-round", str(number), "--explained", "wrong")
         assert done.returncode == 0
-    refused = run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "right")
-    assert refused.returncode == 1 and "round 4 is over the 3 readers" in refused.stderr
+    refused = run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "wrong")
+    assert (
+        refused.returncode == 1 and "round 4 is over the 3 readers a doc gets and was explained wrong" in refused.stderr
+    )
     no_reason = run_standalone(tmp_path, page, "--no-rounds", "--allow-rounds", "5")
     assert no_reason.returncode == 2 and "--allow-rounds needs --reason" in no_reason.stderr
     allowed = run_standalone(tmp_path, page, "--no-rounds", "--allow-rounds", "5", "--reason", "new top section")
     assert allowed.stdout.strip() == "allowed reader rounds up to 5"
-    assert run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "right").returncode == 0
-    assert run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "6", "--explained", "right").returncode == 1
+    assert run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "wrong").returncode == 0
+    assert run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "6", "--explained", "wrong").returncode == 1
     lines = (tmp_path / "doc.html.reader-rounds").read_text().splitlines()
     assert any('"reason": "new top section"' in line for line in lines)
-    assert read_reader_rounds(str(tmp_path / "doc.html"))[-1] == (4, [], "right")
+    assert read_reader_rounds(str(tmp_path / "doc.html"))[-1] == (4, [], "wrong")
+
+
+def test_a_right_round_past_three_ends_the_rounds_with_open_terms_listed_not_wrapped(tmp_path: Path) -> None:
+    page = make_doc()
+    for number in (1, 2, 3):
+        run_standalone(tmp_path, page, "--no-rounds", "--reader-round", str(number), "--explained", "wrong")
+    stop = run_standalone(
+        tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "right", "--term", "fold"
+    )
+    assert stop.returncode == 0 and "allow-rounds" not in stop.stdout + stop.stderr
+    assert stop.stdout.strip() == (
+        "no more reader rounds: round 4 explained right; list any terms still open under an "
+        "'Open reader notes' part at the top and register"
+    )
+    again = run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "5", "--explained", "wrong")
+    assert again.returncode == 0 and again.stdout.startswith("round 5 not recorded: no more reader rounds: round 4")
+    rounds = read_reader_rounds(str(tmp_path / "doc.html"))
+    assert rounds[-1] == (4, ["fold"], "right")
+    notes = make_doc().replace(b"<h2>In short</h2>", b"<p><b>Open reader notes:</b> fold</p><h2>In short</h2>")
+    assert find_doc_problems(notes, False, "Sam", None, LIMITS, "main", rounds) == []
+    unsaid = make_doc().replace(PASSED.encode(), b"")
+    (stop_hint,) = [p for p in find_doc_problems(unsaid, False, "Sam", None, LIMITS, "main", rounds) if "reader" in p]
+    assert "does not say the first reader passed in round 4: no more reader rounds" in stop_hint
 
 
 def test_registration_reads_the_rounds_beside_the_source_doc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

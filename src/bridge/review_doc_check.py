@@ -1544,6 +1544,13 @@ _CLICK_TERM_RE = re.compile(r"<(ins|abbr)\b[^>]*>.*?</\1>", re.I | re.S)
 _TAG_RE = re.compile(r"<[^>]*>")
 
 
+def explain_reader_round_stop(number: int) -> str:
+    return (
+        f"no more reader rounds: round {number} explained right; list any terms still open under an "
+        "'Open reader notes' part at the top and register"
+    )
+
+
 def find_bare_terms(text: str, terms: list[str]) -> list[str]:
     """The terms the doc still has outside a click term (<abbr title=...> or <ins title=...>)."""
     plain = html.unescape(_TAG_RE.sub(" ", _CLICK_TERM_RE.sub(" ", text))).casefold()
@@ -1569,6 +1576,9 @@ def find_first_reader_problems(verified: str, rounds: list[tuple[int, list[str],
                 f"({', '.join(bare[:3])}): wrap each as <abbr title=...>term</abbr> or drop it"
             ]
         return []
+    if rounds and rounds[-1][0] > READER_ROUND_CAP and rounds[-1][2] == "right":
+        number = rounds[-1][0]
+        return [f"{CHECKS} does not say the first reader passed in round {number}: {explain_reader_round_stop(number)}"]
     return [
         f"{CHECKS} does not say the first reader (with the reader profile) passed: before registering, a fresh reader "
         "gets the reader profile, You decide if any, In short, User story if any, What changes and why, Fields if "
@@ -2261,10 +2271,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.reader_round is not None:
         if args.explained is None:
             parser.error("--reader-round needs --explained right|wrong")
+        rounds = read_reader_rounds(args.file)
+        if rounds and rounds[-1][0] > READER_ROUND_CAP and rounds[-1][2] == "right":
+            print(f"round {args.reader_round} not recorded: {explain_reader_round_stop(rounds[-1][0])}")
+            return 0
+        if args.reader_round > READER_ROUND_CAP and args.explained == "right":
+            record_reader_round(args.file, args.reader_round, args.term, args.explained)
+            print(explain_reader_round_stop(args.reader_round))
+            return 0
         if args.reader_round > read_round_allowance(args.file):
             print(
-                f"round {args.reader_round} is over the {FREE_ROUNDS} readers a doc gets: rework the top, "
-                f"not more readers; if more are needed, run --allow-rounds {args.reader_round} --reason '...' first",
+                f"round {args.reader_round} is over the {FREE_ROUNDS} readers a doc gets and was explained wrong: "
+                f"rework the top; if more readers are needed, --allow-rounds {args.reader_round} --reason '...' first",
                 file=sys.stderr,
             )
             return 1
