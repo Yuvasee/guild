@@ -843,7 +843,7 @@ options:
 start a task in its own tab nested under yours, and check that it started; `guild worker close <tab>` closes one, `guild worker closed` lists them, `guild worker reopen <id>` resumes one
 
 ```text
-usage: guild worker [-h] --prompt PROMPT --model {opus,sonnet,haiku} [--engine {claude,codex}] [--cwd CWD] [--local] name
+usage: guild worker [-h] --prompt PROMPT --model {opus,sonnet,haiku} [--engine {claude,codex}] [--cwd CWD] [--local] [--deny RULE] name
 
 positional arguments:
   name                  the task, in English; the worker's handle, and its tab's name after the model letter
@@ -857,6 +857,7 @@ options:
                         default: Codex while your own tab runs Codex and a Codex home is configured for you, else Claude
   --cwd CWD             default: this directory
   --local               run Claude on this Mac even when a worker host is configured
+  --deny RULE           a Claude Code deny rule for this worker only, on top of worker_denied_tools, e.g. Agent or 'Bash(pytest:*)'; repeat; it stays on reopen; Claude workers only
 ```
 
 ### guild worker close

@@ -3,6 +3,7 @@ import re
 import shlex
 import subprocess
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -18,6 +19,7 @@ from bridge.host_workers import HostWorker
 from bridge.leads import ROLE_TEMPLATE
 from bridge.restore import build_restore_command
 from bridge.serve import DashboardState
+from bridge.workers import TabSession, map_host_tab_to_closed_records, map_resume_command_to_host_resume
 
 BROWSER_RULE = (
     "No browser use (Claude in Chrome, Playwright) unless the task says so, and then only in a hidden tab group"
@@ -319,6 +321,59 @@ def test_a_host_worker_runs_on_the_chosen_model_under_a_prefixed_tab_and_a_bare_
     assert record.name == f"{alias[0].upper()} Fix export"
     assert record.worker.startswith("g-fix-export-")
     assert shlex.split(record.model_flags)[:2] == ["--model", model]
+
+
+def test_deny_adds_its_rules_to_that_worker_only_on_top_of_the_configured_ones(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    config_path = Path(bridge_env.env["BRIDGE_CONFIG"])
+    config_path.write_text('worker_denied_tools = ["Artifact"]\n' + config_path.read_text())
+    for key, value in {**bridge_env.env, "CLAUDE_PID": str(team.a), "AGTERM_SESSION_ID": "TAB-A"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(cli_guild, "_await_worker_start", lambda *_args: 0)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
+    argv = ["worker", "Check claims", "--cwd", str(bridge_env.root), "--prompt", "Fix the thing", "--model", "opus"]
+
+    assert cli_guild.main([*argv, "--deny", "Agent", "--deny", "Bash(pytest:*)"]) == 0
+    assert cli_guild.main(argv) == 0
+
+    launches = [line for line in bridge_env.stub_log.read_text().splitlines() if line.startswith("session new")]
+    settings = [re.findall(r"--settings (\S+\.json)", launch) for launch in launches]
+    denies = [json.loads(Path(path).read_text())["permissions"] for [path] in settings]
+    assert denies == [{"deny": ["Artifact", "Agent", "Bash(pytest:*)"]}, {"deny": ["Artifact"]}]
+
+
+def test_a_host_workers_deny_rules_are_claude_flags_its_resume_line_keeps(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    config_path = Path(bridge_env.env["BRIDGE_CONFIG"])
+    config_path.write_text(
+        f'worker_host = "devbox"\nworker_path_map = {{ "{bridge_env.root}" = "/home/dev/app" }}\n'
+        + config_path.read_text()
+        + '\n[[remotes]]\nname = "devbox"\nssh = "devbox-alt"\n'
+    )
+    for key, value in {**bridge_env.env, "CLAUDE_PID": str(team.a), "AGTERM_SESSION_ID": "TAB-A"}.items():
+        monkeypatch.setenv(key, value)
+    launched: list[HostWorker] = []
+
+    def launch(_conn: object, _config: object, _remote: object, record: HostWorker, _payload: object) -> str:
+        launched.append(record)
+        return "TAB-W"
+
+    monkeypatch.setattr(cli_guild, "_launch_host_worker", launch)
+    monkeypatch.setattr(cli_guild, "_await_host_worker_start", lambda *_args: 0)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
+    argv = ["worker", "Fix export", "--cwd", str(bridge_env.root), "--prompt", "Fix the thing", "--model", "opus"]
+
+    assert cli_guild.main([*argv, "--deny", "Agent", "--deny", "Bash(uv run pytest:*)"]) == 0
+
+    [record] = launched
+    record = replace(record, remote_worktree=f"/home/dev/.local/state/gbridge/worktrees/{record.worker}")
+    record = replace(record, remote_checkout="/home/dev/app", remote_cwd=record.remote_worktree)
+    [closed] = map_host_tab_to_closed_records(record, [TabSession("PANE-H", "conv", 1, False, "idle", None, None)])
+    resume = map_resume_command_to_host_resume(closed.resume_command, "conv")
+    assert resume is not None
+    assert shlex.split(resume.model_flags)[2:] == ["--disallowedTools=Agent", "--disallowedTools=Bash(uv run pytest:*)"]
 
 
 def test_lead_role_and_skill_say_no_browser_unless_the_task_says_so() -> None:

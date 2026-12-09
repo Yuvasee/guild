@@ -152,6 +152,17 @@ runs Codex, `guild worker` starts Codex there, on this Mac, at `--model`'s effor
 until the home has a login it refuses and prints the login command. A lead back on Claude gets Claude workers again.
 `guild worker --engine claude|codex` overrides that for one worker: `claude` gives a Codex lead a Claude worker at `--model`; `codex`
 refuses where no Codex home is configured for the lead or its tab runs Claude. The launch line and the brief name the engine.
+`guild worker --deny <rule>` adds a Claude Code deny rule for that one worker, on top of `worker_denied_tools`; repeat it
+for more. A brief that says "no subagents" or "no tests" is then enforced, not only written. It stays on reopen and
+through compaction. A Codex worker refuses it. Rules seen to work on Claude Code 2.1.340:
+
+| Rule | Denies | Still runs |
+|---|---|---|
+| `Agent` | the Agent tool: subagents | |
+| `Bash(pytest:*)` | `pytest …`, `cd x && pytest …`, `echo hi; pytest …` | `python -m pytest` |
+| `Bash(uv run pytest:*)` | `uv run pytest …` | |
+| `Bash(scripts/host-suite.sh:*)` | `scripts/host-suite.sh …` | `./scripts/host-suite.sh …`, `bash scripts/host-suite.sh …` |
+
 `codex_usage_homes = ["~/.codex"]` adds a line to `guild day`: the account's Codex limits as its newest rollout in those
 homes recorded them.
 

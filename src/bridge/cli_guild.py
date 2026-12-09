@@ -381,6 +381,14 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     )
     p.add_argument("--cwd", help="default: this directory")
     p.add_argument("--local", action="store_true", help="run Claude on this Mac even when a worker host is configured")
+    p.add_argument(
+        "--deny",
+        action="append",
+        default=[],
+        metavar="RULE",
+        help="a Claude Code deny rule for this worker only, on top of worker_denied_tools, e.g. Agent or "
+        "'Bash(pytest:*)'; repeat; it stays on reopen; Claude workers only",
+    )
     p.set_defaults(func=cmd_worker)
 
     p = sub.add_parser("answer", help="relay the user's answer to a post in the feed (the assistant only)")
@@ -943,6 +951,8 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
             f"--engine codex needs a Codex home for {me.handle} in worker_codex_homes and your own tab running Codex"
         )
     engine = "codex" if codex_home is not None else "claude"
+    if args.deny and codex_home is not None:
+        raise UsageError("--deny sets Claude Code deny rules, and this worker would run Codex: add --engine claude")
     if codex_home is not None and not (codex_home / "auth.json").exists():
         raise UsageError(
             f"{me.handle}'s workers run Codex, and its home has no login yet. The owner logs in once, its own login: "
@@ -953,7 +963,9 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     elif config.worker_host and not args.local:
         down = find_down_worker_host(config, now_ms())
         if down is None:
-            return _start_host_worker(conn, config, me.handle, parent, name, tab_name, model, prompt, cwd, args.model)
+            return _start_host_worker(
+                conn, config, me.handle, parent, name, tab_name, model, prompt, cwd, args.model, args.deny
+            )
         print(f"starting {name!r} on this Mac: {down}")
     # Claude's trust record is the owner's list of trusted folders, for Codex workers too: their launcher trusts cwd.
     if marked := ensure_worker_folder_trusted(cwd, config.worker_trust_roots):
@@ -969,7 +981,7 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     else:
         command = "zsh -lc " + shlex.quote(
             build_worker_claude_command(
-                cwd, first_prompt, model, config.worker_denied_mcp_servers, config.worker_denied_tools
+                cwd, first_prompt, model, config.worker_denied_mcp_servers, [*config.worker_denied_tools, *args.deny]
             )
         )
     busy = count_busy_agents(conn)
@@ -1040,6 +1052,7 @@ def _start_host_worker(
     prompt: str,
     cwd: Path,
     model_alias: str,
+    denied_tools: Sequence[str] = (),
 ) -> int:
     """Claude runs on the host in tmux; the tab here only reattaches, so closing it or a lost link never ends it."""
     remote = find_remote(config, config.worker_host)
@@ -1054,10 +1067,12 @@ def _start_host_worker(
     mapped_root = find_mapped_root(remote_cwd, dict(config.worker_path_map)) or remote_cwd
     note = build_host_brief_note(config, remote.name, worker, lead, mapped_root)
     brief = build_worker_brief(conn, config, prompt, f"gbridge send {lead}", note, f"claude, {model_alias}")
+    # Its deny rules go in its Claude flags, not settings.json: the resume line keeps the flags, so a reopen keeps them.
+    deny_flags = [shlex.quote(f"--disallowedTools={rule}") for rule in denied_tools]
     record = HostWorker(
         worker=worker, name=tab_name, host=remote.name, ssh=remote.ssh, cwd=str(cwd), remote_cwd=remote_cwd,
         remote_dir="", lead=lead, parent=parent, token_sha256=hash_token(token), created_at=now_ms(),
-        model_flags=read_local_model_flags(model_override=model),
+        model_flags=" ".join([read_local_model_flags(model_override=model), *deny_flags]),
     )  # fmt: skip
     session_id = _launch_host_worker(
         conn, config, remote, record, {"token": token, "cwd": remote_cwd, "brief": brief, "mapped_root": mapped_root}

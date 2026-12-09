@@ -305,3 +305,18 @@ def test_a_codex_workers_start_is_read_from_its_instance_which_has_no_kind(
         assert cli_guild._await_host_worker_start(conn, load_config(), "TAB-A", codex=True) == started  # pyright: ignore[reportPrivateUsage]
 
     assert ("started" if started == 0 else "NOT started") in capsys.readouterr().out
+
+
+def test_deny_is_refused_for_a_codex_worker(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    _use_codex_home(bridge_env, bridge_env.root / "codex-workers")
+
+    assert _run_worker(bridge_env, team, monkeypatch, "opus", "--deny", "Agent") == 2
+
+    assert "--deny sets Claude Code deny rules, and this worker would run Codex" in capsys.readouterr().err
+    assert not bridge_env.stub_log.exists() or "session new" not in bridge_env.stub_log.read_text()
