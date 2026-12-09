@@ -2067,6 +2067,44 @@ def _has_inner_parent(path: str) -> bool:
     return ".." in parts
 
 
+def list_commands_by_directory(
+    command: str, cwd: str, home: str | None = None
+) -> list[tuple[list[str], str | None, list[str]]]:
+    """Each simple command with the directory it runs in, following cd, and its redirections; the directory is None
+    after a cd to a path the shell builds. With home, paths are a worker host's, as in _resolve."""
+    found: list[tuple[list[str], str | None, list[str]]] = []
+    redirections: list[list[str]] = []
+    directory: str | None = cwd
+    for (tokens, _), redirected in zip(segment_command(command, redirections=redirections), redirections, strict=True):
+        while tokens and tokens[0] in SHELL_KEYWORDS:
+            tokens = tokens[1:]
+        if tokens[:1] == ["cd"]:
+            destination = _expand_home_variable(tokens[1] if len(tokens) > 1 else "~")
+            hidden = destination == "-" or any(c in destination for c in "$`")
+            directory = None if directory is None or hidden else _resolve(directory, destination, home)
+            continue
+        found.append((tokens, directory, redirected))
+    return found
+
+
+def is_inside(directory: str | None, path: str, roots: Sequence[str], home: str | None = None) -> bool:
+    """Whether path, read in directory, is one of roots or inside one; ~ and $HOME count in both. With no directory
+    only a path from / or ~ is read."""
+    path = _expand_home_variable(path)
+    if directory is None and not path.startswith(("/", "~")):
+        return False
+    resolved_roots = tuple(_resolve("/", _expand_home_variable(r), home) for r in roots)
+    return _is_under(_resolve(directory or "/", path, home), resolved_roots)
+
+
+def _expand_home_variable(path: str) -> str:
+    """$HOME or ${HOME} at the start of a path as ~, which _resolve reads."""
+    for variable in ("$HOME", "${HOME}"):
+        if path == variable or path.startswith(variable + "/"):
+            return "~" + path[len(variable) :]
+    return path
+
+
 def _resolve(base: str, path: str, host_home: str | None = None) -> str:
     """With host_home, a path on a worker host: its ~ is the host's, and ~user stays literal, so nothing is read."""
     if host_home is None:

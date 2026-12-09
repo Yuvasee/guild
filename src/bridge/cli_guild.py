@@ -1109,7 +1109,7 @@ def _launch_host_worker(
             "disabled_plugins": [*WORKER_DISABLED_PLUGINS, *config.host_worker_disabled_plugins],
             "denied_mcp_servers": list(config.worker_denied_mcp_servers),
             "denied_tools": list(config.worker_denied_tools),
-            "globs": list_guard_globs(), "rule_files": rule_files, **payload,
+            "globs": list_guard_globs(config.secret_dirs), "rule_files": rule_files, **payload,
         },
     )  # fmt: skip
     if not launched.get("ok"):

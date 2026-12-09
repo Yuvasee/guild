@@ -157,6 +157,7 @@ from bridge.registry import (
     take_english_name_nudge,
     take_focus_nudge,
 )
+from bridge.secret_files import find_secret_read_refusal
 from bridge.start_context import (
     KEEP_COMMAND,
     UNREADABLE_START_LINE,
@@ -2049,6 +2050,9 @@ def find_text_denial(
     if config.linear_require_project and find_projectless_linear_create(tool, tool_input):
         return _deny(PROJECT_RULE)
     cwd = _str(payload, "cwd") or os.getcwd()
+    home = (host_checkout.home or "~") if host_checkout else None
+    if secret_read := find_secret_read_refusal(config.secret_dirs, tool, tool_input, cwd, home):
+        return _deny(secret_read)
     if unsourced := find_unsourced_owner_refusal(config, tool, tool_input, cwd, read_files=host_checkout is None):
         return _deny(unsourced)
     command = tool_input.get("command")

@@ -409,7 +409,7 @@ def cmd_shadow_report(args: argparse.Namespace, conn: sqlite3.Connection, config
 def cmd_install_hooks(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     executable = find_hook_executable()
     waiter = install_waiter_script()
-    events = install_hooks(Path(args.settings), executable, waiter_script=waiter)
+    events = install_hooks(Path(args.settings), executable, waiter_script=waiter, secret_dirs=config.secret_dirs)
     print(f"installed {', '.join(events)} hooks → {executable} in {args.settings}; rewake waiter {waiter}")
     return 0
 
@@ -418,7 +418,7 @@ def cmd_install_codex_hooks(args: argparse.Namespace, conn: sqlite3.Connection, 
     codex_home = Path(args.codex_home).expanduser()
     if not codex_home.is_dir():
         raise UsageError(f"{codex_home} is not a directory")
-    path = install_codex_hooks(codex_home, find_hook_executable())
+    path = install_codex_hooks(codex_home, find_hook_executable(), config.secret_dirs)
     print(f"installed {', '.join(CODEX_HOOK_EVENTS)} hooks in {path}")
     return 0
 

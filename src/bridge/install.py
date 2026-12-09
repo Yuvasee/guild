@@ -15,6 +15,7 @@ from bridge.config import state_dir
 from bridge.guard import DEFAULT_TRIGGERS, PUSH_TRIGGER, convert_trigger_to_glob
 from bridge.hooks import ARTIFACT_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
 from bridge.rewake_marks import WAITER_SCRIPT
+from bridge.secret_files import list_secret_dir_names
 
 HOOK_TIMEOUT_S = 5
 # A waiter lives as long as its idle tab; Claude Code ends it with the session.
@@ -99,13 +100,14 @@ def install_hooks(
     settings_path: Path,
     executable: str,
     waiter_script: Path | None = None,
+    secret_dirs: tuple[str, ...] = (),
 ) -> list[str]:
     """waiter_script, the installed copy of rewake.sh, adds the hooks that deliver mail to an idle tab as a new turn."""
     settings = _load(settings_path)
     hooks = _strip_ours(settings)
     for event in HOOK_EVENTS:
         groups = _groups(hooks, event)
-        command = convert_event_to_command(executable, event)
+        command = convert_event_to_command(executable, event, secret_dirs)
         group: JsonObject = {"hooks": [{"type": "command", "command": command, "timeout": HOOK_TIMEOUT_S}]}
         if event in _MATCHERS:
             group["matcher"] = _MATCHERS[event]
@@ -118,6 +120,12 @@ def install_hooks(
         ],
     }
     hooks["PostToolUse"] = [*_groups(hooks, "PostToolUse"), artifact]
+    if names := list_secret_dir_names(secret_dirs):
+        # Its own group: the shell gate's globs would start Python for many plain reads.
+        cases = "|".join(f"*{shlex.quote(name)}*" for name in names)
+        read = f"""p=$(cat); case "$p" in {cases}) printf '%s' "$p" | {shlex.quote(executable)} PreToolUse;; esac"""
+        entry: JsonObject = {"type": "command", "command": read, "timeout": HOOK_TIMEOUT_S}
+        hooks["PreToolUse"] = [*_groups(hooks, "PreToolUse"), {"matcher": "Read", "hooks": [entry]}]
     if waiter_script is not None:
         for event, group in map_waiter_to_hook_groups(waiter_script, executable).items():
             hooks[event] = [*_groups(hooks, event), group]
@@ -135,7 +143,7 @@ CODEX_CAPPED_TIMEOUT_S = 3
 """Codex cuts a longer SessionEnd or Interrupt hook to this and says so at every start."""
 
 
-def install_codex_hooks(codex_home: Path, executable: str) -> Path:
+def install_codex_hooks(codex_home: Path, executable: str, secret_dirs: tuple[str, ...] = ()) -> Path:
     """Into the Codex home's hooks.json, which Codex reads in Claude Code's format; hooks that are not bridge's stay.
     No matcher: the shell gate looks at every tool's payload itself, and a matcher naming no Codex tool would leave the
     guard off unseen."""
@@ -143,7 +151,7 @@ def install_codex_hooks(codex_home: Path, executable: str) -> Path:
     settings = _load(path)
     hooks = _strip_ours(settings)
     for event in CODEX_HOOK_EVENTS:
-        command = convert_event_to_command(executable, event)
+        command = convert_event_to_command(executable, event, secret_dirs)
         timeout = CODEX_CAPPED_TIMEOUT_S if event in ("SessionEnd", CODEX_INTERRUPT) else HOOK_TIMEOUT_S
         entry: JsonObject = {"type": "command", "command": command, "timeout": timeout}
         hooks[event] = [*_groups(hooks, event), {"hooks": [entry]}]
@@ -174,7 +182,7 @@ def map_waiter_to_hook_groups(waiter_script: Path, executable: str) -> dict[str,
     return groups
 
 
-def convert_event_to_command(executable: str, event: str) -> str:
+def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str, ...] = ()) -> str:
     direct = f"{shlex.quote(executable)} {event}"
     if event == "PreToolUse":
         # Every shell command passes through here; Python starts only for a robot (a title to check), a push (an empty
@@ -183,9 +191,11 @@ def convert_event_to_command(executable: str, event: str) -> str:
         # exec in a pipeline replaces only its subshell, so exit before the claims gate runs the hook again.
         run = f"printf '%s' \"$p\" | {direct}; exit 0;;"
         push = convert_trigger_to_glob(PUSH_TRIGGER)
-        always = "|".join(
-            [_ROBOT_GLOBS, _ARTIFACT_GLOBS, _SKILL_GLOBS, _SEND_MESSAGE_GLOBS, _LINEAR_GLOBS, push, *_PYTHON_GLOBS]
-        )
+        secret = [f"*{shlex.quote(name)}*" for name in list_secret_dir_names(secret_dirs)]
+        always = "|".join([
+            _ROBOT_GLOBS, _ARTIFACT_GLOBS, _SKILL_GLOBS, _SEND_MESSAGE_GLOBS, _LINEAR_GLOBS, push, *_PYTHON_GLOBS,
+            *secret,
+        ])  # fmt: skip
         return (
             f'p=$(cat); case "$p" in {always}) {run} esac; '
             '[ -f "${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/claims-active" ] || exit 0; '
@@ -207,10 +217,11 @@ def convert_event_to_command(executable: str, event: str) -> str:
     return f"{due} && exec {direct}; exit 0"
 
 
-def list_guard_globs() -> list[str]:
+def list_guard_globs(secret_dirs: tuple[str, ...] = ()) -> list[str]:
     """The shell guard's gate: a command matching none of these cannot push, merge, set a robot-prefixed title, change
     a label, open or edit a PR, comment on one, kill processes by name, reach a Kubernetes cluster, touch Claude's
-    login, probe AWS permissions, use admin rights on GitHub, watch a run or meet a rule of command_rules.toml."""
+    login, probe AWS permissions, use admin rights on GitHub, watch a run, meet a rule of command_rules.toml or name
+    a secret directory."""
     # The host's gate matches a literal pipe, so a checker run without one is not sent to the Mac.
     plain = [g for g in _PYTHON_GLOBS if g not in (*_PIPE_GLOBS, *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_CLI_LOGIN_GLOBS)]
     return [
@@ -218,6 +229,7 @@ def list_guard_globs() -> list[str]:
         f"*{ROBOT}*",
         *plain,
         *(f"{g}|*" for g in _PIPE_GLOBS),
+        *(f"*{name}*" for name in list_secret_dir_names(secret_dirs)),
     ]
 
 

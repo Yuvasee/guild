@@ -154,7 +154,7 @@ def handle_host_hook(
         return {**answer, "roots": roots}
     caller = map_record_to_caller(record, git)
     conversation_id = payload.get("session_id")
-    globs = list_guard_globs()
+    globs = list_guard_globs(config.secret_dirs)
     if caller is None or event not in HOOK_EVENTS or not isinstance(conversation_id, str):
         return {"output": "", "globs": globs, "roots": roots}
     conn = connect(db_path(), HOOK_BUSY_TIMEOUT_MS)
@@ -196,11 +196,11 @@ def handle_host_pre_tool_use(
             return {"checked": False, "reason": "the conversation is not this worker's own"}
         if payload.get("tool_name") == ARTIFACT_TOOL:
             if not is_artifact_publish(payload):
-                return {"checked": True, "output": "", "globs": list_guard_globs()}
+                return {"checked": True, "output": "", "globs": list_guard_globs(config.secret_dirs)}
             return {
                 "checked": True,
                 "output": check_host_artifact(conn, config, record.pane),
-                "globs": list_guard_globs(),
+                "globs": list_guard_globs(config.secret_dirs),
             }
         cwd = payload.get("cwd")
         legacy = not isinstance(checkouts, list)
@@ -219,7 +219,7 @@ def handle_host_pre_tool_use(
         output = handle_pre_tool_use(conn, payload, config, reader, {"AGTERM_PANE_ID": record.pane})
     finally:
         conn.close()
-    globs = list_guard_globs()
+    globs = list_guard_globs(config.secret_dirs)
     return {"checked": True, "output": convert_bridge_commands_to_gbridge(output), "globs": globs}
 
 
