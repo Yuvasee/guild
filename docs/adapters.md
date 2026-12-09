@@ -180,7 +180,8 @@ inside `sh -c`. `~`, `$HOME` and a relative path after `cd` are resolved; on a w
 ls, stat, wc -c, `test -f`, `source` and `set -a` pass. On this Mac it also refuses the Read tool on such a file and
 the Grep tool printing lines from one; a worker host's Read and Grep are not checked. It is a list of printing
 programs, not an allow list: other programs (jq, sort, diff), a recursive search of a parent directory, a symlinked
-path and, on a worker host, a command that names no secret directory but runs inside one are not seen. Each
+path, `cat<file` with no space, a `cd` inside a subshell and, on a worker host, a command that names no secret
+directory but runs inside one are not seen. Each
 directory's last name joins the shell gate at `bridge install-hooks`, so run it again after a change. Empty, the
 default, refuses nothing.
 
