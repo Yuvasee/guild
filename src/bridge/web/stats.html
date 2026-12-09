@@ -28,6 +28,10 @@ h1 { margin: 0; font-size: 21px; font-weight: 700; }
 .sub { margin: 4px 0 14px; font-size: 13px; color: var(--soft); }
 .sub .err { color: var(--ink); }
 #range { display: flex; gap: 6px; margin-bottom: 10px; font-size: 13px; }
+#period { display: flex; gap: 6px; margin-bottom: 10px; font-size: 13px; }
+#period a { color: var(--soft); background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; text-decoration: none; }
+#period a:hover { border-color: var(--faint); color: var(--ink); }
+#period a[aria-current="page"] { color: var(--ink); border-color: var(--faint); font-weight: 600; }
 button { font: inherit; font-size: 13px; color: var(--soft); background: var(--raise); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
 button:hover { border-color: var(--faint); color: var(--ink); }
 button[aria-pressed="true"] { color: var(--ink); border-color: var(--faint); }
@@ -68,10 +72,11 @@ tr:hover td { background: var(--row); }
 <main>
   <div id="top"><h1>Stats</h1><a href="/">← Guild</a></div>
   <p class="sub" id="sub"></p>
+  <nav id="period" aria-label="Group by"></nav>
   <div id="range"></div>
   <div id="legend"></div>
   <div id="chart"><svg id="plot" role="img" aria-label="Daily counts"></svg><div id="tip"></div></div>
-  <details><summary>Numbers by day</summary><div class="wrap"><table id="table"></table></div></details>
+  <details><summary id="numbers">Numbers by day</summary><div class="wrap"><table id="table"></table></div></details>
   <details><summary>What each line counts</summary>
     <ul class="notes">
       <li><b>Messages</b>: prompts you typed into a tab (bridge's mail, worker briefs, slash commands, tool results and headless runs left out; a paste counts), plus your dashboard messages, once under each agent they went to. Text an agent or bridge typed into a tab reads in the transcript as yours: bridge records what bridge types and what an agent's agtermctl session type typed once the command succeeded, with the conversation live in that tab, and leaves out that conversation's next prompt with the same text within 30 minutes. Not filtered: typing through tmux, from stdin or a shell variable, into a tab bridge cannot tie to one conversation, and a skipped branch of a command that succeeded as a whole. <span id="agent-typed"></span> A worker counts under its lead. Locked tabs and workers on another host are not read. Claude Code keeps transcripts 180 days, so these lines cover the last 180 days of logs, and older days blank out as their logs are deleted.</li>
@@ -82,6 +87,7 @@ tr:hover td { background: var(--row); }
       <li><b>Lines of code</b>: additions plus deletions, lockfiles and generated files left out as in the review queue; written is the PRs opened that day at their size now, merged the PRs merged that day.</li>
       <li><b>Comments</b>: PR comments the review queue judged yours (not an agent's under the shared account), on PRs it tracks.</li>
       <li><b>Tokens</b>, in millions, shown when the page reads the daily record: what <code>guild stats record-tokens</code> was given per day, engine and model. New tokens are input not read from a cache, cache writes and output; cache reads are context sent again from a cache, listed apart.</li>
+      <li><b>Weeks and months</b>, when the page reads the daily record: the days' values added up, weeks from Sunday to Saturday. A sum over fewer days than the period has, for blank days or days before a line starts, says how many days it covers, and its point is hollow. The current week or month says to date. Median hours to answer is left out: a week's median is not the sum of its days' medians.</li>
       <li>Each group shows its main line; its button with the count of lines opens the breakdown, each line toggled on its own.</li>
       <li>A line starts on the first day its source has a record; before that it is blank, not zero.</li>
     </ul>
@@ -93,6 +99,10 @@ const GROUP_COLORS = { "Messages": "--g1", "Questions": "--g2", "Asks": "--g3", 
 const DASHES = ["", "6 3", "2 3", "9 3 2 3", "12 4", "2 6", "6 2 2 2", "1 2", "14 3 3 3"];
 const UNITS = { count: "per day", kloc: "kLOC", hours: "hours", mtok: "M tokens" };
 const STORE = "guild-stats-hidden-2";
+// The page that counts from the sources has days only.
+const PERIOD = DATA.period || "day";
+const LABELS = DATA.labels || DATA.days.map(d => d.slice(5));
+if (PERIOD !== "day") UNITS.count = `per ${PERIOD}`;
 const OPEN_STORE = "guild-stats-open";
 const svgNS = "http://www.w3.org/2000/svg";
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -131,7 +141,7 @@ function save() {
 
 function drawSub() {
   const sub = document.getElementById("sub");
-  sub.textContent = "What you did each day: daily counts, not running totals. ";
+  sub.textContent = PERIOD === "day" ? "What you did each day: daily counts, not running totals. " : `What you did each ${PERIOD}: the days' counts added up. `;
   const gh = DATA.github;
   if (gh.fetched_at) sub.append(`GitHub (${DATA.author}, ${gh.prs} PRs) read ${ago(gh.fetched_at)} ago. `);
   const problems = [];
@@ -155,9 +165,27 @@ function ago(ms) {
   return m < 60 ? `${m} min` : `${Math.round(m / 60)} h`;
 }
 
+function drawPeriod() {
+  const box = document.getElementById("period");
+  if (!DATA.period) { box.remove(); return; }
+  for (const [label, period] of [["Day", "day"], ["Week", "week"], ["Month", "month"]]) {
+    const a = document.createElement("a");
+    a.href = period === "day" ? "?" : `?period=${period}`;
+    a.textContent = label;
+    if (period === PERIOD) a.setAttribute("aria-current", "page");
+    box.appendChild(a);
+  }
+}
+// A sum over part of its period: how many of its days it covers.
+function coverage(line, i) {
+  const blank = line.blank_days ? line.blank_days[i] : 0;
+  return blank && line.values[i] !== null ? ` (${DATA.period_days[i] - blank} of ${DATA.period_days[i]} days)` : "";
+}
+
 function drawRange() {
   const box = document.getElementById("range");
   box.textContent = "";
+  if (PERIOD !== "day") return;
   for (const [label, days] of [["14 days", 14], ["30 days", 30], ["60 days", 60], ["All", 0]]) {
     const b = document.createElement("button");
     b.textContent = label;
@@ -219,7 +247,7 @@ function fmt(v, unit) {
 function drawChart() {
   const svg = document.getElementById("plot");
   svg.textContent = "";
-  const start = span ? Math.max(0, DATA.days.length - span) : 0;
+  const start = span && PERIOD === "day" ? Math.max(0, DATA.days.length - span) : 0;
   const days = DATA.days.slice(start);
   const shown = DATA.lines.filter(isDrawn);
   const W = svg.clientWidth || 900, H = 360;
@@ -259,7 +287,7 @@ function drawChart() {
     const last = i === days.length - 1;
     if (last ? i % every && i % every < every / 2 : i % every) return;
     const t = el("text", { x: x(i), y: H - 8, "text-anchor": "middle" }, svg);
-    t.textContent = d.slice(5);
+    t.textContent = LABELS[start + i].split(" - ")[0].replace(", to date", "");
   });
   for (const line of shown) {
     const vals = line.values.slice(start);
@@ -271,7 +299,10 @@ function drawChart() {
     });
     if (!path) continue;
     el("path", { d: path, fill: "none", stroke: css(line.color), "stroke-width": 2, "stroke-dasharray": line.dash, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
-    if (days.length <= 31) vals.forEach((v, i) => { if (v !== null) el("circle", { cx: x(i), cy: y(v, line.unit), r: 2.5, fill: css(line.color) }, svg); });
+    const partial = (i) => line.blank_days && line.blank_days[start + i] > 0;
+    if (days.length <= 31) vals.forEach((v, i) => { if (v !== null) el("circle", partial(i)
+      ? { cx: x(i), cy: y(v, line.unit), r: 3, fill: css("--raise"), stroke: css(line.color), "stroke-width": 1.5 }
+      : { cx: x(i), cy: y(v, line.unit), r: 2.5, fill: css(line.color) }, svg); });
   }
   const hair = el("line", { y1: M.t, y2: M.t + ih, class: "hair", visibility: "hidden" }, svg);
   const tip = document.getElementById("tip");
@@ -282,11 +313,11 @@ function drawChart() {
     const i = Math.max(0, Math.min(days.length - 1, Math.round(((px - M.l) / iw) * (days.length - 1))));
     hair.setAttribute("x1", x(i)); hair.setAttribute("x2", x(i)); hair.setAttribute("visibility", "visible");
     tip.textContent = "";
-    const head = document.createElement("div"); head.className = "day"; head.textContent = days[i]; tip.appendChild(head);
+    const head = document.createElement("div"); head.className = "day"; head.textContent = LABELS[start + i]; tip.appendChild(head);
     for (const line of shown) {
       const r = document.createElement("div"); r.className = "r";
       const b = document.createElement("b"); b.textContent = fmt(line.values[start + i], line.unit);
-      const s = document.createElement("span"); s.textContent = `${line.group} · ${line.label}`;
+      const s = document.createElement("span"); s.textContent = `${line.group} · ${line.label}${coverage(line, start + i)}`;
       r.append(key(line), b, s); tip.appendChild(r);
     }
     tip.style.display = "block";
@@ -301,7 +332,7 @@ function drawTable() {
   const table = document.getElementById("table");
   table.textContent = "";
   const head = table.insertRow();
-  const corner = document.createElement("th"); corner.textContent = "Day"; head.appendChild(corner);
+  const corner = document.createElement("th"); corner.textContent = PERIOD[0].toUpperCase() + PERIOD.slice(1); head.appendChild(corner);
   for (const line of DATA.lines) {
     const th = document.createElement("th");
     th.textContent = `${line.group}: ${line.label}${line.unit === "count" ? "" : ` (${UNITS[line.unit]})`}`;
@@ -309,12 +340,14 @@ function drawTable() {
   }
   for (let i = DATA.days.length - 1; i >= 0; i--) {
     const row = table.insertRow();
-    row.insertCell().textContent = DATA.days[i];
-    for (const line of DATA.lines) row.insertCell().textContent = fmt(line.values[i], line.unit);
+    row.insertCell().textContent = PERIOD === "day" ? DATA.days[i] : LABELS[i];
+    for (const line of DATA.lines) row.insertCell().textContent = fmt(line.values[i], line.unit) + coverage(line, i);
   }
 }
 
 function drawAll() { drawRange(); drawLegend(); drawChart(); }
+document.getElementById("numbers").textContent = `Numbers by ${PERIOD}`;
+drawPeriod();
 drawSub();
 drawAll();
 drawTable();

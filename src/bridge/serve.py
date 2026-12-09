@@ -141,6 +141,7 @@ from bridge.notify import release_urgent_notice, show_notification, take_next_ur
 from bridge.outage import FailureSpell, LoopStalls, OutageNotices
 from bridge.owner_stats import (
     PR_CACHE_FILE,
+    STATS_PERIODS,
     PromptReader,
     PrStore,
     convert_stats_page_to_daily_stats,
@@ -517,11 +518,12 @@ class DashboardState:
         with self._connection() as conn:
             return map_dreamers_to_page(resolve_dreamers(conn, self.config, [ALL]))
 
-    def stats_page(self) -> str:
+    def stats_page(self, period: str = "day") -> str:
+        """period: day, week or month; only the page read from daily_stats groups days."""
         now = now_ms()
         with self._connection() as conn:
             if self.config.stats_from_daily_stats:
-                stats = map_daily_stats_to_page(conn, self.config, now, self._stats_page_header)
+                stats = map_daily_stats_to_page(conn, self.config, now, self._stats_page_header, period)
             else:
                 stats = map_db_to_stats(
                     conn,
@@ -2109,8 +2111,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send(200, "text/html; charset=utf-8", body)
         elif self.path == "/dreams":
             self._send(200, "text/html; charset=utf-8", self.state.dreams_page().encode())
-        elif self.path == "/stats":
-            self._send(200, "text/html; charset=utf-8", self.state.stats_page().encode())
+        elif urllib.parse.urlsplit(self.path).path == "/stats":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            period = query.get("period", ["day"])[0]
+            period = period if period in STATS_PERIODS else "day"
+            self._send(200, "text/html; charset=utf-8", self.state.stats_page(period).encode())
         elif self.path == "/p" or self.path.startswith(("/p/", "/p?")):
             status, target, content_type, body = self.state.page_response(self.path)
             if target is not None:

@@ -9,7 +9,7 @@ import traceback
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from zoneinfo import ZoneInfo
@@ -1003,11 +1003,11 @@ def convert_stats_page_to_daily_stats(page: str) -> str:
 
 
 def map_daily_stats_to_page(
-    conn: sqlite3.Connection, config: Config, now: int, page_header: dict[str, object]
+    conn: sqlite3.Connection, config: Config, now: int, page_header: dict[str, object], period: str = "day"
 ) -> dict[str, object]:
     """The page's data from the daily_stats table alone; a day with no record is blank. page_header: what the last
     recording read from GitHub and the transcripts. Days start at the first message or the first recorded day, as
-    token counts can be recorded for days before any message."""
+    token counts can be recorded for days before any message. period: day, week or month, as STATS_PERIODS."""
     days = list_stats_days(conn, map_config_to_zone(config), now)
     first_recorded_day = conn.execute("SELECT min(day) FROM daily_stats").fetchone()[0]
     if first_recorded_day is not None and str(first_recorded_day) < days[0]:
@@ -1018,9 +1018,74 @@ def map_daily_stats_to_page(
     }
     lines = list_stats_lines(conn, config)
     for line in lines:
-        line["values"] = [map_value_to_shown(recorded.get((day, str(line["key"]))), str(line["unit"])) for day in days]
+        line["values"] = [recorded.get((day, str(line["key"]))) for day in days]
     lines += map_daily_stats_to_token_lines(recorded, days)
-    return {"days": days, "lines": lines, "author": config.review_author, **page_header}
+    page: dict[str, object] = {"period": "day", "days": days, "labels": [day[5:] for day in days]}
+    if period != "day":
+        page, lines = map_day_lines_to_period_lines(days, lines, period)
+    for line in lines:
+        values = cast(list[float | None], line["values"])
+        line["values"] = [map_value_to_shown(value, str(line["unit"])) for value in values]
+    return {**page, "lines": lines, "author": config.review_author, **page_header}
+
+
+STATS_PERIODS = ("day", "week", "month")
+NOT_SUMMED_LINE_KEYS = frozenset({"q_hours"})
+"""A median per day: a week's median cannot be made from them, so the line is left out of weeks and months."""
+
+
+def list_period_days(start: str, period: str) -> list[str]:
+    """Every day of the week, from Sunday, or of the calendar month that starts on start."""
+    first = date.fromisoformat(start)
+    if period == "week":
+        last = first + timedelta(days=6)
+    else:
+        last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+    return list_days(first.isoformat(), last.isoformat())
+
+
+def map_day_to_period_start(day: str, period: str) -> str:
+    when = date.fromisoformat(day)
+    if period == "week":
+        return (when - timedelta(days=(when.weekday() + 1) % 7)).isoformat()
+    return when.replace(day=1).isoformat()
+
+
+def map_period_to_label(start: str, period: str, today: str) -> str:
+    days = list_period_days(start, period)
+    first, last = date.fromisoformat(days[0]), date.fromisoformat(days[-1])
+    label = f"{first:%b} {first.day} - {last:%b} {last.day}" if period == "week" else f"{first:%b %Y}"
+    return f"{label}, to date" if today < days[-1] else label
+
+
+def map_day_lines_to_period_lines(
+    days: list[str], lines: list[dict[str, object]], period: str
+) -> tuple[dict[str, object], list[dict[str, object]]]:
+    """Each line's day values summed per week or month, unscaled. A period's days up to today that are blank or before
+    the page's first day are counted in the line's blank_days, so a sum over part of a period shows as such."""
+    today = days[-1]
+    starts = sorted({map_day_to_period_start(day, period) for day in days})
+    period_days = [[day for day in list_period_days(start, period) if day <= today] for start in starts]
+    day_index = {day: n for n, day in enumerate(days)}
+    period_lines: list[dict[str, object]] = []
+    for line in lines:
+        if line["key"] in NOT_SUMMED_LINE_KEYS:
+            continue
+        values = cast(list[float | None], line["values"])
+        sums: list[float | None] = []
+        blank_days: list[int] = []
+        for in_period in period_days:
+            found = [v for day in in_period if day in day_index and (v := values[day_index[day]]) is not None]
+            sums.append(sum(found) if found else None)
+            blank_days.append(len(in_period) - len(found))
+        period_lines.append({**line, "values": sums, "blank_days": blank_days})
+    page: dict[str, object] = {
+        "period": period,
+        "days": starts,
+        "labels": [map_period_to_label(start, period, today) for start in starts],
+        "period_days": [len(in_period) for in_period in period_days],
+    }
+    return page, period_lines
 
 
 TOKEN_KINDS = ("input", "cache_creation", "cache_read", "output")
@@ -1152,7 +1217,7 @@ def map_daily_stats_to_token_lines(recorded: dict[tuple[str, str], float], days:
             "label": label,
             "unit": "mtok",
             "main": main,
-            "values": [map_value_to_shown(sums[key][day] if day in recorded_days else None, "mtok") for day in days],
+            "values": [float(sums[key][day]) if day in recorded_days else None for day in days],
         }
         for key, label, main in lines
     ]
