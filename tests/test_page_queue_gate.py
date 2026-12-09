@@ -14,7 +14,8 @@ state.reviews = { prs: [] };
 const DAY = 86400000;
 const pr = (more) => ({ ref: "o/r#1", label: "r#1", url: "u", title: "A title", group: "drafts",
   draft: true, holds: ["draft"], held_since: state.now - 15 * DAY, waiting_days: 15, first_seen_at: 0,
-  holds_why: "", group_why: "why", repo: "o/r", number: 1, restricted: [], approvers: [], resolve_threads: [], loc: 5, lead: "x", owner: "x", ...more });
+  holds_why: "", group_why: "why", repo: "o/r", number: 1,
+  restricted: [], approvers: [], resolve_threads: [], loc: 5, lead: "x", owner: "x", ...more });
 const cell = (row) => row.children.find((n) => n.classList.contains("pr"));
 const text = (node) => node.children.map((c) => c.text ?? c.textContent ?? "").join("");
 const mark = (more) => cell(renderQueueTableRow(pr(more))).children.find((n) => n.className === "mark hold");
