@@ -138,6 +138,7 @@ from bridge.leads import (
     write_notes,
 )
 from bridge.linear_cli import add_linear_commands
+from bridge.owner_stats import map_json_to_day_tokens, record_daily_tokens
 from bridge.page_check import check_review_doc
 from bridge.project_owner import find_domain_overlaps, warn_on_taken_issues
 from bridge.refs import map_text_to_ref
@@ -480,6 +481,10 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = stats_sub.add_parser("week", help="PRs merged, their commits, and how often the owner did not understand")
     p.add_argument("--days", type=int, default=7, help="how many days back (default 7)")
     p.set_defaults(func=cmd_stats_week)
+    p = stats_sub.add_parser(
+        "record", help="write per-day token counts, given as JSON on stdin, to the stats page's record"
+    )
+    p.set_defaults(func=cmd_stats_record)
 
     p = sub.add_parser("dream", help="the night's dreams, in parallel and detached; default: config dream_leads")
     p.add_argument("leads", nargs="*", help="lead names, the assistant's handle, or all; none means config dream_leads")
@@ -737,6 +742,17 @@ def cmd_stats_week(args: argparse.Namespace, conn: sqlite3.Connection, config: C
         raise UsageError("--days is at least 1")
     for line in convert_week_to_lines(conn, config, now_ms(), int(args.days)):
         print(line)
+    return 0
+
+
+def cmd_stats_record(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    try:
+        found = map_json_to_day_tokens(sys.stdin.read())
+    except ValueError as exc:
+        raise UsageError(f"guild stats record: {exc}") from exc
+    with transaction(conn):
+        written, frozen = record_daily_tokens(conn, config, found, now_ms())
+    print(f"recorded {len(written)} days" + (f"; {len(frozen)} frozen days left as they were" if frozen else ""))
     return 0
 
 

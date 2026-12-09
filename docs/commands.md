@@ -919,7 +919,7 @@ options:
 </details>
 
 <details>
-<summary><b>What team leads show and keep</b>: <code>work</code>, <code>notes</code>, <code>handover</code>, <code>ack</code>, <code>day</code>, <code>capacity</code>, <code>stats week</code></summary>
+<summary><b>What team leads show and keep</b>: <code>work</code>, <code>notes</code>, <code>handover</code>, <code>ack</code>, <code>day</code>, <code>capacity</code>, <code>stats week</code>, <code>stats record</code></summary>
 
 ### guild work
 
@@ -1112,6 +1112,35 @@ options:
 Prints plain lines for a weekly report: the PRs `review_author` merged in `review_org` (count, median commits, how
 many have 20 or more), then a rough count by phrase match (config `confusion_phrases`) of the owner's messages that say
 they did not understand, per day, from the dashboard and the prompts typed in the assistant's tab.
+
+### guild stats record
+
+write per-day token counts, given as JSON on stdin, to the stats page's record
+
+```text
+usage: guild stats record [-h]
+
+options:
+  -h, --help  show this help message and exit
+```
+
+Reads a JSON list on stdin, one object per day, provider and model, and writes it to the `daily_stats` table that the
+stats page reads with `stats_from_daily_stats` on. It shows as the page's Tokens lines, in millions:
+
+```json
+[{"day": "2026-12-08", "provider": "claude", "model": "claude-opus-5-5",
+  "input": 2104331, "cache_write": 5310442, "cache_read": 118204913, "output": 903117}]
+```
+
+- `day`: the day in the config's `work_timezone`, as the page counts days.
+- `provider`: a lowercase name, such as `claude` or `codex`; the page shows it capitalized.
+- `model`: the model's name, no spaces.
+- `input`, `cache_write`, `cache_read`, `output`: whole token counts, 0 or more. `input` is input not read from a cache.
+  New tokens on the page are `input + cache_write + output`; `cache_read` shows apart.
+
+Each day given replaces all of that day's token counts, so send every provider and model of a day together. A day
+freezes an hour after it ends, as the page's message counts do: a later run leaves a frozen day as it was and says so.
+Anything not well formed is refused whole, with the item and the reason, and nothing is written.
 
 </details>
 

@@ -1,23 +1,26 @@
+import io
 import json
 import os
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from bridge import owner_stats
 from bridge.agent_typing import map_text_to_hash
 from bridge.board import USER_CONVERSATION
+from bridge.cli_guild import cmd_stats_record, parse_args
 from bridge.config import Config, db_path
 from bridge.db import connect, transaction
 from bridge.gh_quota import CoreQuota
 from bridge.owner_stats import (
     OTHER,
     STATS_PAGE_TEXTS_FROM_DAILY_STATS,
+    DayTokens,
     OwnerPr,
     PrCache,
     PromptReader,
@@ -36,11 +39,14 @@ from bridge.owner_stats import (
     map_answers_to_median_hours,
     map_conversations_to_agents,
     map_counts_to_values,
+    map_daily_stats_to_page,
     map_db_to_stats,
+    map_json_to_day_tokens,
     map_measures_to_values,
     map_value_to_shown,
     read_pr_cache,
     record_daily_stats,
+    record_daily_tokens,
 )
 from bridge.review_github import GitHubError
 from bridge.serve import DashboardState
@@ -895,3 +901,101 @@ def test_the_page_texts_say_how_its_numbers_are_read_with_the_setting_on_and_off
     for today, recorded in STATS_PAGE_TEXTS_FROM_DAILY_STATS:
         assert today in off and recorded not in off
         assert recorded in on and today not in on
+
+
+def tokens_json(*rows: Mapping[str, object]) -> str:
+    return json.dumps([{"input": 1, "cache_write": 2, "cache_read": 3, "output": 4, **row} for row in rows])
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        ("{", "not JSON"),
+        ('{"day": "2026-11-26"}', "a JSON list"),
+        (tokens_json({"day": "11/26", "provider": "claude", "model": "m"}), "YYYY-MM-DD"),
+        (tokens_json({"day": "2026-02-30", "provider": "claude", "model": "m"}), "no such day"),
+        (tokens_json({"day": "2026-11-26", "provider": "Claude", "model": "m"}), "provider"),
+        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "a b"}), "model"),
+        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "m", "output": -1}), "output must be"),
+        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "m", "input": True}), "input must be"),
+        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "m", "cache_read": 1.5}), "cache_read"),
+        (
+            tokens_json(*[{"day": "2026-11-26", "provider": "claude", "model": "m"}] * 2),
+            "2026-11-26 claude m comes twice",
+        ),
+    ],
+)
+def test_token_input_that_is_not_well_formed_is_refused_with_its_reason(text: str, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        map_json_to_day_tokens(text)
+
+
+def record_tokens(
+    c: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], text: str, now: int
+) -> str:
+    monkeypatch.setattr("sys.stdin", io.StringIO(text))
+    monkeypatch.setattr("bridge.cli_guild.now_ms", lambda: now)
+    assert cmd_stats_record(parse_args(["stats", "record"]), c, CONFIG) == 0
+    return capsys.readouterr().out.strip()
+
+
+def test_recorded_tokens_replace_their_day_until_it_freezes_and_a_frozen_day_is_left_as_it_was(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first = tokens_json(
+        {"day": "2026-11-26", "provider": "claude", "model": "opus"},
+        {"day": "2026-11-26", "provider": "codex", "model": "gpt"},
+    )
+    assert record_tokens(conn, monkeypatch, capsys, first, T0 + DAY + HOUR // 2) == "recorded 1 days"
+    keys = {str(r[0]) for r in conn.execute("SELECT line_key FROM daily_stats WHERE frozen = 0")}
+    assert len(keys) == 8 and "tokens:codex:gpt:cache_read" in keys
+    again = tokens_json({"day": "2026-11-26", "provider": "claude", "model": "opus", "output": 40})
+    record_tokens(conn, monkeypatch, capsys, again, T0 + DAY + 2 * HOUR)
+    rows = dict(conn.execute("SELECT line_key, value FROM daily_stats WHERE frozen = 1"))
+    assert len(rows) == 4 and rows["tokens:claude:opus:output"] == 40, "the day's input is whole: codex's rows went"
+    later = tokens_json(
+        {"day": "2026-11-26", "provider": "claude", "model": "opus", "output": 99},
+        {"day": "2026-11-27", "provider": "claude", "model": "opus"},
+    )
+    out = record_tokens(conn, monkeypatch, capsys, later, T0 + DAY + 3 * HOUR)
+    assert out == "recorded 1 days; 1 frozen days left as they were"
+    assert (
+        conn.execute(
+            "SELECT value FROM daily_stats WHERE line_key = 'tokens:claude:opus:output' AND day = ?", ("2026-11-26",)
+        ).fetchone()[0]
+        == 40
+    )
+
+
+def test_the_page_shows_tokens_in_millions_with_folds_per_provider_and_model(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        add_message(conn, 1, T0 + HOUR)
+        record_daily_tokens(
+            conn,
+            CONFIG,
+            [
+                DayTokens("2026-11-26", "claude", "opus", (1_000_000, 500_000, 9_000_000, 250_000)),
+                DayTokens("2026-11-26", "codex", "gpt", (2_000_000, 0, 4_000_000, 100_000)),
+            ],
+            T0 + HOUR,
+        )
+    data = map_daily_stats_to_page(conn, CONFIG, T0 + DAY + HOUR, {})
+    tokens = {line["key"]: line for line in cast(list[dict[str, Any]], data["lines"]) if line["group"] == "Tokens"}
+    assert list(tokens) == [
+        "tokens_new", "tokens_output", "tokens_cache_read", "tokens_new:claude", "tokens_new:codex",
+        "tokens_new:claude:opus", "tokens_new:codex:gpt",
+    ]  # fmt: skip
+    assert tokens["tokens_new"]["values"] == [3.85, None], "a day with no token row is blank"
+    assert tokens["tokens_new"]["main"] and tokens["tokens_new"]["unit"] == "mtok"
+    assert tokens["tokens_output"]["values"][0] == 0.35
+    assert tokens["tokens_cache_read"]["values"][0] == 13
+    assert tokens["tokens_new:codex"]["label"] == "Codex: new tokens"
+    assert tokens["tokens_new:claude:opus"]["values"][0] == 1.75
+    assert not [
+        line
+        for line in cast(
+            list[dict[str, Any]],
+            map_db_to_stats(conn, CONFIG, T0 + HOUR, PromptReader().read, lambda _: PrCache())["lines"],
+        )
+        if line["group"] == "Tokens"
+    ], "only the recorded page shows tokens"

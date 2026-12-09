@@ -9,13 +9,13 @@
   color-scheme: light dark;
   --bg: #fbfbf9; --raise: #ffffff; --ink: #1c1c1a; --soft: #6e6e68; --faint: #a6a69f; --line: #ecebe6;
   --row: #f3f2ed; --link: #2456d6;
-  --g1: #257de0; --g2: #f47230; --g3: #00b894; --g4: #f2a600; --g5: #ee7fac; --g6: #008a17;
+  --g1: #257de0; --g2: #f47230; --g3: #00b894; --g4: #f2a600; --g5: #ee7fac; --g6: #008a17; --g7: #7b5cd6;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #141413; --raise: #1b1b1a; --ink: #ecece8; --soft: #9d9d97; --faint: #65655f; --line: #282826;
     --row: #1e1e1c; --link: #86a8ff;
-    --g1: #338ced; --g2: #e76624; --g3: #00a888; --g4: #d28e05; --g5: #e24d8b; --g6: #0aac23;
+    --g1: #338ced; --g2: #e76624; --g3: #00a888; --g4: #d28e05; --g5: #e24d8b; --g6: #0aac23; --g7: #9d85f0;
   }
 }
 * { box-sizing: border-box; }
@@ -81,6 +81,7 @@ tr:hover td { background: var(--row); }
       <li><b>PRs</b>: published for review is the review channel's post of one of your PRs, by when it was posted. Opened, merged and closed unmerged are PRs by the GitHub account in any repo, agents' included, read from GitHub at most hourly.</li>
       <li><b>Lines of code</b>: additions plus deletions, lockfiles and generated files left out as in the review queue; written is the PRs opened that day at their size now, merged the PRs merged that day.</li>
       <li><b>Comments</b>: PR comments the review queue judged yours (not an agent's under the shared account), on PRs it tracks.</li>
+      <li><b>Tokens</b>, in millions, shown when the page reads the daily record: what <code>guild stats record</code> was given per day, provider and model. New tokens are input not read from a cache, cache writes and output; cache reads are context sent again from a cache, listed apart.</li>
       <li>Each group shows its main line; its button with the count of lines opens the breakdown, each line toggled on its own.</li>
       <li>A line starts on the first day its source has a record; before that it is blank, not zero.</li>
     </ul>
@@ -88,9 +89,9 @@ tr:hover td { background: var(--row); }
 </main>
 <script>
 const DATA = /*STATS*/null;
-const GROUP_COLORS = { "Messages": "--g1", "Questions": "--g2", "Asks": "--g3", "PRs": "--g4", "Lines of code": "--g5", "Comments": "--g6" };
+const GROUP_COLORS = { "Messages": "--g1", "Questions": "--g2", "Asks": "--g3", "PRs": "--g4", "Lines of code": "--g5", "Comments": "--g6", "Tokens": "--g7" };
 const DASHES = ["", "6 3", "2 3", "9 3 2 3", "12 4", "2 6", "6 2 2 2", "1 2", "14 3 3 3"];
-const UNITS = { count: "per day", kloc: "kLOC", hours: "hours" };
+const UNITS = { count: "per day", kloc: "kLOC", hours: "hours", mtok: "M tokens" };
 const STORE = "guild-stats-hidden-2";
 const OPEN_STORE = "guild-stats-open";
 const svgNS = "http://www.w3.org/2000/svg";
@@ -228,7 +229,7 @@ function drawChart() {
     t.textContent = "No line shown: turn one on above.";
     return;
   }
-  const units = ["count", "kloc", "hours"].filter(u => shown.some(l => l.unit === u));
+  const units = ["count", "kloc", "hours", "mtok"].filter(u => shown.some(l => l.unit === u));
   const leftUnit = units.includes("count") ? "count" : units[0];
   const rightUnits = units.filter(u => u !== leftUnit);
   const M = { l: 44, r: 16 + rightUnits.length * 46, t: 22, b: 28 };
