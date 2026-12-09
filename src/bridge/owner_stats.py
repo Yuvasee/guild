@@ -940,12 +940,15 @@ def record_daily_stats(
     conn: sqlite3.Connection, config: Config, stats: dict[str, object], now: int, oldest_transcript_at: int | None
 ) -> None:
     """Writes each line's counted value for each day its source still fully covers; a day with no value has no row.
-    Every line's day freezes an hour after it ends and is never written again, not even blank. PRs and lines of code
-    freeze it only if GitHub was read after that hour, so an earlier read leaves the day open. Messages cover only
-    the days that start after the oldest transcript on disk, or from yesterday."""
+    Every line's day freezes an hour after it ends: its value stays for good and is never rewritten or deleted.
+    A day with no value has no row, so a late value can still fill it. PRs and lines of code freeze a day only if
+    GitHub was read after that hour and the read was complete; an early or capped read leaves the day open.
+    Messages cover only the days that start after the oldest transcript on disk, or from yesterday."""
     zone = map_config_to_zone(config)
     days = cast(list[str], stats["days"])
-    github_fetched_at = cast(int | None, cast(dict[str, Any], stats["github"])["fetched_at"])
+    github = cast(dict[str, Any], stats["github"])
+    github_fetched_at = cast(int | None, github["fetched_at"])
+    github_complete = github["incomplete"] is None
     day_starts = [convert_day_to_ms(day, zone) for day in days]
     day_after = (datetime.strptime(days[-1], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
     day_ends = [*day_starts[1:], convert_day_to_ms(day_after, zone)]
@@ -969,7 +972,9 @@ def record_daily_stats(
                 continue
             frozen_at = end + FREEZE_DAY_AFTER_MS
             from_github = group in ("PRs", "Lines of code")
-            frozen = now >= frozen_at and (not from_github or (github_fetched_at or 0) >= frozen_at)
+            frozen = now >= frozen_at and (
+                not from_github or (github_complete and (github_fetched_at or 0) >= frozen_at)
+            )
             written.append((day, key, float(value), now, int(frozen)))
     conn.executemany("DELETE FROM daily_stats WHERE day = ? AND line_key = ? AND frozen = 0", blank)
     conn.executemany(

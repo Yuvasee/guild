@@ -843,6 +843,18 @@ def test_a_day_of_github_lines_stays_open_until_github_was_read_after_it_froze(c
     assert recorded(conn, "pr_opened")["2026-11-28"] == (0, 0), "today stays open"
 
 
+def test_a_capped_github_read_after_the_hour_does_not_freeze_a_day(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        add_message(conn, 1, T0 + HOUR)
+    now = T0 + 2 * DAY + 5 * HOUR
+    first = OwnerPr(created_at=T0 + HOUR, merged_at=None, closed_at=None, loc=7)
+    second = OwnerPr(created_at=T0 + 2 * HOUR, merged_at=None, closed_at=None, loc=3)
+    record(conn, now, PrCache({"o/r#1": first}, fetched_at=now, incomplete="capped"))
+    assert recorded(conn, "pr_opened")["2026-11-26"] == (1, 0)
+    record(conn, now, PrCache({"o/r#1": first, "o/r#2": second}, fetched_at=now))
+    assert recorded(conn, "pr_opened")["2026-11-26"] == (2, 1)
+
+
 def test_a_blank_value_does_not_delete_a_frozen_row(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         add_message(conn, 1, T0 + HOUR)
