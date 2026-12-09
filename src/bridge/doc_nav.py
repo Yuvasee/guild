@@ -181,44 +181,28 @@ white-space:nowrap;vertical-align:.1em;letter-spacing:.01em;text-transform:lower
 .mark.observed{--c:var(--bdv-red)}.mark.reproduced,.mark.fixed-here{--c:var(--bdv-green)}
 .mark.from-code{--c:var(--bdv-blue)}.mark.decided{--c:var(--bdv-violet)}.mark.deferred{--c:var(--bdv-amber)}
 .mark.needs-decision{--c:var(--bdv-amber);background:color-mix(in srgb,var(--c) 22%,transparent)}
+"""
+)
+
+_TERMS_STYLE = """
 .term[data-def]{text-decoration:underline dashed;text-decoration-thickness:1px;text-underline-offset:.22em;
 text-decoration-color:color-mix(in srgb,currentColor 60%,transparent);cursor:pointer;border-radius:3px}
 .term[data-def]:hover,.term[data-def][aria-expanded=true]{text-decoration-color:currentColor;
-background:color-mix(in srgb,var(--bdv-link) 12%,transparent)}
-.term[data-def]:focus-visible{outline:2px solid var(--bdv-link);outline-offset:1px}
+background:color-mix(in srgb,var(--bdv-link,var(--ds-link)) 12%,transparent)}
+.term[data-def]:focus-visible{outline:2px solid var(--bdv-link,var(--ds-link));outline-offset:1px}
 #bdv-pop{box-sizing:border-box;position:fixed;z-index:2147483600;
 max-width:340px;max-height:calc(100vh - 16px);overflow:auto;
 padding:8px 12px;border-radius:8px;
-background:var(--bdv-pop-bg);color:var(--bdv-pop-fg);
+background:var(--bdv-pop-bg,var(--ds-th-solid));color:var(--bdv-pop-fg,var(--ds-fg));
 box-shadow:0 6px 20px rgba(0,0,0,.2);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:left;
 white-space:normal;overflow-wrap:anywhere}
 #bdv-pop[hidden]{display:none}
 @media print{#bdv-pop{display:none}}
 """
-)
 
-_VIEW_SCRIPT = """
+_TERMS_SCRIPT = """
 (function(){
-var root=document.documentElement,pop=null,owner=null,SKIP=/^(SCRIPT|STYLE|TEMPLATE|NAV|LINK|META)$/;
-function clear(c){return !c||c==="transparent"||/rgba\\(.*,\\s*0\\)$/.test(c)}
-function theme(){var bg=getComputedStyle(document.body).backgroundColor;
-if(clear(bg))bg=getComputedStyle(root).backgroundColor;
-var m=clear(bg)?null:bg.match(/[\\d.]+/g),dark=!!m&&(.2126*m[0]+.7152*m[1]+.0722*m[2])<128;
-root.classList.toggle("bdv-dark",dark);root.classList.toggle("bdv-light",!dark)}
-function indent(){var parents=[];[].forEach.call(document.body.querySelectorAll("h2,h3"),function(h){var p=h.parentNode;
-if(parents.indexOf(p)<0&&!h.closest("#bridge-doc-nav,details,table,li"))parents.push(p)});
-var picked=[];parents.forEach(function(p){var lvl=0,under=false;[].forEach.call(p.children,function(el){
-var t=el.tagName;
-if(t==="H1"){lvl=0;under=false}else if(t==="H2"){lvl=2;under=true}else if(t==="H3"){
-lvl=3;if(under)picked.push([el,"bdv-in2",p])}
-else if(lvl&&!SKIP.test(t)&&el.id!=="bdv-pop")picked.push([el,lvl===3&&under?"bdv-in3":"bdv-in2",p])})});
-picked=picked.filter(function(x){return getComputedStyle(x[0]).marginLeft==="0px"});
-picked.forEach(function(x){x[0].classList.add(x[1])});
-picked.forEach(function(x){var r=x[2].getBoundingClientRect(),cs=getComputedStyle(x[2]);
-x.push(r.right-(parseFloat(cs.paddingRight)||0)-(parseFloat(cs.borderRightWidth)||0)+1,x[0].getBoundingClientRect().right)});
-picked.forEach(function(x){var el=x[0];
-x.push(getComputedStyle(el).overflowX==="visible"&&el.scrollWidth>el.clientWidth+1)});
-picked.forEach(function(x){if(x[4]>x[3]||x[5])x[0].classList.remove(x[1])})}
+var root=document.documentElement,pop=null,owner=null;
 function terms(){[].forEach.call(document.querySelectorAll("abbr[title],ins[title]"),function(t){
 var d=t.getAttribute("title").trim();if(!d||t.hasAttribute("data-def"))return;
 t.setAttribute("data-def",d);t.removeAttribute("title");t.classList.add("term")});
@@ -241,7 +225,34 @@ else if(owner&&!pop.contains(e.target))close()});
 document.addEventListener("keydown",function(e){if(e.key==="Escape"&&owner){var o=owner;close();o.focus();return}
 var t=termOf(e);if(t&&(e.key==="Enter"||e.key===" ")){e.preventDefault();if(t===owner)close();else open(t)}});
 document.addEventListener("scroll",place,{passive:true,capture:true});window.addEventListener("resize",place);
-function start(){theme();terms();indent()}
+function start(){terms()}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
+})();
+"""
+
+_VIEW_SCRIPT = """
+(function(){
+var root=document.documentElement,SKIP=/^(SCRIPT|STYLE|TEMPLATE|NAV|LINK|META)$/;
+function clear(c){return !c||c==="transparent"||/rgba\\(.*,\\s*0\\)$/.test(c)}
+function theme(){var bg=getComputedStyle(document.body).backgroundColor;
+if(clear(bg))bg=getComputedStyle(root).backgroundColor;
+var m=clear(bg)?null:bg.match(/[\\d.]+/g),dark=!!m&&(.2126*m[0]+.7152*m[1]+.0722*m[2])<128;
+root.classList.toggle("bdv-dark",dark);root.classList.toggle("bdv-light",!dark)}
+function indent(){var parents=[];[].forEach.call(document.body.querySelectorAll("h2,h3"),function(h){var p=h.parentNode;
+if(parents.indexOf(p)<0&&!h.closest("#bridge-doc-nav,details,table,li"))parents.push(p)});
+var picked=[];parents.forEach(function(p){var lvl=0,under=false;[].forEach.call(p.children,function(el){
+var t=el.tagName;
+if(t==="H1"){lvl=0;under=false}else if(t==="H2"){lvl=2;under=true}else if(t==="H3"){
+lvl=3;if(under)picked.push([el,"bdv-in2",p])}
+else if(lvl&&!SKIP.test(t)&&el.id!=="bdv-pop")picked.push([el,lvl===3&&under?"bdv-in3":"bdv-in2",p])})});
+picked=picked.filter(function(x){return getComputedStyle(x[0]).marginLeft==="0px"});
+picked.forEach(function(x){x[0].classList.add(x[1])});
+picked.forEach(function(x){var r=x[2].getBoundingClientRect(),cs=getComputedStyle(x[2]);
+x.push(r.right-(parseFloat(cs.paddingRight)||0)-(parseFloat(cs.borderRightWidth)||0)+1,x[0].getBoundingClientRect().right)});
+picked.forEach(function(x){var el=x[0];
+x.push(getComputedStyle(el).overflowX==="visible"&&el.scrollWidth>el.clientWidth+1)});
+picked.forEach(function(x){if(x[4]>x[3]||x[5])x[0].classList.remove(x[1])})}
+function start(){theme();indent()}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
 window.addEventListener("load",theme);
 var dark=window.matchMedia&&matchMedia("(prefers-color-scheme: dark)");
@@ -708,7 +719,10 @@ def build_doc_style() -> str:
     web = files("bridge").joinpath("web")
     css = web.joinpath("doc-style.css").read_text(encoding="utf-8")
     script = web.joinpath("doc-style.js").read_text(encoding="utf-8")
-    return f'<style id="{DOC_STYLE_ID}" {ADDED}="style">{css}</style><script {ADDED}="style">{script}</script>'
+    return (
+        f'<style id="{DOC_STYLE_ID}" {ADDED}="style">{css}{_TERMS_STYLE}</style>'
+        f'<script {ADDED}="style">{script}</script><script {ADDED}="style">{_TERMS_SCRIPT}</script>'
+    )
 
 
 @cache

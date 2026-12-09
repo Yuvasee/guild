@@ -9,6 +9,7 @@ from bridge.doc_nav import (
     TERMS_FLAG,
     VIEW_ID,
     convert_doc_to_viewable,
+    convert_served_page_to_styled,
     remove_injected_parts,
 )
 from bridge.doc_times import convert_page_to_timed
@@ -75,6 +76,13 @@ def test_the_view_turns_abbr_and_ins_titles_into_click_terms() -> None:
     assert b'querySelectorAll("abbr[title],ins[title]")' in served
     assert b'removeAttribute("title")' in served and b'classList.add("term")' in served
     assert b'<abbr title="a">A</abbr><ins title="b">B</ins>' in served, "the source stays as written"
+
+
+def test_a_served_page_gets_the_click_terms_without_the_viewer() -> None:
+    served = convert_served_page_to_styled(b'<html><body><abbr title="a">A</abbr></body></html>')
+    assert b'querySelectorAll("abbr[title],ins[title]")' in served and b"#bdv-pop" in served
+    assert VIEW_ID.encode() not in served and b"function indent" not in served
+    assert convert_served_page_to_styled(served) == served, "served again, the terms are not doubled"
 
 
 def test_the_html_tag_is_flagged_so_a_docs_own_term_fallback_stays_off() -> None:
