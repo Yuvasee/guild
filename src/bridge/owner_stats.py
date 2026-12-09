@@ -1005,6 +1005,11 @@ STATS_PAGE_TEXTS_FROM_DAILY_STATS = (
         "for these two only if GitHub was read after that hour, and a PR GitHub stops returning later stays in the "
         "days kept.",
     ),
+    (
+        "written is the PRs opened that day at their size now,",
+        "written is the PRs opened that day at their size when the day froze, an hour after it ended; today's is "
+        "their size now,",
+    ),
 )
 """The stats page's texts that say how its numbers are read, and what they say when the page reads daily_stats."""
 
