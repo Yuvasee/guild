@@ -258,6 +258,14 @@ def test_claim_on_ask_with_refs_needs_not_built_line_when_key_is_on(
     assert done.returncode == 0, done.stderr
 
 
+def test_claim_with_item_list_in_not_built_line_passes_when_key_is_on(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = run_claim_not_built(bridge_env, spawn_process, key_on=True)
+    done = team.guild("ask", "done", "1", "--claim", f"{CLAIM_WORDS}\nNot built: cut 2, cut 5", pid=team.a)
+    assert done.returncode == 0, done.stderr
+
+
 def test_claim_on_ask_without_refs_needs_no_not_built_line_when_key_is_on(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
