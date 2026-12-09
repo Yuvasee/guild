@@ -202,7 +202,7 @@ def find_prefixed_pr_body(command: str, cwd: str | None, read_files: bool = True
         values: dict[str, list[str]] = {}
         for key, value in found:
             values.setdefault(key, []).append(value)
-        # A $ later in the text leaves its start as written.
+        # Judged even when a $ makes the body unknown: the shell cannot change a literal start.
         if is_prefixed(_read_body(values, call.directory, command if read_files else "").text):
             return True
     return False
