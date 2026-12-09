@@ -50,6 +50,9 @@ AGENT_TYPED_WINDOW_MS = 30 * 60_000
 """How long after agent typing its prompt may come: a prompt typed into a busy tab waits for the turn to end."""
 AGENT_TYPED_SKEW_MS = 60_000
 """How long before its record the prompt may come: the record is written once the command or delivery ended."""
+FREEZE_AFTER_MS = 3_600_000
+"""How long after a day ends its values are kept for good: an agent's typing record lands up to a minute after its
+prompt."""
 TRANSCRIPT_KEEP_DAYS = 180
 """Claude Code's cleanupPeriodDays here: older transcripts are deleted, so their days have no Messages count."""
 # Text bridge or Claude Code types into a tab: mail (and its older form), worker briefs, a lead's wake-up, another
@@ -775,10 +778,10 @@ def list_days(first_day: str, last_day: str) -> list[str]:
     return days
 
 
-def map_counts_to_values(counts: dict[str, float], days: list[str], scale: float = 1) -> list[float | None]:
+def map_counts_to_values(counts: dict[str, float], days: list[str]) -> list[float | None]:
     """None before the source's first day: no record yet, which is not a zero."""
     first = min((d for d, v in counts.items() if v), default=None)
-    return [None if first is None or day < first else round(counts.get(day, 0) / scale, 2) for day in days]
+    return [None if first is None or day < first else counts.get(day, 0) for day in days]
 
 
 def map_measures_to_values(measures: dict[str, float], days: list[str]) -> list[float | None]:
@@ -786,87 +789,110 @@ def map_measures_to_values(measures: dict[str, float], days: list[str]) -> list[
     return [measures.get(day) for day in days]
 
 
-def map_db_to_stats(
+def map_value_to_unit(value: float | None, unit: str) -> float | None:
+    """Lines of code are counted one by one and shown in thousands."""
+    return None if value is None else round(value / (1000 if unit == "kloc" else 1), 2)
+
+
+def map_config_to_zone(config: Config) -> ZoneInfo | None:
+    return ZoneInfo(config.work_timezone) if config.work_timezone else None
+
+
+def convert_day_to_ms(day: str, zone: ZoneInfo | None) -> int:
+    """The day's first moment in the zone."""
+    return int(datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=zone).timestamp() * 1000)
+
+
+def list_stats_days(conn: sqlite3.Connection, zone: ZoneInfo | None, now: int) -> list[str]:
+    """From the day of the first message to today."""
+    row = conn.execute("SELECT min(created_at) FROM messages").fetchone()
+    first_day = convert_ms_to_day(int(row[0]) if row and row[0] is not None else now, zone)
+    return list_days(first_day, convert_ms_to_day(now, zone))
+
+
+def list_stats_lines(conn: sqlite3.Connection, config: Config) -> list[dict[str, object]]:
+    """Every line of the stats page in its order, without its values."""
+    names = [(config.assistant_handle, config.assistant_handle.capitalize())]
+    names += [(lead.name, lead.display_name) for lead in list_leads(conn)]
+    names.append((OTHER, "Other tabs"))
+    lines = [("Messages", "msg_all", "all", "count", True)]
+    lines += [("Messages", f"msg_{name}", label, "count", False) for name, label in names]
+    lines += [
+        ("Questions", "q_answered", "answered", "count", True),
+        ("Questions", "q_button", "Answered by a button", "count", False),
+        ("Questions", "q_pick", "…the recommended answer", "count", False),
+        ("Questions", "q_typed", "Answered in your words", "count", False),
+        ("Questions", "q_chat", f"Settled in chat with {names[0][1]}", "count", False),
+        ("Questions", "q_withdrawn", "Withdrawn or dismissed", "count", False),
+        ("Questions", "q_hours", "Median hours to answer", "hours", False),
+        ("Questions", "a_opened", "Answers opened", "count", False),
+        ("Asks", "asks_recorded", "recorded", "count", True),
+        ("Asks", "asks_resolved", "Resolved (verified or closed)", "count", False),
+        ("Asks", "asks_verified", "Verified", "count", False),
+        ("Asks", "asks_reopened", "Reopened", "count", False),
+        ("PRs", "pr_merged", "merged", "count", True),
+        ("PRs", "pr_published", "Published for review", "count", False),
+        ("PRs", "pr_opened", "Opened", "count", False),
+        ("PRs", "pr_closed", "Closed unmerged", "count", False),
+        ("Lines of code", "loc_merged", "merged", "kloc", True),
+        ("Lines of code", "loc_written", "Written (PRs opened)", "kloc", False),
+        ("Comments", "comments", "yours, on PRs", "count", True),
+    ]
+    return [
+        {"key": key, "group": group, "label": label, "unit": unit, "main": main}
+        for group, key, label, unit, main in lines
+    ]
+
+
+def count_stats(
     conn: sqlite3.Connection,
     config: Config,
     now: int,
     read: Callable[[Path], list[Prompt]],
     load_prs: Callable[[int], PrCache],
 ) -> dict[str, object]:
-    zone = ZoneInfo(config.work_timezone) if config.work_timezone else None
-    row = conn.execute("SELECT min(created_at) FROM messages").fetchone()
-    first_day = convert_ms_to_day(int(row[0]) if row and row[0] is not None else now, zone)
-    since = int(datetime.strptime(first_day, "%Y-%m-%d").replace(tzinfo=zone).timestamp() * 1000)
-    days = list_days(first_day, convert_ms_to_day(now, zone))
+    """The page's data with each value as counted, lines of code one by one."""
+    zone = map_config_to_zone(config)
+    days = list_stats_days(conn, zone, now)
+    since = convert_day_to_ms(days[0], zone)
     transcripts = find_transcripts(conn, since)
     recipients = {str(r[0]) for r in conn.execute("SELECT DISTINCT conversation_id FROM message_recipients")}
     agents = map_conversations_to_agents(conn, config, set(transcripts) | recipients)
     typing = AgentTyping(conn, max(since, now - TRANSCRIPT_KEEP_DAYS * 24 * 3_600_000))
     typed = count_tab_prompts(transcripts, agents, read, typing, since, zone)
     posted, posted_total = count_dashboard_messages(conn, config, agents, since, zone)
-    lines: list[dict[str, object]] = []
-    kept_from = convert_ms_to_day(now - TRANSCRIPT_KEEP_DAYS * 24 * 3_600_000, zone)
-
-    def add(
-        group: str,
-        key: str,
-        label: str,
-        counts: dict[str, float],
-        unit: str = "count",
-        scale: float = 1,
-        main: bool = False,
-    ) -> None:
-        values = map_counts_to_values(counts, days, scale)
-        if group == "Messages":
-            values = [None if day < kept_from else value for day, value in zip(days, values, strict=True)]
-        lines.append({"key": key, "group": group, "label": label, "unit": unit, "values": values, "main": main})
-
-    names = [(config.assistant_handle, config.assistant_handle.capitalize())]
-    names += [(lead.name, lead.display_name) for lead in list_leads(conn)]
-    names.append((OTHER, "Other tabs"))
     total: Counter[str] = Counter(posted_total)
-    for counts in typed.values():
-        total.update(counts)
-    add("Messages", "msg_all", "all", dict(total), main=True)
-    for name, label in names:
-        add("Messages", f"msg_{name}", label, dict(typed.get(name, Counter()) + posted.get(name, Counter())))
+    for found in typed.values():
+        total.update(found)
+    counts: dict[str, dict[str, float]] = {"msg_all": dict(total)}
+    names = [config.assistant_handle, *(lead.name for lead in list_leads(conn)), OTHER]
+    for name in names:
+        counts[f"msg_{name}"] = dict(typed.get(name, Counter()) + posted.get(name, Counter()))
     answers = count_answers(conn, config, since, zone)
-    answered = answers["button"] + answers["typed"] + answers["chat"]
-    add("Questions", "q_answered", "answered", dict(answered), main=True)
-    add("Questions", "q_button", "Answered by a button", dict(answers["button"]))
-    add("Questions", "q_pick", "…the recommended answer", dict(answers["pick"]))
-    add("Questions", "q_typed", "Answered in your words", dict(answers["typed"]))
-    add("Questions", "q_chat", f"Settled in chat with {names[0][1]}", dict(answers["chat"]))
-    add(
-        "Questions", "q_withdrawn", "Withdrawn or dismissed", dict(count_withdrawn_questions(conn, config, since, zone))
-    )
-    hours = map_measures_to_values(map_answers_to_median_hours(conn, config, since, zone), days)
-    lines.append(
-        {
-            "key": "q_hours",
-            "group": "Questions",
-            "label": "Median hours to answer",
-            "unit": "hours",
-            "values": hours,
-            "main": False,
-        }
-    )
-    add("Questions", "a_opened", "Answers opened", dict(count_answers_opened(conn, config, since, zone)))
-    asks = count_asks(conn, since, zone)
-    add("Asks", "asks_recorded", "recorded", dict(asks["recorded"]), main=True)
-    add("Asks", "asks_resolved", "Resolved (verified or closed)", dict(asks["resolved"]))
-    add("Asks", "asks_verified", "Verified", dict(asks["verified"]))
-    add("Asks", "asks_reopened", "Reopened", dict(asks["reopened"]))
+    counts["q_answered"] = dict(answers["button"] + answers["typed"] + answers["chat"])
+    for kind in ("button", "pick", "typed", "chat"):
+        counts[f"q_{kind}"] = dict(answers[kind])
+    counts["q_withdrawn"] = dict(count_withdrawn_questions(conn, config, since, zone))
+    counts["a_opened"] = dict(count_answers_opened(conn, config, since, zone))
+    for kind, found in count_asks(conn, since, zone).items():
+        counts[f"asks_{kind}"] = dict(found)
     cache = load_prs(since)
     prs = count_prs(cache.prs.values(), since, zone)
     published = count_published_prs(conn, config, cache.prs, since, zone) if cache.fetched_at else Counter[str]()
-    add("PRs", "pr_merged", "merged", dict(prs["merged"]), main=True)
-    add("PRs", "pr_published", "Published for review", dict(published))
-    add("PRs", "pr_opened", "Opened", dict(prs["opened"]))
-    add("PRs", "pr_closed", "Closed unmerged", dict(prs["closed"]))
-    add("Lines of code", "loc_merged", "merged", dict(prs["loc_merged"]), "kloc", 1000, main=True)
-    add("Lines of code", "loc_written", "Written (PRs opened)", dict(prs["loc_written"]), "kloc", 1000)
-    add("Comments", "comments", "yours, on PRs", dict(count_owner_comments(conn, since, zone)), main=True)
+    counts["pr_published"] = dict(published)
+    for kind in ("merged", "opened", "closed"):
+        counts[f"pr_{kind}"] = dict(prs[kind])
+    counts["loc_merged"], counts["loc_written"] = dict(prs["loc_merged"]), dict(prs["loc_written"])
+    counts["comments"] = dict(count_owner_comments(conn, since, zone))
+    hours = map_answers_to_median_hours(conn, config, since, zone)
+    kept_from = convert_ms_to_day(now - TRANSCRIPT_KEEP_DAYS * 24 * 3_600_000, zone)
+    lines = list_stats_lines(conn, config)
+    for line in lines:
+        key = str(line["key"])
+        values = map_measures_to_values(hours, days) if key == "q_hours" else map_counts_to_values(counts[key], days)
+        if line["group"] == "Messages":
+            values = [None if day < kept_from else value for day, value in zip(days, values, strict=True)]
+        line["values"] = values
     return {
         "days": days,
         "lines": lines,
@@ -885,3 +911,81 @@ def map_db_to_stats(
             "left_out": typing.left_out,
         },
     }
+
+
+def map_db_to_stats(
+    conn: sqlite3.Connection,
+    config: Config,
+    now: int,
+    read: Callable[[Path], list[Prompt]],
+    load_prs: Callable[[int], PrCache],
+) -> dict[str, object]:
+    stats = count_stats(conn, config, now, read, load_prs)
+    for line in cast(list[dict[str, Any]], stats["lines"]):
+        line["values"] = [map_value_to_unit(value, line["unit"]) for value in line["values"]]
+    return stats
+
+
+def find_oldest_transcript_at() -> int | None:
+    """When the oldest transcript on disk was last written. Claude Code deletes a transcript by that time, so one it
+    deleted held nothing later than this."""
+    try:
+        times = [path.stat().st_mtime for path in claude_projects_dir().glob("*/*.jsonl")]
+    except OSError:
+        return None
+    return int(min(times) * 1000) if times else None
+
+
+def record_daily_stats(
+    conn: sqlite3.Connection, config: Config, stats: dict[str, object], now: int, oldest_transcript_at: int | None
+) -> None:
+    """Writes each line's counted value for each day its source still fully covers, and freezes a day once it has
+    ended: a frozen day is never written again. Messages cover the days that start after the oldest transcript on
+    disk; PRs and lines of code wait for a GitHub read made after the day ended."""
+    zone = map_config_to_zone(config)
+    days = cast(list[str], stats["days"])
+    github_read_at = cast(int | None, cast(dict[str, Any], stats["github"])["fetched_at"])
+    starts = [convert_day_to_ms(day, zone) for day in days]
+    day_after = (datetime.strptime(days[-1], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    ends = [*starts[1:], convert_day_to_ms(day_after, zone)]
+    rows: list[tuple[str, str, float, int, int]] = []
+    for line in cast(list[dict[str, Any]], stats["lines"]):
+        group, key = str(line["group"]), str(line["key"])
+        values = cast(list[float | None], line["values"])
+        for day, start, end, value in zip(days, starts, ends, values, strict=True):
+            if value is None:
+                continue
+            if group == "Messages" and (oldest_transcript_at is None or start < oldest_transcript_at):
+                continue
+            if group in ("PRs", "Lines of code"):
+                if github_read_at is None:
+                    continue
+                frozen = now >= end + FREEZE_AFTER_MS and github_read_at >= end
+            else:
+                frozen = now >= end + FREEZE_AFTER_MS
+            rows.append((day, key, float(value), now, int(frozen)))
+    conn.executemany(
+        """
+        INSERT INTO daily_stats (day, line_key, value, recorded_at, frozen) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT (day, line_key) DO UPDATE
+        SET value = excluded.value, recorded_at = excluded.recorded_at, frozen = excluded.frozen
+        WHERE daily_stats.frozen = 0
+        """,
+        rows,
+    )
+
+
+def map_daily_stats_to_page(
+    conn: sqlite3.Connection, config: Config, now: int, sources: dict[str, object]
+) -> dict[str, object]:
+    """The page's data from the daily_stats table alone; a day with no record is blank. sources: what the last
+    recording read from GitHub and the transcripts, for the page header."""
+    days = list_stats_days(conn, map_config_to_zone(config), now)
+    recorded = {
+        (str(day), str(key)): float(value)
+        for day, key, value in conn.execute("SELECT day, line_key, value FROM daily_stats WHERE day >= ?", (days[0],))
+    }
+    lines = list_stats_lines(conn, config)
+    for line in lines:
+        line["values"] = [map_value_to_unit(recorded.get((day, str(line["key"]))), str(line["unit"])) for day in days]
+    return {"days": days, "lines": lines, "author": config.review_author, **sources}

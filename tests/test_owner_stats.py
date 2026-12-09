@@ -1,7 +1,9 @@
 import json
+import os
 import sqlite3
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,12 +12,13 @@ import pytest
 from bridge import owner_stats
 from bridge.agent_typing import map_text_to_hash
 from bridge.board import USER_CONVERSATION
-from bridge.config import Config
+from bridge.config import Config, db_path
 from bridge.db import connect, transaction
 from bridge.gh_quota import CoreQuota
 from bridge.owner_stats import (
     OTHER,
     OwnerPr,
+    PrCache,
     PromptReader,
     count_answers,
     count_answers_opened,
@@ -24,17 +27,22 @@ from bridge.owner_stats import (
     count_owner_comments,
     count_prs,
     count_published_prs,
+    count_stats,
     count_tab_prompts,
     count_withdrawn_questions,
+    find_transcripts,
     list_owner_prompts,
     map_answers_to_median_hours,
     map_conversations_to_agents,
     map_counts_to_values,
     map_db_to_stats,
     map_measures_to_values,
+    map_value_to_unit,
     read_pr_cache,
+    record_daily_stats,
 )
 from bridge.review_github import GitHubError
+from bridge.serve import DashboardState
 
 CONFIG = Config(review_author="me", assistant_handle="aide", work_timezone="UTC")
 DAY = 24 * 3_600_000
@@ -678,7 +686,8 @@ def test_a_page_with_no_cached_prs_waits_briefly_then_shows_github_loading(
 
 def test_a_line_is_blank_before_its_source_has_a_record() -> None:
     days = ["2026-11-25", "2026-11-26", "2026-11-27"]
-    assert map_counts_to_values({"2026-11-26": 1500}, days, 1000) == [None, 1.5, 0]
+    assert map_counts_to_values({"2026-11-26": 1500}, days) == [None, 1500, 0]
+    assert [map_value_to_unit(v, "kloc") for v in (None, 1500, 0)] == [None, 1.5, 0]
     assert map_counts_to_values({}, days) == [None, None, None]
 
 
@@ -745,3 +754,115 @@ def test_messages_are_blank_on_days_whose_transcripts_claude_code_has_deleted(
     by_key = {line["key"]: line for line in lines}
     assert by_key["msg_all"]["values"] == [None, 0, 0]
     assert by_key["q_typed"]["values"] == [1, 0, 0], "other sources keep their history"
+
+
+def add_message(c: sqlite3.Connection, message_id: int, at: int) -> None:
+    c.execute(
+        "INSERT INTO messages (id, created_at, from_conversation, from_handle, kind, body) "
+        "VALUES (?, ?, ?, 'sam', 'info', 'x')",
+        (message_id, at, USER_CONVERSATION),
+    )
+    c.execute(
+        "INSERT INTO message_recipients (message_id, conversation_id, handle) VALUES (?, 'c-aide', 'aide')",
+        (message_id,),
+    )
+
+
+def recorded(c: sqlite3.Connection, key: str) -> dict[str, tuple[float, int]]:
+    rows = c.execute("SELECT day, value, frozen FROM daily_stats WHERE line_key = ?", (key,))
+    return {str(day): (float(value), int(frozen)) for day, value, frozen in rows}
+
+
+def record(c: sqlite3.Connection, now: int, prs: PrCache | None = None, oldest_transcript_at: int | None = 0) -> None:
+    stats = count_stats(c, CONFIG, now, PromptReader().read, lambda _: prs or PrCache())
+    with transaction(c):
+        record_daily_stats(c, CONFIG, stats, now, oldest_transcript_at)
+
+
+def test_a_day_freezes_an_hour_after_it_ends_and_a_frozen_day_is_never_written_again(conn: sqlite3.Connection) -> None:
+    with transaction(conn):
+        add_tab(conn, "aide", "t-aide")
+        add_message(conn, 1, T0 + HOUR)
+        add_item(conn, answer="mine", answered_at=T0 + HOUR)
+    record(conn, T0 + DAY + HOUR // 2)
+    assert recorded(conn, "q_typed") == {"2026-11-26": (1, 0), "2026-11-27": (0, 0)}, "the day ended under an hour ago"
+    record(conn, T0 + DAY + 2 * HOUR)
+    assert recorded(conn, "q_typed") == {"2026-11-26": (1, 1), "2026-11-27": (0, 0)}
+    with transaction(conn):
+        add_item(conn, answer="late", answered_at=T0 + 2 * HOUR)
+        add_item(conn, answer="today", answered_at=T0 + DAY + HOUR)
+    record(conn, T0 + DAY + 3 * HOUR)
+    assert recorded(conn, "q_typed") == {"2026-11-26": (1, 1), "2026-11-27": (1, 0)}, "only today is written again"
+
+
+def test_backfill_writes_messages_only_after_the_oldest_transcript_and_prs_only_after_a_github_read(
+    conn: sqlite3.Connection,
+) -> None:
+    with transaction(conn):
+        add_tab(conn, "aide", "t-aide")
+        for n in range(3):
+            add_message(conn, n + 1, T0 + n * DAY + HOUR)
+            add_item(conn, answer="mine", answered_at=T0 + n * DAY + HOUR)
+    now = T0 + 2 * DAY + 5 * HOUR
+    record(conn, now, oldest_transcript_at=None)
+    assert recorded(conn, "msg_all") == {}, "no transcript on disk: Messages are not written"
+    record(conn, now, oldest_transcript_at=T0 + DAY + HOUR)
+    assert recorded(conn, "msg_all") == {"2026-11-28": (1, 0)}, "11-27 may have lost a deleted transcript's prompts"
+    assert recorded(conn, "q_typed") == {"2026-11-26": (1, 1), "2026-11-27": (1, 1), "2026-11-28": (1, 0)}
+    assert recorded(conn, "pr_opened") == {}, "no GitHub read yet: blank, not 0"
+    pr = OwnerPr(created_at=T0 + HOUR, merged_at=T0 + DAY + HOUR, closed_at=T0 + DAY + HOUR, loc=1200)
+    record(conn, now, PrCache({"o/r#1": pr}, fetched_at=T0 + DAY + 2 * HOUR))
+    assert recorded(conn, "pr_opened") == {"2026-11-26": (1, 1), "2026-11-27": (0, 0), "2026-11-28": (0, 0)}
+    assert recorded(conn, "loc_merged") == {"2026-11-27": (1200, 0), "2026-11-28": (0, 0)}, "read before 11-27 ended"
+
+
+def stats_page_data(state: DashboardState) -> dict[str, Any]:
+    page = state.stats_page()
+    return json.loads(page.split("const DATA = ", 1)[1].split(";\n", 1)[0])
+
+
+class OnePr:
+    def view(self, config: Config, since: int, now: int) -> PrCache:
+        return PrCache({"o/r#1": OwnerPr(T0 + HOUR, None, None, 10)}, fetched_at=T0 + DAY + 2 * HOUR)
+
+
+def test_with_stats_from_db_the_page_reads_only_the_table_and_off_it_counts_the_sources(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, virtual_clock: Any
+) -> None:
+    projects = tmp_path / "projects"
+    (projects / "p").mkdir(parents=True)
+    transcript = projects / "p" / "c.jsonl"
+    transcript.write_bytes(b"")
+    os.utime(transcript, (T0 / 1000, T0 / 1000))
+    monkeypatch.setenv("BRIDGE_CLAUDE_PROJECTS_DIR", str(projects))
+    with connect(db_path()) as c, transaction(c):
+        add_tab(c, "aide", "t-aide")
+        add_message(c, 1, T0 + HOUR)
+        add_message(c, 2, T0 + DAY + HOUR)
+    monkeypatch.setattr("bridge.serve.now_ms", lambda: T0 + DAY + 3 * HOUR)
+    state = DashboardState(replace(CONFIG, stats_from_db=True))
+    state._prs = OnePr()  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    state.record_stats_once()
+
+    def unread(*_: object) -> Any:
+        raise AssertionError("the page read a source")
+
+    monkeypatch.setattr(owner_stats, "find_transcripts", unread)
+    monkeypatch.setattr(owner_stats, "count_dashboard_messages", unread)
+    state._prs = unread  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    with connect(db_path()) as c, transaction(c):
+        add_message(c, 3, T0 + DAY + 2 * HOUR)
+    data = stats_page_data(state)
+    by_key = {line["key"]: line for line in data["lines"]}
+    assert data["days"] == ["2026-11-26", "2026-11-27"]
+    assert by_key["msg_all"]["values"] == [1, 1], "the message sent after the recording waits for the next one"
+    assert by_key["pr_opened"]["values"] == [1, 0]
+    assert by_key["loc_written"]["values"] == [0.01, 0]
+    assert data["github"]["fetched_at"] == T0 + DAY + 2 * HOUR
+    monkeypatch.setattr(owner_stats, "count_dashboard_messages", count_dashboard_messages)
+    monkeypatch.setattr(owner_stats, "find_transcripts", find_transcripts)
+    off = DashboardState(CONFIG)
+    off._prs = OnePr()  # pyright: ignore[reportPrivateUsage, reportAttributeAccessIssue]
+    monkeypatch.setattr("bridge.serve.map_daily_stats_to_page", unread)
+    by_key = {line["key"]: line for line in stats_page_data(off)["lines"]}
+    assert by_key["msg_all"]["values"] == [1, 2]

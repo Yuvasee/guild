@@ -1085,6 +1085,18 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE conversations ADD COLUMN owner_reply_lines INTEGER;
     """,
+    # Each /stats line's value per day, as counted; a frozen day is never written again, so a source that later
+    # loses its old records cannot change it.
+    """
+    CREATE TABLE daily_stats (
+        day TEXT NOT NULL,
+        line_key TEXT NOT NULL,
+        value REAL NOT NULL,
+        recorded_at INTEGER NOT NULL,
+        frozen INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, line_key)
+    );
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

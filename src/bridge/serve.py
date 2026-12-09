@@ -139,7 +139,16 @@ from bridge.issue_sync import LinearError, run_issue_sync
 from bridge.leads import is_conversation_locked
 from bridge.notify import release_urgent_notice, show_notification, take_next_urgent_notice
 from bridge.outage import FailureSpell, LoopStalls, OutageNotices
-from bridge.owner_stats import PR_CACHE_FILE, PromptReader, PrStore, map_db_to_stats
+from bridge.owner_stats import (
+    PR_CACHE_FILE,
+    PromptReader,
+    PrStore,
+    count_stats,
+    find_oldest_transcript_at,
+    map_daily_stats_to_page,
+    map_db_to_stats,
+    record_daily_stats,
+)
 from bridge.page_download import convert_page_to_download, convert_page_to_downloadable
 from bridge.pages import (
     Page,
@@ -301,6 +310,7 @@ TREE_EVERY_S = 10
 WORKTREE_EVERY_S = 30
 ACTIVITY_EVERY_S = 10
 NOTIFY_EVERY_S = 10
+STATS_EVERY_S = 1800
 RESOLVED_SHOWN_FOR_MS = 7 * 24 * 3_600_000
 DRIVER_WINDOW_MS = 12 * 3_600_000
 MAX_POST_BYTES = 65_536
@@ -360,6 +370,8 @@ def serve(config: Config, port: int) -> None:
         state.start_loop("collect_remotes_forever", state.collect_remotes_once, REMOTE_EVERY_S)
     if config.shadow_filter:
         state.start_loop("shadow_filter_forever", state.shadow_filter_once, SHADOW_EVERY_S)
+    if config.stats_from_db:
+        state.start_loop("record_stats_forever", state.record_stats_once, STATS_EVERY_S)
     if config.worker_host:
         start_worker_api(config)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
@@ -417,6 +429,8 @@ LOOP_STALL_AFTER_MIN = {
     "sync_issues_forever": 45,
     "check_disk_forever": 180,
     "check_quota_forever": 10,
+    # Every 30 min; the first round reads every transcript.
+    "record_stats_forever": 90,
 }
 """Minutes a loop may go without finishing a round before its stall is told, by its cadence (*_EVERY_S)."""
 LOOP_STALLED = (
@@ -466,6 +480,19 @@ class DashboardState:
         self._github: Callable[[list[str]], str] = run_gh
         self._prompts = PromptReader()
         self._prs = PrStore(state_dir() / PR_CACHE_FILE)
+        self._stats_sources: dict[str, object] = {
+            "github": {
+                "fetched_at": None,
+                "error": None,
+                "incomplete": None,
+                "write_error": None,
+                "loading": True,
+                "prs": 0,
+            },
+            "transcripts": 0,
+            "agent_typed": {"since": None, "left_out": 0},
+        }
+        """What the last stats recording read from GitHub and the transcripts; the page header shows it."""
         self.pinpoint_secret = secrets.token_urlsafe(32)
 
     def snapshot(self) -> dict[str, object]:
@@ -492,16 +519,29 @@ class DashboardState:
     def stats_page(self) -> str:
         now = now_ms()
         with self._connection() as conn:
-            stats = map_db_to_stats(
-                conn,
-                self.config,
-                now,
-                self._prompts.read,
-                lambda since: self._prs.view(self.config, since, now),
-            )
+            if self.config.stats_from_db:
+                stats = map_daily_stats_to_page(conn, self.config, now, self._stats_sources)
+            else:
+                stats = map_db_to_stats(
+                    conn,
+                    self.config,
+                    now,
+                    self._prompts.read,
+                    lambda since: self._prs.view(self.config, since, now),
+                )
         stats["skipped_records"] = self._prompts.skipped
         template = files("bridge").joinpath("web/stats.html").read_text()
         return template.replace(STATS_PLACEHOLDER, json.dumps(stats).replace("</", "<\\/"), 1)
+
+    def record_stats_once(self) -> None:
+        now = now_ms()
+        with self._connection() as conn:
+            stats = count_stats(
+                conn, self.config, now, self._prompts.read, lambda since: self._prs.view(self.config, since, now)
+            )
+            with transaction(conn):
+                record_daily_stats(conn, self.config, stats, now, find_oldest_transcript_at())
+        self._stats_sources = {key: stats[key] for key in ("github", "transcripts", "agent_typed")}
 
     def page_response(self, path: str) -> tuple[int, str | None, str, bytes]:
         """Status, redirect target, content type and body for /p/<slug>: the page's own local files, never a hosted
