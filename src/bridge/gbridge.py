@@ -9,13 +9,17 @@ import contextlib
 import fcntl
 import fnmatch
 import http.client
+import io
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -465,6 +469,8 @@ def read_guard_checkouts(
             entry = {**facts, "dir": directory, "real_root": real_root}
             if facts["branch"] and _PUSH_RE.search(command):
                 entry["empty_diffs"] = read_empty_diffs(directory, facts["branch"])
+                if lint := read_workflow_lint(directory, facts["branch"]):
+                    entry["workflow_lint"] = lint
             # As may_need_guard reads it: the shell runs gh pr cr""eate as gh pr create.
             plain = _QUOTING_RE.sub("", command.replace("\\\n", ""))
             if PR_CREATE_RE.search(plain) and (changed := read_changed_files(directory)) is not None:
@@ -507,6 +513,45 @@ def read_empty_diffs(directory: str, branch: str) -> list[str]:
                 kept.append(f"{meta}\0{path}\0")
         diffs.append("".join(kept))
     return diffs
+
+
+def read_workflow_lint(directory: str, branch: str) -> str:
+    """bridge.workflow_lint on this host: actionlint's first lines for the workflow files the branch changes, run in
+    the .github folder as pushed; "" when none changed, actionlint is missing or passes."""
+    listed = run_local_git(directory, "rev-list", "--boundary", branch, "--not", "--remotes")
+    if listed is None or listed.returncode != 0 or not listed.stdout:
+        return ""
+    bases = [line[1:] for line in listed.stdout.splitlines() if line.startswith("-")] or [EMPTY_TREE]
+    changed: set[str] | None = None
+    for base in bases:
+        done = run_local_git(directory, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, branch)
+        if done is None or done.returncode != 0:
+            return ""
+        paths = {
+            p
+            for p in done.stdout.split("\0")
+            if os.path.dirname(p) == ".github/workflows" and p.endswith((".yml", ".yaml"))
+        }
+        changed = paths if changed is None else changed & paths
+    if not changed or shutil.which("actionlint") is None:
+        return ""
+    try:
+        archive = subprocess.run(
+            ["git", "-C", directory, "archive", branch, ".github"], capture_output=True, timeout=LOCAL_GIT_TIMEOUT_S
+        )
+        if archive.returncode != 0:
+            return ""
+        with tempfile.TemporaryDirectory() as scratch:
+            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                tar.extractall(scratch, filter="data")
+            done = subprocess.run(
+                ["actionlint", "-no-color", *sorted(changed)], cwd=scratch, capture_output=True, text=True, timeout=5
+            )
+    except (OSError, subprocess.SubprocessError, tarfile.TarError):
+        return ""
+    if done.returncode == 0:
+        return ""
+    return "\n".join((done.stdout or done.stderr).strip().splitlines()[:8])
 
 
 def read_changed_files(directory: str) -> list[str] | None:

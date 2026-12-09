@@ -2177,10 +2177,18 @@ def _check_pre_tool_use(
             else find_host_new_empty_files(targets, host_checkout.checkouts)
         ):
             return _deny(map_empty_files_to_denial(empty))
-        if host_checkout is None and config.actionlint_on_push:
-            from bridge.workflow_lint import find_workflow_lint_errors, map_workflow_lint_errors_to_denial
+        if config.actionlint_on_push:
+            from bridge.workflow_lint import (
+                find_host_workflow_lint_errors,
+                find_workflow_lint_errors,
+                map_workflow_lint_errors_to_denial,
+            )
 
-            if lint_errors := find_workflow_lint_errors(targets):
+            if lint_errors := (
+                find_workflow_lint_errors(targets)
+                if host_checkout is None
+                else find_host_workflow_lint_errors(targets, host_checkout.checkouts)
+            ):
                 return _deny(map_workflow_lint_errors_to_denial(lint_errors))
     all_targets = add_merge_base_targets(conn, targets)
     conflicts = find_conflicts(conn, all_targets, _str(payload, "session_id"))

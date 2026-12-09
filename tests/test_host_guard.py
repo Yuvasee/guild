@@ -1531,3 +1531,62 @@ def test_a_host_push_whose_empty_files_git_could_not_list_is_refused(tmp_path: P
     assert find_host_new_empty_files([push], (checkout,)) == [
         "(the host could not list this push's new files: git failed there)"
     ]
+
+
+def _fake_actionlint(monkeypatch: pytest.MonkeyPatch, directory: Path, body: str) -> None:
+    directory.mkdir()
+    (directory / "actionlint").write_text(f"#!/bin/sh\n{body}\n")
+    (directory / "actionlint").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+
+
+def _workflow_branch(checkout: Path, files: dict[str, str]) -> None:
+    _git(checkout, "checkout", "-q", "-b", "feat/x")
+    _git(checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+    for name, text in files.items():
+        (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / name).write_text(text)
+    _git(checkout, "add", "--", *files)
+    _git(checkout, "commit", "-q", "-m", "workflows")
+
+
+def test_a_host_push_of_a_workflow_actionlint_rejects_is_refused_only_with_the_key_on(
+    bridge_env: BridgeEnv, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "gbridge"
+    home.mkdir()
+    checkout = _repo(tmp_path / "web")
+    _workflow_branch(checkout, {".github/workflows/ci.yml": "on: [push\n"})
+    _fake_actionlint(monkeypatch, tmp_path / "fakebin", 'echo "$2:1:1: bad yaml"; exit 1')
+    bridge_env.env["PATH"] = os.environ["PATH"]
+    off = _host_push_verdict(bridge_env, monkeypatch, home, checkout)
+    with Path(bridge_env.env["BRIDGE_CONFIG"]).open("a") as config:
+        config.write("actionlint_on_push = true\n")
+
+    refused = _host_push_verdict(bridge_env, monkeypatch, home, checkout)
+
+    assert off == ""
+    assert (
+        ".github/workflows/ci.yml:1:1: bad yaml"
+        in json.loads(refused)["hookSpecificOutput"]["permissionDecisionReason"]
+    )
+
+
+def test_the_host_reads_actionlint_in_the_pushed_github_folder_and_skips_other_files_or_a_missing_actionlint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    checkout = _repo(tmp_path / "web")
+    _workflow_branch(
+        checkout,
+        {".github/actionlint.yaml": "self-hosted-runner:\n", ".github/workflows/ci.yml": "on: push\n", "a.yml": "x\n"},
+    )
+    _fake_actionlint(
+        monkeypatch, tmp_path / "fakebin", 'test -f .github/actionlint.yaml && echo "saw config $2"; exit 1'
+    )
+
+    assert gbridge.read_workflow_lint(str(checkout), "feat/x") == "saw config .github/workflows/ci.yml"
+    _git(checkout, "mv", ".github/workflows/ci.yml", ".github/workflows/build.yml")
+    _git(checkout, "commit", "-q", "-m", "renamed")
+    assert gbridge.read_workflow_lint(str(checkout), "feat/x") == "saw config .github/workflows/build.yml"
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert gbridge.read_workflow_lint(str(checkout), "feat/x") == ""

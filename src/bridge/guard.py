@@ -202,6 +202,8 @@ class HostCheckout:
     """For a git checkout or restore: up to 5 tracked files with uncommitted changes, () if clean, None if unread."""
     changed_files: tuple[str, ...] | None = None
     """For a gh pr create: the files a PR from it would change since the default branch; None if unread."""
+    workflow_lint: str = ""
+    """For a push: what actionlint said of the workflow files the branch changes; "" when it passed or did not run."""
 
 
 @dataclass(frozen=True)

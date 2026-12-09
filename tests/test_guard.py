@@ -684,3 +684,22 @@ def test_the_workflow_check_passes_when_actionlint_is_missing(
         push = map_command_to_targets("git push", str(web))
 
         assert find_workflow_lint_errors(push) is None
+
+
+def test_a_renamed_and_edited_workflow_is_checked_inside_the_pushed_github_folder(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, outside_pytest: Path
+) -> None:
+    fake = _fake_actionlint(outside_pytest / "bin", 'test -f .github/actionlint.yaml && echo "$2 with config"; exit 1')
+    bridge_env.env["PATH"] = f"{fake}{os.pathsep}{bridge_env.env['PATH']}"
+    with Path(bridge_env.env["BRIDGE_CONFIG"]).open("a") as config:
+        config.write("actionlint_on_push = true\n")
+    web = repo(outside_pytest / "web")
+    old = "name: old\n" * 20
+    _commit(web, {".github/actionlint.yaml": "x: 1\n", ".github/workflows/old.yml": old}, "base")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/feat/x", "HEAD"], cwd=web, check=True)
+    subprocess.run(["git", "mv", ".github/workflows/old.yml", ".github/workflows/new.yml"], cwd=web, check=True)
+    _commit(web, {".github/workflows/new.yml": old + "on: [push\n"}, "rename and edit")
+
+    refused = _denial(_run_guard(bridge_env, Pair(bridge_env, spawn_process).a, "conv-a", "git push", web))
+
+    assert refused is not None and ".github/workflows/new.yml with config" in refused

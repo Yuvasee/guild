@@ -124,7 +124,10 @@ def map_json_to_host_checkouts(raw: object, git: object, cwd: str) -> list[HostC
                 if isinstance(raw_changed, list)
                 else None
             )
-            found.append(HostCheckout(directory, facts, real_root, empty, listed, changed))
+            lint = data.get("workflow_lint")
+            found.append(
+                HostCheckout(directory, facts, real_root, empty, listed, changed, lint if isinstance(lint, str) else "")
+            )
     return found
 
 
