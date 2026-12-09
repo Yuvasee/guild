@@ -28,7 +28,8 @@ def test_a_served_doc_gets_the_shared_style_once_after_the_viewer() -> None:
     served = convert_doc_to_viewable(DOC).decode()
     assert served.count(f'id="{DOC_STYLE_ID}"') == 1
     assert served.index(f'id="{VIEW_ID}"') < served.index(f'id="{DOC_STYLE_ID}"') < served.index("<h2")
-    assert "</script" not in build_doc_style().removesuffix("</script>").split('<script data-bridge-added="style">')[1]
+    style = build_doc_style()
+    assert style.count("</script") == style.count("<script"), "no script text closes its own tag early"
     assert not re.search(r"<script[^>]+src=", served), "the highlighter loads from the script, only for code blocks"
 
 
