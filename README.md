@@ -501,7 +501,7 @@ Full usage and flags: [docs/commands.md](docs/commands.md), or `<command> --help
 | [`guild capacity`](docs/commands.md#guild-capacity) | a dry run of the capacity signal: who has room for planned work now, why, what to suggest |
 | [`guild batch`](docs/commands.md#guild-batch) | show or change how mail batches for an idle tab: `on`, `off`, or `set --minutes M --messages N`; serve follows within 30 s |
 | [`guild stats week`](docs/commands.md#guild-stats-week) | PRs merged and their commits, and a rough count of the owner not understanding, for a weekly report |
-| [`guild stats record`](docs/commands.md#guild-stats-record) | Per-day token counts, as JSON on stdin, written to the stats page's record |
+| [`guild stats record-tokens`](docs/commands.md#guild-stats-record-tokens) | Per-day token counts, as JSON on stdin, written to the stats page's record |
 | **`guild` · Comments on PRs and issues** | |
 | [`guild comment small`](docs/commands.md#guild-comment-small) | a small one (typo, rename, factual question) you handled |
 | [`guild comment draft`](docs/commands.md#guild-comment-draft) | a substantive one: your draft reply and plan go to the owner, who chooses; bridge posts after |

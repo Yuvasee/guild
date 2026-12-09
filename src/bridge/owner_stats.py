@@ -1019,29 +1019,29 @@ def map_daily_stats_to_page(
     lines = list_stats_lines(conn, config)
     for line in lines:
         line["values"] = [map_value_to_shown(recorded.get((day, str(line["key"]))), str(line["unit"])) for day in days]
-    lines += list_token_lines(recorded, days)
+    lines += map_daily_stats_to_token_lines(recorded, days)
     return {"days": days, "lines": lines, "author": config.review_author, **page_header}
 
 
-TOKEN_KINDS = ("input", "cache_write", "cache_read", "output")
+TOKEN_KINDS = ("input", "cache_creation", "cache_read", "output")
 """New input, cache writes and output are the new tokens; cache reads are context sent again."""
-_PROVIDER_RE = re.compile(r"[a-z][a-z0-9-]{0,30}")
+_ENGINE_RE = re.compile(r"[a-z][a-z0-9-]{0,30}")
 _MODEL_RE = re.compile(r"[\w.:@/-]{1,100}")
 
 
 @dataclass(frozen=True)
 class DayTokens:
-    """One provider's and model's tokens on one day, as `guild stats record` reads them."""
+    """One engine's and model's tokens on one day, as `guild stats record-tokens` reads them."""
 
     day: str
-    provider: str
+    engine: str
     model: str
     counts: tuple[int, int, int, int]
     """In TOKEN_KINDS order."""
 
 
 def map_json_to_day_tokens(text: str) -> list[DayTokens]:
-    """A JSON list of {day, provider, model, input, cache_write, cache_read, output}; ValueError says what is wrong."""
+    """A JSON list of {day, engine, model, input, cache_creation, cache_read, output}; ValueError says what is wrong."""
     try:
         raw: Any = json.loads(text)
     except ValueError as exc:
@@ -1054,15 +1054,15 @@ def map_json_to_day_tokens(text: str) -> list[DayTokens]:
         if not isinstance(item, dict):
             raise ValueError(f"item {n}: not an object")
         row = cast(dict[str, Any], item)
-        day, provider, model = row.get("day"), row.get("provider"), row.get("model")
+        day, engine, model = row.get("day"), row.get("engine"), row.get("model")
         if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
             raise ValueError(f"item {n}: day must be YYYY-MM-DD")
         try:
             datetime.strptime(day, "%Y-%m-%d")
         except ValueError as exc:
             raise ValueError(f"item {n}: no such day {day}") from exc
-        if not isinstance(provider, str) or not _PROVIDER_RE.fullmatch(provider):
-            raise ValueError(f"item {n}: provider must be a lowercase name, such as claude or codex")
+        if not isinstance(engine, str) or not _ENGINE_RE.fullmatch(engine):
+            raise ValueError(f"item {n}: engine must be a lowercase name, such as claude or codex")
         if not isinstance(model, str) or not _MODEL_RE.fullmatch(model):
             raise ValueError(f"item {n}: model must be a name without spaces")
         counts: list[int] = []
@@ -1071,21 +1071,21 @@ def map_json_to_day_tokens(text: str) -> list[DayTokens]:
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError(f"item {n}: {kind} must be a whole number, 0 or more")
             counts.append(value)
-        if (day, provider, model) in seen:
-            raise ValueError(f"item {n}: {day} {provider} {model} comes twice")
-        seen.add((day, provider, model))
-        found.append(DayTokens(day, provider, model, (counts[0], counts[1], counts[2], counts[3])))
+        if (day, engine, model) in seen:
+            raise ValueError(f"item {n}: {day} {engine} {model} comes twice")
+        seen.add((day, engine, model))
+        found.append(DayTokens(day, engine, model, (counts[0], counts[1], counts[2], counts[3])))
     return found
 
 
 def record_daily_tokens(
-    conn: sqlite3.Connection, config: Config, found: list[DayTokens], now: int
+    conn: sqlite3.Connection, config: Config, day_tokens: list[DayTokens], now: int
 ) -> tuple[list[str], list[str]]:
     """Each day given replaces that day's token rows: the input is whole for its days. A day freezes, as Messages do,
     an hour after it ends; a frozen day is left as it is. Returns the days written and the frozen days left."""
     zone = map_config_to_zone(config)
     by_day: dict[str, list[DayTokens]] = {}
-    for item in found:
+    for item in day_tokens:
         by_day.setdefault(item.day, []).append(item)
     frozen_days = {
         str(r[0])
@@ -1101,7 +1101,7 @@ def record_daily_tokens(
         conn.executemany(
             "INSERT INTO daily_stats (day, line_key, value, recorded_at, frozen) VALUES (?, ?, ?, ?, ?)",
             [
-                (day, f"tokens:{item.provider}:{item.model}:{kind}", float(value), now, int(frozen))
+                (day, f"tokens:{item.engine}:{item.model}:{kind}", float(value), now, int(frozen))
                 for item in items
                 for kind, value in zip(TOKEN_KINDS, item.counts, strict=True)
             ],
@@ -1110,29 +1110,29 @@ def record_daily_tokens(
     return written, sorted(frozen_days & set(by_day))
 
 
-def list_token_lines(recorded: dict[tuple[str, str], float], days: list[str]) -> list[dict[str, object]]:
-    """The Tokens group from the token rows: new tokens in all, output, cache reads, then new tokens per provider and
+def map_daily_stats_to_token_lines(recorded: dict[tuple[str, str], float], days: list[str]) -> list[dict[str, object]]:
+    """The Tokens group from the token rows: new tokens in all, output, cache reads, then new tokens per engine and
     per model. A day with no token row is blank."""
     sums: dict[str, Counter[str]] = {
         "tokens_new": Counter(),
         "tokens_output": Counter(),
         "tokens_cache_read": Counter(),
     }
-    providers: set[str] = set()
+    engines: set[str] = set()
     models: set[tuple[str, str]] = set()
     recorded_days: set[str] = set()
     for (day, key), value in recorded.items():
         if not key.startswith("tokens:"):
             continue
-        _, provider, *model_parts, kind = key.split(":")
+        _, engine, *model_parts, kind = key.split(":")
         model = ":".join(model_parts)
         recorded_days.add(day)
-        providers.add(provider)
-        models.add((provider, model))
+        engines.add(engine)
+        models.add((engine, model))
         if kind == "cache_read":
             sums["tokens_cache_read"][day] += int(value)
             continue
-        for line_key in ("tokens_new", f"tokens_new:{provider}", f"tokens_new:{provider}:{model}"):
+        for line_key in ("tokens_new", f"tokens_new:{engine}", f"tokens_new:{engine}:{model}"):
             sums.setdefault(line_key, Counter())[day] += int(value)
         if kind == "output":
             sums["tokens_output"][day] += int(value)
@@ -1142,7 +1142,7 @@ def list_token_lines(recorded: dict[tuple[str, str], float], days: list[str]) ->
         ("tokens_new", "new tokens", True),
         ("tokens_output", "Output", False),
         ("tokens_cache_read", "Cache reads", False),
-        *((f"tokens_new:{p}", f"{p.capitalize()}: new tokens", False) for p in sorted(providers)),
+        *((f"tokens_new:{p}", f"{p.capitalize()}: new tokens", False) for p in sorted(engines)),
         *((f"tokens_new:{p}:{m}", f"{m}: new tokens", False) for p, m in sorted(models)),
     ]
     return [

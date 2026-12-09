@@ -482,9 +482,9 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=7, help="how many days back (default 7)")
     p.set_defaults(func=cmd_stats_week)
     p = stats_sub.add_parser(
-        "record", help="write per-day token counts, given as JSON on stdin, to the stats page's record"
+        "record-tokens", help="write per-day token counts, given as JSON on stdin, to the stats page's record"
     )
-    p.set_defaults(func=cmd_stats_record)
+    p.set_defaults(func=cmd_stats_record_tokens)
 
     p = sub.add_parser("dream", help="the night's dreams, in parallel and detached; default: config dream_leads")
     p.add_argument("leads", nargs="*", help="lead names, the assistant's handle, or all; none means config dream_leads")
@@ -745,13 +745,13 @@ def cmd_stats_week(args: argparse.Namespace, conn: sqlite3.Connection, config: C
     return 0
 
 
-def cmd_stats_record(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+def cmd_stats_record_tokens(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     try:
-        found = map_json_to_day_tokens(sys.stdin.read())
+        day_tokens = map_json_to_day_tokens(sys.stdin.read())
     except ValueError as exc:
-        raise UsageError(f"guild stats record: {exc}") from exc
+        raise UsageError(f"guild stats record-tokens: {exc}") from exc
     with transaction(conn):
-        written, frozen = record_daily_tokens(conn, config, found, now_ms())
+        written, frozen = record_daily_tokens(conn, config, day_tokens, now_ms())
     print(f"recorded {len(written)} days" + (f"; {len(frozen)} frozen days left as they were" if frozen else ""))
     return 0
 

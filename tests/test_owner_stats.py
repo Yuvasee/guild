@@ -13,7 +13,7 @@ import pytest
 from bridge import owner_stats
 from bridge.agent_typing import map_text_to_hash
 from bridge.board import USER_CONVERSATION
-from bridge.cli_guild import cmd_stats_record, parse_args
+from bridge.cli_guild import cmd_stats_record_tokens, parse_args
 from bridge.config import Config, db_path
 from bridge.db import connect, transaction
 from bridge.gh_quota import CoreQuota
@@ -904,7 +904,7 @@ def test_the_page_texts_say_how_its_numbers_are_read_with_the_setting_on_and_off
 
 
 def tokens_json(*rows: Mapping[str, object]) -> str:
-    return json.dumps([{"input": 1, "cache_write": 2, "cache_read": 3, "output": 4, **row} for row in rows])
+    return json.dumps([{"input": 1, "cache_creation": 2, "cache_read": 3, "output": 4, **row} for row in rows])
 
 
 @pytest.mark.parametrize(
@@ -912,15 +912,15 @@ def tokens_json(*rows: Mapping[str, object]) -> str:
     [
         ("{", "not JSON"),
         ('{"day": "2026-11-26"}', "a JSON list"),
-        (tokens_json({"day": "11/26", "provider": "claude", "model": "m"}), "YYYY-MM-DD"),
-        (tokens_json({"day": "2026-02-30", "provider": "claude", "model": "m"}), "no such day"),
-        (tokens_json({"day": "2026-11-26", "provider": "Claude", "model": "m"}), "provider"),
-        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "a b"}), "model"),
-        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "m", "output": -1}), "output must be"),
-        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "m", "input": True}), "input must be"),
-        (tokens_json({"day": "2026-11-26", "provider": "claude", "model": "m", "cache_read": 1.5}), "cache_read"),
+        (tokens_json({"day": "11/26", "engine": "claude", "model": "m"}), "YYYY-MM-DD"),
+        (tokens_json({"day": "2026-02-30", "engine": "claude", "model": "m"}), "no such day"),
+        (tokens_json({"day": "2026-11-26", "engine": "Claude", "model": "m"}), "engine"),
+        (tokens_json({"day": "2026-11-26", "engine": "claude", "model": "a b"}), "model"),
+        (tokens_json({"day": "2026-11-26", "engine": "claude", "model": "m", "output": -1}), "output must be"),
+        (tokens_json({"day": "2026-11-26", "engine": "claude", "model": "m", "input": True}), "input must be"),
+        (tokens_json({"day": "2026-11-26", "engine": "claude", "model": "m", "cache_read": 1.5}), "cache_read"),
         (
-            tokens_json(*[{"day": "2026-11-26", "provider": "claude", "model": "m"}] * 2),
+            tokens_json(*[{"day": "2026-11-26", "engine": "claude", "model": "m"}] * 2),
             "2026-11-26 claude m comes twice",
         ),
     ],
@@ -935,7 +935,7 @@ def record_tokens(
 ) -> str:
     monkeypatch.setattr("sys.stdin", io.StringIO(text))
     monkeypatch.setattr("bridge.cli_guild.now_ms", lambda: now)
-    assert cmd_stats_record(parse_args(["stats", "record"]), c, CONFIG) == 0
+    assert cmd_stats_record_tokens(parse_args(["stats", "record-tokens"]), c, CONFIG) == 0
     return capsys.readouterr().out.strip()
 
 
@@ -943,19 +943,19 @@ def test_recorded_tokens_replace_their_day_until_it_freezes_and_a_frozen_day_is_
     conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     first = tokens_json(
-        {"day": "2026-11-26", "provider": "claude", "model": "opus"},
-        {"day": "2026-11-26", "provider": "codex", "model": "gpt"},
+        {"day": "2026-11-26", "engine": "claude", "model": "opus"},
+        {"day": "2026-11-26", "engine": "codex", "model": "gpt"},
     )
     assert record_tokens(conn, monkeypatch, capsys, first, T0 + DAY + HOUR // 2) == "recorded 1 days"
     keys = {str(r[0]) for r in conn.execute("SELECT line_key FROM daily_stats WHERE frozen = 0")}
     assert len(keys) == 8 and "tokens:codex:gpt:cache_read" in keys
-    again = tokens_json({"day": "2026-11-26", "provider": "claude", "model": "opus", "output": 40})
+    again = tokens_json({"day": "2026-11-26", "engine": "claude", "model": "opus", "output": 40})
     record_tokens(conn, monkeypatch, capsys, again, T0 + DAY + 2 * HOUR)
     rows = dict(conn.execute("SELECT line_key, value FROM daily_stats WHERE frozen = 1"))
     assert len(rows) == 4 and rows["tokens:claude:opus:output"] == 40, "the day's input is whole: codex's rows went"
     later = tokens_json(
-        {"day": "2026-11-26", "provider": "claude", "model": "opus", "output": 99},
-        {"day": "2026-11-27", "provider": "claude", "model": "opus"},
+        {"day": "2026-11-26", "engine": "claude", "model": "opus", "output": 99},
+        {"day": "2026-11-27", "engine": "claude", "model": "opus"},
     )
     out = record_tokens(conn, monkeypatch, capsys, later, T0 + DAY + 3 * HOUR)
     assert out == "recorded 1 days; 1 frozen days left as they were"
@@ -967,7 +967,7 @@ def test_recorded_tokens_replace_their_day_until_it_freezes_and_a_frozen_day_is_
     )
 
 
-def test_the_page_shows_tokens_in_millions_with_folds_per_provider_and_model(conn: sqlite3.Connection) -> None:
+def test_the_page_shows_tokens_in_millions_with_folds_per_engine_and_model(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         add_message(conn, 1, T0 + HOUR)
         record_daily_tokens(
@@ -1006,6 +1006,8 @@ def test_tokens_recorded_before_the_first_message_or_with_no_message_still_show(
         record_daily_tokens(conn, CONFIG, [DayTokens("2026-11-26", "claude", "opus", (1_000_000, 0, 0, 0))], T0)
     data = map_daily_stats_to_page(conn, CONFIG, T0 + 2 * DAY, {})
     assert data["days"] == ["2026-11-26", "2026-11-27", "2026-11-28"]
+    lines = cast(list[dict[str, Any]], data["lines"])
+    assert [line["values"] for line in lines if line["key"] == "tokens_new"] == [[1, None, None]]
     with transaction(conn):
         add_message(conn, 1, T0 + DAY + HOUR)
     data = map_daily_stats_to_page(conn, CONFIG, T0 + 2 * DAY, {})
