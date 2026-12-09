@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 import sqlite3
 import sys
 import time
@@ -270,10 +271,18 @@ def cmd_ask_wait(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
     return 0
 
 
+_NOT_BUILT_RE = re.compile(r"^\s*not built:", re.I | re.M)
+
+
 def cmd_ask_done(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     actor = current_actor(conn, config)
     if problems := find_state_claim_problems(str(args.claim), config.pr_short_names):
         raise UsageError(map_problems_to_refusal(problems))
+    if config.ask_claim_not_built and get_ask(conn, int(args.id)).refs and not _NOT_BUILT_RE.search(str(args.claim)):
+        raise UsageError(
+            f"#{args.id} points at refs, so the claim needs a line starting 'Not built:' that says which items "
+            "of the plan or refs were not built, or 'Not built: none'"
+        )
     if find_reproduced_without_log(str(args.claim)):
         print(
             "warning: the claim says REPRODUCED but cites no log path or URL; save the command's raw output "

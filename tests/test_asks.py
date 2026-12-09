@@ -225,6 +225,46 @@ def write_assistant(env: BridgeEnv, handle: str) -> None:
     config.write_text(config.read_text() + f'assistant_handle = "{handle}"\n')
 
 
+def run_claim_not_built(bridge_env: BridgeEnv, spawn_process: SpawnProcess, key_on: bool) -> Team:
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    write_assistant(bridge_env, "old-b")
+    if key_on:
+        config = bridge_env.root / "config.toml"
+        config.write_text(config.read_text() + "ask_claim_not_built = true\n")
+    for words, extra in (("Ship the plan", ["--ref", "https://x.example/plan"]), ("Reply to the vendor", [])):
+        added = team.guild("ask", "add", "Alex", "--summary", "One line", "--words", words, *extra, pid=team.b)
+        assert added.returncode == 0, added.stderr
+    return team
+
+
+CLAIM_WORDS = "Deployed the plan to the status page"
+
+
+def test_claim_without_not_built_line_passes_when_key_is_off(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = run_claim_not_built(bridge_env, spawn_process, key_on=False)
+    assert team.guild("ask", "done", "1", "--claim", CLAIM_WORDS, pid=team.a).returncode == 0
+
+
+def test_claim_on_ask_with_refs_needs_not_built_line_when_key_is_on(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = run_claim_not_built(bridge_env, spawn_process, key_on=True)
+    refused = team.guild("ask", "done", "1", "--claim", CLAIM_WORDS, pid=team.a)
+    assert refused.returncode == 2 and "Not built: none" in refused.stderr
+    done = team.guild("ask", "done", "1", "--claim", f"{CLAIM_WORDS}\nnot built: none", pid=team.a)
+    assert done.returncode == 0, done.stderr
+
+
+def test_claim_on_ask_without_refs_needs_no_not_built_line_when_key_is_on(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = run_claim_not_built(bridge_env, spawn_process, key_on=True)
+    assert team.guild("ask", "done", "2", "--claim", CLAIM_WORDS, pid=team.a).returncode == 0
+
+
 def test_cli_records_quotes_and_verifies_across_sessions(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0

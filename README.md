@@ -574,6 +574,7 @@ night_words = ["Good night"]  # what you say to end your day and start the night
 compact_at_tokens = 150000    # save keep notes and compact at this context size; 0 (default) is off
 mention_comment_author = false  # a reply to a colleague's PR comment skips the @login ping (default true)
 work_timezone = "Europe/Lisbon"  # your working hours' zone, for daytime-only nudges (default: this Mac's)
+ask_claim_not_built = true    # a done claim on an ask with refs needs a "Not built:" line, or "Not built: none" (default false)
 ```
 
 The rest, including your team's own rules and the keys that keep people's names out of a shared config, are in
