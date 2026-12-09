@@ -58,6 +58,9 @@ GUARD_DEADLINE_S = 12
 GUARD_COMMAND_MAX_CHARS = 200_000
 GLOBS_FILE = "guard-globs.json"
 ROOTS_FILE = "readable-roots.json"
+ACTIONLINT_ON_FILE = "actionlint-on"
+# bridge.workflow_lint's LINT_TIMEOUT_S: under the guard's 12 s alarm, with room for the Mac's answer.
+LINT_TIMEOUT_S = 2
 # A command's cd and git -C directories whose checkouts go with a guard check; more than this are not read.
 GUARD_CHECKOUTS_MAX = 8
 _GITHUB_RE = re.compile(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
@@ -283,6 +286,7 @@ def run_guard(home: Path) -> None:
             return
         save_globs(home, answer.get("globs"))
         save_roots(home, answer.get("roots"))
+        save_actionlint_switch(home, answer.get("actionlint_on_push"))
         output = answer.get("output")
         if isinstance(output, str) and output:
             sys.stdout.write(output)
@@ -469,7 +473,7 @@ def read_guard_checkouts(
             entry = {**facts, "dir": directory, "real_root": real_root}
             if facts["branch"] and _PUSH_RE.search(command):
                 entry["empty_diffs"] = read_empty_diffs(directory, facts["branch"])
-                if lint := read_workflow_lint(directory, facts["branch"]):
+                if lint := read_workflow_lint(home, directory, facts["branch"]):
                     entry["workflow_lint"] = lint
             # As may_need_guard reads it: the shell runs gh pr cr""eate as gh pr create.
             plain = _QUOTING_RE.sub("", command.replace("\\\n", ""))
@@ -515,16 +519,21 @@ def read_empty_diffs(directory: str, branch: str) -> list[str]:
     return diffs
 
 
-def read_workflow_lint(directory: str, branch: str) -> str:
+def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
     """bridge.workflow_lint on this host: actionlint's first lines for the workflow files the branch changes, run in
-    the .github folder as pushed; "" when none changed, actionlint is missing or passes."""
+    the .github folder as pushed beside an empty .git; "" when the Mac's key is off, none changed, actionlint is
+    missing, slow or passes."""
+    if not (home / ACTIONLINT_ON_FILE).exists():
+        return ""
     listed = run_local_git(directory, "rev-list", "--boundary", branch, "--not", "--remotes")
     if listed is None or listed.returncode != 0 or not listed.stdout:
         return ""
     bases = [line[1:] for line in listed.stdout.splitlines() if line.startswith("-")] or [EMPTY_TREE]
     changed: set[str] | None = None
     for base in bases:
-        done = run_local_git(directory, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, branch)
+        done = run_local_git(
+            directory, "diff", "--name-only", "-z", "--no-renames", "--no-relative", "--diff-filter=AM", base, branch
+        )
         if done is None or done.returncode != 0:
             return ""
         paths = {
@@ -535,23 +544,41 @@ def read_workflow_lint(directory: str, branch: str) -> str:
         changed = paths if changed is None else changed & paths
     if not changed or shutil.which("actionlint") is None:
         return ""
+    top = run_local_git(directory, "rev-parse", "--show-toplevel")
+    if top is None or top.returncode != 0:
+        return ""
     try:
         archive = subprocess.run(
-            ["git", "-C", directory, "archive", branch, ".github"], capture_output=True, timeout=LOCAL_GIT_TIMEOUT_S
+            ["git", "-C", top.stdout.strip(), "archive", branch, ".github"],
+            capture_output=True,
+            timeout=LINT_TIMEOUT_S,
         )
         if archive.returncode != 0:
             return ""
         with tempfile.TemporaryDirectory() as scratch:
             with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
                 tar.extractall(scratch, filter="data")
+            os.mkdir(os.path.join(scratch, ".git"))
             done = subprocess.run(
-                ["actionlint", "-no-color", *sorted(changed)], cwd=scratch, capture_output=True, text=True, timeout=5
-            )
+                ["actionlint", "-no-color", *sorted(changed)], cwd=scratch, capture_output=True, text=True,
+                timeout=LINT_TIMEOUT_S,
+            )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        log(home, f"actionlint took over {LINT_TIMEOUT_S}s, so the push's workflow files were not checked")
+        return ""
     except (OSError, subprocess.SubprocessError, tarfile.TarError):
         return ""
     if done.returncode == 0:
         return ""
     return "\n".join((done.stdout or done.stderr).strip().splitlines()[:8])
+
+
+def save_actionlint_switch(home: Path, on: object) -> None:
+    """The Mac's actionlint_on_push, kept from its last answer so a push runs actionlint only when the key is on."""
+    if on is True:
+        (home / ACTIONLINT_ON_FILE).touch()
+    elif on is False:
+        (home / ACTIONLINT_ON_FILE).unlink(missing_ok=True)
 
 
 def read_changed_files(directory: str) -> list[str] | None:
@@ -684,6 +711,7 @@ def run_hook(home: Path, event: str) -> None:
         (home / PENDING_FILE).unlink(missing_ok=True)
         save_globs(home, answer.get("globs"))
         save_roots(home, answer.get("roots"))
+        save_actionlint_switch(home, answer.get("actionlint_on_push"))
         due = answer.get("hint_due")
         if isinstance(due, int):
             write_hint(home, due)

@@ -503,7 +503,10 @@ def test_the_api_says_unchecked_when_the_guard_cannot_stand_for_the_worker(
     own = handle_host_hook(record, load_config(), "PreToolUse", payload, None)
 
     assert gone["checked"] is False and forged["checked"] is False
-    assert own == {"checked": True, "output": "", "globs": list_guard_globs(), "roots": ["/home/dev/web"]}
+    assert own == {
+        "checked": True, "output": "", "globs": list_guard_globs(), "roots": ["/home/dev/web"],
+        "actionlint_on_push": False,
+    }  # fmt: skip
 
     # A gbridge from before checkouts: its cwd is read only when that is the worker's own worktree itself.
     def legacy(cwd: str) -> object:
@@ -1550,43 +1553,55 @@ def _workflow_branch(checkout: Path, files: dict[str, str]) -> None:
     _git(checkout, "commit", "-q", "-m", "workflows")
 
 
-def test_a_host_push_of_a_workflow_actionlint_rejects_is_refused_only_with_the_key_on(
+def test_a_host_push_of_a_workflow_actionlint_rejects_is_refused_and_the_host_runs_nothing_with_the_key_off(
     bridge_env: BridgeEnv, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     home = tmp_path / "gbridge"
     home.mkdir()
     checkout = _repo(tmp_path / "web")
     _workflow_branch(checkout, {".github/workflows/ci.yml": "on: [push\n"})
-    _fake_actionlint(monkeypatch, tmp_path / "fakebin", 'echo "$2:1:1: bad yaml"; exit 1')
+    calls = tmp_path / "calls"
+    _fake_actionlint(monkeypatch, tmp_path / "fakebin", f'echo x >> {calls}; echo "$2:1:1: bad yaml"; exit 1')
     bridge_env.env["PATH"] = os.environ["PATH"]
+    gbridge.save_actionlint_switch(home, False)
     off = _host_push_verdict(bridge_env, monkeypatch, home, checkout)
+    ran_while_off = calls.exists()
     with Path(bridge_env.env["BRIDGE_CONFIG"]).open("a") as config:
         config.write("actionlint_on_push = true\n")
+    gbridge.save_actionlint_switch(home, True)
 
     refused = _host_push_verdict(bridge_env, monkeypatch, home, checkout)
 
-    assert off == ""
+    assert off == "" and not ran_while_off
     assert (
         ".github/workflows/ci.yml:1:1: bad yaml"
         in json.loads(refused)["hookSpecificOutput"]["permissionDecisionReason"]
     )
 
 
-def test_the_host_reads_actionlint_in_the_pushed_github_folder_and_skips_other_files_or_a_missing_actionlint(
+@pytest.mark.real_clock
+def test_the_host_lints_inside_the_pushed_github_folder_from_any_subfolder_and_skips_other_files_or_a_slow_lint(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    home = tmp_path / "gbridge"
+    home.mkdir()
+    gbridge.save_actionlint_switch(home, True)
     checkout = _repo(tmp_path / "web")
     _workflow_branch(
         checkout,
-        {".github/actionlint.yaml": "self-hosted-runner:\n", ".github/workflows/ci.yml": "on: push\n", "a.yml": "x\n"},
+        {".github/actionlint.yaml": "x: 1\n", ".github/workflows/ci.yml": "on: push\n", "sub/a.yml": "x\n"},
     )
-    _fake_actionlint(
-        monkeypatch, tmp_path / "fakebin", 'test -f .github/actionlint.yaml && echo "saw config $2"; exit 1'
-    )
+    fake = 'test -d .git && test -f .github/actionlint.yaml && echo "project $2"; exit 1'
+    _fake_actionlint(monkeypatch, tmp_path / "fakebin", fake)
+    sub = str(checkout / "sub")
 
-    assert gbridge.read_workflow_lint(str(checkout), "feat/x") == "saw config .github/workflows/ci.yml"
+    assert gbridge.read_workflow_lint(home, sub, "feat/x") == "project .github/workflows/ci.yml"
     _git(checkout, "mv", ".github/workflows/ci.yml", ".github/workflows/build.yml")
     _git(checkout, "commit", "-q", "-m", "renamed")
-    assert gbridge.read_workflow_lint(str(checkout), "feat/x") == "saw config .github/workflows/build.yml"
+    assert gbridge.read_workflow_lint(home, sub, "feat/x") == "project .github/workflows/build.yml"
+    (tmp_path / "fakebin" / "actionlint").write_text("#!/bin/sh\nsleep 3; exit 1\n")
+    monkeypatch.setattr(gbridge, "LINT_TIMEOUT_S", 0.3)
+    assert gbridge.read_workflow_lint(home, sub, "feat/x") == ""
+    assert "actionlint took over" in (home / "gbridge.log").read_text()
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    assert gbridge.read_workflow_lint(str(checkout), "feat/x") == ""
+    assert gbridge.read_workflow_lint(home, sub, "feat/x") == ""

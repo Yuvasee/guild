@@ -154,7 +154,7 @@ def handle_host_hook(
             else {}
         )
         answer = handle_host_pre_tool_use(record, config, payload, git, checkouts, host_home, real)
-        return {**answer, "roots": roots}
+        return {**answer, "roots": roots, "actionlint_on_push": config.actionlint_on_push}
     caller = map_record_to_caller(record, git)
     conversation_id = payload.get("session_id")
     globs = list_guard_globs(config.secret_dirs)
@@ -173,7 +173,7 @@ def handle_host_hook(
         conn.close()
     return {
         "output": convert_bridge_commands_to_gbridge(result.output), "hint_due": result.hint_due, "globs": globs,
-        "roots": roots,
+        "roots": roots, "actionlint_on_push": config.actionlint_on_push,
     }  # fmt: skip
 
 

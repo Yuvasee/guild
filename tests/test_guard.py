@@ -703,3 +703,38 @@ def test_a_renamed_and_edited_workflow_is_checked_inside_the_pushed_github_folde
     refused = _denial(_run_guard(bridge_env, Pair(bridge_env, spawn_process).a, "conv-a", "git push", web))
 
     assert refused is not None and ".github/workflows/new.yml with config" in refused
+
+
+@pytest.mark.real_clock
+def test_the_workflow_check_reads_the_whole_repo_from_a_subfolder_and_passes_a_slow_lint(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bridge import workflow_lint
+
+    web = repo(tmp_path / "web")
+    _commit(web, {".github/actionlint.yaml": "x: 1\n", ".github/workflows/ci.yml": "on: push\n", "sub/a": "x\n"}, "c")
+    fake = _fake_actionlint(
+        tmp_path / "fakebin", 'test -d .git && test -f .github/actionlint.yaml && echo "ok $2"; exit 1'
+    )
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+    from_sub = map_command_to_targets("git push", str(web / "sub"))
+
+    assert workflow_lint.find_workflow_lint_errors(from_sub) == "ok .github/workflows/ci.yml"
+    (fake / "actionlint").write_text("#!/bin/sh\nsleep 3; exit 1\n")
+    monkeypatch.setattr(workflow_lint, "LINT_TIMEOUT_S", 0.3)
+    assert workflow_lint.find_workflow_lint_errors(from_sub) is None
+    assert "actionlint took over" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(shutil.which("actionlint") is None, reason="needs the real actionlint")
+def test_real_actionlint_reads_the_pushed_config_for_a_custom_runner_label(tmp_path: Path) -> None:
+    from bridge.workflow_lint import find_workflow_lint_errors
+
+    web = repo(tmp_path / "web")
+    job = "jobs:\n  a:\n    runs-on: my-box\n    steps:\n      - run: echo hi\n"
+    labels = {".github/actionlint.yaml": "self-hosted-runner:\n  labels: [my-box]\n"}
+    _commit(web, {**labels, ".github/workflows/ci.yml": "on: push\n" + job}, "c")
+    push = map_command_to_targets("git push", str(web))
+    assert find_workflow_lint_errors(push) is None
+    _commit(web, {".github/workflows/ci.yml": "on: [push\n" + job}, "broken")
+    assert "could not parse as YAML" in (find_workflow_lint_errors(push) or "")

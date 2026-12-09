@@ -7,10 +7,11 @@ import tarfile
 import tempfile
 from pathlib import PurePosixPath
 
-from bridge.empty_files import EMPTY_TREE, GIT_TIMEOUT_S, run_git
+from bridge.empty_files import EMPTY_TREE, run_git
 from bridge.guard import HostCheckout, Target
 
-ACTIONLINT_TIMEOUT_S = 30
+# The whole guard hook has 5 s; a lint past this passes so the checks after it still answer.
+LINT_TIMEOUT_S = 2
 SHOWN_LINES = 8
 
 
@@ -27,7 +28,17 @@ def find_workflow_lint_errors(targets: list[Target]) -> str | None:
         bases = [line[1:] for line in listed.splitlines() if line.startswith("-")] or [EMPTY_TREE]
         changed: set[str] | None = None
         for base in bases:
-            diff = run_git(directory, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=AM", base, revision)
+            diff = run_git(
+                directory,
+                "diff",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--no-relative",
+                "--diff-filter=AM",
+                base,
+                revision,
+            )
             if diff is None:
                 changed = set()
                 break
@@ -48,16 +59,20 @@ def _is_workflow_file(path: str) -> bool:
 
 
 def _run_actionlint(directory: str, revision: str, paths: list[str]) -> str | None:
-    """actionlint runs inside the whole .github folder as pushed, so it finds its config, local reusable workflows
-    and local actions there; a local action outside .github is not checked."""
+    """actionlint runs inside the whole .github folder as pushed, with an empty .git beside it so it takes the folder
+    for a project and reads its config; a local action outside .github is not checked."""
     if shutil.which("actionlint") is None:
         print("bridge: actionlint is not installed here, so the push's workflow files are not checked", file=sys.stderr)
         return None
+    # git archive run in a subfolder keeps only that subfolder.
+    top = run_git(directory, "rev-parse", "--show-toplevel")
+    if top is None:
+        return None
     try:
         archive = subprocess.run(
-            ["git", "-C", directory, "archive", revision, ".github"],
+            ["git", "-C", top.strip(), "archive", revision, ".github"],
             capture_output=True,
-            timeout=GIT_TIMEOUT_S,
+            timeout=LINT_TIMEOUT_S,
             check=False,
         )
         if archive.returncode != 0:
@@ -65,10 +80,17 @@ def _run_actionlint(directory: str, revision: str, paths: list[str]) -> str | No
         with tempfile.TemporaryDirectory() as scratch:
             with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
                 tar.extractall(scratch, filter="data")
+            os.mkdir(os.path.join(scratch, ".git"))
             done = subprocess.run(
                 ["actionlint", "-no-color", *paths], cwd=scratch, capture_output=True, text=True,
-                timeout=ACTIONLINT_TIMEOUT_S, check=False,
+                timeout=LINT_TIMEOUT_S, check=False,
             )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        print(
+            f"bridge: actionlint took over {LINT_TIMEOUT_S}s, so the push's workflow files are not checked",
+            file=sys.stderr,
+        )
+        return None
     except (OSError, subprocess.SubprocessError, tarfile.TarError):
         return None
     if done.returncode == 0:
