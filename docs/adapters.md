@@ -153,8 +153,9 @@ until the home has a login it refuses and prints the login command. A lead back 
 `guild worker --engine claude|codex` overrides that for one worker: `claude` gives a Codex lead a Claude worker at `--model`; `codex`
 refuses where no Codex home is configured for the lead or its tab runs Claude. The launch line and the brief name the engine.
 `guild worker --deny <rule>` adds a Claude Code deny rule for that one worker, on top of `worker_denied_tools`; repeat it
-for more. A brief that says "no subagents" or "no tests" is then enforced, not only written. It stays on reopen and
-through compaction. A Codex worker refuses it. Rules seen to work on Claude Code 2.1.340:
+for more. A brief that says "no subagents" or "no tests" is then enforced, not only written. `guild worker reopen`
+keeps the rules. A compaction cannot drop them: Claude reads them once, when it starts. A Codex worker refuses the flag.
+Rules seen to work on Claude Code 2.1.340:
 
 | Rule | Denies | Still runs |
 |---|---|---|
