@@ -70,6 +70,13 @@ def test_the_view_is_injected_once_with_its_term_popover_and_link_colors() -> No
     assert convert_doc_to_viewable(served) == served
 
 
+def test_the_view_turns_abbr_and_ins_titles_into_click_terms() -> None:
+    served = convert_doc_to_viewable(b'<body><abbr title="a">A</abbr><ins title="b">B</ins></body>')
+    assert b'querySelectorAll("abbr[title],ins[title]")' in served
+    assert b'removeAttribute("title")' in served and b'classList.add("term")' in served
+    assert b'<abbr title="a">A</abbr><ins title="b">B</ins>' in served, "the source stays as written"
+
+
 def test_the_html_tag_is_flagged_so_a_docs_own_term_fallback_stays_off() -> None:
     served = convert_doc_to_viewable(b'<!doctype html><HTML lang="en"><body><span class="term" data-def="d">T</span>')
     assert served.startswith(f'<!doctype html><HTML {TERMS_FLAG} data-bridge-terms lang="en">'.encode())

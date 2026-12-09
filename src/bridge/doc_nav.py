@@ -219,7 +219,10 @@ x.push(r.right-(parseFloat(cs.paddingRight)||0)-(parseFloat(cs.borderRightWidth)
 picked.forEach(function(x){var el=x[0];
 x.push(getComputedStyle(el).overflowX==="visible"&&el.scrollWidth>el.clientWidth+1)});
 picked.forEach(function(x){if(x[4]>x[3]||x[5])x[0].classList.remove(x[1])})}
-function terms(){[].forEach.call(document.querySelectorAll(".term[data-def]"),function(t){
+function terms(){[].forEach.call(document.querySelectorAll("abbr[title],ins[title]"),function(t){
+var d=t.getAttribute("title").trim();if(!d||t.hasAttribute("data-def"))return;
+t.setAttribute("data-def",d);t.removeAttribute("title");t.classList.add("term")});
+[].forEach.call(document.querySelectorAll(".term[data-def]"),function(t){
 if(!t.hasAttribute("tabindex"))t.tabIndex=0;t.setAttribute("role","button");t.setAttribute("aria-expanded","false")})}
 function place(){if(!owner)return;var rs=owner.getClientRects(),r=rs.length?rs[0]:owner.getBoundingClientRect();
 var vw=root.clientWidth,vh=window.innerHeight;pop.style.maxWidth=Math.min(340,vw-24)+"px";
