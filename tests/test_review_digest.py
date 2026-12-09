@@ -195,9 +195,21 @@ def test_a_pr_waiting_over_a_week_starts_its_line_with_the_days_and_the_header_s
 ) -> None:
     conn = seed(tmp_path)
     with transaction(conn):
-        conn.execute("UPDATE review_prs SET first_seen_at = ? WHERE number = 10", (NOW - 8 * 86_400_000 - 5,))
+        conn.execute(
+            "UPDATE review_prs SET post_state = 'posted', post_at = ? WHERE number = 10", (NOW - 8 * 86_400_000 - 5,)
+        )
     lines = build_digest(conn, CONFIG_PEOPLE, NOW).splitlines()
-    assert lines[0] == "⏳ N days = in the queue 7 days or more"
+    assert lines[0] == "⏳ N days = in the channel 7 days or more"
     assert [line for line in lines if line.startswith("⏳ *")] == [
         f"⏳ *8 days* <{URL[:-1]}10|app#10> - Lonely - audience unknown"
     ]
+
+
+def test_a_pr_seen_long_ago_but_posted_recently_shows_no_days(tmp_path: Path) -> None:
+    conn = seed(tmp_path)
+    with transaction(conn):
+        conn.execute(
+            "UPDATE review_prs SET first_seen_at = ?, post_state = 'posted', post_at = ? WHERE number = 10",
+            (NOW - 13 * 86_400_000, NOW - 2 * 86_400_000),
+        )
+    assert "⏳" not in build_digest(conn, CONFIG_PEOPLE, NOW)
