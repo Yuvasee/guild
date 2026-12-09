@@ -575,7 +575,7 @@ compact_at_tokens = 150000    # save keep notes and compact at this context size
 mention_comment_author = false  # a reply to a colleague's PR comment skips the @login ping (default true)
 work_timezone = "Europe/Lisbon"  # your working hours' zone, for daytime-only nudges (default: this Mac's)
 ask_claim_not_built = true    # a done claim on an ask with refs needs a "Not built:" line, or "Not built: none" (default false)
-stats_from_db = true          # /stats reads the per-day record serve keeps in the database, not the sources (default false)
+stats_from_daily_stats = true  # /stats reads the per-day values serve keeps in the database, not transcripts and GitHub (default false)
 ```
 
 The rest, including your team's own rules and the keys that keep people's names out of a shared config, are in

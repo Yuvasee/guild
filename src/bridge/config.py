@@ -184,7 +184,7 @@ class Config:
     ask_claim_not_built: bool = False
     """`guild ask done --claim` on an ask that has refs needs a line starting "Not built:" naming what the refs
     asked for and was not built, or "Not built: none". Off, a claim needs no such line."""
-    stats_from_db: bool = False
+    stats_from_daily_stats: bool = False
     """serve records each /stats line's value per day in the database every 30 minutes, and the page reads only that
     record. Off, serve records nothing and the page counts from transcripts, GitHub and the database at each load."""
     review_post_dry_run: bool = True
@@ -519,7 +519,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         assistant_result_block=_bool(raw, "assistant_result_block", defaults.assistant_result_block),
         answers_to_you=_bool(raw, "answers_to_you", defaults.answers_to_you),
         ask_claim_not_built=_bool(raw, "ask_claim_not_built", defaults.ask_claim_not_built),
-        stats_from_db=_bool(raw, "stats_from_db", defaults.stats_from_db),
+        stats_from_daily_stats=_bool(raw, "stats_from_daily_stats", defaults.stats_from_daily_stats),
         review_post_dry_run=_bool(raw, "review_post_dry_run", defaults.review_post_dry_run),
         review_ignored_posts=_str_list(raw, "review_ignored_posts", defaults.review_ignored_posts),
         agent_prefix_from_ms=_int(raw, "agent_prefix_from_ms", defaults.agent_prefix_from_ms),

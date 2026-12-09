@@ -370,7 +370,7 @@ def serve(config: Config, port: int) -> None:
         state.start_loop("collect_remotes_forever", state.collect_remotes_once, REMOTE_EVERY_S)
     if config.shadow_filter:
         state.start_loop("shadow_filter_forever", state.shadow_filter_once, SHADOW_EVERY_S)
-    if config.stats_from_db:
+    if config.stats_from_daily_stats:
         state.start_loop("record_stats_forever", state.record_stats_once, STATS_EVERY_S)
     if config.worker_host:
         start_worker_api(config)
@@ -480,7 +480,7 @@ class DashboardState:
         self._github: Callable[[list[str]], str] = run_gh
         self._prompts = PromptReader()
         self._prs = PrStore(state_dir() / PR_CACHE_FILE)
-        self._stats_sources: dict[str, object] = {
+        self._stats_page_header: dict[str, object] = {
             "github": {
                 "fetched_at": None,
                 "error": None,
@@ -519,8 +519,8 @@ class DashboardState:
     def stats_page(self) -> str:
         now = now_ms()
         with self._connection() as conn:
-            if self.config.stats_from_db:
-                stats = map_daily_stats_to_page(conn, self.config, now, self._stats_sources)
+            if self.config.stats_from_daily_stats:
+                stats = map_daily_stats_to_page(conn, self.config, now, self._stats_page_header)
             else:
                 stats = map_db_to_stats(
                     conn,
@@ -541,7 +541,7 @@ class DashboardState:
             )
             with transaction(conn):
                 record_daily_stats(conn, self.config, stats, now, find_oldest_transcript_at())
-        self._stats_sources = {key: stats[key] for key in ("github", "transcripts", "agent_typed")}
+        self._stats_page_header = {key: stats[key] for key in ("github", "transcripts", "agent_typed")}
 
     def page_response(self, path: str) -> tuple[int, str | None, str, bytes]:
         """Status, redirect target, content type and body for /p/<slug>: the page's own local files, never a hosted

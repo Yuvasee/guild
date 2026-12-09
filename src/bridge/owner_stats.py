@@ -50,9 +50,9 @@ AGENT_TYPED_WINDOW_MS = 30 * 60_000
 """How long after agent typing its prompt may come: a prompt typed into a busy tab waits for the turn to end."""
 AGENT_TYPED_SKEW_MS = 60_000
 """How long before its record the prompt may come: the record is written once the command or delivery ended."""
-FREEZE_AFTER_MS = 3_600_000
-"""How long after a day ends its values are kept for good: an agent's typing record lands up to a minute after its
-prompt."""
+FREEZE_DAY_AFTER_MS = 3_600_000
+"""How long after a day ends its Messages values are kept for good: an agent's typing record lands up to a minute
+after its prompt."""
 TRANSCRIPT_KEEP_DAYS = 180
 """Claude Code's cleanupPeriodDays here: older transcripts are deleted, so their days have no Messages count."""
 # Text bridge or Claude Code types into a tab: mail (and its older form), worker briefs, a lead's wake-up, another
@@ -789,7 +789,7 @@ def map_measures_to_values(measures: dict[str, float], days: list[str]) -> list[
     return [measures.get(day) for day in days]
 
 
-def map_value_to_unit(value: float | None, unit: str) -> float | None:
+def map_value_to_shown(value: float | None, unit: str) -> float | None:
     """Lines of code are counted one by one and shown in thousands."""
     return None if value is None else round(value / (1000 if unit == "kloc" else 1), 2)
 
@@ -922,13 +922,13 @@ def map_db_to_stats(
 ) -> dict[str, object]:
     stats = count_stats(conn, config, now, read, load_prs)
     for line in cast(list[dict[str, Any]], stats["lines"]):
-        line["values"] = [map_value_to_unit(value, line["unit"]) for value in line["values"]]
+        line["values"] = [map_value_to_shown(value, line["unit"]) for value in line["values"]]
     return stats
 
 
 def find_oldest_transcript_at() -> int | None:
-    """When the oldest transcript on disk was last written. Claude Code deletes a transcript by that time, so one it
-    deleted held nothing later than this."""
+    """When the oldest transcript on disk was last written. Claude Code deletes a transcript by its last write, so one
+    it deleted held nothing later than this."""
     try:
         times = [path.stat().st_mtime for path in claude_projects_dir().glob("*/*.jsonl")]
     except OSError:
@@ -939,31 +939,37 @@ def find_oldest_transcript_at() -> int | None:
 def record_daily_stats(
     conn: sqlite3.Connection, config: Config, stats: dict[str, object], now: int, oldest_transcript_at: int | None
 ) -> None:
-    """Writes each line's counted value for each day its source still fully covers, and freezes a day once it has
-    ended: a frozen day is never written again. Messages cover the days that start after the oldest transcript on
-    disk; PRs and lines of code wait for a GitHub read made after the day ended."""
+    """Writes each line's counted value for each day its source still fully covers; a day with no value has no row.
+    Messages are the one source that loses old days: their values freeze an hour after the day ends and are never
+    written again, and they cover only the days that start after the oldest transcript on disk, or from yesterday.
+    The other lines are written anew each time; PRs and lines of code only once GitHub was read."""
     zone = map_config_to_zone(config)
     days = cast(list[str], stats["days"])
-    github_read_at = cast(int | None, cast(dict[str, Any], stats["github"])["fetched_at"])
-    starts = [convert_day_to_ms(day, zone) for day in days]
+    github_fetched_at = cast(dict[str, Any], stats["github"])["fetched_at"]
+    day_starts = [convert_day_to_ms(day, zone) for day in days]
     day_after = (datetime.strptime(days[-1], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
-    ends = [*starts[1:], convert_day_to_ms(day_after, zone)]
-    rows: list[tuple[str, str, float, int, int]] = []
+    day_ends = [*day_starts[1:], convert_day_to_ms(day_after, zone)]
+    # Claude Code keeps a transcript 30 days by default; taken as two at least, yesterday is always whole.
+    yesterday = (datetime.strptime(days[-1], "%Y-%m-%d") - timedelta(days=1)).strftime("%Y-%m-%d")
+    messages_from = convert_day_to_ms(yesterday, zone)
+    if oldest_transcript_at is not None:
+        messages_from = min(messages_from, oldest_transcript_at)
+    written: list[tuple[str, str, float, int, int]] = []
+    blank: list[tuple[str, str]] = []
     for line in cast(list[dict[str, Any]], stats["lines"]):
         group, key = str(line["group"]), str(line["key"])
+        if group in ("PRs", "Lines of code") and github_fetched_at is None:
+            continue
         values = cast(list[float | None], line["values"])
-        for day, start, end, value in zip(days, starts, ends, values, strict=True):
+        for day, start, end, value in zip(days, day_starts, day_ends, values, strict=True):
+            if group == "Messages" and start < messages_from:
+                continue
             if value is None:
+                blank.append((day, key))
                 continue
-            if group == "Messages" and (oldest_transcript_at is None or start < oldest_transcript_at):
-                continue
-            if group in ("PRs", "Lines of code"):
-                if github_read_at is None:
-                    continue
-                frozen = now >= end + FREEZE_AFTER_MS and github_read_at >= end
-            else:
-                frozen = now >= end + FREEZE_AFTER_MS
-            rows.append((day, key, float(value), now, int(frozen)))
+            frozen = group == "Messages" and now >= end + FREEZE_DAY_AFTER_MS
+            written.append((day, key, float(value), now, int(frozen)))
+    conn.executemany("DELETE FROM daily_stats WHERE day = ? AND line_key = ? AND frozen = 0", blank)
     conn.executemany(
         """
         INSERT INTO daily_stats (day, line_key, value, recorded_at, frozen) VALUES (?, ?, ?, ?, ?)
@@ -971,15 +977,15 @@ def record_daily_stats(
         SET value = excluded.value, recorded_at = excluded.recorded_at, frozen = excluded.frozen
         WHERE daily_stats.frozen = 0
         """,
-        rows,
+        written,
     )
 
 
 def map_daily_stats_to_page(
-    conn: sqlite3.Connection, config: Config, now: int, sources: dict[str, object]
+    conn: sqlite3.Connection, config: Config, now: int, page_header: dict[str, object]
 ) -> dict[str, object]:
-    """The page's data from the daily_stats table alone; a day with no record is blank. sources: what the last
-    recording read from GitHub and the transcripts, for the page header."""
+    """The page's data from the daily_stats table alone; a day with no record is blank. page_header: what the last
+    recording read from GitHub and the transcripts."""
     days = list_stats_days(conn, map_config_to_zone(config), now)
     recorded = {
         (str(day), str(key)): float(value)
@@ -987,5 +993,5 @@ def map_daily_stats_to_page(
     }
     lines = list_stats_lines(conn, config)
     for line in lines:
-        line["values"] = [map_value_to_unit(recorded.get((day, str(line["key"]))), str(line["unit"])) for day in days]
-    return {"days": days, "lines": lines, "author": config.review_author, **sources}
+        line["values"] = [map_value_to_shown(recorded.get((day, str(line["key"]))), str(line["unit"])) for day in days]
+    return {"days": days, "lines": lines, "author": config.review_author, **page_header}
