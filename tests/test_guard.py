@@ -628,25 +628,39 @@ def _lint_push(bridge_env: BridgeEnv, pair: Pair, root: Path, files: dict[str, s
     return _denial(_run_guard(bridge_env, pair.a, "conv-a", "git push", web))
 
 
-def _fake_actionlint(directory: Path, body: str) -> Path:
+def _fake_actionlint(directory: Path, body: str = "") -> Path:
     directory.mkdir()
-    (directory / "actionlint").write_text(f"#!/bin/sh\n{body}\n")
+    (directory / "actionlint").write_text(f"#!/bin/sh\n{body}\n" if body else FAKE_ACTIONLINT)
     (directory / "actionlint").chmod(0o755)
     return directory
 
 
-BAD_WORKFLOW = {".github/workflows/ci.yml": "on: [push\n"}
+# One finding per line with BAD in it, its message the line, marked when the file's folder is a project with a config.
+FAKE_ACTIONLINT = """#!/usr/bin/env python3
+import json, os, sys
+findings = []
+for path in sys.argv[3:]:
+    folder = path.split("/")[0]
+    config = os.path.isfile(f"{folder}/.github/actionlint.yaml") and os.path.isdir(f"{folder}/.git")
+    for number, line in enumerate(open(path), 1):
+        if "BAD" in line:
+            message = line.strip() + (" with config" if config else "")
+            findings.append({"filepath": path, "line": number, "column": 1, "kind": "fake", "message": message})
+print(json.dumps(findings))
+sys.exit(1 if findings else 0)
+"""
+BAD_WORKFLOW = {".github/workflows/ci.yml": "BAD yaml\n"}
 
 
 def test_a_push_with_a_workflow_actionlint_rejects_is_refused_with_its_message(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, outside_pytest: Path
 ) -> None:
-    fake = _fake_actionlint(outside_pytest / "bin", 'grep -q "push$" "$2" && { echo "$2:1:1: bad yaml"; exit 1; }')
+    fake = _fake_actionlint(outside_pytest / "bin")
     bridge_env.env["PATH"] = f"{fake}{os.pathsep}{bridge_env.env['PATH']}"
 
     refused = _lint_push(bridge_env, Pair(bridge_env, spawn_process), outside_pytest, BAD_WORKFLOW)
 
-    assert refused is not None and ".github/workflows/ci.yml:1:1: bad yaml" in refused
+    assert refused is not None and ".github/workflows/ci.yml:1:1: BAD yaml [fake]" in refused
 
 
 def test_a_push_with_a_valid_workflow_a_non_workflow_yaml_or_an_unchanged_one_is_not_refused(
@@ -689,7 +703,7 @@ def test_the_workflow_check_passes_when_actionlint_is_missing(
 def test_a_renamed_and_edited_workflow_is_checked_inside_the_pushed_github_folder(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, outside_pytest: Path
 ) -> None:
-    fake = _fake_actionlint(outside_pytest / "bin", 'test -f .github/actionlint.yaml && echo "$2 with config"; exit 1')
+    fake = _fake_actionlint(outside_pytest / "bin")
     bridge_env.env["PATH"] = f"{fake}{os.pathsep}{bridge_env.env['PATH']}"
     with Path(bridge_env.env["BRIDGE_CONFIG"]).open("a") as config:
         config.write("actionlint_on_push = true\n")
@@ -698,11 +712,11 @@ def test_a_renamed_and_edited_workflow_is_checked_inside_the_pushed_github_folde
     _commit(web, {".github/actionlint.yaml": "x: 1\n", ".github/workflows/old.yml": old}, "base")
     subprocess.run(["git", "update-ref", "refs/remotes/origin/feat/x", "HEAD"], cwd=web, check=True)
     subprocess.run(["git", "mv", ".github/workflows/old.yml", ".github/workflows/new.yml"], cwd=web, check=True)
-    _commit(web, {".github/workflows/new.yml": old + "on: [push\n"}, "rename and edit")
+    _commit(web, {".github/workflows/new.yml": old + "BAD\n"}, "rename and edit")
 
     refused = _denial(_run_guard(bridge_env, Pair(bridge_env, spawn_process).a, "conv-a", "git push", web))
 
-    assert refused is not None and ".github/workflows/new.yml with config" in refused
+    assert refused is not None and ".github/workflows/new.yml:21:1: BAD with config" in refused
 
 
 @pytest.mark.real_clock
@@ -712,18 +726,38 @@ def test_the_workflow_check_reads_the_whole_repo_from_a_subfolder_and_passes_a_s
     from bridge import workflow_lint
 
     web = repo(tmp_path / "web")
-    _commit(web, {".github/actionlint.yaml": "x: 1\n", ".github/workflows/ci.yml": "on: push\n", "sub/a": "x\n"}, "c")
-    fake = _fake_actionlint(
-        tmp_path / "fakebin", 'test -d .git && test -f .github/actionlint.yaml && echo "ok $2"; exit 1'
-    )
+    _commit(web, {".github/actionlint.yaml": "x: 1\n", ".github/workflows/ci.yml": "BAD\n", "sub/a": "x\n"}, "c")
+    fake = _fake_actionlint(tmp_path / "fakebin")
     monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
     from_sub = map_command_to_targets("git push", str(web / "sub"))
 
-    assert workflow_lint.find_workflow_lint_errors(from_sub) == "ok .github/workflows/ci.yml"
+    assert workflow_lint.find_workflow_lint_errors(from_sub) == ".github/workflows/ci.yml:1:1: BAD with config [fake]"
     (fake / "actionlint").write_text("#!/bin/sh\nsleep 3; exit 1\n")
     monkeypatch.setattr(workflow_lint, "LINT_TIMEOUT_S", 0.3)
     assert workflow_lint.find_workflow_lint_errors(from_sub) is None
     assert "actionlint took over" in capsys.readouterr().err
+
+
+def test_a_push_is_refused_only_for_findings_its_base_does_not_have(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bridge.workflow_lint import find_workflow_lint_errors
+
+    web = repo(tmp_path / "web")
+    _commit(web, {".github/workflows/ci.yml": "on: push\nBAD old\nBAD old\n"}, "base")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=web, check=True)
+    monkeypatch.setenv("PATH", f"{_fake_actionlint(tmp_path / 'fakebin')}{os.pathsep}{os.environ['PATH']}")
+    push = map_command_to_targets("git push", str(web))
+
+    _commit(web, {".github/workflows/ci.yml": "on: push\nname: x\n\nBAD old\nBAD old\n"}, "old ones moved")
+    assert find_workflow_lint_errors(push) is None
+    assert "2 issues the push's base already has" in capsys.readouterr().err
+    _commit(web, {".github/workflows/ci.yml": "on: push\nBAD old\nBAD new\nBAD old\nBAD old\n"}, "new ones")
+    assert find_workflow_lint_errors(push) == (
+        ".github/workflows/ci.yml:3:1: BAD new [fake]\n.github/workflows/ci.yml:5:1: BAD old [fake]"
+    )
+    _commit(web, {".github/workflows/ci.yml": "on: push\n", ".github/workflows/new.yml": "BAD old\n"}, "new file")
+    assert find_workflow_lint_errors(push) == ".github/workflows/new.yml:1:1: BAD old [fake]"
 
 
 @pytest.mark.skipif(shutil.which("actionlint") is None, reason="needs the real actionlint")
@@ -738,3 +772,19 @@ def test_real_actionlint_reads_the_pushed_config_for_a_custom_runner_label(tmp_p
     assert find_workflow_lint_errors(push) is None
     _commit(web, {".github/workflows/ci.yml": "on: [push\n" + job}, "broken")
     assert "could not parse as YAML" in (find_workflow_lint_errors(push) or "")
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="needs the real actionlint and shellcheck")
+@pytest.mark.skipif(shutil.which("actionlint") is None, reason="needs the real actionlint and shellcheck")
+def test_real_actionlint_passes_an_old_shellcheck_finding_that_moved_inside_its_script(tmp_path: Path) -> None:
+    from bridge.workflow_lint import find_workflow_lint_errors
+
+    web = repo(tmp_path / "web")
+    job = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n"
+    _commit(web, {".github/workflows/ci.yml": job + "          echo $HOME\n"}, "base")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=web, check=True)
+    push = map_command_to_targets("git push", str(web))
+    _commit(web, {".github/workflows/ci.yml": job + "          echo hi\n          echo $HOME\n"}, "moved")
+    assert find_workflow_lint_errors(push) is None
+    _commit(web, {".github/workflows/ci.yml": job + "          echo $HOME\n          echo $PWD\n"}, "new")
+    assert "SC2086" in (find_workflow_lint_errors(push) or "")

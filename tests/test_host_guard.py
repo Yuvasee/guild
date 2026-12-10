@@ -12,6 +12,7 @@ from typing import Any, cast
 import pytest
 from conftest import BridgeEnv, SpawnProcess
 from test_board import Pair
+from test_guard import FAKE_ACTIONLINT
 
 from bridge import gbridge, host_side
 from bridge.agent_prefix import LINEAR_ISSUE_TOOLS
@@ -1536,9 +1537,9 @@ def test_a_host_push_whose_empty_files_git_could_not_list_is_refused(tmp_path: P
     ]
 
 
-def _fake_actionlint(monkeypatch: pytest.MonkeyPatch, directory: Path, body: str) -> None:
+def _fake_actionlint(monkeypatch: pytest.MonkeyPatch, directory: Path, before: str = "") -> None:
     directory.mkdir()
-    (directory / "actionlint").write_text(f"#!/bin/sh\n{body}\n")
+    (directory / "actionlint").write_text(FAKE_ACTIONLINT.replace("findings = []", f"{before}\nfindings = []"))
     (directory / "actionlint").chmod(0o755)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
 
@@ -1559,9 +1560,9 @@ def test_a_host_push_of_a_workflow_actionlint_rejects_is_refused_and_the_host_ru
     home = tmp_path / "gbridge"
     home.mkdir()
     checkout = _repo(tmp_path / "web")
-    _workflow_branch(checkout, {".github/workflows/ci.yml": "on: [push\n"})
+    _workflow_branch(checkout, {".github/workflows/ci.yml": "BAD yaml\n"})
     calls = tmp_path / "calls"
-    _fake_actionlint(monkeypatch, tmp_path / "fakebin", f'echo x >> {calls}; echo "$2:1:1: bad yaml"; exit 1')
+    _fake_actionlint(monkeypatch, tmp_path / "fakebin", f"open({str(calls)!r}, 'a').write('x')")
     bridge_env.env["PATH"] = os.environ["PATH"]
     gbridge.save_actionlint_switch(home, False)
     off = _host_push_verdict(bridge_env, monkeypatch, home, checkout)
@@ -1574,7 +1575,7 @@ def test_a_host_push_of_a_workflow_actionlint_rejects_is_refused_and_the_host_ru
 
     assert off == "" and not ran_while_off
     assert (
-        ".github/workflows/ci.yml:1:1: bad yaml"
+        ".github/workflows/ci.yml:1:1: BAD yaml [fake]"
         in json.loads(refused)["hookSpecificOutput"]["permissionDecisionReason"]
     )
 
@@ -1589,19 +1590,43 @@ def test_the_host_lints_inside_the_pushed_github_folder_from_any_subfolder_and_s
     checkout = _repo(tmp_path / "web")
     _workflow_branch(
         checkout,
-        {".github/actionlint.yaml": "x: 1\n", ".github/workflows/ci.yml": "on: push\n", "sub/a.yml": "x\n"},
+        {".github/actionlint.yaml": "x: 1\n", ".github/workflows/ci.yml": "BAD\n", "sub/a.yml": "BAD\n"},
     )
-    fake = 'test -d .git && test -f .github/actionlint.yaml && echo "project $2"; exit 1'
-    _fake_actionlint(monkeypatch, tmp_path / "fakebin", fake)
+    _fake_actionlint(monkeypatch, tmp_path / "fakebin")
     sub = str(checkout / "sub")
 
-    assert gbridge.read_workflow_lint(home, sub, "feat/x") == "project .github/workflows/ci.yml"
+    assert gbridge.read_workflow_lint(home, sub, "feat/x") == ".github/workflows/ci.yml:1:1: BAD with config [fake]"
     _git(checkout, "mv", ".github/workflows/ci.yml", ".github/workflows/build.yml")
     _git(checkout, "commit", "-q", "-m", "renamed")
-    assert gbridge.read_workflow_lint(home, sub, "feat/x") == "project .github/workflows/build.yml"
+    assert gbridge.read_workflow_lint(home, sub, "feat/x") == ".github/workflows/build.yml:1:1: BAD with config [fake]"
     (tmp_path / "fakebin" / "actionlint").write_text("#!/bin/sh\nsleep 3; exit 1\n")
     monkeypatch.setattr(gbridge, "LINT_TIMEOUT_S", 0.3)
     assert gbridge.read_workflow_lint(home, sub, "feat/x") == ""
     assert "actionlint took over" in (home / "gbridge.log").read_text()
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     assert gbridge.read_workflow_lint(home, sub, "feat/x") == ""
+
+
+def test_the_host_refuses_only_findings_the_branch_base_does_not_have(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    home = tmp_path / "gbridge"
+    home.mkdir()
+    gbridge.save_actionlint_switch(home, True)
+    checkout = _repo(tmp_path / "web")
+    (checkout / ".github/workflows").mkdir(parents=True)
+    (checkout / ".github/workflows/ci.yml").write_text("BAD old\n")
+    _git(checkout, "add", "--", ".github")
+    _git(checkout, "commit", "-q", "-m", "old finding")
+    _fake_actionlint(monkeypatch, tmp_path / "fakebin")
+
+    _workflow_branch(checkout, {".github/workflows/ci.yml": "on: push\nBAD old\n"})
+    assert gbridge.read_workflow_lint(home, str(checkout), "feat/x") == ""
+    assert "1 issues the push's base already has" in (home / "gbridge.log").read_text()
+    (checkout / ".github/workflows/ci.yml").write_text("BAD new\nBAD old\n")
+    (checkout / ".github/workflows/new.yml").write_text("BAD old\n")
+    _git(checkout, "add", "--", ".github")
+    _git(checkout, "commit", "-q", "-m", "new findings")
+    assert gbridge.read_workflow_lint(home, str(checkout), "feat/x") == (
+        ".github/workflows/ci.yml:1:1: BAD new [fake]\n.github/workflows/new.yml:1:1: BAD old [fake]"
+    )

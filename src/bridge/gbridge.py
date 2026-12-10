@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -520,9 +521,8 @@ def read_empty_diffs(directory: str, branch: str) -> list[str]:
 
 
 def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
-    """bridge.workflow_lint on this host: actionlint's first lines for the workflow files the branch changes, run in
-    the .github folder as pushed beside an empty .git; "" when the Mac's key is off, none changed, actionlint is
-    missing, slow or passes."""
+    """bridge.workflow_lint on this host: actionlint's findings on the workflow files the branch changes that its base
+    revisions do not have; "" when the Mac's key is off, none changed, actionlint is missing, slow or finds none new."""
     if not (home / ACTIONLINT_ON_FILE).exists():
         return ""
     listed = run_local_git(directory, "rev-list", "--boundary", branch, "--not", "--remotes")
@@ -548,19 +548,24 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
     if top is None or top.returncode != 0:
         return ""
     try:
-        archive = subprocess.run(
-            ["git", "-C", top.stdout.strip(), "archive", branch, ".github"],
-            capture_output=True,
-            timeout=LINT_TIMEOUT_S,
-        )
-        if archive.returncode != 0:
-            return ""
         with tempfile.TemporaryDirectory() as scratch:
-            with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                tar.extractall(scratch, filter="data")
-            os.mkdir(os.path.join(scratch, ".git"))
+            files: list[str] = []
+            for folder, tree in [("pushed", branch), *((f"base{i}", base) for i, base in enumerate(bases))]:
+                archive = subprocess.run(
+                    ["git", "-C", top.stdout.strip(), "archive", tree, ".github"],
+                    capture_output=True,
+                    timeout=LINT_TIMEOUT_S,
+                )
+                if archive.returncode != 0:
+                    if folder == "pushed":
+                        return ""
+                    continue
+                with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+                    tar.extractall(os.path.join(scratch, folder), filter="data")
+                os.mkdir(os.path.join(scratch, folder, ".git"))
+                files += [f"{folder}/{p}" for p in sorted(changed) if os.path.isfile(os.path.join(scratch, folder, p))]
             done = subprocess.run(
-                ["actionlint", "-no-color", *sorted(changed)], cwd=scratch, capture_output=True, text=True,
+                ["actionlint", "-format", "{{json .}}", *files], cwd=scratch, capture_output=True, text=True,
                 timeout=LINT_TIMEOUT_S,
             )  # fmt: skip
     except subprocess.TimeoutExpired:
@@ -570,7 +575,35 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
         return ""
     if done.returncode == 0:
         return ""
-    return "\n".join((done.stdout or done.stderr).strip().splitlines()[:8])
+    try:
+        findings = json.loads(done.stdout)
+    except ValueError:
+        return "\n".join(done.stderr.strip().splitlines()[:8])
+    new_errors, old_count = map_findings_to_new_errors(findings)
+    if old_count:
+        log(home, f"actionlint also found {old_count} issues the push's base already has; they are not refused")
+    return "\n".join(new_errors[:8])
+
+
+def map_findings_to_new_errors(findings: list[dict[str, object]]) -> tuple[list[str], int]:
+    """bridge.workflow_lint's copy: the pushed folder's findings that no base folder has as many of, compared without
+    line numbers; also how many pushed findings the bases already had."""
+    keys = [(folder, path, str(finding["kind"]), re.sub(r":\d+:\d+:|line:\d+,col:\d+", ":", str(finding["message"])))
+            for finding in findings for folder, _, path in [str(finding["filepath"]).partition("/")]]  # fmt: skip
+    base_counts: Counter[tuple[str, str, str]] = Counter()
+    for folder in {key[0] for key in keys} - {"pushed"}:
+        base_counts |= Counter(key[1:] for key in keys if key[0] == folder)
+    new_errors: list[str] = []
+    old_count = 0
+    for (folder, path, kind, message), finding in zip(keys, findings, strict=True):
+        if folder != "pushed":
+            continue
+        if base_counts[(path, kind, message)] > 0:
+            base_counts[(path, kind, message)] -= 1
+            old_count += 1
+        else:
+            new_errors.append(f"{path}:{finding['line']}:{finding['column']}: {finding['message']} [{kind}]")
+    return new_errors, old_count
 
 
 def save_actionlint_switch(home: Path, on: object) -> None:
