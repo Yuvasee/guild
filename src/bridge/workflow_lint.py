@@ -109,8 +109,7 @@ def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list
         return "\n".join(done.stderr.strip().splitlines()[:SHOWN_LINES])
     new_errors, old_count = map_findings_to_new_errors(findings)
     if old_count:
-        print(f"bridge: actionlint also found {old_count} issues the push's base already has; they are not refused",
-              file=sys.stderr)  # fmt: skip
+        print(f"bridge: actionlint findings the push's base already has, not refused: {old_count}", file=sys.stderr)
     return "\n".join(new_errors[:SHOWN_LINES]) or None
 
 
@@ -136,8 +135,9 @@ def map_findings_to_new_errors(findings: list[dict[str, object]]) -> tuple[list[
 
 
 def _drop_line_numbers(message: str) -> str:
-    # shellcheck puts the line inside the run script in its message, as in "SC2086:info:26:24:".
-    return re.sub(r":\d+:\d+:|line:\d+,col:\d+", ":", message)
+    # shellcheck puts the line inside the run script in its message ("SC2086:info:26:24:"); a missing local workflow's
+    # message holds the scratch folder's path, which differs between the pushed and base folders.
+    return re.sub(r":\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/", ":", message)
 
 
 def find_host_workflow_lint_errors(targets: list[Target], checkouts: tuple[HostCheckout, ...]) -> str | None:

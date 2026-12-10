@@ -1622,7 +1622,7 @@ def test_the_host_refuses_only_findings_the_branch_base_does_not_have(
 
     _workflow_branch(checkout, {".github/workflows/ci.yml": "on: push\nBAD old\n"})
     assert gbridge.read_workflow_lint(home, str(checkout), "feat/x") == ""
-    assert "1 issues the push's base already has" in (home / "gbridge.log").read_text()
+    assert "the push's base already has, not refused: 1" in (home / "gbridge.log").read_text()
     (checkout / ".github/workflows/ci.yml").write_text("BAD new\nBAD old\n")
     (checkout / ".github/workflows/new.yml").write_text("BAD old\n")
     _git(checkout, "add", "--", ".github")

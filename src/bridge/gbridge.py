@@ -581,14 +581,16 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
         return "\n".join(done.stderr.strip().splitlines()[:8])
     new_errors, old_count = map_findings_to_new_errors(findings)
     if old_count:
-        log(home, f"actionlint also found {old_count} issues the push's base already has; they are not refused")
+        log(home, f"actionlint findings the push's base already has, not refused: {old_count}")
     return "\n".join(new_errors[:8])
 
 
 def map_findings_to_new_errors(findings: list[dict[str, object]]) -> tuple[list[str], int]:
     """bridge.workflow_lint's copy: the pushed folder's findings that no base folder has as many of, compared without
     line numbers; also how many pushed findings the bases already had."""
-    keys = [(folder, path, str(finding["kind"]), re.sub(r":\d+:\d+:|line:\d+,col:\d+", ":", str(finding["message"])))
+    # Without the line numbers shellcheck puts in its message and the scratch folder's path a missing workflow's has.
+    no_lines = r":\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/"
+    keys = [(folder, path, str(finding["kind"]), re.sub(no_lines, ":", str(finding["message"])))
             for finding in findings for folder, _, path in [str(finding["filepath"]).partition("/")]]  # fmt: skip
     base_counts: Counter[tuple[str, str, str]] = Counter()
     for folder in {key[0] for key in keys} - {"pushed"}:

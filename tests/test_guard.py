@@ -751,7 +751,7 @@ def test_a_push_is_refused_only_for_findings_its_base_does_not_have(
 
     _commit(web, {".github/workflows/ci.yml": "on: push\nname: x\n\nBAD old\nBAD old\n"}, "old ones moved")
     assert find_workflow_lint_errors(push) is None
-    assert "2 issues the push's base already has" in capsys.readouterr().err
+    assert "the push's base already has, not refused: 2" in capsys.readouterr().err
     _commit(web, {".github/workflows/ci.yml": "on: push\nBAD old\nBAD new\nBAD old\nBAD old\n"}, "new ones")
     assert find_workflow_lint_errors(push) == (
         ".github/workflows/ci.yml:3:1: BAD new [fake]\n.github/workflows/ci.yml:5:1: BAD old [fake]"
@@ -788,3 +788,23 @@ def test_real_actionlint_passes_an_old_shellcheck_finding_that_moved_inside_its_
     assert find_workflow_lint_errors(push) is None
     _commit(web, {".github/workflows/ci.yml": job + "          echo $HOME\n          echo $PWD\n"}, "new")
     assert "SC2086" in (find_workflow_lint_errors(push) or "")
+
+
+def test_both_copies_match_findings_without_line_numbers_or_scratch_paths() -> None:
+    from bridge import gbridge
+    from bridge.workflow_lint import map_findings_to_new_errors
+
+    def finding(folder: str, line: int, message: str) -> dict[str, object]:
+        path = f"{folder}/.github/workflows/ci.yml"
+        return {"filepath": path, "line": line, "column": 1, "kind": "k", "message": message}
+
+    missing = "open /tmp/x/{}/.github/workflows/w.yml: no such file"
+    findings = [
+        finding("base0", 4, "SC2086:info:3:9: quote it"),
+        finding("base0", 9, missing.format("base0")),
+        finding("pushed", 6, "SC2086:info:5:9: quote it"),
+        finding("pushed", 12, missing.format("pushed")),
+        finding("pushed", 14, "SC2086:info:5:9: quote it"),
+    ]
+    expected = ([".github/workflows/ci.yml:14:1: SC2086:info:5:9: quote it [k]"], 2)
+    assert map_findings_to_new_errors(findings) == gbridge.map_findings_to_new_errors(findings) == expected
