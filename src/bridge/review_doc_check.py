@@ -1928,11 +1928,11 @@ def find_baseline_problems(reader: _BlockReader, base: str) -> list[str]:
     """Every Before says what it is: the base branch today, a named branch, or a hypothetical. A design alternative
     shown as Before reads as today's code. Its block, or the block just before or after it (the paragraph that
     introduces a table, a figure's caption under it), names the baseline."""
+    base = base.removeprefix("origin/")
     names = "|".join(re.escape(name) for name in dict.fromkeys((base, "main")) if name)
+    ref = rf"(?:origin/)?(?:{names})"
     after_name = r"(?![\w/-]|\.\w)"
-    today = re.compile(
-        rf"(?<![\w/-])`?(?:{names})`? today\b|\bon `?(?:origin/)?(?:{names}){after_name}|\(`?(?:{names})`?\)", re.I
-    )
+    today = re.compile(rf"(?<![\w/-])`?{ref}`? today\b|\bon `?{ref}{after_name}|\(`?{ref}`?\)", re.I)
     problems: list[str] = []
     blocks = reader.blocks
     for index, block in enumerate(blocks):

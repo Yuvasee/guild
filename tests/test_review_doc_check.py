@@ -687,6 +687,18 @@ def test_a_before_that_names_main_today_a_branch_or_a_hypothetical_passes() -> N
     assert baseline("<p>Before: see #12, one try.</p>") != [], "a PR number alone names no state"
 
 
+@pytest.mark.parametrize("base", ["release-2", "origin/release-2"])
+@pytest.mark.parametrize("label", ["release-2 today", "origin/release-2 today"])
+def test_the_base_names_today_with_or_without_origin(base: str, label: str) -> None:
+    assert baseline(f"<p>Before is {label}.</p>{TABLE}", base=base) == []
+
+
+@pytest.mark.parametrize("base", ["release-2", "origin/release-2"])
+def test_a_wrong_base_name_is_refused_with_or_without_origin(base: str) -> None:
+    (problem,) = baseline(f"<p>Before is release-3 today.</p>{TABLE}", base=base)
+    assert "'release-2 today'" in problem
+
+
 def test_a_doc_without_a_before_passes() -> None:
     prose = (
         "<p>Before registering, run the tests.</p><p><b>Before you merge</b>, read it.</p>"
