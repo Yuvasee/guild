@@ -789,7 +789,7 @@ def test_real_actionlint_passes_an_old_shellcheck_finding_that_moved_inside_its_
     assert "SC2086" in (find_workflow_lint_errors(push) or "")
 
 
-def test_both_copies_match_findings_without_line_numbers_or_scratch_paths() -> None:
+def test_mac_and_host_versions_match_findings_without_line_numbers_or_scratch_paths() -> None:
     from bridge import gbridge
     from bridge.workflow_lint import map_findings_to_new_errors
 
