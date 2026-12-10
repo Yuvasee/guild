@@ -549,10 +549,10 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
         return ""
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            pushed = lint_tree(top.stdout.strip(), branch, sorted(changed), os.path.join(scratch, "pushed"))
-            if isinstance(pushed, str):
-                return "\n".join(pushed.splitlines()[:8])
-            if not pushed:
+            pushed_findings = lint_tree(top.stdout.strip(), branch, sorted(changed), os.path.join(scratch, "pushed"))
+            if isinstance(pushed_findings, str):
+                return "\n".join(pushed_findings.splitlines()[:8])
+            if not pushed_findings:
                 return ""
             base_runs = [lint_tree(top.stdout.strip(), base, sorted(changed), os.path.join(scratch, f"base{i}"))
                          for i, base in enumerate(bases)]  # fmt: skip
@@ -561,7 +561,9 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
         return ""
     except (OSError, subprocess.SubprocessError, tarfile.TarError):
         return ""
-    new_errors, old_count = map_findings_to_new_errors(pushed, [run for run in base_runs if isinstance(run, list)])
+    new_errors, old_count = map_findings_to_new_errors(
+        pushed_findings, [run for run in base_runs if isinstance(run, list)]
+    )
     if old_count:
         log(home, f"actionlint findings the push's base already has, not refused: {old_count}")
     return "\n".join(new_errors[:8])
@@ -594,7 +596,7 @@ def lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[s
 
 
 def map_findings_to_new_errors(
-    pushed: list[dict[str, object]], base_runs: list[list[dict[str, object]]]
+    pushed_findings: list[dict[str, object]], base_runs: list[list[dict[str, object]]]
 ) -> tuple[list[str], int]:
     """bridge.workflow_lint's copy: the pushed findings that no base has as many of, compared without line numbers;
     also how many pushed findings a base already had."""
@@ -609,7 +611,7 @@ def map_findings_to_new_errors(
         base_counts |= Counter(map(map_finding_to_key, run))
     new_errors: list[str] = []
     old_count = 0
-    for finding in pushed:
+    for finding in pushed_findings:
         key = map_finding_to_key(finding)
         if base_counts[key] > 0:
             base_counts[key] -= 1

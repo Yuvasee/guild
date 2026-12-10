@@ -1537,9 +1537,11 @@ def test_a_host_push_whose_empty_files_git_could_not_list_is_refused(tmp_path: P
     ]
 
 
-def _fake_actionlint(monkeypatch: pytest.MonkeyPatch, directory: Path, before: str = "") -> None:
+def _fake_actionlint(monkeypatch: pytest.MonkeyPatch, directory: Path, code_before_lint: str = "") -> None:
     directory.mkdir()
-    (directory / "actionlint").write_text(FAKE_ACTIONLINT.replace("findings = []", f"{before}\nfindings = []"))
+    (directory / "actionlint").write_text(
+        FAKE_ACTIONLINT.replace("findings = []", f"{code_before_lint}\nfindings = []")
+    )
     (directory / "actionlint").chmod(0o755)
     monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
 

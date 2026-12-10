@@ -72,10 +72,10 @@ def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list
         return None
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            pushed = _lint_tree(top.strip(), revision, paths, os.path.join(scratch, "pushed"))
-            if isinstance(pushed, str):
-                return "\n".join(pushed.splitlines()[:SHOWN_LINES])
-            if not pushed:
+            pushed_findings = _lint_tree(top.strip(), revision, paths, os.path.join(scratch, "pushed"))
+            if isinstance(pushed_findings, str):
+                return "\n".join(pushed_findings.splitlines()[:SHOWN_LINES])
+            if not pushed_findings:
                 return None
             base_runs = [_lint_tree(top.strip(), base, paths, os.path.join(scratch, f"base{i}"))
                          for i, base in enumerate(bases)]  # fmt: skip
@@ -87,7 +87,9 @@ def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list
         return None
     except (OSError, subprocess.SubprocessError, tarfile.TarError):
         return None
-    new_errors, old_count = map_findings_to_new_errors(pushed, [run for run in base_runs if isinstance(run, list)])
+    new_errors, old_count = map_findings_to_new_errors(
+        pushed_findings, [run for run in base_runs if isinstance(run, list)]
+    )
     if old_count:
         print(f"bridge: actionlint findings the push's base already has, not refused: {old_count}", file=sys.stderr)
     return "\n".join(new_errors[:SHOWN_LINES]) or None
@@ -121,7 +123,7 @@ def _lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[
 
 
 def map_findings_to_new_errors(
-    pushed: list[dict[str, object]], base_runs: list[list[dict[str, object]]]
+    pushed_findings: list[dict[str, object]], base_runs: list[list[dict[str, object]]]
 ) -> tuple[list[str], int]:
     """The pushed findings that no base has as many of, compared by file, kind and message without line numbers since
     lines shift; also how many pushed findings a base already had."""
@@ -130,7 +132,7 @@ def map_findings_to_new_errors(
         base_counts |= Counter(map(_map_finding_to_key, run))
     new_errors: list[str] = []
     old_count = 0
-    for finding in pushed:
+    for finding in pushed_findings:
         key = _map_finding_to_key(finding)
         if base_counts[key] > 0:
             base_counts[key] -= 1
