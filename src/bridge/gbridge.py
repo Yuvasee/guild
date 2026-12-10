@@ -549,62 +549,73 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
         return ""
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            files: list[str] = []
-            for folder, tree in [("pushed", branch), *((f"base{i}", base) for i, base in enumerate(bases))]:
-                archive = subprocess.run(
-                    ["git", "-C", top.stdout.strip(), "archive", tree, ".github"],
-                    capture_output=True,
-                    timeout=LINT_TIMEOUT_S,
-                )
-                if archive.returncode != 0:
-                    if folder == "pushed":
-                        return ""
-                    continue
-                with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                    tar.extractall(os.path.join(scratch, folder), filter="data")
-                os.mkdir(os.path.join(scratch, folder, ".git"))
-                files += [f"{folder}/{p}" for p in sorted(changed) if os.path.isfile(os.path.join(scratch, folder, p))]
-            done = subprocess.run(
-                ["actionlint", "-format", "{{json .}}", *files], cwd=scratch, capture_output=True, text=True,
-                timeout=LINT_TIMEOUT_S,
-            )  # fmt: skip
+            pushed = lint_tree(top.stdout.strip(), branch, sorted(changed), os.path.join(scratch, "pushed"))
+            if isinstance(pushed, str):
+                return "\n".join(pushed.splitlines()[:8])
+            if not pushed:
+                return ""
+            base_runs = [lint_tree(top.stdout.strip(), base, sorted(changed), os.path.join(scratch, f"base{i}"))
+                         for i, base in enumerate(bases)]  # fmt: skip
     except subprocess.TimeoutExpired:
         log(home, f"actionlint took over {LINT_TIMEOUT_S}s, so the push's workflow files were not checked")
         return ""
     except (OSError, subprocess.SubprocessError, tarfile.TarError):
         return ""
-    if done.returncode == 0:
-        return ""
-    try:
-        findings = json.loads(done.stdout)
-    except ValueError:
-        return "\n".join(done.stderr.strip().splitlines()[:8])
-    new_errors, old_count = map_findings_to_new_errors(findings)
+    new_errors, old_count = map_findings_to_new_errors(pushed, [run for run in base_runs if isinstance(run, list)])
     if old_count:
         log(home, f"actionlint findings the push's base already has, not refused: {old_count}")
     return "\n".join(new_errors[:8])
 
 
-def map_findings_to_new_errors(findings: list[dict[str, object]]) -> tuple[list[str], int]:
-    """bridge.workflow_lint's copy: the pushed folder's findings that no base folder has as many of, compared without
-    line numbers; also how many pushed findings the bases already had."""
-    # Without the line numbers shellcheck puts in its message and the scratch folder's path a missing workflow's has.
-    no_lines = r":\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/"
-    keys = [(folder, path, str(finding["kind"]), re.sub(no_lines, ":", str(finding["message"])))
-            for finding in findings for folder, _, path in [str(finding["filepath"]).partition("/")]]  # fmt: skip
+def lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[str, object]] | str | None:
+    """bridge.workflow_lint's copy: actionlint's findings on those of the paths the tree has, run in its .github
+    folder beside an empty .git; actionlint's error when it fails, None without .github."""
+    archive = subprocess.run(
+        ["git", "-C", top, "archive", tree, ".github"], capture_output=True, timeout=LINT_TIMEOUT_S
+    )
+    if archive.returncode != 0:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(folder, filter="data")
+    os.mkdir(os.path.join(folder, ".git"))
+    present = [path for path in paths if os.path.isfile(os.path.join(folder, path))]
+    if not present:
+        return []
+    done = subprocess.run(
+        ["actionlint", "-format", "{{json .}}", *present], cwd=folder, capture_output=True, text=True,
+        timeout=LINT_TIMEOUT_S,
+    )  # fmt: skip
+    if done.returncode == 0:
+        return []
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        return done.stderr.strip() or f"actionlint failed with exit code {done.returncode}"
+
+
+def map_findings_to_new_errors(
+    pushed: list[dict[str, object]], base_runs: list[list[dict[str, object]]]
+) -> tuple[list[str], int]:
+    """bridge.workflow_lint's copy: the pushed findings that no base has as many of, compared without line numbers;
+    also how many pushed findings a base already had."""
+
+    def map_finding_to_key(finding: dict[str, object]) -> tuple[str, str, str]:
+        # Line numbers in shellcheck's, pyflakes' and actionlint's messages, and the scratch folder's path.
+        message = re.sub(r"\b\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/", ":", str(finding["message"]))
+        return str(finding["filepath"]), str(finding["kind"]), message
+
     base_counts: Counter[tuple[str, str, str]] = Counter()
-    for folder in {key[0] for key in keys} - {"pushed"}:
-        base_counts |= Counter(key[1:] for key in keys if key[0] == folder)
+    for run in base_runs:
+        base_counts |= Counter(map(map_finding_to_key, run))
     new_errors: list[str] = []
     old_count = 0
-    for (folder, path, kind, message), finding in zip(keys, findings, strict=True):
-        if folder != "pushed":
-            continue
-        if base_counts[(path, kind, message)] > 0:
-            base_counts[(path, kind, message)] -= 1
+    for finding in pushed:
+        key = map_finding_to_key(finding)
+        if base_counts[key] > 0:
+            base_counts[key] -= 1
             old_count += 1
         else:
-            new_errors.append(f"{path}:{finding['line']}:{finding['column']}: {finding['message']} [{kind}]")
+            new_errors.append(f"{key[0]}:{finding['line']}:{finding['column']}: {finding['message']} [{key[1]}]")
     return new_errors, old_count
 
 

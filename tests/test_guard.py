@@ -635,13 +635,12 @@ def _fake_actionlint(directory: Path, body: str = "") -> Path:
     return directory
 
 
-# One finding per line with BAD in it, its message the line, marked when the file's folder is a project with a config.
+# One finding per line with BAD in it, its message the line, marked when it runs in a project with a config.
 FAKE_ACTIONLINT = """#!/usr/bin/env python3
 import json, os, sys
 findings = []
+config = os.path.isfile(".github/actionlint.yaml") and os.path.isdir(".git")
 for path in sys.argv[3:]:
-    folder = path.split("/")[0]
-    config = os.path.isfile(f"{folder}/.github/actionlint.yaml") and os.path.isdir(f"{folder}/.git")
     for number, line in enumerate(open(path), 1):
         if "BAD" in line:
             message = line.strip() + (" with config" if config else "")
@@ -794,17 +793,28 @@ def test_both_copies_match_findings_without_line_numbers_or_scratch_paths() -> N
     from bridge import gbridge
     from bridge.workflow_lint import map_findings_to_new_errors
 
-    def finding(folder: str, line: int, message: str) -> dict[str, object]:
-        path = f"{folder}/.github/workflows/ci.yml"
-        return {"filepath": path, "line": line, "column": 1, "kind": "k", "message": message}
+    def finding(line: int, message: str) -> dict[str, object]:
+        return {"filepath": ".github/workflows/ci.yml", "line": line, "column": 1, "kind": "k", "message": message}
 
     missing = "open /tmp/x/{}/.github/workflows/w.yml: no such file"
-    findings = [
-        finding("base0", 4, "SC2086:info:3:9: quote it"),
-        finding("base0", 9, missing.format("base0")),
-        finding("pushed", 6, "SC2086:info:5:9: quote it"),
-        finding("pushed", 12, missing.format("pushed")),
-        finding("pushed", 14, "SC2086:info:5:9: quote it"),
-    ]
-    expected = ([".github/workflows/ci.yml:14:1: SC2086:info:5:9: quote it [k]"], 2)
-    assert map_findings_to_new_errors(findings) == gbridge.map_findings_to_new_errors(findings) == expected
+    base = [finding(4, "SC2086:info:3:9: quote it"), finding(5, "script: 1:1: undefined name"),
+            finding(9, missing.format("base0"))]  # fmt: skip
+    pushed = [finding(6, "SC2086:info:5:9: quote it"), finding(7, "script: 2:1: undefined name"),
+              finding(12, missing.format("pushed")), finding(14, "SC2086:info:5:9: quote it")]  # fmt: skip
+    expected = ([".github/workflows/ci.yml:14:1: SC2086:info:5:9: quote it [k]"], 3)
+    assert map_findings_to_new_errors(pushed, [base]) == gbridge.map_findings_to_new_errors(pushed, [base]) == expected
+
+
+@pytest.mark.skipif(shutil.which("actionlint") is None, reason="needs the real actionlint")
+def test_real_actionlint_keeps_path_ignores_and_skips_a_broken_base_config(tmp_path: Path) -> None:
+    from bridge.workflow_lint import find_workflow_lint_errors
+
+    web = repo(tmp_path / "web")
+    job = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n"
+    _commit(web, {".github/actionlint.yaml": "paths: [\n", ".github/workflows/ci.yml": job}, "broken config")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=web, check=True)
+    push = map_command_to_targets("git push", str(web))
+    ignore_label = "paths:\n  .github/workflows/ci.yml:\n    ignore: ['label \"my-box\" is unknown']\n"
+    unknown_label = job.replace("ubuntu-latest", "my-box")
+    _commit(web, {".github/actionlint.yaml": ignore_label, ".github/workflows/ci.yml": unknown_label}, "fixed")
+    assert find_workflow_lint_errors(push) is None

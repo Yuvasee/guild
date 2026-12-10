@@ -62,8 +62,7 @@ def _is_workflow_file(path: str) -> bool:
 
 
 def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list[str]) -> str | None:
-    """One actionlint call over the pushed .github folder and each base's, each in its own folder beside an empty .git
-    so actionlint takes it for a project and reads its config; a local action outside .github is not checked."""
+    """actionlint on the pushed files, then, only when it finds something, on the same files at each base."""
     if shutil.which("actionlint") is None:
         print("bridge: actionlint is not installed here, so the push's workflow files are not checked", file=sys.stderr)
         return None
@@ -73,26 +72,13 @@ def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list
         return None
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            files: list[str] = []
-            for folder, tree in [("pushed", revision), *((f"base{i}", base) for i, base in enumerate(bases))]:
-                archive = subprocess.run(
-                    ["git", "-C", top.strip(), "archive", tree, ".github"],
-                    capture_output=True,
-                    timeout=LINT_TIMEOUT_S,
-                    check=False,
-                )
-                if archive.returncode != 0:
-                    if folder == "pushed":
-                        return None
-                    continue
-                with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-                    tar.extractall(os.path.join(scratch, folder), filter="data")
-                os.mkdir(os.path.join(scratch, folder, ".git"))
-                files += [f"{folder}/{path}" for path in paths if os.path.isfile(os.path.join(scratch, folder, path))]
-            done = subprocess.run(
-                ["actionlint", "-format", "{{json .}}", *files], cwd=scratch, capture_output=True, text=True,
-                timeout=LINT_TIMEOUT_S, check=False,
-            )  # fmt: skip
+            pushed = _lint_tree(top.strip(), revision, paths, os.path.join(scratch, "pushed"))
+            if isinstance(pushed, str):
+                return "\n".join(pushed.splitlines()[:SHOWN_LINES])
+            if not pushed:
+                return None
+            base_runs = [_lint_tree(top.strip(), base, paths, os.path.join(scratch, f"base{i}"))
+                         for i, base in enumerate(bases)]  # fmt: skip
     except subprocess.TimeoutExpired:
         print(
             f"bridge: actionlint took over {LINT_TIMEOUT_S}s, so the push's workflow files are not checked",
@@ -101,43 +87,64 @@ def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list
         return None
     except (OSError, subprocess.SubprocessError, tarfile.TarError):
         return None
-    if done.returncode == 0:
-        return None
-    try:
-        findings = json.loads(done.stdout)
-    except ValueError:
-        return "\n".join(done.stderr.strip().splitlines()[:SHOWN_LINES])
-    new_errors, old_count = map_findings_to_new_errors(findings)
+    new_errors, old_count = map_findings_to_new_errors(pushed, [run for run in base_runs if isinstance(run, list)])
     if old_count:
         print(f"bridge: actionlint findings the push's base already has, not refused: {old_count}", file=sys.stderr)
     return "\n".join(new_errors[:SHOWN_LINES]) or None
 
 
-def map_findings_to_new_errors(findings: list[dict[str, object]]) -> tuple[list[str], int]:
-    """The pushed folder's findings that no base folder has as many of, compared by file, kind and message without
-    line numbers since lines shift; also how many pushed findings the bases already had."""
-    keys = [(folder, path, str(finding["kind"]), _drop_line_numbers(str(finding["message"])))
-            for finding in findings for folder, _, path in [str(finding["filepath"]).partition("/")]]  # fmt: skip
+def _lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[str, object]] | str | None:
+    """actionlint's findings on those of the paths the tree has, run in its .github folder beside an empty .git so
+    actionlint takes it for a project and reads its config; actionlint's error when it fails, None without .github.
+    A local action outside .github is not checked."""
+    archive = subprocess.run(
+        ["git", "-C", top, "archive", tree, ".github"], capture_output=True, timeout=LINT_TIMEOUT_S, check=False
+    )
+    if archive.returncode != 0:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(folder, filter="data")
+    os.mkdir(os.path.join(folder, ".git"))
+    present = [path for path in paths if os.path.isfile(os.path.join(folder, path))]
+    if not present:
+        return []
+    done = subprocess.run(
+        ["actionlint", "-format", "{{json .}}", *present], cwd=folder, capture_output=True, text=True,
+        timeout=LINT_TIMEOUT_S, check=False,
+    )  # fmt: skip
+    if done.returncode == 0:
+        return []
+    try:
+        return json.loads(done.stdout)
+    except ValueError:
+        return done.stderr.strip() or f"actionlint failed with exit code {done.returncode}"
+
+
+def map_findings_to_new_errors(
+    pushed: list[dict[str, object]], base_runs: list[list[dict[str, object]]]
+) -> tuple[list[str], int]:
+    """The pushed findings that no base has as many of, compared by file, kind and message without line numbers since
+    lines shift; also how many pushed findings a base already had."""
     base_counts: Counter[tuple[str, str, str]] = Counter()
-    for folder in {key[0] for key in keys} - {"pushed"}:
-        base_counts |= Counter(key[1:] for key in keys if key[0] == folder)
+    for run in base_runs:
+        base_counts |= Counter(map(_map_finding_to_key, run))
     new_errors: list[str] = []
     old_count = 0
-    for (folder, path, kind, message), finding in zip(keys, findings, strict=True):
-        if folder != "pushed":
-            continue
-        if base_counts[(path, kind, message)] > 0:
-            base_counts[(path, kind, message)] -= 1
+    for finding in pushed:
+        key = _map_finding_to_key(finding)
+        if base_counts[key] > 0:
+            base_counts[key] -= 1
             old_count += 1
         else:
-            new_errors.append(f"{path}:{finding['line']}:{finding['column']}: {finding['message']} [{kind}]")
+            new_errors.append(f"{key[0]}:{finding['line']}:{finding['column']}: {finding['message']} [{key[1]}]")
     return new_errors, old_count
 
 
-def _drop_line_numbers(message: str) -> str:
-    # shellcheck puts the line inside the run script in its message ("SC2086:info:26:24:"); a missing local workflow's
-    # message holds the scratch folder's path, which differs between the pushed and base folders.
-    return re.sub(r":\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/", ":", message)
+def _map_finding_to_key(finding: dict[str, object]) -> tuple[str, str, str]:
+    # Line numbers inside a message: shellcheck's "SC2086:info:26:24:", pyflakes' "script: 1:1:", and "line:5,col:7".
+    # A missing local workflow's message holds the scratch folder's path, which differs between pushed and base.
+    message = re.sub(r"\b\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/", ":", str(finding["message"]))
+    return str(finding["filepath"]), str(finding["kind"]), message
 
 
 def find_host_workflow_lint_errors(targets: list[Target], checkouts: tuple[HostCheckout, ...]) -> str | None:
