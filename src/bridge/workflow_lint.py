@@ -151,9 +151,10 @@ def map_findings_to_new_errors(
 
 
 def _map_finding_to_key(finding: dict[str, object]) -> tuple[str, str, str]:
-    # Line numbers inside a message: shellcheck's "SC2086:info:26:24:", pyflakes' "script: 1:1:", and "line:5,col:7".
+    # Line numbers inside a message: shellcheck's "SC2086:info:26:24:", pyflakes' "script: 1:1:" and "from line 3",
+    # and "line:5, column:7".
     # A missing local workflow's message holds the scratch folder's path, which differs between pushed and base.
-    message = re.sub(r"\b\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/", ":", str(finding["message"]))
+    message = re.sub(r"\b\d+:\d+:|\b(?:line|col|column):?\s*\d+|\S*/(?:pushed|base\d+)/", ":", str(finding["message"]))
     return str(finding["filepath"]), str(finding["kind"]), message
 
 

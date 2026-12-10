@@ -613,7 +613,9 @@ def map_findings_to_new_errors(
 
     def map_finding_to_key(finding: dict[str, object]) -> tuple[str, str, str]:
         # Line numbers in shellcheck's, pyflakes' and actionlint's messages, and the scratch folder's path.
-        message = re.sub(r"\b\d+:\d+:|line:\d+,col:\d+|\S*/(?:pushed|base\d+)/", ":", str(finding["message"]))
+        message = re.sub(
+            r"\b\d+:\d+:|\b(?:line|col|column):?\s*\d+|\S*/(?:pushed|base\d+)/", ":", str(finding["message"])
+        )
         return str(finding["filepath"]), str(finding["kind"]), message
 
     base_counts: Counter[tuple[str, str, str]] = Counter()

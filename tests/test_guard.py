@@ -798,10 +798,13 @@ def test_mac_and_host_versions_match_findings_without_line_numbers_or_scratch_pa
 
     missing = "open /tmp/x/{}/.github/workflows/w.yml: no such file"
     base = [finding(4, "SC2086:info:3:9: quote it"), finding(5, "script: 1:1: undefined name"),
-            finding(9, missing.format("base0"))]  # fmt: skip
+            finding(9, missing.format("base0")), finding(10, "redefinition of unused 'os' from line 3"),
+            finding(11, 'input "x" is defined at line:20, column:5')]  # fmt: skip
     pushed = [finding(6, "SC2086:info:5:9: quote it"), finding(7, "script: 2:1: undefined name"),
-              finding(12, missing.format("pushed")), finding(14, "SC2086:info:5:9: quote it")]  # fmt: skip
-    expected = ([".github/workflows/ci.yml:14:1: SC2086:info:5:9: quote it [k]"], 3)
+              finding(12, missing.format("pushed")), finding(14, "SC2086:info:5:9: quote it"),
+              finding(15, "redefinition of unused 'os' from line 8"),
+              finding(16, 'input "x" is defined at line:31, column:5')]  # fmt: skip
+    expected = ([".github/workflows/ci.yml:14:1: SC2086:info:5:9: quote it [k]"], 5)
     assert map_findings_to_new_errors(pushed, [base]) == gbridge.map_findings_to_new_errors(pushed, [base]) == expected
 
 
