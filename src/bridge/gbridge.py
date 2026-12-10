@@ -60,8 +60,9 @@ GUARD_COMMAND_MAX_CHARS = 200_000
 GLOBS_FILE = "guard-globs.json"
 ROOTS_FILE = "readable-roots.json"
 ACTIONLINT_ON_FILE = "actionlint-on"
-# bridge.workflow_lint's LINT_TIMEOUT_S: under the guard's 12 s alarm, with room for the Mac's answer.
-LINT_TIMEOUT_S = 2
+# bridge.workflow_lint's LINT_TIMEOUT_S, for the whole lint: under the guard's 12 s alarm, with room for the Mac's
+# answer.
+LINT_TIMEOUT_S = 4
 # A command's cd and git -C directories whose checkouts go with a guard check; more than this are not read.
 GUARD_CHECKOUTS_MAX = 8
 _GITHUB_RE = re.compile(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
@@ -549,13 +550,18 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
         return ""
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            pushed_findings = lint_tree(top.stdout.strip(), branch, sorted(changed), os.path.join(scratch, "pushed"))
+            deadline = time.monotonic() + LINT_TIMEOUT_S
+            pushed_findings = lint_tree(
+                top.stdout.strip(), branch, sorted(changed), os.path.join(scratch, "pushed"), deadline
+            )
             if isinstance(pushed_findings, str):
                 return "\n".join(pushed_findings.splitlines()[:8])
             if not pushed_findings:
                 return ""
-            base_runs = [lint_tree(top.stdout.strip(), base, sorted(changed), os.path.join(scratch, f"base{i}"))
-                         for i, base in enumerate(bases)]  # fmt: skip
+            base_runs = [
+                lint_tree(top.stdout.strip(), base, sorted(changed), os.path.join(scratch, f"base{i}"), deadline)
+                for i, base in enumerate(bases)
+            ]
     except subprocess.TimeoutExpired:
         log(home, f"actionlint took over {LINT_TIMEOUT_S}s, so the push's workflow files were not checked")
         return ""
@@ -569,11 +575,15 @@ def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
     return "\n".join(new_errors[:8])
 
 
-def lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[str, object]] | str | None:
+def lint_tree(
+    top: str, tree: str, paths: list[str], folder: str, deadline: float
+) -> list[dict[str, object]] | str | None:
     """bridge.workflow_lint's copy: actionlint's findings on those of the paths the tree has, run in its .github
     folder beside an empty .git; actionlint's error when it fails, None without .github."""
     archive = subprocess.run(
-        ["git", "-C", top, "archive", tree, ".github"], capture_output=True, timeout=LINT_TIMEOUT_S
+        ["git", "-C", top, "archive", tree, ".github"],
+        capture_output=True,
+        timeout=max(deadline - time.monotonic(), 0.01),
     )
     if archive.returncode != 0:
         return None
@@ -585,7 +595,7 @@ def lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[s
         return []
     done = subprocess.run(
         ["actionlint", "-format", "{{json .}}", *present], cwd=folder, capture_output=True, text=True,
-        timeout=LINT_TIMEOUT_S,
+        timeout=max(deadline - time.monotonic(), 0.01),
     )  # fmt: skip
     if done.returncode == 0:
         return []

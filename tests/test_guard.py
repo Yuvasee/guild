@@ -818,3 +818,25 @@ def test_real_actionlint_keeps_path_ignores_and_skips_a_broken_base_config(tmp_p
     unknown_label = job.replace("ubuntu-latest", "my-box")
     _commit(web, {".github/actionlint.yaml": ignore_label, ".github/workflows/ci.yml": unknown_label}, "fixed")
     assert find_workflow_lint_errors(push) is None
+    _commit(web, {".github/workflows/ci.yml": unknown_label.replace("my-box", "other-box")}, "new finding")
+    assert 'label "other-box" is unknown' in (find_workflow_lint_errors(push) or "")
+
+
+@pytest.mark.real_clock
+def test_the_pushed_and_base_lints_share_one_time_limit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bridge import workflow_lint
+
+    web = repo(tmp_path / "web")
+    _commit(web, {".github/workflows/ci.yml": "BAD old\n"}, "base")
+    subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=web, check=True)
+    _commit(web, {".github/workflows/ci.yml": "BAD old\nBAD new\n"}, "new")
+    fake = _fake_actionlint(tmp_path / "fakebin")
+    half_a_second_each = FAKE_ACTIONLINT.replace("findings = []", "import time; time.sleep(0.5)\nfindings = []")
+    (fake / "actionlint").write_text(half_a_second_each)
+    monkeypatch.setenv("PATH", f"{fake}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(workflow_lint, "LINT_TIMEOUT_S", 0.8)
+
+    assert workflow_lint.find_workflow_lint_errors(map_command_to_targets("git push", str(web))) is None
+    assert "actionlint took over" in capsys.readouterr().err

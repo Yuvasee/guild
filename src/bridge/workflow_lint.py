@@ -7,14 +7,16 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from collections import Counter
 from pathlib import PurePosixPath
 
 from bridge.empty_files import EMPTY_TREE, run_git
 from bridge.guard import HostCheckout, Target
 
-# The whole guard hook has 5 s; a lint past this passes so the checks after it still answer.
-LINT_TIMEOUT_S = 2
+# For the whole lint, its git archives and actionlint runs together. The guard hook has 5 s; a lint past this
+# passes so the checks after it still answer.
+LINT_TIMEOUT_S = 4
 SHOWN_LINES = 8
 
 
@@ -72,12 +74,13 @@ def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list
         return None
     try:
         with tempfile.TemporaryDirectory() as scratch:
-            pushed_findings = _lint_tree(top.strip(), revision, paths, os.path.join(scratch, "pushed"))
+            deadline = time.monotonic() + LINT_TIMEOUT_S
+            pushed_findings = _lint_tree(top.strip(), revision, paths, os.path.join(scratch, "pushed"), deadline)
             if isinstance(pushed_findings, str):
                 return "\n".join(pushed_findings.splitlines()[:SHOWN_LINES])
             if not pushed_findings:
                 return None
-            base_runs = [_lint_tree(top.strip(), base, paths, os.path.join(scratch, f"base{i}"))
+            base_runs = [_lint_tree(top.strip(), base, paths, os.path.join(scratch, f"base{i}"), deadline)
                          for i, base in enumerate(bases)]  # fmt: skip
     except subprocess.TimeoutExpired:
         print(
@@ -95,12 +98,17 @@ def _run_actionlint(directory: str, revision: str, bases: list[str], paths: list
     return "\n".join(new_errors[:SHOWN_LINES]) or None
 
 
-def _lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[str, object]] | str | None:
+def _lint_tree(
+    top: str, tree: str, paths: list[str], folder: str, deadline: float
+) -> list[dict[str, object]] | str | None:
     """actionlint's findings on those of the paths the tree has, run in its .github folder beside an empty .git so
     actionlint takes it for a project and reads its config; actionlint's error when it fails, None without .github.
     A local action outside .github is not checked."""
     archive = subprocess.run(
-        ["git", "-C", top, "archive", tree, ".github"], capture_output=True, timeout=LINT_TIMEOUT_S, check=False
+        ["git", "-C", top, "archive", tree, ".github"],
+        capture_output=True,
+        timeout=max(deadline - time.monotonic(), 0.01),
+        check=False,
     )
     if archive.returncode != 0:
         return None
@@ -112,7 +120,7 @@ def _lint_tree(top: str, tree: str, paths: list[str], folder: str) -> list[dict[
         return []
     done = subprocess.run(
         ["actionlint", "-format", "{{json .}}", *present], cwd=folder, capture_output=True, text=True,
-        timeout=LINT_TIMEOUT_S, check=False,
+        timeout=max(deadline - time.monotonic(), 0.01), check=False,
     )  # fmt: skip
     if done.returncode == 0:
         return []
