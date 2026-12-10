@@ -148,6 +148,13 @@ _GH_MERGE_VALUE_OPTIONS = frozenset(
         "--comment",
     }
 )
+# gh pr ready takes none but -R; gh pr edit's that take a value.
+_GH_PR_EDIT_VALUE_OPTIONS = frozenset(
+    {"-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-m", "--milestone", "--add-assignee",
+     "--remove-assignee", "--add-label", "--remove-label", "--add-project", "--remove-project", "--add-reviewer",
+     "--remove-reviewer"}
+)  # fmt: skip
+_GH_PR_EDIT_VALUE_SHORTS = frozenset("tbFBmR")
 _GH_API_VALUE_SHORTS = frozenset("XfFHqtp")
 # Short options of gh api, pr merge and pr close that take a value, which may look like -R.
 _GH_VALUE_SHORTS = frozenset("XfFHqtpbAcR")
@@ -420,6 +427,13 @@ def map_command_to_targets(
                     targets.extend(Target(t.key, NO_MERGE) for t in named)
                 if kind == CLOSE and any(a in ("-d", "--delete-branch") for a in tokens[3:]):
                     targets.extend(Target(t.key, "gh pr close --delete-branch") for t in named)
+            elif tokens[0] == "gh" and tokens[1:2] == ["pr"] and tokens[2:3] in (["ready"], ["edit"]):
+                # Only a claim guards these: a PR it cannot name passes, and no merge rule applies.
+                named, _, _ = _gh_pr_targets(
+                    tokens[2], tokens[3:], env, current_dir, read_repo, branch_override, branch_unknown,
+                    dir_hidden, _GH_PR_EDIT_VALUE_OPTIONS, _GH_PR_EDIT_VALUE_SHORTS,
+                )  # fmt: skip
+                targets.extend(named)
             elif tokens[0] == "gh" and tokens[1:2] == ["pr"] and tokens[2:3] == ["update-branch"]:
                 named, unsure, rewritten = _gh_pr_targets(
                     "update-branch", tokens[3:], env, current_dir, read_repo, branch_override, branch_unknown,
@@ -1713,9 +1727,11 @@ def _gh_pr_targets(
     branch_override: str | None = None,
     branch_unknown: bool = False,
     dir_hidden: bool = False,
+    value_options: frozenset[str] = _GH_MERGE_VALUE_OPTIONS,
+    value_shorts: frozenset[str] = _GH_VALUE_SHORTS,
 ) -> tuple[list[Target], bool, bool]:
-    """The PR a gh pr merge or close names; whether the shell or the environment may make it another one; and whether
-    it was read from a checkout whose remote urls git config rewrites, as gh would see them."""
+    """The PR a gh pr merge, close, ready or edit names; whether the shell or the environment may make it another
+    one; and whether it was read from a checkout whose remote urls git config rewrites, as gh would see them."""
     repo: str | None = None
     positional: list[str] = []
     j = 0
@@ -1725,10 +1741,10 @@ def _gh_pr_targets(
             repo = args[j + 1]
             j += 2
             continue
-        if arg in _GH_MERGE_VALUE_OPTIONS:
+        if arg in value_options:
             j += 2
             continue
-        letter, attached = read_short_cluster(arg, _GH_VALUE_SHORTS)
+        letter, attached = read_short_cluster(arg, value_shorts)
         if letter is not None:
             j += 1 if attached is not None else 2
             continue

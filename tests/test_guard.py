@@ -58,6 +58,10 @@ def test_push_and_merge_commands_map_to_claim_keys(tmp_path: Path) -> None:
     assert keys("gh pr merge https://github.com/Acme/Api/pull/7", web) == ["pr:acme/api#7"]
     assert keys("gh pr close -R acme/api feat/y", web) == ["branch:acme/api:feat/y"]
     assert keys("gh pr merge", web) == ["branch:acme/web:feat/x"]
+    assert keys("gh pr ready 12", web) == ["pr:acme/web#12"]
+    assert keys("gh pr ready --undo", web) == ["branch:acme/web:feat/x"]
+    assert keys("gh pr edit --title 'New name' -B main --add-label bug 12", web) == ["pr:acme/web#12"]
+    assert keys("gh pr edit -tTitle -R acme/api feat/y", web) == ["branch:acme/api:feat/y"]
 
 
 def test_read_only_commands_are_not_targets(tmp_path: Path) -> None:
@@ -82,6 +86,21 @@ def test_guard_denies_push_over_another_sessions_claim(bridge_env: BridgeEnv, sp
     assert "branch:acme/web:feat/x is reserved by session a (rebasing)" in decision["permissionDecisionReason"]
     assert 'bridge send a "need branch:acme/web:feat/x' in decision["permissionDecisionReason"]
     assert from_a == "" and unrelated == ""
+
+
+@pytest.mark.parametrize("command", ["gh pr ready 12", "gh pr ready 12 --undo", "gh pr edit 12 --add-label bug"])
+def test_marking_ready_or_editing_a_pr_another_session_holds_is_refused(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, command: str
+) -> None:
+    pair = Pair(bridge_env, spawn_process)
+    web = repo(bridge_env.root / "web")
+    claimed = bridge_env.cli("claim", "pr:acme/web#12", "--offline", "--reason", "fixing CI", pid=pair.a)
+    assert claimed.returncode == 0, claimed.stderr
+
+    refused = _denial(_run_guard(bridge_env, pair.b, "conv-b", command, web))
+    assert refused is not None and "pr:acme/web#12 is reserved by session a (fixing CI)" in refused
+    assert _denial(_run_guard(bridge_env, pair.a, "conv-a", command, web)) is None
+    assert _denial(_run_guard(bridge_env, pair.b, "conv-b", command.replace("12", "13"), web)) is None
 
 
 def test_guard_is_inert_without_claims(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
@@ -307,6 +326,10 @@ def test_a_merge_waits_for_approval_owners_comments_and_green_ci_by_number_and_b
     passed = json.loads(_run_guard(bridge_env, pair.b, "conv-b", "gh pr merge 12", web))["hookSpecificOutput"]
     assert "permissionDecision" not in passed
     assert passed["additionalContext"].startswith("bridge: no claim held on pr:Acme/Web#12:")
+    update("UPDATE review_prs SET approved_by = '[]', checks = 'FAILURE'")
+    assert "not mergeable yet: not approved; CI red." in refusal("gh pr merge 12")
+    for command in ("gh pr ready 12", "gh pr edit 12 --add-label bug"):
+        assert _denial(_run_guard(bridge_env, pair.b, "conv-b", command, web)) is None, command
     update("UPDATE review_prs SET closed_at = 1")
     assert not (bridge_env.state_dir / "claims-active").exists()
 
