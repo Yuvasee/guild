@@ -1774,7 +1774,10 @@ def _script(folder: Path, name: str, text: str) -> Path:
         "env A=1 bash {p}", "A=1 bash {p}", "nohup bash {p} > log 2>&1 &", "bash {p} 2>&1 | grep -v '^remote:'",
         "if true; then bash {p}; fi", "bash -c {p}", "bash -lc 'cd {d} && ./push.sh'", "eval {p}", "sudo -u dev {p}",
         "/usr/bin/env {p}", "echo x | xargs -n 1 {p}", "find . -name x -exec {p} \\;", "case $1 in up) {p} ;; esac",
-        "diff <(cat a) b; bash {p}", "x=$(cd {d} && ./push.sh)", "(cd {d}; bash push.sh)",
+        "diff <(cat a) b; bash {p}", "x=$(cd {d} && ./push.sh)", "(cd {d}; bash push.sh)", "S={d}; bash $S/push.sh",
+        "export S={d} && ${{S}}/push.sh", "bash -o pipefail -c 'bash {p}'", "stdbuf -oL {p}", "watch -n5 {p}",
+        "setsid {p}", "bash < {p}", "pushd {d} && ./push.sh", "env -C {d} ./push.sh", 'x="$(bash {p})"', 
+        "echo `bash {p}`", "bash <<'EOF'\n{p}\nEOF",
     ],
 )  # fmt: skip
 def test_on_a_host_a_shell_script_that_pushes_goes_to_the_macs_guard_and_is_refused_however_it_is_run(
@@ -1801,7 +1804,8 @@ def test_on_a_host_a_shell_script_that_pushes_goes_to_the_macs_guard_and_is_refu
         "for n in 1 2; do git push origin b$n; done", "sudo git push origin b", "eval git push origin b",
         "echo b | xargs git push origin", "/usr/bin/env git push origin b", "find . -exec git push origin b \\;",
         "bash <<EOF\ngit push origin b\nEOF", 'echo "a #b"; git push origin b', "echo 'cat <<EOF'\ngit push origin b",
-        "echo '\U0001f916 Claude: Fixed.' > body.md",
+        "echo '\U0001f916 Claude: Fixed.' > body.md", ">log git push origin b", "echo 'git push origin b' | bash",
+        'echo "$(git push origin b)"',
     ],
 )  # fmt: skip
 def test_the_macs_guard_refuses_a_script_with_a_push_merge_close_or_the_robot_in_any_form(
@@ -1840,7 +1844,8 @@ def test_on_a_host_an_ordinary_script_never_calls_the_mac(
     [
         "gh pr view 5 --json mergeable,state\n", "gh api graphql -f query='{ __schema { mutationType { name } } }'\n",
         'alias gps="git push"\n', "# then: git push origin b\n", 'echo "next: git push origin b"\n',
-        "cat > notes.md <<EOF\ngit push origin b\nEOF\n"
+        "cat > notes.md <<EOF\ngit push origin b\nEOF\n", "bash <<'A'\nbash <<'B'\n# git push later\nB\nA\n",
+        "gh pr edit 5 -R Acme/Web --title 'Fix merge'\n",
     ],
 )  # fmt: skip
 def test_a_script_that_only_names_a_push_is_asked_about_and_passes(
@@ -1873,7 +1878,7 @@ def test_on_a_host_a_script_the_guard_cannot_read_passes_and_one_it_must_not_rea
     for command in (
         "S=/x; bash $S/push.sh", "bash ./gone.sh", f"bash {tmp_path}", str(python_push), "./*.sh",
         "command -v ./push.sh", "bash /dev/null", "./plain.sh", f"python3 b.py $(git rev-parse HEAD) {big}",
-        f"F=({big} b.py); ruff check $F",
+        f"F=({big} b.py); ruff check $F", f"bash -n {tmp_path}/push.sh",
     ):  # fmt: skip
         assert verdict(command) == "", command
     assert "over 256000 bytes" in _denial(verdict(f"bash {big}"))
@@ -1896,6 +1901,10 @@ def test_on_a_host_scripts_run_by_scripts_are_read_once_down_to_three_levels(
     for n in range(21):
         _script(tmp_path, f"s{n}.sh", "true\n")
     again = _script(tmp_path, "again.sh", f"bash {tmp_path}/s0.sh\n" * 50)
+    _script(tmp_path / "x", "helper.sh", "bash ./run.sh\n")
+    _script(tmp_path / "x", "run.sh", "true\n")
+    _script(tmp_path / "y", "run.sh", PUSH_SCRIPT)
+    split_shebang = _script(tmp_path, "split.sh", "#!/usr/bin/env -S bash -e\n" + PUSH_SCRIPT)
 
     nested = _denial(_run_gbridge_guard(home, monkeypatch, capsys, "bash outer.sh", str(tmp_path)))
     deep = _denial(_run_gbridge_guard(home, monkeypatch, capsys, f"bash {chain[0]}", "/h"))
@@ -1909,6 +1918,11 @@ def test_on_a_host_scripts_run_by_scripts_are_read_once_down_to_three_levels(
     )
     assert "more than 20 scripts" in _denial(_run_gbridge_guard(home, monkeypatch, capsys, f"bash {many}", "/h"))
     assert _run_gbridge_guard(home, monkeypatch, capsys, f"bash {again}", "/h") == "", "a script read once"
+    shared = f"cd {tmp_path}/x && bash helper.sh; cd ../y && bash ../x/helper.sh"
+    assert f"runs {tmp_path}/y/run.sh, which pushes" in _denial(
+        _run_gbridge_guard(home, monkeypatch, capsys, shared, "/h")
+    )
+    assert "pushes" in _denial(_run_gbridge_guard(home, monkeypatch, capsys, str(split_shebang), "/h"))
 
 
 def test_on_a_host_a_push_script_is_refused_while_the_mac_is_away_and_an_ordinary_one_still_runs(
@@ -1936,6 +1950,9 @@ def test_on_a_host_the_script_check_follows_the_macs_key(
 
     assert _run_gbridge_guard(home, monkeypatch, capsys, f"bash {script}", "/h") == ""
     assert asked == []
+
+
+def test_gbridge_copies_of_the_guard_triggers_shells_and_robot_match_bridge_guard() -> None:
     copies = (gbridge._TRIGGER_GLOBS, set(gbridge._SHELLS), gbridge._ROBOT)  # pyright: ignore[reportPrivateUsage]
     assert (tuple(convert_trigger_to_glob(t) for t in DEFAULT_TRIGGERS), set(SHELLS), ROBOT) == copies
 

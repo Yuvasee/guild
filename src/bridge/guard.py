@@ -716,6 +716,10 @@ def list_wrapped_runs(
 def _runs_hidden_push(tokens: list[str], stdin: Sequence[str] = ()) -> bool:
     """A wrapped command (list_wrapped_runs) that pushes or merges in a way the guard judges."""
     head = PurePosixPath(tokens[0]).name
+    # A shell with no -c reads its input as its script, so the commands in it do not get that input again.
+    reads_stdin_as_script = head in SHELLS and not any(
+        re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", word) for word in tokens[1:]
+    )
     for run in list_wrapped_runs(tokens, stdin):
         while run and run[0] in SHELL_KEYWORDS:
             run = run[1:]
@@ -724,17 +728,19 @@ def _runs_hidden_push(tokens: list[str], stdin: Sequence[str] = ()) -> bool:
         if run and (
             _classify(_move_gh_repo_option_last(run) if run[0] == "gh" else run)
             # xargs reads its input as arguments; what it runs gets none.
-            or _runs_hidden_push(run, () if head == "xargs" else stdin)
+            or _runs_hidden_push(run, () if head == "xargs" or reads_stdin_as_script else stdin)
         ):
             return True
     return False
 
 
-def script_pushes(script: str) -> bool:
-    """A shell script's text pushes, merges or closes, read as _runs_hidden_push reads a wrapped command: each
-    command's own heredoc is its input, so a heredoc fed to bash is read too."""
+def script_runs_push(script: str, depth: int = 0) -> bool:
+    """A shell script's text pushes, merges or closes. Each command is read as _runs_hidden_push reads a wrapped one,
+    the whole text as the guard reads a command, and each $( ) in quotes as a script of its own. The script's repo is
+    on another machine, so every push, merge or close counts, whatever it targets."""
     bodies: list[tuple[int, str]] = []
-    for index, (tokens, _) in enumerate(segment_command(script, bodies)):
+    substitutions: list[str] = []
+    for index, (tokens, _) in enumerate(segment_command(script, bodies, substitutions=substitutions)):
         run = strip_prefixes(list(dropwhile(lambda word: word in SHELL_KEYWORDS, tokens)))
         if not run:
             continue
@@ -742,7 +748,20 @@ def script_pushes(script: str) -> bool:
         stdin = [body for owner, body in bodies if owner == index]
         if _classify(_move_gh_repo_option_last(run) if run[0] == "gh" else run) or _runs_hidden_push(run, stdin):
             return True
-    return False
+    unreadable: list[Unreadable] = []
+    targets = map_command_to_targets(script, "/", unreadable, read_repo=lambda _: None)
+    branch_or_pr_write_actions = (
+        "git push",
+        "gh pr merge",
+        "gh pr close",
+        "gh pr update-branch",
+        "gh api branch write",
+    )
+    if any(t.action.startswith(branch_or_pr_write_actions) for t in targets) or any(
+        u.kind != COMMAND for u in unreadable
+    ):
+        return True
+    return depth < 3 and any(script_runs_push(inner, depth + 1) for inner in substitutions)
 
 
 def _is_unplain_push(tokens: list[str]) -> bool:

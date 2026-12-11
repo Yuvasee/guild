@@ -77,6 +77,8 @@ _TRIGGER_GLOBS = (
 )  # fmt: skip
 _HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
 _ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_SUBSTITUTION_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+_VARIABLE_RE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 _COMMAND_START_KEYWORDS = frozenset({"if", "then", "else", "elif", "while", "until", "do", "{", "}", "!"})
 # Programs that run the command after them; each option listed takes the next word.
 _WRAPPER_VALUE_OPTIONS: dict[str, tuple[str, ...]] = {
@@ -84,7 +86,8 @@ _WRAPPER_VALUE_OPTIONS: dict[str, tuple[str, ...]] = {
     "env": ("-u", "-C", "--unset", "--chdir"),
     "nice": ("-n", "--adjustment"), "nohup": (), "time": ("-f", "-o"), "command": (), "exec": ("-a",),
     "sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"),
-    "xargs": ("-I", "-n", "-L", "-P", "-s", "-d", "-E", "-a"),
+    "xargs": ("-I", "-n", "-L", "-P", "-s", "-d", "-E", "-a"), "stdbuf": ("-i", "-o", "-e"), "caffeinate": ("-t", "-w"),
+    "watch": ("-n", "-q", "--interval"), "parallel": ("-j", "-S", "-N", "-L", "-I"), "setsid": (),
 }  # fmt: skip
 # bridge.workflow_lint's LINT_TIMEOUT_S, for the whole lint: under the guard's 12 s alarm, with room for the Mac's
 # answer.
@@ -377,7 +380,7 @@ def list_scripts_to_check(command: str, cwd: str) -> tuple[list[dict[str, str]],
     """The shell scripts the command runs whose text the Mac's guard must read, since it sees only the command, and
     why the command is refused here instead: a script this side cannot read or send."""
     scripts: list[dict[str, str]] = []
-    problem = read_scripts(command, cwd, 0, {}, scripts)
+    problem = collect_scripts_to_check(command, cwd, 0, {}, scripts)
     if problem is None and sum(len(s["text"]) for s in scripts) > GUARD_COMMAND_MAX_CHARS:
         problem = f"runs scripts with over {GUARD_COMMAND_MAX_CHARS} characters of push, merge or close text to check"
     if problem is None:
@@ -388,23 +391,32 @@ def list_scripts_to_check(command: str, cwd: str) -> tuple[list[dict[str, str]],
     )
 
 
-def read_scripts(
-    text: str, cwd: str | None, depth: int, read_paths: dict[str, bool], scripts: list[dict[str, str]]
+def collect_scripts_to_check(
+    text: str,
+    cwd: str | None,
+    depth: int,
+    seen_paths: dict[tuple[str, str | None], bool],
+    scripts: list[dict[str, str]],
 ) -> str | None:
     """Reads each shell script the text runs, and the scripts those run, once each; adds to scripts those whose
     text names a push, merge, close or the robot. Returns why the command is refused unread, if it is."""
+    # $( ) and backticks inside quotes stay in one word, yet the shell runs them.
+    for inner in (m[0] or m[1] for m in _SUBSTITUTION_RE.findall(cut_heredoc_bodies(text))):
+        if problem := collect_scripts_to_check(inner, cwd, depth, seen_paths, scripts):
+            return problem
     for words, directory in list_commands_with_directory(text, cwd):
         if inner := find_command_string(words):
-            if problem := read_scripts(inner, directory, depth, read_paths, scripts):
+            if problem := collect_scripts_to_check(inner, directory, depth, seen_paths, scripts):
                 return problem
             continue
         found = find_script_path(words, directory)
-        if found is None or found[0] in read_paths:
+        # A script run from another directory may run other scripts by relative path, so it is read there again.
+        if found is None or (found[0], directory) in seen_paths:
             continue
         path, runs_as_program = found
         script, problem = read_script(path, runs_as_program)
-        read_paths[path] = script is not None
-        if sum(read_paths.values()) > SCRIPT_MAX_COUNT:
+        seen_paths[path, directory] = script is not None
+        if sum(seen_paths.values()) > SCRIPT_MAX_COUNT:
             return f"runs more than {SCRIPT_MAX_COUNT} scripts, too many for the guard to read"
         if script is not None and depth == SCRIPT_MAX_DEPTH:
             problem = f"is a script nested more than {SCRIPT_MAX_DEPTH} deep"
@@ -414,7 +426,7 @@ def read_scripts(
             continue
         if _ROBOT in script or may_need_guard(list(_TRIGGER_GLOBS), script):
             scripts.append({"path": path, "text": script})
-        if problem := read_scripts(script, directory, depth + 1, read_paths, scripts):
+        if problem := collect_scripts_to_check(script, directory, depth + 1, seen_paths, scripts):
             return f"runs {path}, which {problem}"
     return None
 
@@ -426,15 +438,21 @@ def find_command_string(words: list[str]) -> str | None:
         return " ".join(words[1:])
     if head == "find":
         starts = [k for k, word in enumerate(words) if word in ("-exec", "-execdir", "-ok", "-okdir")]
-        return " ".join(words[starts[0] + 1 :]) if starts else None
+        return shlex.join(words[starts[0] + 1 :]) if starts else None
     if head not in _SHELLS:
         return None
-    for option, value in pairwise(words[1:]):
-        if not option.startswith("-"):
-            return None
-        if not option.startswith("--") and "c" in option:
-            return value
-    return None
+    start, flags = read_shell_options(words)
+    return words[start] if "c" in flags and start < len(words) else None
+
+
+def read_shell_options(words: list[str]) -> tuple[int, set[str]]:
+    """Where a shell's own options end, and its one-letter flags: with c the next word is command text."""
+    i, flags = 1, set[str]()
+    while i < len(words) and words[i].startswith(("-", "+")) and words[i] != "--":
+        if not words[i].startswith("--"):
+            flags |= set(words[i][1:])
+        i += 2 if words[i] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file") else 1
+    return i + (words[i : i + 1] == ["--"]), flags
 
 
 def list_commands_with_directory(text: str, cwd: str | None) -> list[tuple[list[str], str | None]]:
@@ -454,21 +472,38 @@ def list_commands_with_directory(text: str, cwd: str | None) -> list[tuple[list[
     current: list[str] = []
     directory = cwd
     # The outer command's words so far, its directory, and whether the words inside the parentheses run.
-    outer: list[tuple[list[str], str | None, bool]] = []
+    outer_commands: list[tuple[list[str], str | None, bool]] = []
+
+    # Shell variables set to a plain value earlier in the text, as in S=/tmp/x; bash $S/push.sh.
+    variables: dict[str, str] = {}
 
     def end_command() -> None:
         nonlocal current, directory
+        current = [_VARIABLE_RE.sub(lambda m: variables.get(m[1] or m[2], m[0]), word) for word in current]
+        assignments = current[1:] if current[:1] == ["export"] else current
+        if assignments and all(_ENV_ASSIGNMENT_RE.match(word) for word in assignments):
+            for name, _, value in (word.partition("=") for word in assignments):
+                variables[name] = value
+        env_directory = (
+            next((value for option, value in pairwise(current) if option in ("-C", "--chdir")), None)
+            if current[:1] == ["env"]
+            else None
+        )
         current = strip_prefixes(current)
-        if current[:1] == ["cd"]:
+        if env_directory is not None and current:
+            commands.append((current, resolve_cd(directory, env_directory)))
+        elif current[:1] in (["cd"], ["pushd"]):
             targets = [word for word in current[1:] if word == "-" or not word.startswith("-")]
             directory = resolve_cd(directory, targets[0] if targets else "~")
+        elif current[:1] == ["popd"]:
+            directory = None
         elif current:
             commands.append((current, directory))
         current = []
 
     for word in [*words, "\n"]:
         if word.endswith(("<(", ">(")):
-            outer.append(([*current, word], directory, True))
+            outer_commands.append(([*current, word], directory, True))
             current = []
         elif not word or word.strip("();|&\n"):
             if current or word not in _COMMAND_START_KEYWORDS:
@@ -477,12 +512,12 @@ def list_commands_with_directory(text: str, cwd: str | None) -> list[tuple[list[
             for mark in word:
                 if mark == "(" and (not current or current[-1].endswith(("$", "="))):
                     # (...) and $(...) run commands, and their cd ends at the ")"; NAME=(...) is an array of words.
-                    outer.append((current, directory, not current or current[-1].endswith("$")))
+                    outer_commands.append((current, directory, not current or current[-1].endswith("$")))
                     current = []
-                elif mark == ")" and outer:
-                    if outer[-1][2]:
+                elif mark == ")" and outer_commands:
+                    if outer_commands[-1][2]:
                         end_command()
-                    current, directory, _ = outer.pop()
+                    current, directory, _ = outer_commands.pop()
                 else:
                     end_command()
     return commands
@@ -499,7 +534,12 @@ def cut_heredoc_bodies(text: str) -> str:
                 ends.pop(0)
             continue
         kept.append(line)
-        ends = [(m.group(1) == "-", m.group(3)) for m in _HEREDOC_RE.finditer(line)]
+        # A heredoc fed to a shell is its script: its lines are commands, kept.
+        ends = [
+            (m.group(1) == "-", m.group(3))
+            for m in _HEREDOC_RE.finditer(line)
+            if not any(os.path.basename(word) in _SHELLS for word in line[: m.start()].split())
+        ]
     # A body with no end line was a << in quotes or data, not a heredoc: cut nothing.
     return text if ends else "\n".join(kept)
 
@@ -550,13 +590,13 @@ def find_script_path(words: list[str], directory: str | None) -> tuple[str, bool
     if head in ("source", ".") and len(words) > 1:
         path = words[1]
     elif head in _SHELLS:
-        i = 1
-        while i < len(words) and words[i].startswith(("-", "+")) and words[i] != "--":
-            if not words[i].startswith("--") and {"c", "s"} & set(words[i][1:]):
-                return None
-            i += 2 if words[i] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file") else 1
-        i += words[i : i + 1] == ["--"]
-        path = words[i] if i < len(words) and not words[i].startswith(("<", ">")) else None
+        i, flags = read_shell_options(words)
+        if {"c", "n"} & flags:
+            return None
+        if "s" not in flags and i < len(words) and not words[i].startswith(("<", ">")):
+            path = words[i]
+        elif "<" in words[i:-1]:
+            path = words[words.index("<", i) + 1]
     elif "/" in words[0]:
         path, runs_as_program = words[0], True
     if path is None or any(c in path for c in "$`*?["):
@@ -586,7 +626,9 @@ def read_script(path: str, runs_as_program: bool) -> tuple[str | None, str | Non
                 return None, None
             if runs_as_program and head.startswith(b"#!"):
                 names = [os.path.basename(w) for w in head[2:].split(b"\n", 1)[0].decode(errors="replace").split()]
-                program = names[1] if names[:1] == ["env"] and len(names) > 1 else names[0] if names else ""
+                if names[:1] == ["env"]:
+                    names = [name for name in names[1:] if not name.startswith("-")]
+                program = names[0] if names else ""
                 if program not in _SHELLS:
                     return None, None
             data = head + f.read(SCRIPT_MAX_BYTES + 1 - len(head))

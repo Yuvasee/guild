@@ -109,7 +109,7 @@ from bridge.guard import (
     map_merge_blocks_to_lines,
     parse_gh_api_args,
     read_short_cluster,
-    script_pushes,
+    script_runs_push,
     segment_command,
     strip_prefixes,
 )
@@ -1610,7 +1610,7 @@ def find_host_script_refusal(scripts: object) -> str | None:
         path, text = fields.get("path"), fields.get("text")
         if not isinstance(text, str):
             continue
-        if ROBOT in text or script_pushes(text):
+        if ROBOT in text or script_runs_push(text):
             what = "contains 🤖" if ROBOT in text else "pushes, merges or closes"
             return (
                 f"bridge: this command runs {path}, which {what}. The guard cannot check that inside a script: run "

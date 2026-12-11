@@ -866,3 +866,9 @@ def test_the_pushed_and_base_lints_share_one_time_limit(
 
     assert workflow_lint.find_workflow_lint_errors(map_command_to_targets("git push", str(web))) is None
     assert "actionlint took over" in capsys.readouterr().err
+
+
+def test_a_shell_fed_a_heredoc_that_feeds_another_shell_is_read_without_looping() -> None:
+    nested = "bash <<'A'\nbash <<'B'\n# git push later\nB\nA\n"
+
+    assert map_command_to_targets(nested, "/tmp") == []
