@@ -322,7 +322,7 @@ def map_command_to_targets(
     expanding: list[tuple[int, str]] = []
     redirections: list[list[str]] = []
     segments = segment_command(command, bodies, prefixes, expanding, redirections)
-    strict = strict and _mentions_trigger(command) and _shows_guarded_command(command)
+    strict = strict and _mentions_trigger(command) and _shows_guarded_command(command, segments, bodies, prefixes)
     found: list[Unreadable] = unreadable if unreadable is not None else []
     mentioned_as_data = False
     unknown_programs: list[list[str]] = []
@@ -463,18 +463,18 @@ def map_command_to_targets(
     return targets
 
 
+_BODY_RUNNERS = SHELLS | {"source", ".", "eval", "ssh", "sudo", "xargs", "env", "exec", "command", "timeout"}
 _CODE_WORD_SPLIT_RE = re.compile(r"[\s'\"`$(){};&|<>\[\],]+")
 
 
-def _shows_guarded_command(command: str) -> bool:
+def _shows_guarded_command(
+    command: str, segments: list[tuple[list[str], str]], bodies: list[tuple[int, str]], prefixes: list[list[str]]
+) -> bool:
     """A push, merge or close written as a program and its words anywhere in the text, quoted strings and heredoc
     bodies included, or a program the shell builds; a trigger's words scattered through reads and prose are not one.
     """
     if ROBOT in command:
         return True
-    bodies: list[tuple[int, str]] = []
-    prefixes: list[list[str]] = []
-    segments = segment_command(command, bodies, prefixes)
     if not segments:
         return True
     for index, (tokens, _) in enumerate(segments):
@@ -482,7 +482,14 @@ def _shows_guarded_command(command: str) -> bool:
             return True
         if _names_guarded_command([w for t in (*prefixes[index], *tokens) for w in t.split()]):
             return True
-    return any(_names_guarded_command(line.split()) for _, body in bodies for line in body.splitlines())
+    for owner, body in bodies:
+        program = PurePosixPath(segments[owner][0][0]).name if segments[owner][0] else ""
+        # A shell runs its body as a script, where lines join and variables build a command: any trigger counts.
+        if program in _BODY_RUNNERS and _mentions_trigger(body):
+            return True
+        if _names_guarded_command(body.split()):
+            return True
+    return False
 
 
 def _names_guarded_command(words: list[str]) -> bool:
@@ -496,6 +503,9 @@ def _names_guarded_command(words: list[str]) -> bool:
         pieces += [(n, piece) for piece in split] or ([(n, word)] if _is_expanded(word) else [])
     for i, (_, piece) in enumerate(pieces):
         name = PurePosixPath(piece).name
+        # git-push is how git runs its own subcommands, and it may be called by that name.
+        if name == "git-push":
+            return True
         if name not in ("git", "gh"):
             continue
         rest = pieces[i + 1 :]
@@ -510,10 +520,11 @@ def _names_guarded_command(words: list[str]) -> bool:
         if name == "gh" and "pr" in later and {"merge", "close", "update-branch"} & set(later[later.index("pr") :]):
             return True
         if name == "gh" and "api" in later:
-            args = words[rest[later.index("api")][0] + 1 :]
-            _, kind, _ = _gh_api_targets(args)
-            if kind is not None or any("graphql" in w for w in args):
-                return True
+            # Read as shell words and as code words: os.system('gh api -X PUT .../merge') keeps its quote on the path.
+            for args in (words[rest[later.index("api")][0] + 1 :], later[later.index("api") + 1 :]):
+                _, kind, _ = _gh_api_targets(args)
+                if kind is not None or any("graphql" in w for w in args):
+                    return True
     return False
 
 

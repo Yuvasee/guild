@@ -71,8 +71,9 @@ _KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$")
 SYSTEM_CONFIG = "/etc/gitconfig"
 _QUOTING_RE = re.compile(r"[\"'\\]")
 _QUOTED_TILDE_RE = re.compile(r"[\"'\\]~|~[^/\s]*[\"'\\]")
-# <<WORD, <<-WORD, <<'WORD' or <<"WORD", but not a <<< here-string.
-_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
+# <<WORD, <<-WORD, <<\WORD, <<'ANY TEXT' or <<"ANY TEXT", but not a <<< here-string.
+_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)(-?)\s*(?:'([^']+)'|\"([^\"]+)\"|\\?([A-Za-z_][\w.-]*))")
+_REDIRECT_RE = re.compile(r"(?<!<)<<(?!<)")
 _REPO_ENV_RE = re.compile(r"^(GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_CONFIG\w*)$")
 # bridge.agent_prefix.LINEAR_ISSUE_TOOLS: their titles get the Mac's title check.
 LINEAR_ISSUE_TOOLS = ("mcp__claude_ai_Linear__save_issue",)
@@ -669,7 +670,7 @@ def is_within(path: str, root: str) -> bool:
 
 def strip_heredoc_bodies(command: str) -> str | None:
     """The command with each heredoc's body lines left out; None when a body has no end line. A quoted << read
-    as a heredoc only hides lines, and a cd left unreported makes the Mac refuse, never pass."""
+    as a heredoc only hides lines: the Mac's guard refuses a push or merge in a directory left unreported."""
     kept: list[str] = []
     pending: list[tuple[str, bool]] = []
     for line in command.split("\n"):
@@ -679,7 +680,10 @@ def strip_heredoc_bodies(command: str) -> str | None:
                 pending.pop(0)
             continue
         kept.append(line)
-        pending = [(m.group(3), m.group(1) == "-") for m in _HEREDOC_RE.finditer(line)]
+        found = list(_HEREDOC_RE.finditer(line))
+        if len(found) != len(_REDIRECT_RE.findall(line)):
+            return None
+        pending = [(m.group(2) or m.group(3) or m.group(4), m.group(1) == "-") for m in found]
     return None if pending else "\n".join(kept)
 
 

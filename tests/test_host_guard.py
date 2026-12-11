@@ -372,6 +372,10 @@ def test_gbridge_reports_only_checkouts_whose_real_path_is_under_a_readable_root
         ("/w/a", "/w/a"), ("/w/a/b", "/w/a/b"),
     ]  # fmt: skip
     assert gbridge.list_command_dirs("cat <<-'E'\n\tcd /x\n\tE\ncd y", "/w") == [("/w/y", "/w/y")]
+    assert gbridge.list_command_dirs("cat <<'END BLOCK'\ncd /x\nEND BLOCK\ncd y", "/w") == [("/w/y", "/w/y")]
+    assert gbridge.list_command_dirs("cat <<\\EOF\ncd /x\nEOF\ncd y", "/w") == [("/w/y", "/w/y")]
+    # A << the reader does not take for a heredoc may still start one: nothing after it is reported.
+    assert gbridge.list_command_dirs('echo "a << b"; cd y', "/w") == []
 
 
 def test_gbridge_reports_a_directory_only_if_every_way_the_command_reaches_it_is_that_place(
@@ -1061,6 +1065,13 @@ RESOLVE_THREAD = (
         "python3 - <<'EOF'\nimport subprocess\nsubprocess.run('git push -u origin HEAD', shell=True)\nEOF",
         "python3 - <<'EOF'\nimport os; os.system('gh pr merge 12 --squash')\nEOF",
         "gh $(echo pr) merge 12",
+        "python3 -c \"import os; os.system('gh api -X PUT repos/Acme/Web/pulls/1/merge')\"",
+        "python3 - <<'EOF'\nimport subprocess as s\ns.run(['gh', 'api', '-X', 'PUT', 'repos/A/W/pulls/1/merge'])\nEOF",
+        "bash <<'EOF'\ngit \\\npush origin feat/x\nEOF",
+        "bash <<'EOF'\nx=git\n$x push origin feat/x\nEOF",
+        "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['git',\n    'push', 'origin', 'feat/x'])\nEOF",
+        "git-push origin feat/x",
+        "/usr/lib/git-core/git-push origin HEAD:main",
         'bridge send eli "done at $(git rev-parse HEAD)" && git push origin feat/x',
     ],
 )
