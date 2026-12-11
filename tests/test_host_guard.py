@@ -321,6 +321,10 @@ def test_a_host_workers_push_from_a_sibling_checkout_under_its_mapped_root_is_re
         escape = guard(f"cd {root}/_wt/escape && git push origin main")
         hop = guard(f"cd {root}/_wt/hop && git push origin main")
         other_user = guard("cd ~dev/acme-co/_wt/shop && git push origin feat/x")
+        after_heredoc = guard(
+            f"cd {sibling} && git commit -q -F - <<'EOF'\nNote: don't push yet\nEOF\ngit push origin feat/y"
+        )
+        outside_after_heredoc = guard(f"cd {outside} && cat <<EOF\nx\nEOF\ngit push origin main")
     finally:
         server.shutdown()
 
@@ -328,8 +332,8 @@ def test_a_host_workers_push_from_a_sibling_checkout_under_its_mapped_root_is_re
     assert "this push names no branch the guard can read" in before_roots
     for reason in (claimed_push, by_home, by_option):
         assert "branch:acme/shop:feat/x is reserved by session a (rebasing)" in reason, reason
-    assert other_branch == "" and own_push == ""
-    for reason in (outside_push, escape, hop, other_user):
+    assert other_branch == "" and own_push == "" and after_heredoc == ""
+    for reason in (outside_push, escape, hop, other_user, outside_after_heredoc):
         assert "this push names no branch the guard can read" in reason, reason
         assert f"only of a checkout under {root} or {own}: run it there" in reason, reason
 
@@ -364,6 +368,10 @@ def test_gbridge_reports_only_checkouts_whose_real_path_is_under_a_readable_root
     ]  # fmt: skip
     assert gbridge.list_command_dirs("cd '~/a' && cd ~/b", "/w") == []
     assert gbridge.list_command_dirs("cd ../../z && cd \\\n y", "/w/v") == [("/z", "/w/v/../../z"), ("/z/y", "/z/y")]
+    assert gbridge.list_command_dirs("cd a; grep -c '^<<<<<<<' f; cat <<< x; git -C b push", "/w") == [
+        ("/w/a", "/w/a"), ("/w/a/b", "/w/a/b"),
+    ]  # fmt: skip
+    assert gbridge.list_command_dirs("cat <<-'E'\n\tcd /x\n\tE\ncd y", "/w") == [("/w/y", "/w/y")]
 
 
 def test_gbridge_reports_a_directory_only_if_every_way_the_command_reaches_it_is_that_place(
@@ -402,7 +410,14 @@ def test_gbridge_reports_a_directory_only_if_every_way_the_command_reaches_it_is
         assert dirs(literal, root) == [str(root)], literal
     # An echoed cd moves nothing: .. from link is still the outside repo, so root is left out.
     assert dirs(f"cd {root}/link && echo cd {sib} && git -C .. push origin main", root) == []
-    assert dirs(f"cd {sib} && git commit -F - <<EOF\ncd {root}\nEOF\ngit push", root) == [str(root)]
+    # A heredoc body is data: its cd moves nothing, while the cd before it still counts.
+    assert dirs(f"cd {sib} && git commit -F - <<EOF\ncd {root}\nEOF\ngit push", root) == [str(root), str(sib)]
+    assert dirs(f"cd {sib} && python3 - <<'PY'\nprint(\"don't\")\nPY\ngit push origin main", root) == [
+        str(root),
+        str(sib),
+    ]
+    # A body with no end line hides where the rest runs: only the cwd is reported, and the Mac refuses the push.
+    assert dirs(f"cd {sib} && cat <<EOF\nno end\ngit push", root) == [str(root)]
     assert gbridge.list_command_dirs("x=1; cd a\ncd b || cd /c; env cd /d; echo > cd", "/w") == [
         ("/w/a", "/w/a"), ("/w/a/b", "/w/a/b"), ("/c", "/c"),
     ]  # fmt: skip
@@ -1028,6 +1043,57 @@ def test_on_a_host_a_plain_push_or_merge_still_passes(command: str, expected: li
     assert unreadable == [], unreadable
 
 
+RESOLVE_THREAD = (
+    "gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"'$t'\"}){thread{isResolved}}}'"
+)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for b in feat/x feat/y; do git push origin HEAD:$b; done",
+        f"for t in T1 T2; do {RESOLVE_THREAD}; done",
+        RESOLVE_THREAD.replace("'$t'", "T1") + " | awk '{print $1}'",
+        "W=/home/dev/web; cd $W && git push origin feat/x",
+        "sed -i 's/`ruff`/ruff/' body.md && git push origin feat/x",
+        "git -c credential.helper='!gh auth git-credential' push origin HEAD:refs/heads/feat/x",
+        "cat > p.sh <<'EOF'\ngit push origin feat/x\nEOF\nbash p.sh",
+        "python3 - <<'EOF'\nimport subprocess\nsubprocess.run('git push -u origin HEAD', shell=True)\nEOF",
+        "python3 - <<'EOF'\nimport os; os.system('gh pr merge 12 --squash')\nEOF",
+        "gh $(echo pr) merge 12",
+        'bridge send eli "done at $(git rev-parse HEAD)" && git push origin feat/x',
+    ],
+)
+def test_on_a_host_a_push_merge_or_thread_write_in_a_form_the_guard_cannot_read_stays_refused(command: str) -> None:
+    unreadable: list[Unreadable] = []
+
+    _keys(command, "/home/dev/web", unreadable)
+
+    assert unreadable, command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for n in 1 2; do gh pr view $n -R Acme/Web --json mergeable,state; done",
+        "gh api repos/Acme/Web/issues/comments/7 --jq .body | sed -n 1,30p",
+        "gh api repos/Acme/Web/pulls/2/comments --jq '.[].user.login' | sort | uniq -c",
+        "until gh api repos/Acme/Web/commits/abc/status --jq .state | grep -qv pending; do sleep 60; done",
+        "{ gh pr view 12 --json mergeable; echo; } > /tmp/state.txt",
+        "gh pr view 12 --json body > b.md; python3 - <<'EOF'\nprint(open('b.md').read().count('pr merges'))\nEOF",
+        "H=$(git rev-parse --short HEAD) && gh api repos/Acme/Web/pulls/5/comments/9/replies -F body=@/tmp/r.md",
+        "git merge-tree --write-tree HEAD origin/main | head; gh pr view 12 --json mergeable",
+        "for n in 1 2; do gh api repos/Acme/Web/pulls/$n --jq .merged; done",
+    ],
+)
+def test_on_a_host_reads_and_text_that_only_mention_a_push_or_merge_pass(command: str) -> None:
+    unreadable: list[Unreadable] = []
+
+    _keys(command, "/home/dev/web", unreadable)
+
+    assert unreadable == [], unreadable
+
+
 def test_global_push_config_keeps_an_explicit_push_target_on_the_mac(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1474,7 +1540,7 @@ def test_a_host_workers_publish_is_refused_by_the_mac_unless_its_tab_is_locked(
 def test_a_host_reply_showing_code_is_refused_with_the_body_file_way_and_that_way_passes() -> None:
     reply = "gh api -X POST repos/Acme/web/pulls/5/comments/9/replies"
     unreadable: list[Unreadable] = []
-    _keys(reply + r' -f body="the \`/api/\` route"', "/home/dev/web", unreadable)
+    _keys(reply + r' -f body="🤖 Claude: the \`/api/\` route"', "/home/dev/web", unreadable)
     line = map_unreadable_to_line(unreadable[0], ("/home/dev",))
     assert "-F body=@<file>" in line and "--body-file <file>" in line
     for command in (reply + " -F body=@/home/dev/web/reply.md", "gh pr comment 5 -R Acme/web --body-file reply.md"):

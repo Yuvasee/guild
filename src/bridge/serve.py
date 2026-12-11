@@ -64,6 +64,7 @@ from bridge.capacity import (
     send_idle_work_nudges,
     send_silent_worker_wakes,
     send_stale_focus_nudges,
+    send_tabless_host_worker_notices,
 )
 from bridge.claims import list_claims
 from bridge.colleague_comments import (
@@ -1000,6 +1001,7 @@ class DashboardState:
                 sent += send_idle_work_nudges(conn, self.config, now, loads)
                 sent += send_stale_focus_nudges(conn, self.config, now)
                 sent += send_silent_worker_wakes(conn, self.config, now)
+                sent += send_tabless_host_worker_notices(conn, self.config, now)
         for message_id, recipient in sent:
             if recipient.pid:
                 write_hint(recipient.pid, HINT_SENT)

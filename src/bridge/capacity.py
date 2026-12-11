@@ -14,6 +14,7 @@ from bridge.db import map_ms_to_local_time
 from bridge.enrich import is_ref_ended, load_enrichment
 from bridge.feed import LEAD_TO_WORKER
 from bridge.guard import READY
+from bridge.host_workers import list_records
 from bridge.leads import (
     Lead,
     LeadWork,
@@ -49,6 +50,7 @@ from bridge.workers import (
 
 IDLE_FOR_MS = 20 * 60_000
 FOCUS_STALE_MS = 6 * 3_600_000
+HOST_TAB_LATE_MS = 10 * 60_000
 WORKER_SILENT_MS = 30 * 60_000
 WORKER_SILENT_LOOKBACK_MS = 24 * 3_600_000
 WORKER_IDLE_MIN_MS = 10 * 60_000
@@ -679,6 +681,29 @@ def send_stale_focus_nudges(conn: sqlite3.Connection, config: Config, now: int) 
             '`bridge focus "<your current task>"`.'
         )
         delivered = send_from_bridge(conn, config, str(row["name"]), text, now)
+        if delivered:
+            record_signal_post(conn, key, delivered[0][0], now)
+            sent.extend(delivered)
+    return sent
+
+
+def send_tabless_host_worker_notices(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """A host worker whose tab has not started 10 minutes after launch: its lead hears it once. Only that tab opens the
+    tunnel, so until then every hook fails on the host and every command the guard must check is refused there."""
+    sent: list[tuple[int, Recipient]] = []
+    for record in list_records():
+        key = f"host-worker-tabless:{record.worker}"
+        if record.loop_pid or now - record.created_at < HOST_TAB_LATE_MS:
+            continue
+        if conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone():
+            continue
+        text = (
+            f"Host worker {record.name or record.worker} on {record.host} has had no tab on this Mac for "
+            f"{(now - record.created_at) // 60_000} minutes since it started. Without its tab it has no tunnel: its "
+            "hooks fail and every push, merge or other guarded command it runs is refused. Open its tab with "
+            f"`guild worker attach {record.worker}`, or close the worker."
+        )
+        delivered = send_from_bridge(conn, config, record.lead or config.assistant_handle, text, now)
         if delivered:
             record_signal_post(conn, key, delivered[0][0], now)
             sent.extend(delivered)

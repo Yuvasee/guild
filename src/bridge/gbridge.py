@@ -71,6 +71,8 @@ _KEY_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*)\s*(?:=\s*(.*))?$")
 SYSTEM_CONFIG = "/etc/gitconfig"
 _QUOTING_RE = re.compile(r"[\"'\\]")
 _QUOTED_TILDE_RE = re.compile(r"[\"'\\]~|~[^/\s]*[\"'\\]")
+# <<WORD, <<-WORD, <<'WORD' or <<"WORD", but not a <<< here-string.
+_HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
 _REPO_ENV_RE = re.compile(r"^(GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_CONFIG\w*)$")
 # bridge.agent_prefix.LINEAR_ISSUE_TOOLS: their titles get the Mac's title check.
 LINEAR_ISSUE_TOOLS = ("mcp__claude_ai_Linear__save_issue",)
@@ -665,13 +667,30 @@ def is_within(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
+def strip_heredoc_bodies(command: str) -> str | None:
+    """The command with each heredoc's body lines left out; None when a body has no end line. A quoted << read
+    as a heredoc only hides lines, and a cd left unreported makes the Mac refuse, never pass."""
+    kept: list[str] = []
+    pending: list[tuple[str, bool]] = []
+    for line in command.split("\n"):
+        if pending:
+            delimiter, tabs = pending[0]
+            if (line.lstrip("\t") if tabs else line) == delimiter:
+                pending.pop(0)
+            continue
+        kept.append(line)
+        pending = [(m.group(3), m.group(1) == "-") for m in _HEREDOC_RE.finditer(line)]
+    return None if pending else "\n".join(kept)
+
+
 def list_command_dirs(command: str, cwd: str) -> list[tuple[str, str]]:
     """Where its cd and git -C words lead: the name the Mac's guard gives each, and the path the shell or git takes
     there. A word read wrongly costs nothing: the Mac never looks it up, or finds no checkout there and refuses."""
-    if "<<" in command:
-        # A heredoc's body is data to the shell, yet reads here as commands.
+    # A heredoc's body is data to the shell, yet would read here as commands.
+    stripped = strip_heredoc_bodies(command)
+    if stripped is None:
         return []
-    lexer = shlex.shlex(command.replace("\\\n", ""), posix=True, punctuation_chars="();<>|&\n")
+    lexer = shlex.shlex(stripped.replace("\\\n", ""), posix=True, punctuation_chars="();<>|&\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""

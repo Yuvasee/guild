@@ -322,7 +322,7 @@ def map_command_to_targets(
     expanding: list[tuple[int, str]] = []
     redirections: list[list[str]] = []
     segments = segment_command(command, bodies, prefixes, expanding, redirections)
-    strict = strict and _mentions_trigger(command)
+    strict = strict and _mentions_trigger(command) and _shows_guarded_command(command)
     found: list[Unreadable] = unreadable if unreadable is not None else []
     mentioned_as_data = False
     unknown_programs: list[list[str]] = []
@@ -461,6 +461,60 @@ def map_command_to_targets(
         # The trigger's text sits in data (echo, a heredoc) that a program the guard does not know may run.
         note(COMMAND, unknown_programs[0])
     return targets
+
+
+_CODE_WORD_SPLIT_RE = re.compile(r"[\s'\"`$(){};&|<>\[\],]+")
+
+
+def _shows_guarded_command(command: str) -> bool:
+    """A push, merge or close written as a program and its words anywhere in the text, quoted strings and heredoc
+    bodies included, or a program the shell builds; a trigger's words scattered through reads and prose are not one.
+    """
+    if ROBOT in command:
+        return True
+    bodies: list[tuple[int, str]] = []
+    prefixes: list[list[str]] = []
+    segments = segment_command(command, bodies, prefixes)
+    if not segments:
+        return True
+    for index, (tokens, _) in enumerate(segments):
+        if tokens and ("$" in tokens[0] or "`" in tokens[0]):
+            return True
+        if _names_guarded_command([w for t in (*prefixes[index], *tokens) for w in t.split()]):
+            return True
+    return any(_names_guarded_command(line.split()) for _, body in bodies for line in body.splitlines())
+
+
+def _names_guarded_command(words: list[str]) -> bool:
+    """git followed by push; gh followed by pr and merge, close or update-branch, or by an api call that may merge,
+    close or write a branch; or git or gh followed by a subcommand the shell fills in. Code such as
+    os.system('git push') counts: each word is also split at quotes, brackets and shell signs."""
+    pieces: list[tuple[int, str]] = []
+    for n, word in enumerate(words):
+        split = [piece for piece in _CODE_WORD_SPLIT_RE.split(word) if piece]
+        # The lexer leaves an unquoted $( as a lone "$" word; it still stands where the shell puts its output.
+        pieces += [(n, piece) for piece in split] or ([(n, word)] if _is_expanded(word) else [])
+    for i, (_, piece) in enumerate(pieces):
+        name = PurePosixPath(piece).name
+        if name not in ("git", "gh"):
+            continue
+        rest = pieces[i + 1 :]
+        j = 0
+        while j < len(rest) and rest[j][1].startswith("-"):
+            j += 2 if name == "git" and rest[j][1] in GIT_VALUE_OPTIONS else 1
+        if j < len(rest) and _is_expanded(words[rest[j][0]]):
+            return True
+        later = [p for _, p in rest]
+        if name == "git" and "push" in later:
+            return True
+        if name == "gh" and "pr" in later and {"merge", "close", "update-branch"} & set(later[later.index("pr") :]):
+            return True
+        if name == "gh" and "api" in later:
+            args = words[rest[later.index("api")][0] + 1 :]
+            _, kind, _ = _gh_api_targets(args)
+            if kind is not None or any("graphql" in w for w in args):
+                return True
+    return False
 
 
 def _mentions_trigger(text: str) -> bool:

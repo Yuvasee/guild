@@ -31,10 +31,12 @@ from bridge.capacity import (
     send_idle_work_nudges,
     send_silent_worker_wakes,
     send_stale_focus_nudges,
+    send_tabless_host_worker_notices,
 )
 from bridge.config import Config
 from bridge.db import connect
 from bridge.feed import LEAD_TO_WORKER
+from bridge.host_workers import HostWorker
 from bridge.leads import LeadWork, lead_dir, set_lead_domains, write_notes
 from bridge.procinfo import ProcessRow
 from bridge.review_queue import PUBLISHED, WAITING_FOR_OWNER, WAITING_FOR_YOU
@@ -549,3 +551,35 @@ def test_a_silent_worker_wake_survives_a_clear_and_ends_with_a_close(
     assert send_silent_worker_wakes(conn, CONFIG, now + 3 * HOUR) == [], (
         "closing settled it; a reopen does not revive it"
     )
+
+
+def test_a_host_worker_whose_tab_never_started_is_told_to_its_lead_once_after_ten_minutes(
+    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = WORKDAY_NOON
+    add_lead(conn, "alex", [])
+    started = HostWorker(
+        worker="g-task-ab12", name="Task", host="devbox", ssh="devbox", cwd="/Users/me/web", remote_cwd="/home/dev/web",
+        remote_dir="/home/dev/.local/state/gbridge/g-task-ab12", lead="alex", parent="TAB-alex", token_sha256="x",
+        created_at=now,
+    )  # fmt: skip
+    attached = replace(started, worker="g-other-cd34", loop_pid=4242, loop_start_ms=now)
+    monkeypatch.setattr("bridge.capacity.list_records", lambda: [started, attached])
+
+    def notices(at: int) -> list[tuple[str, str]]:
+        sent = send_tabless_host_worker_notices(conn, CONFIG, at)
+        return [
+            (recipient.handle, str(conn.execute("SELECT body FROM messages WHERE id = ?", (mid,)).fetchone()[0]))
+            for mid, recipient in sent
+        ]
+
+    assert notices(now + 9 * 60_000) == [], "under 10 minutes"
+    assert notices(now + 11 * 60_000) == [
+        (
+            "alex",
+            "Host worker Task on devbox has had no tab on this Mac for 11 minutes since it started. Without its tab it "
+            "has no tunnel: its hooks fail and every push, merge or other guarded command it runs is refused. Open its "
+            "tab with `guild worker attach g-task-ab12`, or close the worker.",
+        )
+    ], "only the worker whose tab never started"
+    assert notices(now + HOUR) == [], "once per worker"
