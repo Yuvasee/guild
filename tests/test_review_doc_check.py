@@ -1,4 +1,5 @@
 import dataclasses
+import json
 import shutil
 import sqlite3
 import subprocess
@@ -70,7 +71,7 @@ def make_doc(where: str = WHERE, first: str = "In short", last: str = "", kind: 
     return f"<html><body>{top(kind)}{body}{CLOSE}{where}{CHECKS}{last}</body></html>".encode()
 
 
-CLEAN_ROUND: list[tuple[int, list[str], str]] = [(1, [], "right")]
+CLEAN_ROUND: list[tuple[int, list[str], str, int | None]] = [(1, [], "right", 0)]
 DEFAULTS = Config()
 LIMITS = PlainLimits(
     DEFAULTS.doc_in_short_max_bullets,
@@ -192,7 +193,7 @@ def register(conn: sqlite3.Connection, tmp_path: Path, page: bytes) -> None:
     source = tmp_path / "doc.html"
     source.write_bytes(page)
     if not source.with_name("doc.html" + review_doc_check.ROUNDS_SUFFIX).exists():
-        record_reader_round(str(source), 1, [], "right")
+        record_reader_round(str(source), 1, [], "right", 0)
     with transaction(conn):
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
 
@@ -360,7 +361,7 @@ def test_registration_and_the_lone_script_ask_for_the_naming_check_line_where_th
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
     conn = setup_pr(tmp_path)
     source = tmp_path / "doc.html"
-    record_reader_round(str(source), 1, [], "right")
+    record_reader_round(str(source), 1, [], "right", 0)
     naming_config = dataclasses.replace(REVIEWS_CONFIG, doc_naming_check=True)
     source.write_bytes(make_doc())
     with pytest.raises(DocError, match="naming check: passed"), transaction(conn):
@@ -766,7 +767,7 @@ def run_standalone(tmp_path: Path, page: bytes, *args: str) -> subprocess.Comple
     if "--no-rounds" in args:
         args = tuple(arg for arg in args if arg != "--no-rounds")
     else:
-        record_reader_round(str(doc), 1, [], "right")
+        record_reader_round(str(doc), 1, [], "right", 0)
     return subprocess.run(
         [sys.executable, "-I", "-S", str(checker), str(doc), *args],
         cwd=tmp_path, capture_output=True, text=True, timeout=60, check=False,
@@ -923,65 +924,114 @@ def test_a_product_decisions_line_without_the_owners_words_is_refused_unless_it_
 
 
 def test_passed_in_the_checks_line_needs_a_last_round_explained_right_with_every_flagged_term_wrapped_or_gone() -> None:
-    def refused(rounds: list[tuple[int, list[str], str]], body: str = "") -> list[str]:
+    def refused(rounds: list[tuple[int, list[str], str, int | None]], body: str = "") -> list[str]:
         return find_doc_problems(make_doc(last=body), False, "Sam", None, LIMITS, "main", rounds)
 
     wrapped = '<p>a <ins title="one that holds one">Singleton</ins> here</p>'
-    assert refused([(3, [], "right")]) == []
-    assert refused([(1, ["term"], "wrong"), (2, [], "right")]) == []
-    assert refused([(7, ["Singleton"], "right")], wrapped) == []
-    assert refused([(7, ["Singleton"], "right")]) == []
+    assert refused([(3, [], "right", 1)]) == []
+    assert refused([(1, ["term"], "wrong", 1), (2, [], "right", 1)]) == []
+    assert refused([(7, ["Singleton"], "right", 1)], wrapped) == []
+    assert refused([(7, ["Singleton"], "right", 1)]) == []
     (none,) = refused([])
     assert "says the first reader passed, but no round is recorded" in none
-    (bare,) = refused([(3, ["Singleton", "fold"], "right")], "<p>a Singleton and a <ins title='x'>fold</ins></p>")
+    (bare,) = refused([(3, ["Singleton", "fold"], "right", 1)], "<p>a Singleton and a <ins title='x'>fold</ins></p>")
     assert "round 3 flagged terms the doc still uses bare (Singleton)" in bare
-    (wrong,) = refused([(1, [], "right"), (4, [], "wrong")])
+    (wrong,) = refused([(1, [], "right", 1), (4, [], "wrong", 1)])
     assert "round 4 is not recorded as explained right" in wrong
-    (unrecorded,) = refused([(2, [], "")])
+    (unrecorded,) = refused([(2, [], "", 1)])
     assert "round 2 is not recorded as explained right" in unrecorded
 
 
-def test_a_wrong_round_four_and_above_needs_a_recorded_allowance_with_its_reason(tmp_path: Path) -> None:
+def record_round(
+    tmp_path: Path, page: bytes, number: int, explained: str, substance: int, *terms: str
+) -> subprocess.CompletedProcess[str]:
+    args = [arg for term in terms for arg in ("--term", term)]
+    return run_standalone(
+        tmp_path, page, "--no-rounds", "--reader-round", str(number), "--explained", explained,
+        "--substance", str(substance), *args,
+    )  # fmt: skip
+
+
+def test_a_wrong_round_past_three_that_found_no_substance_needs_a_recorded_allowance_with_its_reason(
+    tmp_path: Path,
+) -> None:
     page = make_doc()
     for number in (1, 2, 3):
-        done = run_standalone(tmp_path, page, "--no-rounds", "--reader-round", str(number), "--explained", "wrong")
-        assert done.returncode == 0
-    refused = run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "wrong")
-    assert (
-        refused.returncode == 1 and "round 4 is over the 3 readers a doc gets and was explained wrong" in refused.stderr
-    )
+        assert record_round(tmp_path, page, number, "wrong", 0).returncode == 0
+    refused = record_round(tmp_path, page, 4, "wrong", 0)
+    assert refused.returncode == 1
+    assert "round 4 is over the 3 readers a doc gets, explained wrong and found no substance" in refused.stderr
     no_reason = run_standalone(tmp_path, page, "--no-rounds", "--allow-rounds", "5")
     assert no_reason.returncode == 2 and "--allow-rounds needs --reason" in no_reason.stderr
     allowed = run_standalone(tmp_path, page, "--no-rounds", "--allow-rounds", "5", "--reason", "new top section")
     assert allowed.stdout.strip() == "allowed reader rounds up to 5"
-    assert run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "wrong").returncode == 0
-    assert run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "6", "--explained", "wrong").returncode == 1
+    assert record_round(tmp_path, page, 4, "wrong", 0).returncode == 0
+    assert record_round(tmp_path, page, 6, "wrong", 0).returncode == 1
     lines = (tmp_path / "doc.html.reader-rounds").read_text().splitlines()
     assert any('"reason": "new top section"' in line for line in lines)
-    assert read_reader_rounds(str(tmp_path / "doc.html"))[-1] == (4, [], "wrong")
+    assert read_reader_rounds(str(tmp_path / "doc.html"))[-1] == (4, [], "wrong", 0)
 
 
-def test_a_right_round_past_three_ends_the_rounds_with_open_terms_listed_not_wrapped(tmp_path: Path) -> None:
+def test_a_round_past_three_that_finds_substance_needs_no_allowance(tmp_path: Path) -> None:
     page = make_doc()
-    for number in (1, 2, 3):
-        run_standalone(tmp_path, page, "--no-rounds", "--reader-round", str(number), "--explained", "wrong")
-    stop = run_standalone(
-        tmp_path, page, "--no-rounds", "--reader-round", "4", "--explained", "right", "--term", "fold"
+    for number in (1, 2, 3, 4, 5):
+        assert record_round(tmp_path, page, number, "wrong", 2).returncode == 0
+    assert record_round(tmp_path, page, 6, "right", 1).returncode == 0
+
+
+def test_a_round_needs_its_substance_count(tmp_path: Path) -> None:
+    missing = run_standalone(tmp_path, make_doc(), "--no-rounds", "--reader-round", "1", "--explained", "right")
+    assert missing.returncode == 2 and "--reader-round needs --substance N" in missing.stderr
+
+
+def test_two_rounds_in_a_row_without_substance_end_the_rounds_with_open_terms_listed_not_wrapped(
+    tmp_path: Path,
+) -> None:
+    page = make_doc()
+    assert record_round(tmp_path, page, 1, "wrong", 3).stdout.strip() == (
+        "recorded round 1: 0 flagged terms, 3 substance"
     )
-    assert stop.returncode == 0 and "allow-rounds" not in stop.stdout + stop.stderr
-    assert stop.stdout.strip() == (
-        "no more reader rounds: round 4 explained right; list any terms still open under an "
-        "'Open reader notes' part at the top and register"
+    assert "recorded round 2" in record_round(tmp_path, page, 2, "right", 0).stdout
+    stop = record_round(tmp_path, page, 3, "right", 0, "fold")
+    assert stop.returncode == 0 and stop.stdout.strip() == (
+        "no more reader rounds: rounds 2 and 3 found no substance and round 3 explained right; list any terms still "
+        "open under an 'Open reader notes' part at the top and register"
     )
-    again = run_standalone(tmp_path, page, "--no-rounds", "--reader-round", "5", "--explained", "wrong")
-    assert again.returncode == 0 and again.stdout.startswith("round 5 not recorded: no more reader rounds: round 4")
+    again = record_round(tmp_path, page, 4, "wrong", 0)
+    assert again.returncode == 0 and again.stdout.startswith("round 4 not recorded: no more reader rounds: rounds 2")
     rounds = read_reader_rounds(str(tmp_path / "doc.html"))
-    assert rounds[-1] == (4, ["fold"], "right")
-    notes = make_doc().replace(b"<h2>In short</h2>", b"<p><b>Open reader notes:</b> fold</p><h2>In short</h2>")
-    assert find_doc_problems(notes, False, "Sam", None, LIMITS, "main", rounds) == []
+    assert rounds[-1] == (3, ["fold"], "right", 0)
+    bare_term = make_doc(last="<p>a fold here</p>")
+    assert find_doc_problems(bare_term, False, "Sam", None, LIMITS, "main", rounds) == []
     unsaid = make_doc().replace(PASSED.encode(), b"")
     (stop_hint,) = [p for p in find_doc_problems(unsaid, False, "Sam", None, LIMITS, "main", rounds) if "reader" in p]
-    assert "does not say the first reader passed in round 4: no more reader rounds" in stop_hint
+    assert "does not say the first reader passed in round 3: no more reader rounds" in stop_hint
+
+
+def test_a_round_with_substance_resets_the_count_toward_the_end(tmp_path: Path) -> None:
+    page = make_doc()
+    record_round(tmp_path, page, 1, "right", 0)
+    assert "recorded round 2" in record_round(tmp_path, page, 2, "right", 1).stdout
+    assert "recorded round 3" in record_round(tmp_path, page, 3, "right", 0).stdout
+    assert record_round(tmp_path, page, 4, "right", 0).stdout.startswith("no more reader rounds: rounds 3 and 4")
+
+
+def test_a_wrong_explain_back_never_ends_the_rounds_and_is_refused_as_a_pass(tmp_path: Path) -> None:
+    page = make_doc()
+    record_round(tmp_path, page, 1, "right", 0)
+    assert "recorded round 2" in record_round(tmp_path, page, 2, "wrong", 0).stdout
+    rounds = read_reader_rounds(str(tmp_path / "doc.html"))
+    (wrong,) = [p for p in find_doc_problems(page, False, "Sam", None, LIMITS, "main", rounds) if "reader" in p]
+    assert "round 2 is not recorded as explained right" in wrong
+
+
+def test_rounds_recorded_before_the_substance_count_never_end_the_rounds_by_themselves(tmp_path: Path) -> None:
+    doc = tmp_path / "doc.html"
+    old_lines = [json.dumps({"round": n, "terms": [], "explained": "right"}) for n in (4, 5)]
+    (tmp_path / "doc.html.reader-rounds").write_text("\n".join(old_lines) + "\n")
+    assert read_reader_rounds(str(doc))[-1] == (5, [], "right", None)
+    assert "recorded round 6" in record_round(tmp_path, make_doc(), 6, "right", 0).stdout
+    assert record_round(tmp_path, make_doc(), 7, "right", 0).stdout.startswith("no more reader rounds: rounds 6 and 7")
 
 
 def test_registration_reads_the_rounds_beside_the_source_doc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -991,7 +1041,7 @@ def test_registration_reads_the_rounds_beside_the_source_doc(tmp_path: Path, mon
     source.write_bytes(make_doc())
     with pytest.raises(DocError, match="no round is recorded"), transaction(conn):
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
-    record_reader_round(str(source), 1, [], "right")
+    record_reader_round(str(source), 1, [], "right", 0)
     with transaction(conn):
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
 
@@ -1221,8 +1271,8 @@ def test_svg_text_under_14px_is_flagged_by_the_rule_or_element_that_sets_it_and_
 def test_a_reader_that_explains_right_passes_and_from_round_three_its_findings_are_listed_not_rewritten() -> None:
     verified = "first reader: 5 rounds, explains right; later findings listed"
     text = "<p>The scheduler retries a job.</p>"
-    assert review_doc_check.find_first_reader_problems(verified, [(5, ["scheduler"], "right")], text) == []
-    (refused,) = review_doc_check.find_first_reader_problems(verified, [(2, ["scheduler"], "right")], text)
+    assert review_doc_check.find_first_reader_problems(verified, [(5, ["scheduler"], "right", 1)], text) == []
+    (refused,) = review_doc_check.find_first_reader_problems(verified, [(2, ["scheduler"], "right", 1)], text)
     assert "flagged terms the doc still uses bare (scheduler)" in refused
     assert review_doc_check.find_first_reader_problems("first reader: not explained right", [], text)
 
@@ -1338,7 +1388,7 @@ def test_a_failed_git_read_is_no_warning_and_a_path_with_spaces_is_read(
 def test_an_abbr_title_defines_a_term_like_an_ins_title() -> None:
     def refused(body: str) -> list[str]:
         return find_doc_problems(
-            make_doc(last=body), False, "Sam", None, LIMITS, "main", [(3, ["Brightcast"], "right")]
+            make_doc(last=body), False, "Sam", None, LIMITS, "main", [(3, ["Brightcast"], "right", 1)]
         )
 
     assert refused('<p>a <abbr title="a sync tool">Brightcast</abbr> run</p>') == []

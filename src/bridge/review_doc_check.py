@@ -1488,31 +1488,38 @@ def find_small_svg_text_problems(page: str) -> list[str]:
 
 ROUNDS_SUFFIX = ".reader-rounds"
 """A review doc's first-reader rounds sit beside it, one JSON line per round:
-{"round": 2, "terms": ["..."], "explained": "right"}."""
+{"round": 2, "terms": ["..."], "explained": "right", "substance": 0}.
+substance counts the round's substance findings; a line from before it was recorded reads as None, unknown."""
 
 
-def read_reader_rounds(doc: str) -> list[tuple[int, list[str], str]]:
+def read_reader_rounds(doc: str) -> list[tuple[int, list[str], str, int | None]]:
     """The recorded rounds of the first reader for the doc at this path, oldest first; none when nothing is recorded."""
     try:
         with open(doc + ROUNDS_SUFFIX, encoding="utf-8") as f:
             lines = f.read().splitlines()
     except OSError:
         return []
-    rounds: list[tuple[int, list[str], str]] = []
+    rounds: list[tuple[int, list[str], str, int | None]] = []
     for line in lines:
         try:
             entry = json.loads(line)
+            substance = entry.get("substance")
             rounds.append(
-                (int(entry["round"]), [str(term) for term in entry["terms"]], str(entry.get("explained", "")))
+                (
+                    int(entry["round"]),
+                    [str(term) for term in entry["terms"]],
+                    str(entry.get("explained", "")),
+                    None if substance is None else int(substance),
+                )
             )
         except (ValueError, KeyError, TypeError):
             continue
     return rounds
 
 
-def record_reader_round(doc: str, number: int, terms: list[str], explained: str) -> None:
+def record_reader_round(doc: str, number: int, terms: list[str], explained: str, substance: int) -> None:
     with open(doc + ROUNDS_SUFFIX, "a", encoding="utf-8") as f:
-        f.write(json.dumps({"round": number, "terms": terms, "explained": explained}) + "\n")
+        f.write(json.dumps({"round": number, "terms": terms, "explained": explained, "substance": substance}) + "\n")
 
 
 FREE_ROUNDS = 3
@@ -1544,10 +1551,16 @@ _CLICK_TERM_RE = re.compile(r"<(ins|abbr)\b[^>]*>.*?</\1>", re.I | re.S)
 _TAG_RE = re.compile(r"<[^>]*>")
 
 
-def explain_reader_round_stop(number: int) -> str:
+def have_reader_rounds_ended(rounds: list[tuple[int, list[str], str, int | None]]) -> bool:
+    """Two rounds in a row found no substance and the last explained right; an unknown count never ends them."""
+    return len(rounds) >= 2 and rounds[-1][2] == "right" and all(r[3] == 0 for r in rounds[-2:])
+
+
+def explain_reader_round_stop(rounds: list[tuple[int, list[str], str, int | None]]) -> str:
+    before, number = rounds[-2][0], rounds[-1][0]
     return (
-        f"no more reader rounds: round {number} explained right; list any terms still open under an "
-        "'Open reader notes' part at the top and register"
+        f"no more reader rounds: rounds {before} and {number} found no substance and round {number} "
+        "explained right; list any terms still open under an 'Open reader notes' part at the top and register"
     )
 
 
@@ -1557,28 +1570,35 @@ def find_bare_terms(text: str, terms: list[str]) -> list[str]:
     return [term for term in terms if term.casefold() in plain]
 
 
-def find_first_reader_problems(verified: str, rounds: list[tuple[int, list[str], str]], text: str) -> list[str]:
+def find_first_reader_problems(
+    verified: str, rounds: list[tuple[int, list[str], str, int | None]], text: str
+) -> list[str]:
     if _FIRST_READER_PASSED_RE.search(verified):
         if not rounds:
             return [
                 f"{CHECKS} says the first reader passed, but no round is recorded: after each reader, run "
-                "review_doc_check.py <doc> --reader-round N [--term T ...] with every term it flagged"
+                "review_doc_check.py <doc> --reader-round N --explained right|wrong --substance N [--term T ...] with "
+                "every term it flagged"
             ]
-        number, terms, explained = rounds[-1]
+        number, terms, explained, _ = rounds[-1]
         if explained != "right":
             return [
                 f"{CHECKS} says the first reader passed, but round {number} is not recorded as explained right "
                 "(--explained right): rewrite, ask a new reader and record its round"
             ]
-        if number <= READER_ROUND_CAP and (bare := find_bare_terms(text, terms)):
+        if (
+            not have_reader_rounds_ended(rounds)
+            and number <= READER_ROUND_CAP
+            and (bare := find_bare_terms(text, terms))
+        ):
             return [
                 f"{CHECKS} says the first reader passed, but round {number} flagged terms the doc still uses bare "
                 f"({', '.join(bare[:3])}): wrap each as <abbr title=...>term</abbr> or drop it"
             ]
         return []
-    if rounds and rounds[-1][0] > READER_ROUND_CAP and rounds[-1][2] == "right":
+    if have_reader_rounds_ended(rounds):
         number = rounds[-1][0]
-        return [f"{CHECKS} does not say the first reader passed in round {number}: {explain_reader_round_stop(number)}"]
+        return [f"{CHECKS} does not say the first reader passed in round {number}: {explain_reader_round_stop(rounds)}"]
     return [
         f"{CHECKS} does not say the first reader (with the reader profile) passed: before registering, a fresh reader "
         "gets the reader profile, You decide if any, In short, User story if any, What changes and why, Fields if "
@@ -1961,7 +1981,7 @@ def find_doc_problems(
     files: frozenset[str] | None,
     limits: PlainLimits,
     base: str,
-    rounds: list[tuple[int, list[str], str]],
+    rounds: list[tuple[int, list[str], str, int | None]],
     naming_check: bool = False,
     origin_check: bool = False,
 ) -> list[str]:
@@ -2261,6 +2281,13 @@ def main(argv: list[str] | None = None) -> int:
         choices=("right", "wrong"),
         help="whether that round's explain-back was right (with --reader-round)",
     )
+    parser.add_argument(
+        "--substance",
+        type=int,
+        metavar="N",
+        help="how many substance findings that round had: a real error, a wrong claim, a missed caller or risk; "
+        "terms and wording are not substance (with --reader-round)",
+    )
     args = parser.parse_args(argv)
     if args.allow_rounds is not None:
         if not args.reason.strip():
@@ -2271,23 +2298,27 @@ def main(argv: list[str] | None = None) -> int:
     if args.reader_round is not None:
         if args.explained is None:
             parser.error("--reader-round needs --explained right|wrong")
+        if args.substance is None or args.substance < 0:
+            parser.error("--reader-round needs --substance N, the round's substance findings (0 when none)")
         rounds = read_reader_rounds(args.file)
-        if rounds and rounds[-1][0] > READER_ROUND_CAP and rounds[-1][2] == "right":
-            print(f"round {args.reader_round} not recorded: {explain_reader_round_stop(rounds[-1][0])}")
+        if have_reader_rounds_ended(rounds):
+            print(f"round {args.reader_round} not recorded: {explain_reader_round_stop(rounds)}")
             return 0
-        if args.reader_round > READER_ROUND_CAP and args.explained == "right":
-            record_reader_round(args.file, args.reader_round, args.term, args.explained)
-            print(explain_reader_round_stop(args.reader_round))
-            return 0
-        if args.reader_round > read_round_allowance(args.file):
+        # A round that still finds substance is worth its reader; a wrong one that finds none points at the top.
+        if args.explained == "wrong" and args.substance == 0 and args.reader_round > read_round_allowance(args.file):
             print(
-                f"round {args.reader_round} is over the {FREE_ROUNDS} readers a doc gets and was explained wrong: "
-                f"rework the top; if more readers are needed, --allow-rounds {args.reader_round} --reason '...' first",
+                f"round {args.reader_round} is over the {FREE_ROUNDS} readers a doc gets, explained wrong and found "
+                f"no substance: rework the top; if more readers are needed, --allow-rounds {args.reader_round} "
+                "--reason '...' first",
                 file=sys.stderr,
             )
             return 1
-        record_reader_round(args.file, args.reader_round, args.term, args.explained)
-        print(f"recorded round {args.reader_round}: {len(args.term)} flagged terms")
+        record_reader_round(args.file, args.reader_round, args.term, args.explained, args.substance)
+        rounds.append((args.reader_round, args.term, args.explained, args.substance))
+        if have_reader_rounds_ended(rounds):
+            print(explain_reader_round_stop(rounds))
+        else:
+            print(f"recorded round {args.reader_round}: {len(args.term)} flagged terms, {args.substance} substance")
         return 0
     refusal = map_folder_to_secret_refusal(str(Path(args.file).parent))
     if refusal:

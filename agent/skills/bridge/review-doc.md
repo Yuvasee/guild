@@ -22,19 +22,22 @@ the full version, so change it here first.
    whether its example value looks real; to say whether the lines above **In short** agree with the doc and the diff,
    and to name any caller, reader or version the diff touches that **What else could break** leaves out; to list every term
    that reader would not understand; and to list the sentences that could be deleted without losing anything the
-   reader needs to decide or review. A wrong retelling of the story, a wrong or vague explain-back, a top line that
+   reader needs to decide or review. It marks each finding **substance** (a real error, a wrong claim, a missed
+   caller, reader or risk) or **term/wording**. A wrong retelling of the story, a wrong or vague explain-back, a top line that
    disagrees with the doc, a missed caller or reader, or a flagged term the doc neither explains nor drops, means
    rewrite and ask a new fresh reader. The deletion list is advice: cut what you agree with; readers differ there, so it never blocks a pass. It
-   passes once a reader's explain-back is right and every term it flagged is explained or gone. At most three readers:
-   if the third still gets it wrong, the doc's structure is the problem, so rework the top rather than polish sentences.
+   passes once a reader's explain-back is right and every term it flagged is explained or gone.
    Say under **Checks** (its Verified part) that the first reader passed, in which round, and any flagged point you
    kept with why (`guild review doc` refuses the doc without that line). After each reader, record its round beside
-   the doc: `python3 ~/.claude/skills/bridge/review_doc_check.py <doc> --reader-round N --explained right|wrong --term T ...`
-   (one `--term` per term it flagged, none when it flagged none). `guild review doc` accepts that line only when the
+   the doc: `python3 ~/.claude/skills/bridge/review_doc_check.py <doc> --reader-round N --explained right|wrong --substance N --term T ...`
+   (`--substance` is the count of findings it marked substance, 0 when none; one `--term` per term it flagged, none
+   when it flagged none). `guild review doc` accepts that line only when the
    last recorded round's explain-back is right and each of its flagged terms is now absent from the doc or wrapped as
-   a click term (`<abbr title=...>` or `<ins title=...>`). From round 4 on, a right explain-back ends the rounds: list
-   any terms still open in an **Open reader notes:** paragraph above In short and register; run no more readers. A wrong one
-   past round 3 means rework the top; it is refused unless `--allow-rounds N --reason '...'` was recorded first.
+   a click term (`<abbr title=...>` or `<ins title=...>`); after round 3 a flagged term may stay bare. Two rounds in a
+   row with no substance end the rounds when the last explained right: list any terms still open in an **Open reader
+   notes:** paragraph above In short and register; run no more readers. A round past the third that explained wrong
+   and found no substance means the doc's structure is the problem: rework the top rather than polish sentences; it is
+   refused unless `--allow-rounds N --reason '...'` was recorded first. A round that finds substance needs no allowance.
 
 ## The PR description
 
