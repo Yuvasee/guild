@@ -1552,15 +1552,15 @@ _TAG_RE = re.compile(r"<[^>]*>")
 
 
 def have_reader_rounds_ended(rounds: list[tuple[int, list[str], str, int | None]]) -> bool:
-    """Two rounds in a row found no substance and the last explained right; an unknown count never ends them."""
-    return len(rounds) >= 2 and rounds[-1][2] == "right" and all(r[3] == 0 for r in rounds[-2:])
+    """Two rounds in a row explained right and found no substance; an unknown count never ends them."""
+    return len(rounds) >= 2 and all(r[2] == "right" and r[3] == 0 for r in rounds[-2:])
 
 
 def explain_reader_round_stop(rounds: list[tuple[int, list[str], str, int | None]]) -> str:
     before, number = rounds[-2][0], rounds[-1][0]
     return (
-        f"no more reader rounds: rounds {before} and {number} found no substance and round {number} "
-        "explained right; list any terms still open under an 'Open reader notes' part at the top and register"
+        f"no more reader rounds: rounds {before} and {number} explained right and found no substance; list any "
+        "terms still open under an 'Open reader notes' part at the top and register"
     )
 
 

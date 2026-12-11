@@ -34,7 +34,7 @@ the full version, so change it here first.
    when it flagged none). `guild review doc` accepts that line only when the
    last recorded round's explain-back is right and each of its flagged terms is now absent from the doc or wrapped as
    a click term (`<abbr title=...>` or `<ins title=...>`); after round 3 a flagged term may stay bare. Two rounds in a
-   row with no substance end the rounds when the last explained right: list any terms still open in an **Open reader
+   row that both explained right and found no substance end the rounds: list any terms still open in an **Open reader
    notes:** paragraph above In short and register; run no more readers. A round past the third that explained wrong
    and found no substance means the doc's structure is the problem: rework the top rather than polish sentences; it is
    refused unless `--allow-rounds N --reason '...'` was recorded first. A round that finds substance needs no allowance.

@@ -982,6 +982,10 @@ def test_a_round_past_three_that_finds_substance_needs_no_allowance(tmp_path: Pa
 def test_a_round_needs_its_substance_count(tmp_path: Path) -> None:
     missing = run_standalone(tmp_path, make_doc(), "--no-rounds", "--reader-round", "1", "--explained", "right")
     assert missing.returncode == 2 and "--reader-round needs --substance N" in missing.stderr
+    negative = run_standalone(
+        tmp_path, make_doc(), "--no-rounds", "--reader-round", "1", "--explained", "right", "--substance", "-1"
+    )
+    assert negative.returncode == 2 and "--reader-round needs --substance N" in negative.stderr
 
 
 def test_two_rounds_in_a_row_without_substance_end_the_rounds_with_open_terms_listed_not_wrapped(
@@ -994,8 +998,8 @@ def test_two_rounds_in_a_row_without_substance_end_the_rounds_with_open_terms_li
     assert "recorded round 2" in record_round(tmp_path, page, 2, "right", 0).stdout
     stop = record_round(tmp_path, page, 3, "right", 0, "fold")
     assert stop.returncode == 0 and stop.stdout.strip() == (
-        "no more reader rounds: rounds 2 and 3 found no substance and round 3 explained right; list any terms still "
-        "open under an 'Open reader notes' part at the top and register"
+        "no more reader rounds: rounds 2 and 3 explained right and found no substance; list any terms still open "
+        "under an 'Open reader notes' part at the top and register"
     )
     again = record_round(tmp_path, page, 4, "wrong", 0)
     assert again.returncode == 0 and again.stdout.startswith("round 4 not recorded: no more reader rounds: rounds 2")
@@ -1020,7 +1024,9 @@ def test_a_wrong_explain_back_never_ends_the_rounds_and_is_refused_as_a_pass(tmp
     page = make_doc()
     record_round(tmp_path, page, 1, "right", 0)
     assert "recorded round 2" in record_round(tmp_path, page, 2, "wrong", 0).stdout
-    rounds = read_reader_rounds(str(tmp_path / "doc.html"))
+    assert "recorded round 3" in record_round(tmp_path, page, 3, "right", 0).stdout
+    assert record_round(tmp_path, page, 4, "right", 0).stdout.startswith("no more reader rounds: rounds 3 and 4")
+    rounds = read_reader_rounds(str(tmp_path / "doc.html"))[:2]
     (wrong,) = [p for p in find_doc_problems(page, False, "Sam", None, LIMITS, "main", rounds) if "reader" in p]
     assert "round 2 is not recorded as explained right" in wrong
 
