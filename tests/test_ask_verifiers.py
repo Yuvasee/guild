@@ -441,6 +441,14 @@ def test_the_assistant_gets_one_daily_sample_of_three_asks_leads_verified(team: 
     assert send_spot_check(team, CONFIG, 5 * DAY) == []
 
 
+def test_the_ask_spot_check_key_turns_the_daily_sample_off_and_on(team: sqlite3.Connection) -> None:
+    verified_by(team, Actor("boris", "conv-boris", "lead"), DAY, 2)
+    off = send_ask_nags(team, replace(CONFIG, ask_spot_check=False), DAY + HOUR, owner_off=False)
+    assert not any(body.startswith("Spot-check:") for body in bodies_to(team, off, "aide"))
+    on = send_ask_nags(team, CONFIG, DAY + HOUR, owner_off=False)
+    assert [body.startswith("Spot-check:") for body in bodies_to(team, on, "aide")] == [True]
+
+
 def test_the_spot_check_leaves_out_evidence_from_a_locked_tab(team: sqlite3.Connection) -> None:
     verified_by(team, Actor("boris", "conv-boris", "lead"), DAY, 2)
     team.execute("UPDATE surfaces SET workspace_name = '🔒 Private' WHERE surface = 'boris'")

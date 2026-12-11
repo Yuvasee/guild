@@ -922,7 +922,8 @@ def send_ask_nags(conn: sqlite3.Connection, config: Config, now: int, owner_off:
         return []
     sent = _send_reminders(conn, config, now)
     sent += send_card_notices(conn, config, now)
-    sent += send_spot_check(conn, config, now)
+    if config.ask_spot_check:
+        sent += send_spot_check(conn, config, now)
     return sent
 
 
