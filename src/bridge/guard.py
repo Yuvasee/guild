@@ -515,25 +515,32 @@ def _shell_text_shows_guarded_command(text: str, depth: int) -> bool:
 
 
 def _tokens_show_guarded_command(
-    tokens: list[str], depth: int, stdin: Sequence[str] = (), prefix: Sequence[str] = (), wrapped: bool = False
+    tokens: list[str], depth: int, stdin: Sequence[str] = (), prefix: Sequence[str] = ()
 ) -> bool:
     """One simple command: a program the shell builds, a guarded command in its words or its dropped prefix words,
-    one in a substitution inside a word, or one in what it wraps (list_wrapped_runs)."""
-    words = (*prefix, *tokens)
-    if _names_guarded_command([piece for word in words for piece in word.split()]):
-        return True
-    # A wrapped script's words come without their substitutions: read each such word as shell text.
-    if wrapped and any(_substitutes(w) and _shell_text_shows_guarded_command(w, depth + 1) for w in words):
+    or one in what it wraps (list_wrapped_runs); a script it runs, such as a shell -c string, is read as shell text."""
+    if _names_guarded_command([piece for word in (*prefix, *tokens) for piece in word.split()]):
         return True
     # After these a command starts; after case, for or select a word or a name does.
-    while tokens and tokens[0] in ("{", "!", "if", "then", "else", "elif", "while", "until", "do", "time"):
-        tokens = tokens[1:]
+    while tokens:
+        if tokens[0] in ("{", "!", "if", "then", "else", "elif", "while", "until", "do"):
+            tokens = tokens[1:]
+        elif tokens[0] == "function":
+            tokens = tokens[2:]
+        elif tokens[0] == "time":
+            tokens = list(dropwhile(lambda word: word.startswith("-"), tokens[1:]))
+        else:
+            break
     tokens = strip_prefixes(tokens)
     if not tokens:
         return False
     if "$" in tokens[0] or "`" in tokens[0]:
         return True
-    return any(_tokens_show_guarded_command(run, depth + 1, wrapped=True) for run in list_wrapped_runs(tokens, stdin))
+    scripts: list[str] = []
+    runs = list_wrapped_runs(tokens, stdin, scripts)
+    return any(_shell_text_shows_guarded_command(script, depth + 1) for script in scripts) or any(
+        _tokens_show_guarded_command(run, depth + 1) for run in runs
+    )
 
 
 def _names_guarded_command(words: list[str]) -> bool:
@@ -553,20 +560,23 @@ def _names_guarded_command(words: list[str]) -> bool:
         if name not in ("git", "gh"):
             continue
         rest = pieces[i + 1 :]
+        # gh's -R and --repo take a value, like git's -C and -c.
+        value_options = GIT_VALUE_OPTIONS if name == "git" else ("-R", "--repo")
         j = 0
         while j < len(rest) and rest[j][1].startswith("-"):
-            j += 2 if name == "git" and rest[j][1] in GIT_VALUE_OPTIONS else 1
+            j += 2 if rest[j][1] in value_options else 1
         if j < len(rest) and _is_expanded(words[rest[j][0]]):
             return True
         if name == "gh" and j < len(rest) and rest[j][1] == "pr":
             k = j + 1
             while k < len(rest) and rest[k][1].startswith("-"):
-                k += 1
+                k += 2 if rest[k][1] in value_options else 1
             # Prose such as "`gh pr list` order" ends the word in a backtick; a filled-in action starts with one.
             if k < len(rest) and words[rest[k][0]].lstrip("'\"").startswith(("$", "`")):
                 return True
         later = [p for _, p in rest]
-        if name == "git" and "push" in later:
+        # git -c alias.p=push p runs a push.
+        if name == "git" and ("push" in later or any(p.lower().startswith("alias.") for p in later)):
             return True
         if name == "gh" and "pr" in later and {"merge", "close", "update-branch"} & set(later[later.index("pr") :]):
             return True
@@ -662,10 +672,13 @@ def _is_expanded(word: str) -> bool:
     return "$" in word or "`" in word or bool(_BRACE_EXPANSION_RE.search(word))
 
 
-def list_wrapped_runs(tokens: list[str], stdin: Sequence[str] = ()) -> list[list[str]]:
+def list_wrapped_runs(
+    tokens: list[str], stdin: Sequence[str] = (), scripts_out: list[str] | None = None
+) -> list[list[str]]:
     """The commands a shell -c or -s, eval, xargs, sudo, find -exec, script or env -S runs.
 
-    stdin is the text fed to the command by a heredoc or a pipe, which a shell runs as its script.
+    stdin is the text fed to the command by a heredoc or a pipe, which a shell runs as its script. scripts_out gets
+    the text of each script, before it is cut into commands.
     """
     head, words = PurePosixPath(tokens[0]).name, tokens[1:]
     runs: list[list[str]] = []
@@ -695,6 +708,8 @@ def list_wrapped_runs(tokens: list[str], stdin: Sequence[str] = ()) -> list[list
         for k, word in enumerate(tokens[: next((k for k, w in enumerate(tokens) if not w.startswith("-")), None)]):
             if split := _ENV_SPLIT_RE.fullmatch(word):
                 scripts.append(split.group(1) or (tokens[k + 1] if k + 1 < len(tokens) else ""))
+    if scripts_out is not None:
+        scripts_out += scripts
     return [*runs, *(segment for script in scripts for segment, _ in segment_command(script))]
 
 
