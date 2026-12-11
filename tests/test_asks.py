@@ -322,8 +322,10 @@ def test_cli_records_quotes_and_verifies_across_sessions(bridge_env: BridgeEnv, 
     assert by_lead.returncode == 2 and "only old-b closes" in by_lead.stderr
     again = team.guild("ask", "close", "1", pid=team.b)
     assert again.returncode == 2 and "it is closed" in again.stderr
+    bridge_env.env["TZ"] = "Asia/Kolkata"
     shown = team.guild("ask", "show", "1").stdout
     assert "closed: auto" in shown and "verified" in shown
+    assert " IST alex " in shown
     assert "no open asks" not in team.guild("ask", "list").stdout
     assert [a["id"] for a in json.loads(team.guild("ask", "list", "--json").stdout)] == [2]
 

@@ -60,7 +60,7 @@ from bridge.colleague_comments import (
 )
 from bridge.config import Config, Remote, config_path, db_path, load_config, state_dir
 from bridge.context_watch import map_screen_to_model_pct
-from bridge.db import now_ms, run_typed_command, transaction
+from bridge.db import map_ms_to_local_time, now_ms, run_typed_command, transaction
 from bridge.doc_screen import screen_doc_for_warnings
 from bridge.dream import (
     FAILED,
@@ -713,9 +713,7 @@ def cmd_lead_park(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
     until = None if args.clear else map_local_time_arg_to_ms(str(args.until))
     with transaction(conn):
         park_room(conn, lead.name, until)
-    when = (
-        "notices again" if until is None else time.strftime("parked until %Y-%m-%d %H:%M", time.localtime(until / 1000))
-    )
+    when = "notices again" if until is None else f"parked until {map_ms_to_local_time(until, '%Y-%m-%d %H:%M')}"
     print(f"{lead.display_name}: 'has room' {when}")
     return 0
 
@@ -1479,7 +1477,7 @@ def cmd_worker_closed(args: argparse.Namespace, conn: sqlite3.Connection, config
     if not rows:
         print("no closed workers")
     for row in rows:
-        stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime(int(row["closed_at"]) / 1000))
+        stamp = map_ms_to_local_time(int(row["closed_at"]), "%Y-%m-%d %H:%M")
         print(
             f"{stamp}  {row['tab_name']}  (lead {row['parent_handle']})\n  guild worker reopen {row['id']}\n"
             f"  {BY_HAND} {row['resume_command']}"
@@ -2044,14 +2042,14 @@ def cmd_urgent(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     if not shown and not sent_now:
         print(f"no urgent questions or messages sent --now in the last {args.days} days")
     for row in shown:
-        stamp = time.strftime("%m-%d %H:%M", time.localtime(int(row["created_at"]) / 1000))
+        stamp = map_ms_to_local_time(int(row["created_at"]))
         closed = f"answered: {row['answer']}" if row["answer"] else "closed" if row["resolved_at"] else "open"
         notified = "notified" if row["notified_at"] else "not notified"
         print(f"#{row['id']} {stamp} {row['from_handle']} ({row['kind']}, {closed}, {notified})\n  {row['text']}")
         if row["body"]:
             print("  " + str(row["body"]).replace("\n", "\n  "))
     for row in sent_now:
-        stamp = time.strftime("%m-%d %H:%M", time.localtime(int(row["created_at"]) / 1000))
+        stamp = map_ms_to_local_time(int(row["created_at"]))
         print(f"message #{row['id']} {stamp} {row['from_handle']} → {row['recipients'] or 'nobody'} (sent --now)")
         if row["prod_alarm"]:
             reason = str(row["prod_alarm"])
@@ -2070,7 +2068,7 @@ def cmd_handover(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
     text = sys.stdin.read()
     if not text.strip():
         raise UsageError("nothing on stdin to hand over")
-    append_handover(lead.name, me.handle, time.strftime("%Y-%m-%d %H:%M"), text)
+    append_handover(lead.name, me.handle, map_ms_to_local_time(now_ms(), "%Y-%m-%d %H:%M"), text)
     print(f"handed over to {lead.display_name}")
     body = f"Handover from {me.handle}: read it with `guild notes --handovers`."
     try:

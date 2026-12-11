@@ -2,7 +2,6 @@
 tab waits idle with nothing to start it again. bridge resumes a lead's or a worker's tab once per cut."""
 
 import sqlite3
-import time
 from pathlib import Path
 
 from bridge.board import (
@@ -16,7 +15,7 @@ from bridge.board import (
 )
 from bridge.compaction import TOO_LONG_TEXT, TrailingFailure, is_context_full, read_trailing_failure
 from bridge.config import Config
-from bridge.db import transaction
+from bridge.db import map_ms_to_local_time, transaction
 from bridge.errlog import log_error
 from bridge.feed import TO_ASSISTANT, TURN_CUT, convert_cut_to_resume_text, resolve_tab
 from bridge.leads import find_lead_conversations, is_conversation_locked, is_surface_locked
@@ -268,4 +267,4 @@ def _find_assistant(conn: sqlite3.Connection, config: Config, conversation_id: s
 
 
 def _clock(at_ms: int) -> str:
-    return time.strftime("%H:%M", time.localtime(at_ms / 1000))
+    return map_ms_to_local_time(at_ms, "%H:%M")

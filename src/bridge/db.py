@@ -1238,5 +1238,10 @@ def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
 
+def map_ms_to_local_time(at_ms: int, shape: str = "%m-%d %H:%M") -> str:
+    """A clock time read next to UTC logs is misread without its zone, so the zone name always follows."""
+    return time.strftime(f"{shape} %Z", time.localtime(at_ms / 1000))
+
+
 def _split_statements(script: str) -> list[str]:
     return [s.strip() for s in script.split(";") if s.strip()]

@@ -2,13 +2,12 @@ import argparse
 import json
 import sqlite3
 from dataclasses import asdict
-from datetime import datetime
 from pathlib import Path
 
 from bridge.artifacts import backfill_artifact_publishes, scan_transcripts
 from bridge.cli_asks import convert_ms_to_age
 from bridge.config import Config
-from bridge.db import now_ms, transaction
+from bridge.db import map_ms_to_local_time, now_ms, transaction
 from bridge.identity import current_party
 from bridge.pins import add_pin, archive_pin, get_pin, list_pins
 
@@ -86,8 +85,8 @@ def cmd_backfill_artifacts(args: argparse.Namespace, conn: sqlite3.Connection, c
     pins = {pin.id: pin for _, pin in result.stored}
     for pin_id in sorted(pins):
         pin = get_pin(conn, pin_id)
-        first = datetime.fromtimestamp(pin.created_at / 1000).strftime("%Y-%m-%d %H:%M")
-        last = datetime.fromtimestamp(pin.shown_at / 1000).strftime("%Y-%m-%d %H:%M")
+        first = map_ms_to_local_time(pin.created_at, "%Y-%m-%d %H:%M")
+        last = map_ms_to_local_time(pin.shown_at, "%Y-%m-%d %H:%M")
         print(f"#{pin.id:<4} {first} .. {last}  by {pin.pinned_by:<10} {pin.title}  {pin.body}")
     for line in result.refused:
         print(f"refused {line}")

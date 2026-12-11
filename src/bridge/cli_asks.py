@@ -3,7 +3,6 @@ import json
 import re
 import sqlite3
 import sys
-import time
 from dataclasses import asdict
 from datetime import datetime
 
@@ -42,7 +41,7 @@ from bridge.board import Party, resolve_handle
 from bridge.claim_check import find_reproduced_without_log, find_state_claim_problems, map_problems_to_refusal
 from bridge.cli_board import nudge_recipients
 from bridge.config import Config
-from bridge.db import now_ms, transaction
+from bridge.db import map_ms_to_local_time, now_ms, transaction
 from bridge.errors import UsageError
 from bridge.feed import spawn_typed_delivery
 from bridge.identity import current_party, ensure_current_instance
@@ -465,7 +464,7 @@ def convert_ms_to_age(ms: int) -> str:
 
 
 def _stamp(at_ms: int) -> str:
-    return time.strftime("%m-%d %H:%M", time.localtime(at_ms / 1000))
+    return map_ms_to_local_time(at_ms)
 
 
 def map_local_time_arg_to_ms(value: str) -> int:

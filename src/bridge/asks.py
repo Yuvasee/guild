@@ -2,7 +2,6 @@ import json
 import random
 import re
 import sqlite3
-import time
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal, cast
@@ -19,6 +18,7 @@ from bridge.board import (
     send_message,
 )
 from bridge.config import Config
+from bridge.db import map_ms_to_local_time
 from bridge.feed import NEXT_TURN, TO_ASSISTANT
 from bridge.leads import find_lead_of, is_conversation_locked, is_surface_locked
 from bridge.pages import find_unready_citations
@@ -873,7 +873,7 @@ def convert_overdue_to_assistant_line(ask: Ask, now: int, assistant: str) -> str
 def convert_overdue_to_owner_line(ask: Ask, owner: str, owner_name: str, now: int, owner_only: bool = False) -> str:
     state = ask.state
     if ask.reopened_by and ask.reopened_at is not None:
-        at = time.strftime("%H:%M", time.localtime(ask.reopened_at / 1000))
+        at = map_ms_to_local_time(ask.reopened_at, "%H:%M")
         state = f'reopened by {ask.reopened_by} {at}: "{_cut(ask.reopen_why or "", 120)}"'
     head = f'#{ask.id} {state}, {_convert_wait(ask, now)}: "{_cut(ask.words, 160)}"'
     on_owner = map_owner_name_to_wait_on(owner_name) or "owner"

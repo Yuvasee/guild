@@ -3,7 +3,6 @@ import re
 import sqlite3
 import sys
 from collections.abc import Sequence
-from datetime import datetime
 
 from bridge.asks import mark_ask_told
 from bridge.board import (
@@ -29,7 +28,7 @@ from bridge.board import (
 )
 from bridge.claim_check import find_state_claim_problems, map_problems_to_refusal
 from bridge.config import Config
-from bridge.db import now_ms, transaction
+from bridge.db import map_ms_to_local_time, now_ms, transaction
 from bridge.errors import UsageError
 from bridge.feed import (
     ANSWER_KINDS,
@@ -683,7 +682,7 @@ def cmd_board(args: argparse.Namespace, conn: sqlite3.Connection, config: Config
         print("board empty")
         return 0
     for row in reversed(rows):
-        when = datetime.fromtimestamp(int(row["created_at"]) / 1000).strftime("%m-%d %H:%M")
+        when = map_ms_to_local_time(int(row["created_at"]))
         topic = f" [{row['topic']}]" if row["topic"] else ""
         replies = f" ({row['replies']} replies: bridge show {row['id']})" if row["replies"] else ""
         print(f"#{row['id']} {when} {row['from_handle']}{topic}{replies}\n{row['body']}\n")
@@ -767,7 +766,7 @@ def nudge_recipients(recipients: list[Recipient]) -> None:
 
 
 def map_message_to_text(row: sqlite3.Row, show_recipients: bool = False) -> str:
-    when = datetime.fromtimestamp(int(row["created_at"]) / 1000).strftime("%H:%M")
+    when = map_ms_to_local_time(int(row["created_at"]), "%H:%M")
     kind = str(row["kind"]).upper() if row["kind"] == "request" else str(row["kind"])
     target = f" → {row['recipients']}" if show_recipients and row["recipients"] else ""
     keys = row.keys()

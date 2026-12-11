@@ -38,7 +38,7 @@ from bridge.board import (
 from bridge.codex import CODEX, map_transcript_to_codex_home, queue_codex_message, queue_when_idle
 from bridge.compaction import DEAD_COMPACTABLE, FULL_CONTEXT_SQL, map_screen_to_busy, map_screen_to_draft
 from bridge.config import Config, state_dir
-from bridge.db import is_lock_error, now_ms, transaction
+from bridge.db import is_lock_error, map_ms_to_local_time, now_ms, transaction
 from bridge.errlog import log_error
 from bridge.inject import Part
 from bridge.leads import find_lead_conversations, is_conversation_locked, is_surface_locked, list_leads
@@ -1327,7 +1327,7 @@ def _convert_message_to_typed_text(row: sqlite3.Row, message_id: int, at_ms: int
 
 def convert_cut_to_resume_text(cause: str, at_ms: int) -> str:
     """Typed as it is: short, and read before the inbox it points to."""
-    at = time.strftime("%H:%M", time.localtime(at_ms / 1000))
+    at = map_ms_to_local_time(at_ms, "%H:%M")
     return f"[bridge] Your last turn was cut by {cause} at {at}. Read bridge inbox and continue where you left off."
 
 

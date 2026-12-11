@@ -120,8 +120,10 @@ def test_close_records_the_conversation_and_prints_the_resume_line(worker: Worke
     assert f"--resume {WORKER_CONV}" in done.stdout
     assert f"cd {worker.env.root} && " in done.stdout
 
+    worker.env.env["TZ"] = "Asia/Kolkata"
     listed = worker.guild("worker", "closed")
     assert "Task one" in listed.stdout
+    assert " IST  Task one" in listed.stdout
     assert "(lead old-a)" in listed.stdout
     assert f"--resume {WORKER_CONV}" in listed.stdout
 

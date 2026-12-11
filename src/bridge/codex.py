@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
+from bridge.db import map_ms_to_local_time
 from bridge.tabinput import TypeResult
 
 CODEX = "codex"
@@ -201,7 +202,7 @@ def convert_usage_to_day_line(usage: CodexUsage | None, now: int) -> str:
         return "Codex account: no usage seen (no rollout with limits in codex_usage_homes)"
     parts = [
         f"{used:.0f}% of {_convert_minutes_to_window(minutes)} used"
-        + (f", resets {datetime.fromtimestamp(resets / 1000).strftime('%a %H:%M')}" if resets else "")
+        + (f", resets {map_ms_to_local_time(resets, '%a %H:%M')}" if resets else "")
         for minutes, used, resets in usage.windows
     ] or ["no limit window reported"]
     reached = f"LIMIT REACHED ({usage.reached}); " if usage.reached else ""

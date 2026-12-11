@@ -2,7 +2,6 @@ import hashlib
 import json
 import re
 import sqlite3
-import time
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -11,6 +10,7 @@ from bridge.attention import Project, load_projects
 from bridge.board import AddressError, Recipient, convert_text_to_preview, resolve_handle
 from bridge.compaction import read_context_full
 from bridge.config import Config
+from bridge.db import map_ms_to_local_time
 from bridge.enrich import is_ref_ended, load_enrichment
 from bridge.feed import LEAD_TO_WORKER
 from bridge.guard import READY
@@ -805,7 +805,7 @@ def map_domains_to_warnings(domains: list[str], projects: list[Project]) -> list
 
 
 def _stamp(ms: int) -> str:
-    return time.strftime("%a %H:%M", time.localtime(ms / 1000))
+    return map_ms_to_local_time(ms, "%a %H:%M")
 
 
 def _convert_ms_to_age(ms: int) -> str:

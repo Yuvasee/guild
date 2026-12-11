@@ -37,6 +37,7 @@ class Pair:
 
 def test_request_reply_round_trip(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     pair = Pair(bridge_env, spawn_process)
+    bridge_env.env["TZ"] = "Asia/Kolkata"
 
     sent = bridge_env.cli("send", "b", "can I take staging for 1h?", "--request", pid=pair.a)
     delivered = pair.prompt(pair.b, "conv-b", "next")
@@ -55,6 +56,7 @@ def test_request_reply_round_trip(bridge_env: BridgeEnv, spawn_process: SpawnPro
     assert acked.returncode == 0 and replied.returncode == 0, replied.stderr
     assert '#2 reply to #1 from b: "yes, release it by 18:00"' in to_sender
     assert inbox_b.stdout.strip() == "inbox empty"
+    assert " IST from a → b" in bridge_env.cli("show", "1").stdout
 
 
 def test_mid_turn_delivery_through_shell_guard(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
