@@ -141,6 +141,7 @@ def handle_host_hook(
     checkouts: object = None,
     home: object = None,
     real_roots: object = None,
+    scripts: object = None,
 ) -> dict[str, object]:
     """age_ns dates a replayed hook back to when it happened, by the host's own clock, so newer ones still win.
 
@@ -153,8 +154,11 @@ def handle_host_hook(
             if isinstance(real_roots, dict)
             else {}
         )
-        answer = handle_host_pre_tool_use(record, config, payload, git, checkouts, host_home, real)
-        return {**answer, "roots": roots, "actionlint_on_push": config.actionlint_on_push}
+        answer = handle_host_pre_tool_use(record, config, payload, git, checkouts, host_home, real, scripts)
+        return {
+            **answer, "roots": roots, "actionlint_on_push": config.actionlint_on_push,
+            "host_script_check": config.host_script_check,
+        }  # fmt: skip
     caller = map_record_to_caller(record, git)
     conversation_id = payload.get("session_id")
     globs = list_guard_globs(config.secret_dirs)
@@ -173,7 +177,7 @@ def handle_host_hook(
         conn.close()
     return {
         "output": convert_bridge_commands_to_gbridge(result.output), "hint_due": result.hint_due, "globs": globs,
-        "roots": roots, "actionlint_on_push": config.actionlint_on_push,
+        "roots": roots, "actionlint_on_push": config.actionlint_on_push, "host_script_check": config.host_script_check,
     }  # fmt: skip
 
 
@@ -185,6 +189,7 @@ def handle_host_pre_tool_use(
     checkouts: object = None,
     home: str | None = None,
     real_roots: dict[str, str] | None = None,
+    scripts: object = None,
 ) -> dict[str, object]:
     """The Mac's own shell guard, on the host's git facts. Without checked: true gbridge refuses the command."""
     conversation_id = payload.get("session_id")
@@ -219,7 +224,7 @@ def handle_host_pre_tool_use(
             ]  # fmt: skip
             roots = (worktree,)
         reader = make_host_repo_reader(found, roots, home, real_roots)
-        output = handle_pre_tool_use(conn, payload, config, reader, {"AGTERM_PANE_ID": record.pane})
+        output = handle_pre_tool_use(conn, payload, config, reader, {"AGTERM_PANE_ID": record.pane}, scripts)
     finally:
         conn.close()
     globs = list_guard_globs(config.secret_dirs)
@@ -326,6 +331,7 @@ class WorkerApiHandler(BaseHTTPRequestHandler):
                 answer = handle_host_hook(
                     record, self.config, event, cast(dict[str, object], payload), data.get("git"),
                     age if isinstance(age, int) else 0, data.get("checkouts"), data.get("home"), data.get("real_roots"),
+                    data.get("scripts"),
                 )  # fmt: skip
                 self._json(200, answer)
             elif self.path == "/cli":

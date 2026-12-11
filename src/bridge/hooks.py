@@ -15,7 +15,7 @@ from itertools import takewhile
 from pathlib import Path
 from typing import cast
 
-from bridge.agent_prefix import is_artifact_publish
+from bridge.agent_prefix import ROBOT, is_artifact_publish
 from bridge.agent_typing import record_agent_typing
 from bridge.board import (
     HINT_SENT,
@@ -109,6 +109,7 @@ from bridge.guard import (
     map_merge_blocks_to_lines,
     parse_gh_api_args,
     read_short_cluster,
+    script_pushes,
     segment_command,
     strip_prefixes,
 )
@@ -1579,7 +1580,11 @@ def handle_pre_tool_use(
     config: Config,
     host_checkout: HostRepoReader | None = None,
     env: Mapping[str, str] | None = None,
+    scripts: object = None,
 ) -> str:
+    """scripts: the shell scripts a worker host's command runs, as gbridge read them ({path, text} each)."""
+    if script_refusal := find_host_script_refusal(scripts):
+        return _deny(script_refusal)
     raw_input = payload.get("tool_input")
     command = cast(dict[str, object], raw_input).get("command") if isinstance(raw_input, dict) else None
     bash = payload.get("tool_name") == "Bash" and isinstance(command, str)
@@ -1596,6 +1601,22 @@ def handle_pre_tool_use(
         notes.append(find_load_note(conn, config, job, _str(payload, "session_id")))
     text = "\n".join(n for n in notes if n)
     return _note(text) if text else ""
+
+
+def find_host_script_refusal(scripts: object) -> str | None:
+    """The guard reads only a command's own text, so gbridge sends the scripts it runs that name a push or 🤖."""
+    for script in cast(list[object], scripts) if isinstance(scripts, list) else []:
+        fields = cast(dict[str, object], script) if isinstance(script, dict) else {}
+        path, text = fields.get("path"), fields.get("text")
+        if not isinstance(text, str):
+            continue
+        if ROBOT in text or script_pushes(text):
+            what = "contains 🤖" if ROBOT in text else "pushes, merges or closes"
+            return (
+                f"bridge: this command runs {path}, which {what}. The guard cannot check that inside a script: run "
+                "that step as a plain command of its own, e.g. `git push origin <branch>` or `gh pr merge <number>`."
+            )
+    return None
 
 
 _TEST_PATH_RE = re.compile(r"(?:\.py|::.*)$")

@@ -730,6 +730,21 @@ def _runs_hidden_push(tokens: list[str], stdin: Sequence[str] = ()) -> bool:
     return False
 
 
+def script_pushes(script: str) -> bool:
+    """A shell script's text pushes, merges or closes, read as _runs_hidden_push reads a wrapped command: each
+    command's own heredoc is its input, so a heredoc fed to bash is read too."""
+    bodies: list[tuple[int, str]] = []
+    for index, (tokens, _) in enumerate(segment_command(script, bodies)):
+        run = strip_prefixes(list(dropwhile(lambda word: word in SHELL_KEYWORDS, tokens)))
+        if not run:
+            continue
+        run = [PurePosixPath(run[0]).name, *run[1:]]
+        stdin = [body for owner, body in bodies if owner == index]
+        if _classify(_move_gh_repo_option_last(run) if run[0] == "gh" else run) or _runs_hidden_push(run, stdin):
+            return True
+    return False
+
+
 def _is_unplain_push(tokens: list[str]) -> bool:
     """A git push behind a -c setting not known to be harmless, or to a url instead of a remote name."""
     if not _is_branch_change(tokens):

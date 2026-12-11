@@ -15,23 +15,26 @@ from test_board import Pair
 from test_guard import FAKE_ACTIONLINT
 
 from bridge import gbridge, host_side
-from bridge.agent_prefix import LINEAR_ISSUE_TOOLS
+from bridge.agent_prefix import LINEAR_ISSUE_TOOLS, ROBOT
 from bridge.config import load_config, map_toml_to_config
 from bridge.db import connect
 from bridge.gitinfo import RepoFacts, read_repo_facts
 from bridge.guard import (
     CLOSE,
     COMMAND,
+    DEFAULT_TRIGGERS,
     MERGE,
     PUSH,
+    SHELLS,
     WRAPPED,
     HostCheckout,
     HostRepoReader,
     Unreadable,
+    convert_trigger_to_glob,
     make_host_repo_reader,
     map_command_to_targets,
 )
-from bridge.hooks import handle_pre_tool_use, map_unreadable_to_line
+from bridge.hooks import find_host_script_refusal, handle_pre_tool_use, map_unreadable_to_line
 from bridge.host_workers import HostWorker, find_mapped_root, hash_token, list_readable_roots, write_record
 from bridge.install import list_guard_globs
 from bridge.procinfo import process_start_ms
@@ -533,7 +536,7 @@ def test_the_api_says_unchecked_when_the_guard_cannot_stand_for_the_worker(
     assert gone["checked"] is False and forged["checked"] is False
     assert own == {
         "checked": True, "output": "", "globs": list_guard_globs(), "roots": ["/home/dev/web"],
-        "actionlint_on_push": False,
+        "actionlint_on_push": False, "host_script_check": False,
     }  # fmt: skip
 
     # A gbridge from before checkouts: its cwd is read only when that is the worker's own worktree itself.
@@ -1665,12 +1668,12 @@ def test_a_host_push_of_a_workflow_actionlint_rejects_is_refused_and_the_host_ru
     calls = tmp_path / "calls"
     _fake_actionlint(monkeypatch, tmp_path / "fakebin", f"open({str(calls)!r}, 'a').write('x')")
     bridge_env.env["PATH"] = os.environ["PATH"]
-    gbridge.save_actionlint_switch(home, False)
+    gbridge.save_flag_file(home, gbridge.ACTIONLINT_ON_FILE, False)
     off = _host_push_verdict(bridge_env, monkeypatch, home, checkout)
     ran_while_off = calls.exists()
     with Path(bridge_env.env["BRIDGE_CONFIG"]).open("a") as config:
         config.write("actionlint_on_push = true\n")
-    gbridge.save_actionlint_switch(home, True)
+    gbridge.save_flag_file(home, gbridge.ACTIONLINT_ON_FILE, True)
 
     refused = _host_push_verdict(bridge_env, monkeypatch, home, checkout)
 
@@ -1687,7 +1690,7 @@ def test_the_host_lints_inside_the_pushed_github_folder_from_any_subfolder_and_s
 ) -> None:
     home = tmp_path / "gbridge"
     home.mkdir()
-    gbridge.save_actionlint_switch(home, True)
+    gbridge.save_flag_file(home, gbridge.ACTIONLINT_ON_FILE, True)
     checkout = _repo(tmp_path / "web")
     _workflow_branch(
         checkout,
@@ -1713,7 +1716,7 @@ def test_the_host_refuses_only_findings_the_branch_base_does_not_have(
 ) -> None:
     home = tmp_path / "gbridge"
     home.mkdir()
-    gbridge.save_actionlint_switch(home, True)
+    gbridge.save_flag_file(home, gbridge.ACTIONLINT_ON_FILE, True)
     checkout = _repo(tmp_path / "web")
     (checkout / ".github/workflows").mkdir(parents=True)
     (checkout / ".github/workflows/ci.yml").write_text("BAD old\n")
@@ -1731,3 +1734,220 @@ def test_the_host_refuses_only_findings_the_branch_base_does_not_have(
     assert gbridge.read_workflow_lint(home, str(checkout), "feat/x") == (
         ".github/workflows/ci.yml:1:1: BAD new [fake]\n.github/workflows/new.yml:1:1: BAD old [fake]"
     )
+
+
+PUSH_SCRIPT = (
+    "#!/usr/bin/env bash\nset -euo pipefail\ncd /home/dev/web\ngit push origin HEAD:refs/heads/feat/x 2>&1 | tail -1\n"
+)
+
+
+def _script_check_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, list[dict[str, Any]]]:
+    """A gbridge home with the script check on, whose Mac answers as its guard does on the scripts sent."""
+    home = _gbridge_home(tmp_path, 1)
+    (home / gbridge.GLOBS_FILE).write_text(json.dumps(list_guard_globs()))
+    gbridge.save_flag_file(home, gbridge.SCRIPT_CHECK_ON_FILE, True)
+    asked: list[dict[str, Any]] = []
+
+    def fake_post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        asked.append(body)
+        refusal = find_host_script_refusal(body.get("scripts"))
+        output = json.dumps({"hookSpecificOutput": {"permissionDecision": "deny", "permissionDecisionReason": refusal}})
+        return {"checked": True, "output": output if refusal else "", "globs": list_guard_globs()}
+
+    monkeypatch.setattr(gbridge, "post", fake_post)
+    return home, asked
+
+
+def _script(folder: Path, name: str, text: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text(text)
+    path.chmod(0o755)
+    return path
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "bash {p}", "sh {p}", "zsh -e {p} arg", "source {p}", ". {p}", "{p}", "cd {d} && bash push.sh",
+        "cd {d}; ./push.sh", "cd -P {d} && ./push.sh", "timeout 600 bash {p}", "gtimeout -k 5 60 {p}",
+        "env A=1 bash {p}", "A=1 bash {p}", "nohup bash {p} > log 2>&1 &", "bash {p} 2>&1 | grep -v '^remote:'",
+        "if true; then bash {p}; fi", "bash -c {p}", "bash -lc 'cd {d} && ./push.sh'", "eval {p}", "sudo -u dev {p}",
+        "/usr/bin/env {p}", "echo x | xargs -n 1 {p}", "find . -name x -exec {p} \\;", "case $1 in up) {p} ;; esac",
+        "diff <(cat a) b; bash {p}", "x=$(cd {d} && ./push.sh)", "(cd {d}; bash push.sh)",
+    ],
+)  # fmt: skip
+def test_on_a_host_a_shell_script_that_pushes_goes_to_the_macs_guard_and_is_refused_however_it_is_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], form: str
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    script = _script(tmp_path / "scratch", "push.sh", PUSH_SCRIPT)
+
+    out = _run_gbridge_guard(home, monkeypatch, capsys, form.format(p=script, d=script.parent), "/home/dev")
+
+    assert f"runs {script}, which pushes, merges or closes" in _denial(out)
+    assert [s["path"] for s in asked[0]["scripts"]] == [str(script)]
+    assert asked[0]["scripts"][0]["text"] == PUSH_SCRIPT
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "git -C /home/dev/web push", "gh pr merge 5 -R Acme/Web", "gh -R Acme/Web pr merge 5", "gh pr close 5",
+        "gh api -X PUT repos/Acme/Web/pulls/5/merge", "gh api -X PUT repos/Acme/Web/pulls/5/update-branch",
+        "gh api -X PATCH repos/Acme/Web/pulls/5 -f state=closed", "gh api graphql --input q.json",
+        "gh api graphql -f query='\n  mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+        "if true; then\n  git push origin b\nfi", 'reply() { gh pr merge "$1"; }', "x=$(git push origin b)",
+        "for n in 1 2; do git push origin b$n; done", "sudo git push origin b", "eval git push origin b",
+        "echo b | xargs git push origin", "/usr/bin/env git push origin b", "find . -exec git push origin b \\;",
+        "bash <<EOF\ngit push origin b\nEOF", 'echo "a #b"; git push origin b', "echo 'cat <<EOF'\ngit push origin b",
+        "echo '\U0001f916 Claude: Fixed.' > body.md",
+    ],
+)  # fmt: skip
+def test_the_macs_guard_refuses_a_script_with_a_push_merge_close_or_the_robot_in_any_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], line: str
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    script = _script(tmp_path, "step.sh", f"#!/bin/sh\n# don't run twice\n{line}\n")
+
+    reason = _denial(_run_gbridge_guard(home, monkeypatch, capsys, f"bash {script}", "/h"))
+
+    assert f"runs {script}, which" in reason and len(asked) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "source .venv/bin/activate\npytest -q tests\n", "#!/bin/bash\nset -e\nnpm run build\nmake test\n",
+        "git status --short && git diff --stat\n", "cat <<EOF\nit's done\nEOF\n", "grep -c \"\" /dev/null\n",
+        "uv run ruff check src && uv run pyright\n", 'for f in *.py; do python3 "$f"; done\n',
+        "gh api repos/Acme/Web/contents/a.ts --jq .path\n",
+    ],
+)  # fmt: skip
+def test_on_a_host_an_ordinary_script_never_calls_the_mac(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    script = _script(tmp_path, "run.sh", text)
+
+    for command in (f"bash {script}", f"source {script}", f"cd {tmp_path} && ./run.sh"):
+        assert _run_gbridge_guard(home, monkeypatch, capsys, command, "/h") == "", command
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "gh pr view 5 --json mergeable,state\n", "gh api graphql -f query='{ __schema { mutationType { name } } }'\n",
+        'alias gps="git push"\n', "# then: git push origin b\n", 'echo "next: git push origin b"\n',
+        "cat > notes.md <<EOF\ngit push origin b\nEOF\n"
+    ],
+)  # fmt: skip
+def test_a_script_that_only_names_a_push_is_asked_about_and_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    script = _script(tmp_path, "names.sh", text)
+
+    assert _run_gbridge_guard(home, monkeypatch, capsys, f"bash {script}", "/h") == ""
+    assert len(asked) == 1
+
+
+def test_on_a_host_a_script_the_guard_cannot_read_passes_and_one_it_must_not_read_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    _script(tmp_path, "push.sh", PUSH_SCRIPT)
+    python_push = _script(tmp_path, "push.py", "#!/usr/bin/env python3\nimport os\nos.system('git push')\n")
+    big = _script(tmp_path, "big.sh", "true\n" * 60_000)
+    wide = _script(tmp_path, "wide.sh", "git push origin b\n" + "true\n" * 50_000)
+    fifo = tmp_path / "fifo.sh"
+    os.mkfifo(fifo)
+    _script(tmp_path, "plain.sh", PUSH_SCRIPT).chmod(0o644)
+
+    def verdict(command: str) -> str:
+        return _run_gbridge_guard(home, monkeypatch, capsys, command, str(tmp_path))
+
+    # The shell builds the path, the file is missing, a folder, not executable or a word given to another program, or
+    # its #! line runs another program.
+    for command in (
+        "S=/x; bash $S/push.sh", "bash ./gone.sh", f"bash {tmp_path}", str(python_push), "./*.sh",
+        "command -v ./push.sh", "bash /dev/null", "./plain.sh", f"python3 b.py $(git rev-parse HEAD) {big}",
+        f"F=({big} b.py); ruff check $F",
+    ):  # fmt: skip
+        assert verdict(command) == "", command
+    assert "over 256000 bytes" in _denial(verdict(f"bash {big}"))
+    assert "over 200000 characters" in _denial(verdict(f"bash {wide}"))
+    assert "is a fifo" in _denial(verdict(f"source {fifo}"))
+    assert asked == [], "refused or passed on the host alone"
+
+
+def test_on_a_host_scripts_run_by_scripts_are_read_once_down_to_three_levels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    inner = _script(tmp_path / "lib", "push.sh", PUSH_SCRIPT)
+    _script(tmp_path, "outer.sh", "cd lib\nbash push.sh\n")
+    chain = [_script(tmp_path, f"level{n}.sh", f"bash {tmp_path}/level{n + 1}.sh\n") for n in range(1, 4)]
+    _script(tmp_path, "level4.sh", "true\n")
+    _script(tmp_path, "short3.sh", "/bin/true\nbash ./gone.sh\n")
+    short = _script(tmp_path, "short1.sh", f"bash {_script(tmp_path, 'short2.sh', f'bash {tmp_path}/short3.sh')}\n")
+    many = _script(tmp_path, "many.sh", "".join(f"bash {tmp_path}/s{n}.sh\n" for n in range(21)))
+    for n in range(21):
+        _script(tmp_path, f"s{n}.sh", "true\n")
+    again = _script(tmp_path, "again.sh", f"bash {tmp_path}/s0.sh\n" * 50)
+
+    nested = _denial(_run_gbridge_guard(home, monkeypatch, capsys, "bash outer.sh", str(tmp_path)))
+    deep = _denial(_run_gbridge_guard(home, monkeypatch, capsys, f"bash {chain[0]}", "/h"))
+
+    assert f"runs {inner}, which pushes, merges or closes" in nested
+    assert [s["path"] for s in asked[0]["scripts"]] == [str(inner)], "only the script that names a push is sent"
+    assert f"runs {chain[0]}, which runs {chain[1]}, which runs {chain[2]}, which runs {tmp_path}/level4.sh" in deep
+    assert "nested more than 3 deep" in deep
+    assert _run_gbridge_guard(home, monkeypatch, capsys, f"bash {short}", str(tmp_path)) == "", (
+        "programs are no scripts"
+    )
+    assert "more than 20 scripts" in _denial(_run_gbridge_guard(home, monkeypatch, capsys, f"bash {many}", "/h"))
+    assert _run_gbridge_guard(home, monkeypatch, capsys, f"bash {again}", "/h") == "", "a script read once"
+
+
+def test_on_a_host_a_push_script_is_refused_while_the_mac_is_away_and_an_ordinary_one_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home, _ = _script_check_home(tmp_path, monkeypatch)
+    push = _script(tmp_path, "push.sh", PUSH_SCRIPT)
+    tests = _script(tmp_path, "tests.sh", "pytest -q\n")
+
+    def away(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(gbridge, "post", away)
+
+    assert "could not be reached" in _denial(_run_gbridge_guard(home, monkeypatch, capsys, f"bash {push}", "/h"))
+    assert _run_gbridge_guard(home, monkeypatch, capsys, f"bash {tests}", "/h") == ""
+
+
+def test_on_a_host_the_script_check_follows_the_macs_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    script = _script(tmp_path, "push.sh", PUSH_SCRIPT)
+    gbridge.save_flag_file(home, gbridge.SCRIPT_CHECK_ON_FILE, False)
+
+    assert _run_gbridge_guard(home, monkeypatch, capsys, f"bash {script}", "/h") == ""
+    assert asked == []
+    copies = (gbridge._TRIGGER_GLOBS, set(gbridge._SHELLS), gbridge._ROBOT)  # pyright: ignore[reportPrivateUsage]
+    assert (tuple(convert_trigger_to_glob(t) for t in DEFAULT_TRIGGERS), set(SHELLS), ROBOT) == copies
+
+
+def test_the_worker_api_refuses_a_command_whose_scripts_push(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = _host_worker(bridge_env, spawn_process, monkeypatch)
+    payload: dict[str, object] = {"session_id": CONV, "cwd": "/h", "tool_name": "Bash", "tool_input": {"command": "x"}}
+    scripts = [{"path": "/h/notes.sh", "text": "echo git push\n"}, {"path": "/h/push.sh", "text": PUSH_SCRIPT}]
+
+    answer = handle_host_hook(record, load_config(), "PreToolUse", payload, None, scripts=scripts)
+
+    assert answer["checked"] is True
+    assert "this command runs /h/push.sh, which pushes, merges or closes" in str(answer["output"])

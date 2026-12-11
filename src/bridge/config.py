@@ -176,6 +176,9 @@ class Config:
     actionlint_on_push: bool = False
     """Whether the guard runs actionlint on the workflow files a git push changes and refuses the push when it
     fails; a machine without actionlint passes."""
+    host_script_check: bool = False
+    """Whether a worker host reads each shell script a command runs and sends the guard each one that names a push,
+    merge, close or 🤖 (the agent prefix), to refuse one that does it: the guard reads only the command's own text."""
     assistant_result_block: bool = False
     """The assistant's turn that ends with a link or a PR/issue key and posted nothing to the feed is blocked once, to
     post a result or to `bridge post skip` it; a skip does not end a reply to the owner of more than three lines.
@@ -528,6 +531,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         heavy_job_load_per_core=_non_negative(raw, "heavy_job_load_per_core", defaults.heavy_job_load_per_core),
         gh_quota_reserve=int(_non_negative(raw, "gh_quota_reserve", defaults.gh_quota_reserve)),
         actionlint_on_push=_bool(raw, "actionlint_on_push", defaults.actionlint_on_push),
+        host_script_check=_bool(raw, "host_script_check", defaults.host_script_check),
         assistant_result_block=_bool(raw, "assistant_result_block", defaults.assistant_result_block),
         answers_to_you=_bool(raw, "answers_to_you", defaults.answers_to_you),
         ask_claim_not_built=_bool(raw, "ask_claim_not_built", defaults.ask_claim_not_built),

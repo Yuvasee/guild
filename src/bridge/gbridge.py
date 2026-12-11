@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -26,6 +27,7 @@ import urllib.request
 import uuid
 from collections import Counter
 from collections.abc import Callable
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
 
@@ -60,6 +62,30 @@ GUARD_COMMAND_MAX_CHARS = 200_000
 GLOBS_FILE = "guard-globs.json"
 ROOTS_FILE = "readable-roots.json"
 ACTIONLINT_ON_FILE = "actionlint-on"
+SCRIPT_CHECK_ON_FILE = "script-check-on"
+# A bigger script, one nested deeper, or a command that runs more scripts, is refused unread; the text sent to
+# the Mac is capped by GUARD_COMMAND_MAX_CHARS.
+SCRIPT_MAX_BYTES = 256_000
+SCRIPT_MAX_DEPTH = 3
+SCRIPT_MAX_COUNT = 20
+_SHELLS = ("sh", "bash", "zsh", "dash", "ksh")
+_ROBOT = "\U0001f916"
+# bridge.guard.DEFAULT_TRIGGERS as globs: a script whose text matches one goes to the Mac's guard.
+_TRIGGER_GLOBS = (
+    "*git*push*", "*gh*pr*merge*", "*gh*pr*close*", "*gh*pr*update-branch*", "*gh*api*merge*", "*gh*api*pulls*",
+    "*gh*api*issues*", "*gh*api*graphql*", "*gh*api*git/refs*",
+)  # fmt: skip
+_HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
+_ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_COMMAND_START_KEYWORDS = frozenset({"if", "then", "else", "elif", "while", "until", "do", "{", "}", "!"})
+# Programs that run the command after them; each option listed takes the next word.
+_WRAPPER_VALUE_OPTIONS: dict[str, tuple[str, ...]] = {
+    "timeout": ("-s", "-k", "--signal", "--kill-after"), "gtimeout": ("-s", "-k", "--signal", "--kill-after"),
+    "env": ("-u", "-C", "--unset", "--chdir"),
+    "nice": ("-n", "--adjustment"), "nohup": (), "time": ("-f", "-o"), "command": (), "exec": ("-a",),
+    "sudo": ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"),
+    "xargs": ("-I", "-n", "-L", "-P", "-s", "-d", "-E", "-a"),
+}  # fmt: skip
 # bridge.workflow_lint's LINT_TIMEOUT_S, for the whole lint: under the guard's 12 s alarm, with room for the Mac's
 # answer.
 LINT_TIMEOUT_S = 4
@@ -227,8 +253,11 @@ def run_guard(home: Path) -> None:
         field = "command" if tool == "Bash" else "title" if tool in LINEAR_ISSUE_TOOLS else None
         text = tool_input.get(field) if field else None
         cwd = payload.get("cwd")
+        scripts: list[dict[str, str]] = []
         if field == "command" and isinstance(text, str) and isinstance(cwd, str):
             refusal = find_worktree_refusal(text, cwd)
+            if refusal is None and len(text) <= GUARD_COMMAND_MAX_CHARS and (home / SCRIPT_CHECK_ON_FILE).exists():
+                scripts, refusal = list_scripts_to_check(text, cwd)
             if refusal:
                 write_denial(refusal)
                 return
@@ -237,7 +266,12 @@ def run_guard(home: Path) -> None:
         linear = tool in LINEAR_ISSUE_TOOLS
         creates = linear and (not tool_input.get("id") or tool_input.get("assignee") not in (None, "", "me"))
         globs = read_globs(home)
-        if not publish and not creates and (not isinstance(text, str) or not may_need_guard(globs, text)):
+        if (
+            not publish
+            and not creates
+            and not scripts
+            and (not isinstance(text, str) or not may_need_guard(globs, text))
+        ):
             return
         if isinstance(text, str) and len(text) > GUARD_COMMAND_MAX_CHARS:
             write_denial(f"this {field} is over {GUARD_COMMAND_MAX_CHARS} characters, too long for bridge's guard to "
@@ -256,6 +290,7 @@ def run_guard(home: Path) -> None:
             else [],
             "home": os.path.expanduser("~"),
             "real_roots": read_real_roots(home),
+            "scripts": scripts,
         }  # fmt: skip
         try:
             answer = post(home, "/hook", body, GUARD_TIMEOUT_S)
@@ -263,7 +298,7 @@ def run_guard(home: Path) -> None:
             # A checker piped into a filter matches only to get a note, never a refusal: with the Mac away it runs, as
             # does any command no refusing glob matches; one that also matches a push or merge glob stays refused.
             refusing = [g for g in globs if not g.endswith(NOTE_ONLY_GLOB_SUFFIX)] if globs is not None else None
-            if field == "command" and isinstance(text, str) and not may_need_guard(refusing, text):
+            if field == "command" and isinstance(text, str) and not scripts and not may_need_guard(refusing, text):
                 log(home, f"hook PreToolUse: the Mac is away ({exc}); ran a command that matched only note globs")
                 return
             what = (
@@ -291,7 +326,8 @@ def run_guard(home: Path) -> None:
             return
         save_globs(home, answer.get("globs"))
         save_roots(home, answer.get("roots"))
-        save_actionlint_switch(home, answer.get("actionlint_on_push"))
+        save_flag_file(home, ACTIONLINT_ON_FILE, answer.get("actionlint_on_push"))
+        save_flag_file(home, SCRIPT_CHECK_ON_FILE, answer.get("host_script_check"))
         output = answer.get("output")
         if isinstance(output, str) and output:
             sys.stdout.write(output)
@@ -335,6 +371,231 @@ def find_worktree_refusal(command: str, cwd: str) -> str | None:
                 f"git checkout --detach {old[:12]} && git checkout {branch}"
             )
     return None
+
+
+def list_scripts_to_check(command: str, cwd: str) -> tuple[list[dict[str, str]], str | None]:
+    """The shell scripts the command runs whose text the Mac's guard must read, since it sees only the command, and
+    why the command is refused here instead: a script this side cannot read or send."""
+    scripts: list[dict[str, str]] = []
+    problem = read_scripts(command, cwd, 0, {}, scripts)
+    if problem is None and sum(len(s["text"]) for s in scripts) > GUARD_COMMAND_MAX_CHARS:
+        problem = f"runs scripts with over {GUARD_COMMAND_MAX_CHARS} characters of push, merge or close text to check"
+    if problem is None:
+        return scripts, None
+    return [], (
+        f"bridge: this command {problem}. The guard cannot check it: run any push, merge or close in it as a plain "
+        "command of its own, e.g. `git push origin <branch>` or `gh pr merge <number>`."
+    )
+
+
+def read_scripts(
+    text: str, cwd: str | None, depth: int, read_paths: dict[str, bool], scripts: list[dict[str, str]]
+) -> str | None:
+    """Reads each shell script the text runs, and the scripts those run, once each; adds to scripts those whose
+    text names a push, merge, close or the robot. Returns why the command is refused unread, if it is."""
+    for words, directory in list_commands_with_directory(text, cwd):
+        if inner := find_command_string(words):
+            if problem := read_scripts(inner, directory, depth, read_paths, scripts):
+                return problem
+            continue
+        found = find_script_path(words, directory)
+        if found is None or found[0] in read_paths:
+            continue
+        path, runs_as_program = found
+        script, problem = read_script(path, runs_as_program)
+        read_paths[path] = script is not None
+        if sum(read_paths.values()) > SCRIPT_MAX_COUNT:
+            return f"runs more than {SCRIPT_MAX_COUNT} scripts, too many for the guard to read"
+        if script is not None and depth == SCRIPT_MAX_DEPTH:
+            problem = f"is a script nested more than {SCRIPT_MAX_DEPTH} deep"
+        if problem:
+            return f"runs {path}, which {problem}"
+        if script is None:
+            continue
+        if _ROBOT in script or may_need_guard(list(_TRIGGER_GLOBS), script):
+            scripts.append({"path": path, "text": script})
+        if problem := read_scripts(script, directory, depth + 1, read_paths, scripts):
+            return f"runs {path}, which {problem}"
+    return None
+
+
+def find_command_string(words: list[str]) -> str | None:
+    """The command text that a shell's -c, eval or find -exec runs."""
+    head = os.path.basename(words[0])
+    if head == "eval":
+        return " ".join(words[1:])
+    if head == "find":
+        starts = [k for k, word in enumerate(words) if word in ("-exec", "-execdir", "-ok", "-okdir")]
+        return " ".join(words[starts[0] + 1 :]) if starts else None
+    if head not in _SHELLS:
+        return None
+    for option, value in pairwise(words[1:]):
+        if not option.startswith("-"):
+            return None
+        if not option.startswith("--") and "c" in option:
+            return value
+    return None
+
+
+def list_commands_with_directory(text: str, cwd: str | None) -> list[tuple[list[str], str | None]]:
+    """Each command's words, its wrappers and assignments dropped, with the directory its literal cd's lead to."""
+    text = cut_heredoc_bodies(text.replace("\\\n", ""))
+    try:
+        words = lex_shell_words(text)
+    except ValueError:
+        # One open quote should not hide the rest: read line by line, an unreadable line split on spaces.
+        words: list[str] = []
+        for line in text.splitlines():
+            try:
+                words += [*lex_shell_words(line), "\n"]
+            except ValueError:
+                words += [*line.split(), "\n"]
+    commands: list[tuple[list[str], str | None]] = []
+    current: list[str] = []
+    directory = cwd
+    # The outer command's words so far, its directory, and whether the words inside the parentheses run.
+    outer: list[tuple[list[str], str | None, bool]] = []
+
+    def end_command() -> None:
+        nonlocal current, directory
+        current = strip_prefixes(current)
+        if current[:1] == ["cd"]:
+            targets = [word for word in current[1:] if word == "-" or not word.startswith("-")]
+            directory = resolve_cd(directory, targets[0] if targets else "~")
+        elif current:
+            commands.append((current, directory))
+        current = []
+
+    for word in [*words, "\n"]:
+        if word.endswith(("<(", ">(")):
+            outer.append(([*current, word], directory, True))
+            current = []
+        elif not word or word.strip("();|&\n"):
+            if current or word not in _COMMAND_START_KEYWORDS:
+                current.append(word)
+        else:
+            for mark in word:
+                if mark == "(" and (not current or current[-1].endswith(("$", "="))):
+                    # (...) and $(...) run commands, and their cd ends at the ")"; NAME=(...) is an array of words.
+                    outer.append((current, directory, not current or current[-1].endswith("$")))
+                    current = []
+                elif mark == ")" and outer:
+                    if outer[-1][2]:
+                        end_command()
+                    current, directory, _ = outer.pop()
+                else:
+                    end_command()
+    return commands
+
+
+def cut_heredoc_bodies(text: str) -> str:
+    """A heredoc's body is data the shell feeds a command, not commands it runs."""
+    kept: list[str] = []
+    ends: list[tuple[bool, str]] = []
+    for line in text.split("\n"):
+        if ends:
+            tabs_stripped, delimiter = ends[0]
+            if (line.lstrip("\t") if tabs_stripped else line) == delimiter:
+                ends.pop(0)
+            continue
+        kept.append(line)
+        ends = [(m.group(1) == "-", m.group(3)) for m in _HEREDOC_RE.finditer(line)]
+    # A body with no end line was a << in quotes or data, not a heredoc: cut nothing.
+    return text if ends else "\n".join(kept)
+
+
+def lex_shell_words(text: str) -> list[str]:
+    # A comment's end swallows its line break, so each break is doubled to keep the next command apart.
+    lexer = shlex.shlex(text.replace("\n", "\n\n"), posix=True, punctuation_chars="();<>|&\n")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
+    return list(lexer)
+
+
+def strip_prefixes(words: list[str]) -> list[str]:
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if _ENV_ASSIGNMENT_RE.match(word):
+            i += 1
+            continue
+        word = os.path.basename(word)
+        if word not in _WRAPPER_VALUE_OPTIONS:
+            break
+        if word == "command" and words[i + 1 : i + 2] in (["-v"], ["-V"]):
+            return []
+        i += 1
+        while i < len(words) and words[i].startswith("-"):
+            i += 2 if words[i] in _WRAPPER_VALUE_OPTIONS[word] else 1
+        if word in ("timeout", "gtimeout"):
+            i += 1
+    return words[i:]
+
+
+def resolve_cd(directory: str | None, target: str) -> str | None:
+    if any(c in target for c in "$`*?[") or target == "-":
+        return None
+    if target == "~" or target.startswith("~/"):
+        return os.path.expanduser(target)
+    if directory is None and not target.startswith("/"):
+        return None
+    return os.path.normpath(os.path.join(directory or "/", target))
+
+
+def find_script_path(words: list[str], directory: str | None) -> tuple[str, bool] | None:
+    """The path of the shell script a command runs, and whether it runs as a program (then its #! line decides)."""
+    head = os.path.basename(words[0])
+    path, runs_as_program = None, False
+    if head in ("source", ".") and len(words) > 1:
+        path = words[1]
+    elif head in _SHELLS:
+        i = 1
+        while i < len(words) and words[i].startswith(("-", "+")) and words[i] != "--":
+            if not words[i].startswith("--") and {"c", "s"} & set(words[i][1:]):
+                return None
+            i += 2 if words[i] in ("-o", "+o", "-O", "+O", "--rcfile", "--init-file") else 1
+        i += words[i : i + 1] == ["--"]
+        path = words[i] if i < len(words) and not words[i].startswith(("<", ">")) else None
+    elif "/" in words[0]:
+        path, runs_as_program = words[0], True
+    if path is None or any(c in path for c in "$`*?["):
+        return None
+    if path.startswith("~/"):
+        path = os.path.expanduser(path)
+    elif not path.startswith("/"):
+        if directory is None:
+            return None
+        # Not normalized: past a symlink, a .. leads where the kernel takes it.
+        path = os.path.join(directory, path.removeprefix("./"))
+    return path, runs_as_program
+
+
+def read_script(path: str, runs_as_program: bool) -> tuple[str | None, str | None]:
+    """(its text, None); (None, why it is refused); (None, None) for what the shell would not run as a shell script."""
+    try:
+        mode = os.stat(path).st_mode
+        if stat.S_ISFIFO(mode):
+            # Reading it would hang the hook, and the shell could still run what it is sent.
+            return None, "is a fifo, which the guard cannot read"
+        if not stat.S_ISREG(mode) or (runs_as_program and not os.access(path, os.X_OK)):
+            return None, None
+        with open(path, "rb") as f:
+            head = f.read(4096)
+            if b"\0" in head:
+                return None, None
+            if runs_as_program and head.startswith(b"#!"):
+                names = [os.path.basename(w) for w in head[2:].split(b"\n", 1)[0].decode(errors="replace").split()]
+                program = names[1] if names[:1] == ["env"] and len(names) > 1 else names[0] if names else ""
+                if program not in _SHELLS:
+                    return None, None
+            data = head + f.read(SCRIPT_MAX_BYTES + 1 - len(head))
+    except OSError:
+        # Missing or unreadable: the shell cannot run it either.
+        return None, None
+    if len(data) > SCRIPT_MAX_BYTES:
+        return None, f"is over {SCRIPT_MAX_BYTES} bytes, too long for the guard to read"
+    return data.decode(errors="replace"), None
 
 
 def find_other_worktree_on(directory: str, branch: str) -> str | None:
@@ -636,12 +897,12 @@ def map_findings_to_new_errors(
     return new_errors, old_count
 
 
-def save_actionlint_switch(home: Path, on: object) -> None:
-    """The Mac's actionlint_on_push, kept from its last answer so a push runs actionlint only when the key is on."""
+def save_flag_file(home: Path, file_name: str, on: object) -> None:
+    """A Mac key such as actionlint_on_push, kept from its last answer as a file present only while the key is on."""
     if on is True:
-        (home / ACTIONLINT_ON_FILE).touch()
+        (home / file_name).touch()
     elif on is False:
-        (home / ACTIONLINT_ON_FILE).unlink(missing_ok=True)
+        (home / file_name).unlink(missing_ok=True)
 
 
 def read_changed_files(directory: str) -> list[str] | None:
@@ -847,7 +1108,8 @@ def run_hook(home: Path, event: str) -> None:
         (home / PENDING_FILE).unlink(missing_ok=True)
         save_globs(home, answer.get("globs"))
         save_roots(home, answer.get("roots"))
-        save_actionlint_switch(home, answer.get("actionlint_on_push"))
+        save_flag_file(home, ACTIONLINT_ON_FILE, answer.get("actionlint_on_push"))
+        save_flag_file(home, SCRIPT_CHECK_ON_FILE, answer.get("host_script_check"))
         due = answer.get("hint_due")
         if isinstance(due, int):
             write_hint(home, due)
