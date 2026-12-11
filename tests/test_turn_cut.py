@@ -342,7 +342,7 @@ def test_a_tab_idle_on_a_cut_no_hook_took_is_told_to_the_assistant_once_and_not_
     alerts = cut.messages("to-assistant")
     assert (early, first, again, after_restart) == ([], ["old-b"], [], [])
     assert cut.messages(TURN_CUT) == [] and len(alerts) == 1
-    clock = datetime.fromtimestamp(BASE_NS // 1_000_000_000 + 10).astimezone().strftime("%H:%M")
+    clock = datetime.fromtimestamp(BASE_NS // 1_000_000_000 + 10).astimezone().strftime("%H:%M %Z")
     assert alerts[0]["body"].startswith(f"alex's tab (Old A) has been idle since Mac sleep cut its turn at {clock},")
     assert "agtermctl session text --target TAB-A --pane-id PANE-A" in alerts[0]["body"]
     assert 'bridge send alex "continue where you left off"' in alerts[0]["body"]

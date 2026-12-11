@@ -1334,7 +1334,7 @@ def test_a_reminder_for_a_reopened_ask_says_who_reopened_it_when_and_why_until_s
     reopen_ask(conn, reopened, "verifier-1", why, 5 * HOUR)
 
     text = map_overdue_to_texts(conn, 10 * HOUR)["alex"]
-    at = time.strftime("%H:%M", time.localtime(5 * HOUR / 1000))
+    at = time.strftime("%H:%M %Z", time.localtime(5 * HOUR / 1000))
 
     line = next(row for row in text.splitlines() if row.startswith(f"#{reopened} "))
     assert line.startswith(f'#{reopened} reopened by verifier-1 {at}: "the export still fails on empty rows x')
