@@ -670,10 +670,10 @@ def find_naming_check_problems(body: DocBody) -> list[str]:
     if _NAMING_CHECK_PASSED_RE.search(checks):
         return []
     return [
-        f"{CHECKS} does not say 'naming check: passed': before registering, a fresh subagent gets only the diff and "
-        "lists every name the PR adds or renames, with the codebase's existing term for it, whether it is plain "
-        f"common English and whether a new term is needed; rename what fails, then say it under {CHECKS} with the "
-        "renames made"
+        f"{CHECKS} does not say 'naming check: passed': once per PR head that adds or renames names, a fresh "
+        "subagent gets the diff and the names already decided, and lists only the other names that fail: an existing "
+        "term in the codebase, not plain common English, or a new term not needed; rename what fails, then say it "
+        f"under {CHECKS} with the renames made"
     ]
 
 

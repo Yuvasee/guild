@@ -225,9 +225,11 @@ a line number after it (`run.py:40-52`) is fine.
 - that has **Tests**, **Reviews** or **Verified and not verified** as an `h2`, no **Checks** `h2`, or no **Where to
   look** `h2`;
 - where the install sets `doc_naming_check`, whose **Checks** section (folds included) does not say
-  `naming check: passed`: before registering, a fresh subagent gets only the diff and lists every name the PR adds or
-  renames, with the codebase's existing term for it, whether it is plain common English and whether a new term is
-  needed; the author renames what fails and lists the renames next to that line;
+  `naming check: passed`: before registering, a fresh subagent gets the diff and the names already decided (kept at the
+  owner's or a reviewer's request, from the PR's threads or the doc's notes). For each other name the PR adds or
+  renames it checks the codebase's existing term, plain common English and whether a new term is needed, and lists
+  only the names that fail. It runs once per PR head whose diff adds or renames names; a doc rewrite on the same names
+  keeps the result. The author renames what fails and lists the renames next to that line;
 - that has a **User story** anywhere but as the second `h2`, or whose story has fewer than three visible top-level
   items of a numbered list (`<ol>`; bullets, a table, a closed fold's body or a nested list do not count);
 - that has **Changes since the last review** before the owner's review or anywhere but last;
