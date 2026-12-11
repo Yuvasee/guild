@@ -14,7 +14,7 @@ from bridge.db import map_ms_to_local_time
 from bridge.enrich import is_ref_ended, load_enrichment
 from bridge.feed import LEAD_TO_WORKER
 from bridge.guard import READY
-from bridge.host_workers import list_records
+from bridge.host_workers import list_records, read_session_state
 from bridge.leads import (
     Lead,
     LeadWork,
@@ -689,13 +689,20 @@ def send_stale_focus_nudges(conn: sqlite3.Connection, config: Config, now: int) 
 
 def send_tabless_host_worker_notices(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """A host worker whose tab has not started 10 minutes after launch: its lead hears it once. Only that tab opens the
-    tunnel, so until then every hook fails on the host and every command the guard must check is refused there."""
+    tunnel, so until then every hook fails on the host and every command the guard must check is refused there.
+    Only a worker whose session still runs on the host counts: a closed one may leave its record behind."""
     sent: list[tuple[int, Recipient]] = []
     for record in list_records():
         key = f"host-worker-tabless:{record.worker}"
         if record.loop_pid or now - record.created_at < HOST_TAB_LATE_MS:
             continue
         if conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone():
+            continue
+        state = read_session_state(record)
+        if state == "gone":
+            # Settled with no message, so the host is not asked again.
+            record_signal_post(conn, key, 0, now)
+        if state != "present":
             continue
         text = (
             f"Host worker {record.name or record.worker} on {record.host} has had no tab on this Mac for "

@@ -376,6 +376,14 @@ def test_gbridge_reports_only_checkouts_whose_real_path_is_under_a_readable_root
     assert gbridge.list_command_dirs("cat <<\\EOF\ncd /x\nEOF\ncd y", "/w") == [("/w/y", "/w/y")]
     # A << the reader does not take for a heredoc may still start one: nothing after it is reported.
     assert gbridge.list_command_dirs('echo "a << b"; cd y', "/w") == []
+    # A << inside quotes starts no heredoc: hiding the lines after it would hide this cd, and the push would read as
+    # one in /w.
+    assert gbridge.list_command_dirs('echo "<< b"\ncd /x\nb\ngit push', "/w") == []
+    assert gbridge.list_command_dirs("x=$(echo '<< b')\ncd /x\nb\ngit push", "/w") == []
+    assert gbridge.list_command_dirs("echo hi # << b\ncd /x\nb\ngit push", "/w") == []
+    assert gbridge.list_command_dirs("echo $((1 << b))\ncd /x\nb\ngit push", "/w") == []
+    commit = "git commit -F- <<'EOF'\ncd /x\nEOF\ngit commit -m \"$(cat <<'M'\ncd /z\nM\n)\"\ncd y && git push"
+    assert gbridge.list_command_dirs(commit, "/w") == [("/w/y", "/w/y")]
 
 
 def test_gbridge_reports_a_directory_only_if_every_way_the_command_reaches_it_is_that_place(

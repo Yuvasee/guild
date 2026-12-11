@@ -564,7 +564,17 @@ def test_a_host_worker_whose_tab_never_started_is_told_to_its_lead_once_after_te
         created_at=now,
     )  # fmt: skip
     attached = replace(started, worker="g-other-cd34", loop_pid=4242, loop_start_ms=now)
-    monkeypatch.setattr("bridge.capacity.list_records", lambda: [started, attached])
+    closed = replace(started, worker="g-closed-ef56")
+    unreachable = replace(started, worker="g-far-0a1b")
+    monkeypatch.setattr("bridge.capacity.list_records", lambda: [started, attached, closed, unreachable])
+    states = {"g-task-ab12": "present", "g-other-cd34": "present", "g-closed-ef56": "gone", "g-far-0a1b": "unknown"}
+    asked: list[str] = []
+
+    def read_state(record: HostWorker) -> str:
+        asked.append(record.worker)
+        return states[record.worker]
+
+    monkeypatch.setattr("bridge.capacity.read_session_state", read_state)
 
     def notices(at: int) -> list[tuple[str, str]]:
         sent = send_tabless_host_worker_notices(conn, CONFIG, at)
@@ -581,5 +591,10 @@ def test_a_host_worker_whose_tab_never_started_is_told_to_its_lead_once_after_te
             "has no tunnel: its hooks fail and every push, merge or other guarded command it runs is refused. Open its "
             "tab with `guild worker attach g-task-ab12`, or close the worker.",
         )
-    ], "only the worker whose tab never started"
+    ], "only the worker whose tab never started and whose session still runs"
+    assert sorted(asked) == ["g-closed-ef56", "g-far-0a1b", "g-task-ab12"]
+    asked.clear()
     assert notices(now + HOUR) == [], "once per worker"
+    assert asked == ["g-far-0a1b"], "a closed worker's host is not asked again; an unreachable one is"
+    states["g-far-0a1b"] = "present"
+    assert [handle for handle, _ in notices(now + 2 * HOUR)] == ["alex"], "told once its host answers"

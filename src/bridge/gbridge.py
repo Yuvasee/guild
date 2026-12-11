@@ -669,10 +669,13 @@ def is_within(path: str, root: str) -> bool:
 
 
 def strip_heredoc_bodies(command: str) -> str | None:
-    """The command with each heredoc's body lines left out; None when a body has no end line. A quoted << read
-    as a heredoc only hides lines: the Mac's guard refuses a push or merge in a directory left unreported."""
+    """The command with each heredoc's body lines left out; None when a body has no end line, or when a << or a
+    quote stands where this small reader cannot tell what the shell makes of it. Lines hidden wrongly could hide a cd,
+    so a << inside quotes is no heredoc, and anything unclear gives None: no directory, and the Mac refuses."""
     kept: list[str] = []
     pending: list[tuple[str, bool]] = []
+    # Open quotes and substitutions: ' and " quote; $( and ` start unquoted text again, even inside "...".
+    stack: list[str] = []
     for line in command.split("\n"):
         if pending:
             delimiter, tabs = pending[0]
@@ -680,11 +683,61 @@ def strip_heredoc_bodies(command: str) -> str | None:
                 pending.pop(0)
             continue
         kept.append(line)
-        found = list(_HEREDOC_RE.finditer(line))
-        if len(found) != len(_REDIRECT_RE.findall(line)):
+        starts = _find_heredoc_starts(line, stack)
+        if starts is None or len(starts) != len(_REDIRECT_RE.findall(line)):
             return None
-        pending = [(m.group(2) or m.group(3) or m.group(4), m.group(1) == "-") for m in found]
-    return None if pending else "\n".join(kept)
+        for at in starts:
+            match = _HEREDOC_RE.match(line, at)
+            if match is None:
+                return None
+            pending.append((match.group(2) or match.group(3) or match.group(4), match.group(1) == "-"))
+    return None if pending or stack else "\n".join(kept)
+
+
+def _find_heredoc_starts(line: str, stack: list[str]) -> list[int] | None:
+    """Where an unquoted << starts on the line; stack carries the open quotes over to the next line. None for
+    $'...', arithmetic and a backtick inside double quotes, which this reader does not follow."""
+    starts: list[int] = []
+    i = 0
+    while i < len(line):
+        top = stack[-1] if stack else ""
+        c = line[i]
+        if top == "'":
+            if c == "'":
+                stack.pop()
+        elif c == "\\":
+            i += 1
+        elif top == '"':
+            if c == '"':
+                stack.pop()
+            elif line.startswith("$((", i) or c == "`":
+                return None
+            elif line.startswith("$(", i):
+                stack.append("$(")
+                i += 1
+        elif line.startswith(("$'", "$((", "(("), i):
+            return None
+        elif c in "'\"":
+            stack.append(c)
+        elif line.startswith("$(", i):
+            stack.append("$(")
+            i += 1
+        elif c == "`":
+            stack.pop() if top == "`" else stack.append("`")
+        elif c == "(" and top in ("$(", "("):
+            stack.append("(")
+        elif c == ")" and top in ("$(", "("):
+            stack.pop()
+        elif c == "#" and (i == 0 or line[i - 1] in " \t;&|()"):
+            break
+        elif c == "<":
+            run = len(line) - i - len(line[i:].lstrip("<"))
+            if run == 2:
+                starts.append(i)
+            i += run
+            continue
+        i += 1
+    return starts
 
 
 def list_command_dirs(command: str, cwd: str) -> list[tuple[str, str]]:
