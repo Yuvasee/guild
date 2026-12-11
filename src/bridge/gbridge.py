@@ -75,7 +75,6 @@ _TRIGGER_GLOBS = (
     "*git*push*", "*gh*pr*merge*", "*gh*pr*close*", "*gh*pr*update-branch*", "*gh*api*merge*", "*gh*api*pulls*",
     "*gh*api*issues*", "*gh*api*graphql*", "*gh*api*git/refs*",
 )  # fmt: skip
-_HEREDOC_RE = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][\w.-]*)\2")
 _ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SUBSTITUTION_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 _VARIABLE_RE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
@@ -401,7 +400,9 @@ def collect_scripts_to_check(
     """Reads each shell script the text runs, and the scripts those run, once each; adds to scripts those whose
     text names a push, merge, close or the robot. Returns why the command is refused unread, if it is."""
     # $( ) and backticks inside quotes stay in one word, yet the shell runs them.
-    for inner in (m[0] or m[1] for m in _SUBSTITUTION_RE.findall(cut_heredoc_bodies(text))):
+    for inner in (
+        m[0] or m[1] for m in _SUBSTITUTION_RE.findall(strip_heredoc_bodies(text, keep_stdin_as_script=True) or text)
+    ):
         if problem := collect_scripts_to_check(inner, cwd, depth, seen_paths, scripts):
             return problem
     for words, directory in list_commands_with_directory(text, cwd):
@@ -457,7 +458,9 @@ def read_shell_options(words: list[str]) -> tuple[int, set[str]]:
 
 def list_commands_with_directory(text: str, cwd: str | None) -> list[tuple[list[str], str | None]]:
     """Each command's words, its wrappers and assignments dropped, with the directory its literal cd's lead to."""
-    text = cut_heredoc_bodies(text.replace("\\\n", ""))
+    text = text.replace("\\\n", "")
+    # Unclear heredocs are read as commands: a wrong guess only sends a script the Mac then passes.
+    text = strip_heredoc_bodies(text, keep_stdin_as_script=True) or text
     try:
         words = lex_shell_words(text)
     except ValueError:
@@ -521,27 +524,6 @@ def list_commands_with_directory(text: str, cwd: str | None) -> list[tuple[list[
                 else:
                     end_command()
     return commands
-
-
-def cut_heredoc_bodies(text: str) -> str:
-    """A heredoc's body is data the shell feeds a command, not commands it runs."""
-    kept: list[str] = []
-    ends: list[tuple[bool, str]] = []
-    for line in text.split("\n"):
-        if ends:
-            tabs_stripped, delimiter = ends[0]
-            if (line.lstrip("\t") if tabs_stripped else line) == delimiter:
-                ends.pop(0)
-            continue
-        kept.append(line)
-        # A heredoc fed to a shell is its script: its lines are commands, kept.
-        ends = [
-            (m.group(1) == "-", m.group(3))
-            for m in _HEREDOC_RE.finditer(line)
-            if not any(os.path.basename(word) in _SHELLS for word in line[: m.start()].split())
-        ]
-    # A body with no end line was a << in quotes or data, not a heredoc: cut nothing.
-    return text if ends else "\n".join(kept)
 
 
 def lex_shell_words(text: str) -> list[str]:
@@ -971,10 +953,11 @@ def is_within(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
-def strip_heredoc_bodies(command: str) -> str | None:
+def strip_heredoc_bodies(command: str, keep_stdin_as_script: bool = False) -> str | None:
     """The command with each heredoc's body lines left out; None when a body has no end line, or when a << or a
     quote stands where this small reader cannot tell what the shell makes of it. Lines hidden wrongly could hide a cd,
-    so a << inside quotes is no heredoc, and anything unclear gives None: no directory, and the Mac refuses."""
+    so a << inside quotes is no heredoc, and anything unclear gives None: no directory, and the Mac refuses.
+    keep_stdin_as_script keeps the body of a heredoc fed to a shell, which runs it as its script."""
     kept: list[str] = []
     pending: list[tuple[str, bool]] = []
     # Open quotes and substitutions: ' and " quote; $( and ` start unquoted text again, even inside "...".
@@ -993,6 +976,8 @@ def strip_heredoc_bodies(command: str) -> str | None:
             match = _HEREDOC_RE.match(line, at)
             if match is None:
                 return None
+            if keep_stdin_as_script and any(os.path.basename(word) in _SHELLS for word in line[:at].split()):
+                continue
             pending.append((match.group(2) or match.group(3) or match.group(4), match.group(1) == "-"))
     return None if pending or stack else "\n".join(kept)
 
