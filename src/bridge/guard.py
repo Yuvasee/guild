@@ -468,6 +468,8 @@ def map_command_to_targets(
     return targets
 
 
+# Shell text inside shell text, deeper than this, is not read: strict mode stays on.
+_SHELL_TEXT_DEPTH = 4
 _CODE_WORD_SPLIT_RE = re.compile(r"[\s'\"`$(){};&|<>\[\],]+")
 
 
@@ -479,18 +481,19 @@ def _shows_guarded_command(
     expanding: list[tuple[int, str]],
     redirections: list[list[str]],
     substitutions: list[str],
+    depth: int = 0,
 ) -> bool:
     """A push, merge or close written as a program and its words anywhere in the text, quoted strings and heredoc
     bodies included, or a program the shell builds; a trigger's words scattered through reads and prose are not one.
     What a substitution, a shell -c, eval or a heredoc fed to a shell runs is read as shell text too.
     """
-    if ROBOT in command or not segments:
+    if ROBOT in command or not segments or depth > _SHELL_TEXT_DEPTH:
         return True
-    if any(_shell_text_shows_guarded_command(text) for text in substitutions):
+    if any(_shell_text_shows_guarded_command(text, depth + 1) for text in substitutions):
         return True
     for index, (tokens, _) in enumerate(segments):
         stdin = [body for owner, body in bodies if owner == index]
-        if tokens and _tokens_show_guarded_command(tokens, stdin, prefixes[index]):
+        if tokens and _tokens_show_guarded_command(tokens, depth, stdin, prefixes[index]):
             return True
         # The lexer keeps a substitution in a redirection's word or an expanded heredoc whole; its text is unread.
         unread = [*redirections[index], *(body for owner, body in expanding if owner == index)]
@@ -501,27 +504,36 @@ def _shows_guarded_command(
     return any(_names_guarded_command(body.split()) for _, body in bodies)
 
 
-def _shell_text_shows_guarded_command(text: str) -> bool:
+def _shell_text_shows_guarded_command(text: str, depth: int) -> bool:
     bodies: list[tuple[int, str]] = []
     prefixes: list[list[str]] = []
     expanding: list[tuple[int, str]] = []
     redirections: list[list[str]] = []
     substitutions: list[str] = []
     segments = segment_command(text, bodies, prefixes, expanding, redirections, substitutions)
-    return _shows_guarded_command(text, segments, bodies, prefixes, expanding, redirections, substitutions)
+    return _shows_guarded_command(text, segments, bodies, prefixes, expanding, redirections, substitutions, depth)
 
 
-def _tokens_show_guarded_command(tokens: list[str], stdin: Sequence[str] = (), prefix: Sequence[str] = ()) -> bool:
+def _tokens_show_guarded_command(
+    tokens: list[str], depth: int, stdin: Sequence[str] = (), prefix: Sequence[str] = (), wrapped: bool = False
+) -> bool:
     """One simple command: a program the shell builds, a guarded command in its words or its dropped prefix words,
-    or one in what it wraps (list_wrapped_runs)."""
-    if _names_guarded_command([piece for word in (*prefix, *tokens) for piece in word.split()]):
+    one in a substitution inside a word, or one in what it wraps (list_wrapped_runs)."""
+    words = (*prefix, *tokens)
+    if _names_guarded_command([piece for word in words for piece in word.split()]):
         return True
+    # A wrapped script's words come without their substitutions: read each such word as shell text.
+    if wrapped and any(_substitutes(w) and _shell_text_shows_guarded_command(w, depth + 1) for w in words):
+        return True
+    # After these a command starts; after case, for or select a word or a name does.
+    while tokens and tokens[0] in ("{", "!", "if", "then", "else", "elif", "while", "until", "do", "time"):
+        tokens = tokens[1:]
     tokens = strip_prefixes(tokens)
     if not tokens:
         return False
     if "$" in tokens[0] or "`" in tokens[0]:
         return True
-    return any(_tokens_show_guarded_command(run) for run in list_wrapped_runs(tokens, stdin))
+    return any(_tokens_show_guarded_command(run, depth + 1, wrapped=True) for run in list_wrapped_runs(tokens, stdin))
 
 
 def _names_guarded_command(words: list[str]) -> bool:
@@ -546,6 +558,13 @@ def _names_guarded_command(words: list[str]) -> bool:
             j += 2 if name == "git" and rest[j][1] in GIT_VALUE_OPTIONS else 1
         if j < len(rest) and _is_expanded(words[rest[j][0]]):
             return True
+        if name == "gh" and j < len(rest) and rest[j][1] == "pr":
+            k = j + 1
+            while k < len(rest) and rest[k][1].startswith("-"):
+                k += 1
+            # Prose such as "`gh pr list` order" ends the word in a backtick; a filled-in action starts with one.
+            if k < len(rest) and words[rest[k][0]].lstrip("'\"").startswith(("$", "`")):
+                return True
         later = [p for _, p in rest]
         if name == "git" and "push" in later:
             return True
