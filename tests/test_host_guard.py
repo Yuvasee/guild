@@ -1793,6 +1793,19 @@ def test_on_a_host_a_shell_script_that_pushes_goes_to_the_macs_guard_and_is_refu
     assert asked[0]["scripts"][0]["text"] == PUSH_SCRIPT
 
 
+def test_on_a_host_a_command_too_long_for_the_guard_that_runs_a_push_script_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home, asked = _script_check_home(tmp_path, monkeypatch)
+    script = _script(tmp_path / "scratch", "push.sh", PUSH_SCRIPT)
+    command = f"echo {'x' * gbridge.GUARD_COMMAND_MAX_CHARS} > /dev/null; bash {script}"
+
+    out = _run_gbridge_guard(home, monkeypatch, capsys, command, "/home/dev")
+
+    assert "too long for bridge's guard" in _denial(out)
+    assert asked == []
+
+
 @pytest.mark.parametrize(
     "line",
     [

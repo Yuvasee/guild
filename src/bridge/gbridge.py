@@ -258,7 +258,7 @@ def run_guard(home: Path) -> None:
         scripts: list[dict[str, str]] = []
         if field == "command" and isinstance(text, str) and isinstance(cwd, str):
             refusal = find_worktree_refusal(text, cwd)
-            if refusal is None and len(text) <= GUARD_COMMAND_MAX_CHARS and (home / SCRIPT_CHECK_ON_FILE).exists():
+            if refusal is None and (home / SCRIPT_CHECK_ON_FILE).exists():
                 scripts, refusal = list_scripts_to_check(text, cwd)
             if refusal:
                 write_denial(refusal)
