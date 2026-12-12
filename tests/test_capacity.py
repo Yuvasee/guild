@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from collections.abc import Generator
 from dataclasses import replace
@@ -432,6 +433,38 @@ def test_a_worker_idle_and_silent_30_minutes_after_its_leads_latest_message_wake
     conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('W-wren', 'TAB-alex')")
     conn.execute("UPDATE instances SET ended_at = ? WHERE surface = 'wren'", (now + 8 * HOUR,))
     assert wake(now + 8 * HOUR) == [], "a worker with no live session left too"
+
+
+def test_a_silent_worker_wake_skips_a_message_that_starts_with_fyi_and_keeps_one_that_asks_for_work(
+    conn: sqlite3.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("bridge.capacity.read_process_table", lambda: list[ProcessRow]())
+    now = WORKDAY_NOON
+    minute = 60_000
+    add_lead(conn, "alex", [])
+    add_session(conn, "wren", "W-wren", "idle", now, pid=300)
+    conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('W-wren', 'TAB-alex')")
+
+    def send(body: str, at: int) -> int:
+        result = send_message(conn, Party("conv-alex", "alex"), [resolve_handle(conn, "wren")], "info", body, at)
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (LEAD_TO_WORKER, result.message_id))
+        return result.message_id
+
+    def woken_message_ids(at: int) -> list[int]:
+        sent = send_silent_worker_wakes(conn, CONFIG, at)
+        bodies = [str(conn.execute("SELECT body FROM messages WHERE id = ?", (mid,)).fetchone()[0]) for mid, _ in sent]
+        return [int(re.findall(r"message #(\d+)", body)[0]) for body in bodies]
+
+    for index, body in enumerate(
+        ["FYI: rule changed, nothing to do", "fyi rule changed", "FYI", "FYI, the doc is synced"]
+    ):
+        send(body, now - 2 * minute + index)
+        assert woken_message_ids(now + 40 * minute) == [], body
+    lookalike = send("FYIs are not work, but this is: push the fix", now - minute)
+    assert woken_message_ids(now + 40 * minute) == [lookalike], "a word that only starts with FYI is not an FYI"
+    work = send("Push the fix and report. FYI the CI is slow", now)
+    assert woken_message_ids(now + 40 * minute) == [work], "FYI inside the text, not at its start, is work"
 
 
 def test_a_silent_worker_wake_skips_a_locked_lead_a_settled_or_old_message_and_waits_for_an_absent_lead(

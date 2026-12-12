@@ -723,7 +723,8 @@ def send_silent_worker_wakes(conn: sqlite3.Connection, config: Config, now: int)
     own background run; a closed one left the lead's tree, and closing settles what it was sent before. The worker is
     the recipient's conversation, as a closed worker's handle can pass to a new tab; an answer is matched by handles,
     as a /clear moves the open message to the new conversation and leaves the answer on the old one. With no live
-    lead session nothing is sent or recorded, so it is told once the lead is back."""
+    lead session nothing is sent or recorded, so it is told once the lead is back. A message that starts with "FYI"
+    asks for no answer, so the worker's silence is no alarm."""
     rows = conn.execute(
         """
         SELECT m.id, m.created_at, m.from_handle AS lead, r.handle AS worker, ls.surface AS lead_surface,
@@ -739,6 +740,7 @@ def send_silent_worker_wakes(conn: sqlite3.Connection, config: Config, now: int)
         JOIN surfaces ls ON ls.agterm_session = tp.parent_session AND ls.handle = m.from_handle
         WHERE m.post_type = ?1 AND m.cancelled_at IS NULL AND m.created_at BETWEEN ?2 AND ?3
           AND wi.status = 'idle' AND coalesce(wi.last_activity_at, wi.first_seen_at) <= ?4
+          AND NOT (upper(substr(m.body, 1, 3)) = 'FYI' AND substr(m.body, 4, 1) NOT GLOB '[A-Za-z0-9]')
           AND NOT EXISTS (
               SELECT 1 FROM messages later JOIN message_recipients lr ON lr.message_id = later.id
               WHERE later.id > m.id AND later.board = 0 AND later.cancelled_at IS NULL AND (
