@@ -709,11 +709,43 @@ def test_a_cut_codex_result_of_another_command_is_left_alone() -> None:
     assert hooks.hide_sandbox_logins(payload, "") == ""
 
 
-def test_a_cut_codex_result_with_the_block_in_its_visible_part_hides_it() -> None:
+def test_a_cut_codex_result_with_the_block_in_its_visible_part_is_withheld_whole() -> None:
     cut = f"{_CODEX_CUT}\n{_LOGINS_OPEN}\npw-invented\n{_LOGINS_CLOSE}"
     reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(cut), ""))
-    assert "pw-invented" not in reply["reason"]
-    assert reply["reason"].endswith(hooks.SANDBOX_LOGINS_HIDDEN)
+    assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
+
+
+def test_a_cut_codex_result_that_lost_the_opening_marker_is_withheld_whole() -> None:
+    cut = f"{_CODEX_CUT}\nuser / pw-invented\n{_LOGINS_CLOSE}\nend"
+    payload = {**_codex_bash_payload(cut), "tool_input": {"command": "cat saved.txt"}}
+    reply = json.loads(hooks.hide_sandbox_logins(payload, ""))
+    assert reply["decision"] == "block"
+    assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
+
+
+def test_a_cut_codex_result_with_a_go_escaped_opening_marker_is_withheld_whole() -> None:
+    cut = f"{_CODEX_CUT}\n" + _LOGINS_OPEN.replace("<", "\\u003c").replace(">", "\\u003e") + "\npw-invented"
+    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(cut), ""))
+    assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
+
+
+def test_a_codex_result_with_only_a_closing_marker_is_hidden_from_the_start() -> None:
+    body = f"user / pw-invented\n{_LOGINS_CLOSE}\nbye"
+    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(body), ""))
+    assert reply["reason"] == f"{hooks.CODEX_HIDDEN_OUTPUT_HEADER}{hooks.SANDBOX_LOGINS_HIDDEN}\nbye"
+
+
+def test_a_claude_result_with_only_a_closing_marker_is_hidden_from_the_start() -> None:
+    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(f"pw-invented\n{_LOGINS_CLOSE}\nok"), ""))
+    assert updated["stdout"] == f"{hooks.SANDBOX_LOGINS_HIDDEN}\nok"
+
+
+def test_a_codex_result_that_only_mentions_sandbox_logins_passes_with_the_own_reply() -> None:
+    own = hooks.convert_context_to_hook_output("PostToolUse", "mail")
+    mention = "the hook hides sandbox-logins blocks"
+    assert hooks.hide_sandbox_logins(_codex_bash_payload(mention), own) == own
+    already_hidden = f"a\n{hooks.SANDBOX_LOGINS_HIDDEN}\nb"
+    assert hooks.hide_sandbox_logins(_codex_bash_payload(already_hidden), "") == ""
 
 
 def test_a_claude_reply_has_no_block_decision() -> None:
