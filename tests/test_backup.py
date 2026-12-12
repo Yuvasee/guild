@@ -298,5 +298,22 @@ def test_a_backup_waits_here_until_icloud_has_uploaded_it_and_the_rest_is_logged
     assert f"backup: deleted from {backup.backups} with no off-Mac copy: {old[0]}" in result.stdout
     assert f"backup: deleted from {copy} with no off-Mac copy: {old[0]}" in result.stdout
     assert (backup.tmp.parent / "brctl.log").read_text() == f"evict {copy}/{old[4]}\n"
-    waiting = " ".join([*old[3:4], *old[5:], f"{today()}.tar.age"])
+    waiting = " ".join([*old[3:4], *old[5:]])
     assert f"backup: not uploaded to iCloud yet, so also kept on this disk: {waiting}" in result.stdout
+
+
+def test_when_icloud_cannot_be_asked_no_copy_counts_as_uploaded(backup: Backup) -> None:
+    copy = backup.home / "Library/Mobile Documents/com~apple~CloudDocs/guild-backup"
+    copy.mkdir(parents=True)
+    old = write_old_backups(backup.backups, 8)
+    write_old_backups(copy, 8)
+    stub_bin = Path(backup.env["PATH"].split(os.pathsep)[0])
+    (stub_bin / "osascript").write_text("#!/bin/sh\necho /x/" + old[0] + "\nexit 1\n")
+    (stub_bin / "osascript").chmod(0o755)
+
+    result = backup.run(GUILD_BACKUP_COPY_DIR=str(copy))
+
+    assert result.returncode == 0, result.stderr
+    assert "could not ask iCloud what it has uploaded" in result.stderr
+    assert sorted(p.name for p in backup.backups.glob("*.tar.age")) == [*old[2:], f"{today()}.tar.age"]
+    assert f"backup: deleted from {backup.backups} with no off-Mac copy: {old[1]} {old[0]}" in result.stdout

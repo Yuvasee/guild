@@ -21,9 +21,9 @@ recipients=$guild/backup-recipient.txt
 state=${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}
 db=$state/bridge.db
 keep_here=3
-keep_not_uploaded_here=7
+max_kept_here=7
 keep_copies=7
-pick=$(cd "$(dirname "$0")" && pwd)/pick-old-backups.awk
+pick_old_backups=$(cd "$(dirname "$0")" && pwd)/pick-old-backups.awk
 dry_run=
 label=dev.guild.backup
 plist=$HOME/Library/LaunchAgents/$label.plist
@@ -91,7 +91,7 @@ run_backup() {
   copy_dir=$(read_copy_dir)
   if [ -z "$copy_dir" ]; then
     echo "backup: no copy folder configured (GUILD_BACKUP_COPY_DIR or $guild/backup-copy-dir.txt); local copy only"
-    prune_both ""
+    prune_backups_and_copies ""
     return
   fi
   step="copy to $copy_dir"
@@ -101,19 +101,23 @@ run_backup() {
   mv -f "$partial" "$copy_dir/$name"
   partial=
   echo "backup: copied to $copy_dir/$name"
-  prune_both "$copy_dir"
+  prune_backups_and_copies "$copy_dir"
 }
 
 # Only an iCloud copy folder can lack an off-Mac copy: iCloud may not have uploaded it. $1 is the copy folder or "".
-prune_both() {
-  local uploaded=all icloud=
-  case $1 in "$HOME/Library/Mobile Documents/"*) icloud=1 ;; esac
+prune_backups_and_copies() {
+  local uploaded=all icloud='' resolved icloud_root
+  # Resolved, so a symlink or a .. in the path still reads as iCloud.
+  if [ -n "$1" ] && resolved=$(cd -P "$1" 2>/dev/null && pwd -P) \
+    && icloud_root=$(cd -P "$HOME/Library/Mobile Documents" 2>/dev/null && pwd -P); then
+    case $resolved/ in "$icloud_root"/*) icloud=1 ;; esac
+  fi
   if [ -n "$icloud" ]; then
     step="ask iCloud what it has uploaded"
     uploaded=$(list_uploaded "$1")
   fi
   step="prune $backups"
-  prune_folder "$backups" "$keep_here" "$keep_not_uploaded_here" "$uploaded"
+  prune_folder "$backups" "$keep_here" "$max_kept_here" "$uploaded"
   [ -n "$1" ] || return 0
   step="prune $1"
   if [ -z "$icloud" ]; then
@@ -131,7 +135,7 @@ list_uploaded() {
   local paths=() name
   while read -r name; do paths+=("$1/$name"); done < <(list_backups "$1")
   [ ${#paths[@]} -gt 0 ] && command -v osascript >/dev/null || return 0
-  osascript -l JavaScript - "${paths[@]}" <<'EOF' | sed 's|.*/||' || true
+  if ! osascript -l JavaScript - "${paths[@]}" >"$work/uploaded" <<'EOF'
 ObjC.import('Foundation');
 function run(argv) {
   return argv.filter(function (path) {
@@ -141,6 +145,11 @@ function run(argv) {
   }).join('\n');
 }
 EOF
+  then
+    echo "backup: could not ask iCloud what it has uploaded, so none counts as uploaded" >&2
+    return 0
+  fi
+  sed 's|.*/||' "$work/uploaded"
 }
 
 # In folder $1 the newest $2 stay; an older one goes when it has an off-Mac copy, else stays until $3 are kept. $4 is
@@ -152,7 +161,7 @@ prune_folder() {
     list_backups "$1" | sort -r | while read -r name; do
       if [ "$4" = all ] || printf '%s\n' "$4" | grep -qxF -- "$name"; then echo "$name off-mac"; else echo "$name only-here"; fi
     done
-  } | awk -v keep="$2" -v cap="$3" -f "$pick" >"$work/picked"
+  } | awk -v keep="$2" -v cap="$3" -f "$pick_old_backups" >"$work/picked"
   while read -r action name; do
     # ls, as opening an evicted iCloud file would download it again.
     size=$(ls -ln -- "$1/$name" | awk '{print $5}')
@@ -171,6 +180,7 @@ prune_folder() {
 evict_uploaded() {
   local name waiting=
   while read -r name; do
+    [ "$name" != "$(date -u +%Y-%m-%d).tar.age" ] || continue
     if printf '%s\n' "$2" | grep -qxF -- "$name"; then
       brctl evict "$1/$name" >/dev/null 2>&1 || echo "backup: iCloud could not evict $name"
     else
@@ -182,7 +192,7 @@ evict_uploaded() {
 
 run_dry_run() {
   dry_run=1
-  prune_both "$(read_copy_dir)"
+  prune_backups_and_copies "$(read_copy_dir)"
 }
 
 run_restore_test() {
