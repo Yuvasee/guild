@@ -155,7 +155,7 @@ EOF
 # In folder $1 the newest $2 stay; an older one goes when it has an off-Mac copy, else stays until $3 are kept. $4 is
 # the names with an off-Mac copy, one per line, or "all". The dry run adds today's file first, as the backup would.
 prune_folder() {
-  local action name size lost=
+  local action name size note lost=''
   {
     [ -z "$dry_run" ] || [ -e "$1/$(date -u +%Y-%m-%d).tar.age" ] || echo "$(date -u +%Y-%m-%d).tar.age only-here"
     list_backups "$1" | sort -r | while read -r name; do
@@ -165,12 +165,14 @@ prune_folder() {
   while read -r action name; do
     # ls, as opening an evicted iCloud file would download it again.
     size=$(ls -ln -- "$1/$name" | awk '{print $5}')
+    note=
+    [ "$action" = delete ] || note=", no off-Mac copy"
     if [ -n "$dry_run" ]; then
-      echo "would delete $1/$name ($size bytes)$([ "$action" = delete ] || echo ", no off-Mac copy")"
+      echo "would delete $1/$name ($size bytes)$note"
     else
       rm -f -- "$1/$name"
-      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) deleted $1/$name ($size bytes)"
-      [ "$action" = delete ] || lost="$lost $name"
+      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) deleted $1/$name ($size bytes)$note"
+      [ -z "$note" ] || lost="$lost $name"
     fi
   done <"$work/picked"
   [ -z "$lost" ] || echo "backup: deleted from $1 with no off-Mac copy:$lost"
