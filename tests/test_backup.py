@@ -136,9 +136,9 @@ def test_backup_keeps_the_newest_3_here_and_7_in_the_copy_folder(backup: Backup,
     planned = backup.run("dry-run", GUILD_BACKUP_COPY_DIR=str(copy))
 
     assert planned.returncode == 0, planned.stderr
-    assert planned.stdout.count("would delete") == 17 + 13
-    assert f"would delete {backup.backups}/2020-01-17.tar.age (" in planned.stdout
-    assert f"would delete {copy}/2020-01-13.tar.age (" in planned.stdout
+    assert planned.stdout.count("would delete") == 18 + 14
+    assert f"would delete {backup.backups}/2020-01-18.tar.age (" in planned.stdout
+    assert f"would delete {copy}/2020-01-14.tar.age (" in planned.stdout
     assert len(list(backup.backups.glob("*.tar.age"))) == 20
 
     result = backup.run(GUILD_BACKUP_COPY_DIR=str(copy))

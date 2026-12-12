@@ -45,6 +45,7 @@ from bridge.review_worktree import (
     read_registered_doc,
     register_doc,
     remove_hand_made_review_worktrees,
+    run_next_worktree_job,
     run_worktree_job,
     worktree_job_log,
     write_editor_settings,
@@ -1729,12 +1730,11 @@ def test_a_closed_prs_hand_made_worktree_holding_only_its_diff_is_removed_after_
     [planned] = remove_hand_made_review_worktrees(conn, config, dry_run=True)
     assert planned.startswith(f"would remove {path} (")
     assert path.exists()
-    lines = remove_hand_made_review_worktrees(conn, config)
+    assert run_next_worktree_job(conn, config) is False
 
-    assert len(lines) == 1 and lines[0].startswith(f"removed {path} (")
     assert not path.exists()
     assert str(path) not in git("worktree", "list", cwd=tmp_path / "checkouts" / "app")
-    assert worktree_job_log().read_text().strip().endswith(lines[0])
+    assert worktree_job_log().read_text().strip().endswith(planned.replace("would remove", "removed"))
 
 
 def test_a_hand_made_worktree_with_anything_else_or_made_by_bridge_stays(tmp_path: Path) -> None:
@@ -1743,8 +1743,20 @@ def test_a_hand_made_worktree_with_anything_else_or_made_by_bridge_stays(tmp_pat
     close_pr(conn)
 
     [skipped] = remove_hand_made_review_worktrees(conn, config)
-    assert skipped.startswith(f"skipped {path} (") and skipped.endswith("): it holds notes.md")
+    assert skipped == f"skipped {path}: it holds notes.md"
     with transaction(conn):
         conn.execute("UPDATE review_prs SET wt_path = ?", (str(path),))
     assert remove_hand_made_review_worktrees(conn, config) == []
     assert (path / "notes.md").exists()
+
+
+def test_a_hand_made_worktree_with_an_edit_git_status_does_not_show_stays(tmp_path: Path) -> None:
+    conn, config, path = hand_made_worktree(tmp_path)
+    git("update-index", "--skip-worktree", "a.txt", cwd=path)
+    (path / "a.txt").write_text("mine\n")
+    close_pr(conn)
+
+    [skipped] = remove_hand_made_review_worktrees(conn, config)
+
+    assert skipped.startswith(f"skipped {path}: it has files git status does not check")
+    assert (path / "a.txt").read_text() == "mine\n"

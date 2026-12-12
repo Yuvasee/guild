@@ -139,9 +139,9 @@ step="deploy-check before"
 bridge "$check" >"$logs/$sha-check-before.txt" 2>&1 || fail $? "see $logs/$sha-check-before.txt"
 
 step="back up bridge.db"
+# Pruned to one fewer before the new copy is made, so the new copy is never among those deleted.
+"$repo/scripts/prune-old-files.sh" "$state/backups" 'bridge-pre-*.db' $((keep_db_copies - 1)) >>"$logs/pruned-db-copies.txt"
 sqlite3 -cmd ".timeout 15000" "$state/bridge.db" ".backup '$state/backups/bridge-pre-$sha.db'"
-step="prune old database copies"
-"$repo/scripts/prune-old-files.sh" "$state/backups" '*.db' "$keep_db_copies" >>"$logs/pruned-db-copies.txt"
 
 step="install $sha into $release"
 # The bin links uv makes go into the release, so uv never touches ~/.local/bin.

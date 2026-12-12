@@ -116,10 +116,17 @@ evict_old_copies() {
 }
 
 run_dry_run() {
-  "$prune" --dry-run "$backups" "$dated" "$keep_here"
   local copy_dir
+  dry_run_prune "$backups" "$keep_here"
   copy_dir=$(read_copy_dir)
-  [ -z "$copy_dir" ] || "$prune" --dry-run "$copy_dir" "$dated" "$keep_copies"
+  [ -z "$copy_dir" ] || dry_run_prune "$copy_dir" "$keep_copies"
+}
+
+# The next backup adds today's file first, unless there is one already, so one fewer of the old ones stays.
+dry_run_prune() {
+  local keep=$2
+  [ -e "$1/$(date -u +%Y-%m-%d).tar.age" ] || keep=$((keep - 1))
+  "$prune" --dry-run "$1" "$dated" "$keep"
 }
 
 run_restore_test() {

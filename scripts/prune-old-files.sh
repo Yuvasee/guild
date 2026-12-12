@@ -15,7 +15,8 @@ shopt -s nullglob
 files=($pattern)
 [ ${#files[@]} -gt "$keep" ] || exit 0
 ls -t -- "${files[@]}" | tail -n +$((keep + 1)) | while IFS= read -r name; do
-  size=$(wc -c <"$name" | tr -d ' ')
+  # Opening an evicted iCloud file would download it again, so the size comes from ls.
+  size=$(ls -ln -- "$name" | awk '{print $5}')
   if [ -n "$dry_run" ]; then
     echo "would delete $dir/$name ($size bytes)"
   else
