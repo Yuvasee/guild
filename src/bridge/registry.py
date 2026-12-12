@@ -1019,8 +1019,9 @@ def convert_text_to_snippet(text: str) -> str:
     return collapsed if len(collapsed) <= SNIPPET_MAX_CHARS else collapsed[: SNIPPET_MAX_CHARS - 1] + "…"
 
 
-def map_task_name_to_worker_tab_name(name: str, model_alias: str) -> str:
-    return f"{model_alias[0].upper()} {name}"
+def map_task_name_to_worker_tab_name(name: str, model_alias: str | None) -> str:
+    """A Codex worker started without --model runs the home's model, so its tab has no model letter."""
+    return f"{model_alias[0].upper()} {name}" if model_alias else name
 
 
 def map_worker_tab_name_to_task_name(tab_name: str) -> str:

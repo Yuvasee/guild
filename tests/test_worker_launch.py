@@ -271,20 +271,19 @@ def test_a_worker_starts_on_this_mac_while_the_hosts_claude_watcher_reads_failed
         assert "'devbox' is not a [[remotes]] name" in done.stderr, "it went for the host"
 
 
-@pytest.mark.parametrize("model", [None, "gpt", "claude-opus-5-5"])
-def test_a_worker_without_one_of_the_three_models_is_refused_and_told_them(
+@pytest.mark.parametrize("model", ["gpt", "claude-opus-5-5"])
+def test_a_worker_with_none_of_the_three_models_is_refused_and_told_them(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, model: str | None
 ) -> None:
     team = Team(bridge_env, spawn_process)
     env = dict(bridge_env.env, CLAUDE_PID=str(team.a), AGTERM_SESSION_ID="TAB-A")
     argv = _worker_argv("Task", bridge_env.root, model or "")
-    argv = argv if model else argv[:-2]
 
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, check=False)
 
     assert done.returncode == 2
     assert "--model {opus,sonnet,haiku}" in done.stderr
-    assert "required: --model" in done.stderr if model is None else "choose from opus, sonnet, haiku" in done.stderr
+    assert "choose from opus, sonnet, haiku" in done.stderr
     assert not bridge_env.stub_log.exists() or "session new" not in bridge_env.stub_log.read_text()
 
 

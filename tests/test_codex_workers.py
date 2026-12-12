@@ -29,13 +29,13 @@ def _use_codex_home(bridge_env: BridgeEnv, home: Path, agent: str = "codex", log
 
 
 def _run_worker(
-    bridge_env: BridgeEnv, team: Team, monkeypatch: pytest.MonkeyPatch, model: str = "opus", *extra: str
+    bridge_env: BridgeEnv, team: Team, monkeypatch: pytest.MonkeyPatch, model: str | None = "opus", *extra: str
 ) -> int:
     for key, value in {**bridge_env.env, "CLAUDE_PID": str(team.a), "AGTERM_SESSION_ID": "TAB-A"}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(cli_guild, "_await_host_worker_start", lambda *_args, **_kwargs: 0)  # pyright: ignore[reportUnknownLambdaType, reportUnknownArgumentType]
     argv = ["worker", "Check claims", "--cwd", str(bridge_env.root), "--prompt", "Verify the claim"]
-    argv += ["--model", model, *extra]
+    argv += [*(["--model", model] if model else []), *extra]
     return cli_guild.main(argv)
 
 
@@ -67,9 +67,40 @@ def test_a_codex_leads_worker_starts_codex_here_in_its_home_on_the_mapped_effort
     [script] = launcher.glob("codex-*.sh")
     text = script.read_text()
     assert f"CODEX_HOME={home}" in text
-    assert f"-m gpt-6-astra -c model_reasoning_effort={effort}" in text
+    assert f"-c model_reasoning_effort={effort}" in text and " -m " not in text
     assert "--dangerously-bypass-approvals-and-sandbox" in text and "--no-daemon" in text
     assert "Your brief is in" in launch
+
+
+def test_a_codex_leads_worker_without_model_passes_no_model_and_no_effort_and_its_tab_has_no_letter(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    _use_codex_home(bridge_env, bridge_env.root / "codex-workers")
+
+    assert _run_worker(bridge_env, team, monkeypatch, None) == 0
+
+    launch = _launch_line(bridge_env)
+    assert "--name Check claims" in launch
+    launcher = Path(launch.split("worker-launchers/", 1)[0].rsplit(" ", 1)[-1].lstrip("'") + "worker-launchers")
+    [script] = launcher.glob("codex-*.sh")
+    text = script.read_text()
+    assert " -m " not in text and "model_reasoning_effort" not in text
+
+
+def test_a_claude_worker_without_model_is_refused_and_starts_nothing(
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    team = Team(bridge_env, spawn_process)
+
+    assert _run_worker(bridge_env, team, monkeypatch, None) == 2
+
+    assert "--model is required for a Claude worker" in capsys.readouterr().err
+
+    assert not bridge_env.stub_log.exists() or "session new" not in bridge_env.stub_log.read_text()
 
 
 def test_a_codex_leads_worker_is_refused_until_its_home_has_a_login_and_told_the_command(
@@ -183,7 +214,7 @@ def test_the_launcher_is_the_pid_bridge_knows_and_resumes_its_thread_with_a_prom
 ) -> None:
     out = tmp_path / "out.txt"
     _write_fake_codex(tmp_path / "bin", out)
-    launcher = write_worker_launcher(tmp_path / "launchers", tmp_path / "home", "gpt-6-astra", "medium")
+    launcher = write_worker_launcher(tmp_path / "launchers", tmp_path / "home", "medium")
     (tmp_path / "repo v1.2").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "repo v1.2")
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "CLAUDECODE": "1", "CODEX_THREAD_ID": "x"}
@@ -199,14 +230,10 @@ def test_the_launcher_is_the_pid_bridge_knows_and_resumes_its_thread_with_a_prom
     assert f"BRIDGE_LAUNCHER={launcher}" in lines
     assert not any(line.startswith(("CLAUDECODE=", "CODEX_THREAD_ID=")) for line in lines)
     passed = [line.removeprefix("arg=") for line in lines if line.startswith("arg=")]
-    assert passed[passed.index("-m") : passed.index("-m") + 4] == [
-        "-m",
-        "gpt-6-astra",
-        "-c",
-        "model_reasoning_effort=medium",
-    ]
+    assert "-m" not in passed
+    at = passed.index("model_reasoning_effort=medium")
     real = os.path.realpath(tmp_path / "repo v1.2")
-    assert passed[passed.index("-m") + 4 : passed.index("-m") + 6] == [
+    assert passed[at + 1 : at + 3] == [
         "-c",
         f'projects={{"{real}"={{trust_level="trusted"}}}}',
     ]
@@ -216,11 +243,12 @@ def test_the_launcher_is_the_pid_bridge_knows_and_resumes_its_thread_with_a_prom
         assert passed[-1] == args[0]
 
 
-def test_one_launcher_file_per_home_model_and_effort(tmp_path: Path) -> None:
-    first = write_worker_launcher(tmp_path, tmp_path / "home", "gpt-6-astra", "high")
+def test_one_launcher_file_per_home_and_effort(tmp_path: Path) -> None:
+    first = write_worker_launcher(tmp_path, tmp_path / "home", "high")
 
-    assert write_worker_launcher(tmp_path, tmp_path / "home", "gpt-6-astra", "high") == first
-    assert write_worker_launcher(tmp_path, tmp_path / "home", "gpt-6-astra", "low") != first
+    assert write_worker_launcher(tmp_path, tmp_path / "home", "high") == first
+    assert write_worker_launcher(tmp_path, tmp_path / "home", "low") != first
+    assert write_worker_launcher(tmp_path, tmp_path / "home", None) != first
 
 
 def _codex_session(tmp_path: Path) -> TabSession:

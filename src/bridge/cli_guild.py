@@ -46,7 +46,7 @@ from bridge.cli_board import OWNER_SAID_PREFIX, nudge_recipients, spawn_when_rip
 from bridge.codex import (
     CODEX,
     CODEX_UNPINNED_RESUME,
-    CODEX_WORKER_MODELS,
+    CODEX_WORKER_EFFORTS,
     convert_usage_to_day_line,
     read_codex_usage,
     write_worker_launcher,
@@ -372,7 +372,11 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("name", help="the task, in English; the worker's handle, and its tab's name after the model letter")
     p.add_argument("--prompt", required=True, help="the brief; - reads stdin")
     p.add_argument(
-        "--model", required=True, choices=list(WORKER_MODELS), help="its Claude model; the tab shows O, S or H"
+        "--model",
+        choices=list(WORKER_MODELS),
+        help="its Claude model, required for a Claude worker; the tab shows O, S or H. "
+        "A Codex worker uses the model of your Codex home; this sets only its effort (opus high, sonnet medium, "
+        "haiku low), and without it the home's effort applies",
     )
     p.add_argument(
         "--engine",
@@ -939,8 +943,6 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
     if len(live) >= WORKER_CAP:
         raise UsageError(map_workers_to_cap_refusal(live, WORKER_CAP, now_ms()))
     cwd = Path(os.path.abspath(os.path.expanduser(args.cwd or os.getcwd())))
-    model = WORKER_MODELS[args.model]
-    tab_name = map_task_name_to_worker_tab_name(name, args.model)
     codex_home = find_worker_codex_home(conn, config, me)
     if args.engine == "claude":
         codex_home = None
@@ -949,6 +951,10 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
             f"--engine codex needs a Codex home for {me.handle} in worker_codex_homes and your own tab running Codex"
         )
     engine = "codex" if codex_home is not None else "claude"
+    if codex_home is None and not args.model:
+        raise UsageError("--model is required for a Claude worker: opus, sonnet or haiku")
+    model = WORKER_MODELS[args.model] if args.model else ""
+    tab_name = map_task_name_to_worker_tab_name(name, args.model)
     if args.deny and codex_home is not None:
         raise UsageError("--deny sets Claude Code deny rules, and this worker would run Codex: add --engine claude")
     if codex_home is not None and not (codex_home / "auth.json").exists():
@@ -970,11 +976,13 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         print(marked)
     brief = state_dir() / "worker-briefs" / f"{uuid.uuid4().hex}.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
-    engine_model = f"{engine}, {args.model}"
+    engine_model = f"{engine}, {args.model}" if args.model else f"{engine}, the model of its home"
     brief.write_text(build_worker_brief(conn, config, prompt, f"bridge send {me.handle}", engine=engine_model))
     first_prompt = f"Your brief is in {brief}. Read it and do it."
     if codex_home is not None:
-        launcher = write_worker_launcher(state_dir() / "worker-launchers", codex_home, *CODEX_WORKER_MODELS[args.model])
+        launcher = write_worker_launcher(
+            state_dir() / "worker-launchers", codex_home, CODEX_WORKER_EFFORTS.get(args.model or "")
+        )
         command = "zsh -lc " + shlex.quote(shlex.join([str(launcher), first_prompt]))
     else:
         command = "zsh -lc " + shlex.quote(
@@ -992,7 +1000,7 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         )
         return 0
     session_id = start_worker_tab(conn, config, parent, tab_name, cwd, command)
-    print(f"tab {session_id}: {tab_name} ({engine}, {args.model})")
+    print(f"tab {session_id}: {tab_name} ({engine}, {args.model or 'home model'})")
     if codex_home is not None:
         return _await_host_worker_start(conn, config, session_id, codex=True)
     return _await_worker_start(config, session_id)

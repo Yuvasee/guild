@@ -166,7 +166,9 @@ A tab enrolled with `guild lead add` is a named team lead. Its role, scope and n
   guild worker "<short task name in English>" --model opus|sonnet|haiku --cwd <dir> --prompt "<brief>"   # or --prompt - for stdin
   ```
 
-  `--model` is required. The tab shows the model's letter (`S <name>`); its handle,
+  `--model` is required for a Claude worker. A Codex lead's worker runs Codex on the model of your Codex home;
+  without `--model` it keeps the home's effort too, and `--model` only sets the effort (opus high, sonnet medium,
+  haiku low). The tab shows the model's letter (`S <name>`), none when `--model` is left out; its handle,
   `bridge send`, `guild worker close` and `reopen` take the bare name, and a reopen keeps the model.
 
   At most 5 workers run under one lead, resting ones included: a sixth is refused with each

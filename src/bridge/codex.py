@@ -24,12 +24,8 @@ CODEX_INTERRUPT = "Interrupt"
 AGENT_SHELL_MARKS = ("CODEX_THREAD_ID", "CLAUDECODE")
 """Codex and Claude Code set these in their tool shells; a tab's own Codex has neither (its launcher unsets them)."""
 QUEUE_TIMEOUT_S = 30
-CODEX_WORKER_MODELS = {
-    "opus": ("gpt-6-astra", "high"),
-    "sonnet": ("gpt-6-astra", "medium"),
-    "haiku": ("gpt-6-astra", "low"),
-}
-"""`guild worker --model` to a Codex worker's model and reasoning effort."""
+CODEX_WORKER_EFFORTS = {"opus": "high", "sonnet": "medium", "haiku": "low"}
+"""`guild worker --model` to a Codex worker's reasoning effort; its model is the one in its home's config."""
 CODEX_UNPINNED_RESUME = " codex resume "
 """In a closed worker's resume line only when its launcher's pin was missing."""
 CODEX_RESUME_PROMPT = "[bridge] This tab was reopened. Read bridge inbox and go on with your task."
@@ -105,14 +101,15 @@ def queue_when_idle(
     return "unwanted"
 
 
-def write_worker_launcher(launchers_dir: Path, codex_home: Path, model: str, effort: str) -> Path:
-    """A Codex worker's tab runs this, and its restore pin reruns it as `<it> resume <thread>`: the model and effort
-    stay in it, since resuming takes neither. Named by content, as worker settings files are."""
+def write_worker_launcher(launchers_dir: Path, codex_home: Path, effort: str | None) -> Path:
+    """A Codex worker's tab runs this, and its restore pin reruns it as `<it> resume <thread>`: the effort stays in
+    it, since resuming takes none. The model is never passed: Codex reads it, and the effort when `effort` is None,
+    from the home's config. Named by content, as worker settings files are."""
     flags = shlex.join(
         [
             "--no-daemon", "--dangerously-bypass-hook-trust", "--dangerously-bypass-approvals-and-sandbox",
-            "--disable", "multi_agent", "-c", "check_for_update_on_startup=false", "-m", model,
-            "-c", f"model_reasoning_effort={effort}",
+            "--disable", "multi_agent", "-c", "check_for_update_on_startup=false",
+            *(["-c", f"model_reasoning_effort={effort}"] if effort else []),
         ]
     )  # fmt: skip
     # Codex runs SessionStart only at a first prompt, and until then bridge knows no thread to queue mail to.
