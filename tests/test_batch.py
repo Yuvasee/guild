@@ -275,6 +275,52 @@ def test_a_request_is_overdue_only_past_the_longest_batch_wait(conn: sqlite3.Con
     assert flag_overdue(conn, T + 6 * MIN + 1, 5 * MIN) == 1
 
 
+def _close_worker(conn: sqlite3.Connection, conversation_id: str, closed_at: int) -> None:
+    conn.execute(
+        "INSERT INTO closed_workers (conversation_id, tab_name, parent_handle, resume_command, closed_at) "
+        "VALUES (?, 'tab', 'dana', 'resume', ?)",
+        (conversation_id, closed_at),
+    )
+
+
+def _open_overdue_items(conn: sqlite3.Connection) -> list[str]:
+    return [
+        r["text"] for r in conn.execute("SELECT text FROM user_items WHERE source = 'overdue' AND resolved_at IS NULL")
+    ]
+
+
+def test_a_request_to_a_worker_closed_after_it_makes_no_overdue_item(conn: sqlite3.Connection) -> None:
+    send_message(conn, WORKER, [ANA], "request", "review my PR", T, respond_within_s=60)
+    _close_worker(conn, ANA.conversation_id, T + 1000)
+
+    assert flag_overdue(conn, T + 10 * MIN) == 0
+
+
+def test_a_request_to_a_worker_closed_before_it_still_goes_overdue(conn: sqlite3.Connection) -> None:
+    _close_worker(conn, ANA.conversation_id, T - 1000)
+    send_message(conn, WORKER, [ANA], "request", "review my PR", T, respond_within_s=60)
+
+    assert flag_overdue(conn, T + 10 * MIN) == 1
+
+
+def test_an_overdue_item_names_only_the_recipient_that_is_not_closed(conn: sqlite3.Connection) -> None:
+    send_message(conn, WORKER, [ANA, BEN], "request", "review my PR", T, respond_within_s=60)
+    _close_worker(conn, ANA.conversation_id, T + 1000)
+
+    assert flag_overdue(conn, T + 10 * MIN) == 1
+    [text] = _open_overdue_items(conn)
+    assert "ben" in text and "ana" not in text
+
+
+def test_an_open_overdue_item_is_resolved_once_its_last_silent_worker_is_closed(conn: sqlite3.Connection) -> None:
+    send_message(conn, WORKER, [ANA], "request", "review my PR", T, respond_within_s=60)
+    assert flag_overdue(conn, T + 10 * MIN) == 1
+    _close_worker(conn, ANA.conversation_id, T + 11 * MIN)
+
+    assert flag_overdue(conn, T + 12 * MIN) == 0
+    assert _open_overdue_items(conn) == []
+
+
 def test_a_lead_is_told_of_as_undelivered_only_past_the_longest_batch_wait(conn: sqlite3.Connection) -> None:
     message = _send(conn, T)
     conn.execute("UPDATE message_recipients SET typing_wanted_at = ? WHERE message_id = ?", (T + 5 * MIN, message))

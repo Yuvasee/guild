@@ -1097,6 +1097,9 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (day, line_key)
     );
     """,
+    """
+    CREATE INDEX closed_workers_conversation ON closed_workers (conversation_id);
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

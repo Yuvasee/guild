@@ -256,17 +256,28 @@ def respond(conn: sqlite3.Connection, me: Party, message_id: int, action: str, a
     resolve_settled_overdue(conn, message_id, at_ms)
 
 
-def resolve_settled_overdue(conn: sqlite3.Connection, message_id: int, at_ms: int) -> None:
+_RECIPIENT_STILL_OWES_ANSWER = """
+    r.acked_at IS NULL AND r.done_at IS NULL AND r.declined_at IS NULL
+    AND NOT EXISTS (
+        SELECT 1 FROM closed_workers cw
+        WHERE cw.conversation_id = r.conversation_id AND cw.closed_at > m.created_at
+    )
+"""
+
+
+def resolve_settled_overdue(conn: sqlite3.Connection, message_id: int | None, at_ms: int) -> None:
+    """Resolves the overdue item of a request whose recipients all answered or were closed after it was sent.
+    No message_id checks every open overdue item."""
     conn.execute(
-        """
-        UPDATE user_items SET resolved_at = ?
-        WHERE message_id = ? AND source = 'overdue' AND resolved_at IS NULL
+        f"""
+        UPDATE user_items SET resolved_at = ?1
+        WHERE source = 'overdue' AND resolved_at IS NULL AND (?2 IS NULL OR message_id = ?2)
           AND NOT EXISTS (
-              SELECT 1 FROM message_recipients
-              WHERE message_id = ? AND acked_at IS NULL AND done_at IS NULL AND declined_at IS NULL
+              SELECT 1 FROM messages m JOIN message_recipients r ON r.message_id = m.id
+              WHERE m.id = user_items.message_id AND {_RECIPIENT_STILL_OWES_ANSWER}
           )
         """,
-        (at_ms, message_id, message_id),
+        (at_ms, message_id),
     )
 
 
@@ -274,17 +285,18 @@ def flag_overdue(conn: sqlite3.Connection, at_ms: int, grace_ms: int = 0) -> int
     """Creates one user item per request whose respond-by passed grace_ms ago with a recipient that never responded:
     with batches, the longest an idle tab's wake can wait for its batch (batch_grace_ms)."""
     rows = conn.execute(
-        """
+        f"""
         SELECT m.id, m.from_conversation, m.from_handle, m.body, m.respond_by,
                group_concat(r.handle, ', ') AS silent
         FROM messages m JOIN message_recipients r ON r.message_id = m.id
         WHERE m.kind = 'request' AND m.cancelled_at IS NULL AND m.respond_by + ? < ?
-          AND r.acked_at IS NULL AND r.done_at IS NULL AND r.declined_at IS NULL
+          AND {_RECIPIENT_STILL_OWES_ANSWER}
           AND NOT EXISTS (SELECT 1 FROM user_items u WHERE u.message_id = m.id AND u.source = 'overdue')
         GROUP BY m.id
         """,
         (grace_ms, at_ms),
     ).fetchall()
+    resolve_settled_overdue(conn, None, at_ms)
     for row in rows:
         minutes = (at_ms - int(row["respond_by"])) // 60_000
         text = convert_text_to_preview(
