@@ -17,6 +17,7 @@ current=$root/current
 previous=$root/previous
 bin=$HOME/.local/bin
 keep=5
+keep_db_copies=20
 pinpoint_ref=ea476f9add995cc65bc4f82514b5d3dda6ea2ed5
 # Tests set a check that opens no agterm tab and starts no Claude.
 check=${BRIDGE_DEPLOY_CHECK:-deploy-check}
@@ -139,6 +140,8 @@ bridge "$check" >"$logs/$sha-check-before.txt" 2>&1 || fail $? "see $logs/$sha-c
 
 step="back up bridge.db"
 sqlite3 -cmd ".timeout 15000" "$state/bridge.db" ".backup '$state/backups/bridge-pre-$sha.db'"
+step="prune old database copies"
+"$repo/scripts/prune-old-files.sh" "$state/backups" '*.db' "$keep_db_copies" >>"$logs/pruned-db-copies.txt"
 
 step="install $sha into $release"
 # The bin links uv makes go into the release, so uv never touches ~/.local/bin.

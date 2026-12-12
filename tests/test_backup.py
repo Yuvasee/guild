@@ -63,6 +63,11 @@ def backup(tmp_path: Path) -> Backup:
     (guild / "people/someone.md").write_text("notes\n")
     (guild / "backups").mkdir()
     (guild / "backups/backup.log").write_text("old log\n")
+    for cache in ("codex-home/someone/cache", "codex-home/someone/plugins/cache", "work/task/tool/.cache"):
+        (guild / cache).mkdir(parents=True)
+        (guild / cache / "blob").write_text("rebuilt\n")
+    (guild / "work/task/cache").mkdir()
+    (guild / "work/task/cache/result.json").write_text("{}\n")
     key = subprocess.run([AGE_KEYGEN], capture_output=True, text=True, check=True).stdout
     identity = next(line for line in key.splitlines() if line.startswith("AGE-SECRET-KEY-"))
     public = subprocess.run([AGE_KEYGEN, "-y"], input=identity, capture_output=True, text=True, check=True).stdout
@@ -104,26 +109,45 @@ def test_backup_holds_guild_and_db_and_says_once_there_is_no_copy_folder(backup:
     assert ".guild/people/someone.md" in names
     assert ".guild/backup-recipient.txt" in names
     assert "bridge.db" in names
-    assert not [n for n in names if n.startswith(".guild/backups")]
+    assert not [n for n in names if n.startswith(".guild/backups") or n.endswith("/blob")]
+    assert ".guild/work/task/cache/result.json" in names
     assert sqlite3.connect(out / "bridge.db").execute("select v from t").fetchall() == [("kept",)]
     assert list(backup.tmp.iterdir()) == []
 
 
-def test_backup_keeps_the_newest_14_here_and_in_the_copy_folder(backup: Backup, tmp_path: Path) -> None:
+def write_old_backups(folder: Path, count: int) -> list[str]:
+    """Dated and timed oldest first, as the daily runs leave them."""
+    names = [f"2020-01-{day:02d}.tar.age" for day in range(1, count + 1)]
+    for day, name in enumerate(names):
+        (folder / name).write_text("x")
+        at = 1_600_000_000 + day * 86_400
+        os.utime(folder / name, (at, at))
+    return names
+
+
+def test_backup_keeps_the_newest_3_here_and_7_in_the_copy_folder(backup: Backup, tmp_path: Path) -> None:
     copy = tmp_path / "Cloud Docs/guild-backup"
     copy.mkdir(parents=True)
-    old = [f"2020-01-{day:02d}.tar.age" for day in range(1, 21)]
-    for name in old:
-        (backup.backups / name).write_text("x")
-        (copy / name).write_text("x")
+    old = write_old_backups(backup.backups, 20)
+    write_old_backups(copy, 20)
     (copy / "unrelated.txt").write_text("keep me")
+    (copy / "2020-02-01.tar.age.part").write_text("left by a cut copy")
+
+    planned = backup.run("dry-run", GUILD_BACKUP_COPY_DIR=str(copy))
+
+    assert planned.returncode == 0, planned.stderr
+    assert planned.stdout.count("would delete") == 17 + 13
+    assert f"would delete {backup.backups}/2020-01-17.tar.age (" in planned.stdout
+    assert f"would delete {copy}/2020-01-13.tar.age (" in planned.stdout
+    assert len(list(backup.backups.glob("*.tar.age"))) == 20
 
     result = backup.run(GUILD_BACKUP_COPY_DIR=str(copy))
 
     assert result.returncode == 0, result.stderr
-    expected = [*old[-13:], f"{today()}.tar.age"]
-    assert sorted(p.name for p in backup.backups.glob("*.tar.age")) == expected
-    assert sorted(p.name for p in copy.glob("*.tar.age")) == expected
+    assert sorted(p.name for p in backup.backups.glob("*.tar.age")) == [*old[-2:], f"{today()}.tar.age"]
+    assert sorted(p.name for p in copy.glob("*.tar.age")) == [*old[-6:], f"{today()}.tar.age"]
+    assert f"deleted {backup.backups}/2020-01-01.tar.age (" in result.stdout
+    assert (copy / "2020-02-01.tar.age.part").exists()
     assert (copy / "unrelated.txt").exists()
     assert (backup.backups / "backup.log").exists()
     assert (copy / f"{today()}.tar.age").read_bytes() == (backup.backups / f"{today()}.tar.age").read_bytes()

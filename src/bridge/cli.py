@@ -96,7 +96,7 @@ from bridge.registry import (
 from bridge.restore import build_restore_command, pin_restore_command
 from bridge.review_post import run_review_post
 from bridge.review_slack import run_connector_read
-from bridge.review_worktree import run_next_worktree_job
+from bridge.review_worktree import remove_hand_made_review_worktrees, run_next_worktree_job
 from bridge.rewake_marks import install_waiter_script
 from bridge.serve import serve
 from bridge.service import install_service, restart_service, uninstall_service
@@ -248,6 +248,14 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
 
     p = sub.add_parser("_worktree-job", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_worktree_job)
+
+    p = sub.add_parser(
+        "remove-hand-made-worktrees",
+        help="remove the review worktrees made by hand whose PR is closed and that hold only .pr*.diff files "
+        "(serve does it hourly)",
+    )
+    p.add_argument("--dry-run", action="store_true", help="print what would go and what is kept, and why")
+    p.set_defaults(func=cmd_remove_hand_made_worktrees)
 
     p = sub.add_parser("_deliver", help=argparse.SUPPRESS)
     p.add_argument("message_id", type=int)
@@ -524,6 +532,12 @@ def find_instance_tab(conn: sqlite3.Connection, instance_id: str) -> tuple[str, 
 
 def cmd_worktree_job(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     run_next_worktree_job(conn, config)
+    return 0
+
+
+def cmd_remove_hand_made_worktrees(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    for line in remove_hand_made_review_worktrees(conn, config, dry_run=args.dry_run):
+        print(line)
     return 0
 
 

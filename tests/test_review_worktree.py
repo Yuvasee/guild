@@ -34,6 +34,7 @@ from bridge.review_worktree import (
     is_rebuilt_by_tools,
     is_worth_preparing,
     link_worktrees_to_prs,
+    list_files_besides_review_diffs,
     map_doc_to_diff_key,
     map_doc_to_served,
     map_pyright_config_to_service_envs,
@@ -43,7 +44,9 @@ from bridge.review_worktree import (
     read_pinned_python,
     read_registered_doc,
     register_doc,
+    remove_hand_made_review_worktrees,
     run_worktree_job,
+    worktree_job_log,
     write_editor_settings,
 )
 from bridge.reviews import list_docs_to_compare, store_doc_diff, store_open_prs
@@ -1701,3 +1704,47 @@ def test_a_doc_keeps_its_first_registration_time_when_it_is_registered_again(
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW + 5000)
     row = conn.execute("SELECT doc_first_at, doc_at FROM review_prs").fetchone()
     assert (row["doc_first_at"], row["doc_at"]) == (NOW, NOW + 5000)
+
+
+def test_only_untracked_pr_diff_files_leave_a_worktree_removable() -> None:
+    assert list_files_besides_review_diffs([("??", ".pr7.diff"), ("??", ".pr7-base.diff")]) == []
+    entries = [("??", ".pr7.diff"), ("??", "notes.md"), (" M", "a.txt"), ("!!", ".pr7.diff"), ("??", "sub/.pr7.diff")]
+    assert list_files_besides_review_diffs(entries) == ["notes.md", "a.txt", ".pr7.diff", "sub/.pr7.diff"]
+
+
+def hand_made_worktree(tmp_path: Path, name: str = "review-7") -> tuple[sqlite3.Connection, Config, Path]:
+    _, _, second = make_origin(tmp_path)
+    conn = setup_pr(tmp_path, head_oid=second)
+    path = tmp_path / "wt" / name
+    git("worktree", "add", "-q", "--detach", str(path), second, cwd=tmp_path / "checkouts" / "app")
+    (path / ".pr7.diff").write_text("diff\n")
+    return conn, config_for(tmp_path), path
+
+
+def test_a_closed_prs_hand_made_worktree_holding_only_its_diff_is_removed_after_a_dry_run(tmp_path: Path) -> None:
+    conn, config, path = hand_made_worktree(tmp_path)
+    assert remove_hand_made_review_worktrees(conn, config) == []
+    close_pr(conn)
+
+    [planned] = remove_hand_made_review_worktrees(conn, config, dry_run=True)
+    assert planned.startswith(f"would remove {path} (")
+    assert path.exists()
+    lines = remove_hand_made_review_worktrees(conn, config)
+
+    assert len(lines) == 1 and lines[0].startswith(f"removed {path} (")
+    assert not path.exists()
+    assert str(path) not in git("worktree", "list", cwd=tmp_path / "checkouts" / "app")
+    assert worktree_job_log().read_text().strip().endswith(lines[0])
+
+
+def test_a_hand_made_worktree_with_anything_else_or_made_by_bridge_stays(tmp_path: Path) -> None:
+    conn, config, path = hand_made_worktree(tmp_path, "review-app-7")
+    (path / "notes.md").write_text("mine\n")
+    close_pr(conn)
+
+    [skipped] = remove_hand_made_review_worktrees(conn, config)
+    assert skipped.startswith(f"skipped {path} (") and skipped.endswith("): it holds notes.md")
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET wt_path = ?", (str(path),))
+    assert remove_hand_made_review_worktrees(conn, config) == []
+    assert (path / "notes.md").exists()

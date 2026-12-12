@@ -10,7 +10,7 @@ import sqlite3
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -81,6 +81,9 @@ _SSH_AUTH_FAILED_RE = re.compile(r"Permission denied \(publickey|sign_and_send_p
 _SSH_REMOTE_RE = re.compile(r"(?:ssh://git@([\w.-]+)(?::\d+)?/|git@([\w.-]+):/*)(.+?)(?:\.git)?/?")
 SSH_KEY_NOT_LOADED = "GitHub SSH key not loaded: run ssh-add"
 _WORKSPACE_SUFFIX = ".code-workspace"
+_HAND_MADE_NAME_RE = re.compile(r"review-[\w.-]*?(\d+)")
+_GITDIR_RE = re.compile(r"gitdir: (.+)/\.git/worktrees/[^/]+\s*")
+_REVIEW_DIFF_RE = re.compile(r"\.pr[^/]*\.diff")
 DOC_SHA_CHARS = 9
 
 
@@ -236,7 +239,7 @@ def is_worktree_job_running() -> bool:
 
 def spawn_worktree_job() -> None:
     """Detached, with its output in a file: a pipe to a restarted serve would end the install at its next line."""
-    log = worktree_job_lock().with_name("worktree-job.log")
+    log = worktree_job_log()
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a") as out:
         subprocess.Popen(
@@ -250,6 +253,10 @@ def spawn_worktree_job() -> None:
 
 def worktree_job_lock() -> Path:
     return state_dir() / "locks" / "worktree-job.lock"
+
+
+def worktree_job_log() -> Path:
+    return state_dir() / "locks" / "worktree-job.log"
 
 
 def _has_outdated_env(row: sqlite3.Row, config: Config) -> bool:
@@ -566,6 +573,64 @@ def _remove_worktree(job: WorktreeJob, checkout: Path | None) -> Result:
     with contextlib.suppress(StepFailed):
         _run(["git", "-C", str(checkout), "branch", "-q", "-D", job.branch], GIT_TIMEOUT_S)
     return None, None, "removed", None
+
+
+def remove_hand_made_review_worktrees(conn: sqlite3.Connection, config: Config, dry_run: bool = False) -> list[str]:
+    """Bridge removes the worktrees it made when their PR closes; this removes the ones a review made by hand in the
+    same folder, through git and only when they hold nothing but that review's .pr*.diff files. A PR bridge has no
+    record of is left alone. Returns a line per worktree of a closed PR: removed, skipped and why, or would remove."""
+    if not config.review_worktrees_dir:
+        return []
+    made_by_bridge = {str(row[0]) for row in conn.execute("SELECT wt_path FROM review_prs WHERE wt_path IS NOT NULL")}
+    lines: list[str] = []
+    for path in sorted(Path(config.review_worktrees_dir).expanduser().glob("review-*")):
+        number = _HAND_MADE_NAME_RE.fullmatch(path.name)
+        gitdir = _GITDIR_RE.fullmatch(_read_text(path / ".git") or "") if path.is_dir() else None
+        if not number or not gitdir or str(path) in made_by_bridge:
+            continue
+        checkout = Path(gitdir[1])
+        rows = conn.execute("SELECT repo, head_oid, closed_at FROM review_prs WHERE number = ?", (int(number[1]),))
+        pr = next((r for r in rows if str(r["repo"]).rpartition("/")[2].casefold() == checkout.name.casefold()), None)
+        if pr is None or pr["closed_at"] is None:
+            continue
+        size = _measure_folder(path)
+        try:
+            problem = _find_work_besides_review_diffs(path, str(pr["head_oid"]))
+            if not problem and not dry_run:
+                _run(["git", "-C", str(checkout), "worktree", "remove", "--force", str(path)], GIT_TIMEOUT_S)
+        except StepFailed as exc:
+            problem = str(exc)
+        if problem:
+            lines.append(f"skipped {path} ({size}): {problem}")
+        elif dry_run:
+            lines.append(f"would remove {path} ({size})")
+        else:
+            lines.append(f"removed {path} ({size})")
+            worktree_job_log().parent.mkdir(parents=True, exist_ok=True)
+            with worktree_job_log().open("a") as log:
+                log.write(f"{datetime.now(UTC).isoformat(timespec='seconds')} {lines[-1]}\n")
+    return lines
+
+
+def _measure_folder(path: Path) -> str:
+    try:
+        return _run(["du", "-sh", str(path)], GIT_TIMEOUT_S).split()[0]
+    except (StepFailed, IndexError):
+        return "size unknown"
+
+
+def _find_work_besides_review_diffs(path: Path, pr_head: str) -> str | None:
+    others = list_files_besides_review_diffs(_read_status(path))
+    if others:
+        return f"it holds {', '.join(others[:5])}"
+    if not _is_ancestor(path, "HEAD", pr_head):
+        return "its HEAD is not part of the PR"
+    return None
+
+
+def list_files_besides_review_diffs(entries: list[tuple[str, str]]) -> list[str]:
+    """Ignored files count too: removing the worktree deletes them."""
+    return [name for code, name in entries if code != "??" or not _REVIEW_DIFF_RE.fullmatch(name)]
 
 
 def _find_local_work(job: WorktreeJob) -> str | None:

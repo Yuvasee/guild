@@ -70,7 +70,7 @@ def deploy(bridge_env: BridgeEnv, tmp_path: Path) -> Deploy:
     checkout = tmp_path / "check out"
     subprocess.run(["git", "clone", "-q", str(REPO), str(checkout)], check=True)
     (checkout / "scripts").mkdir(exist_ok=True)
-    for script in ("deploy.sh", "host-suite.sh"):
+    for script in ("deploy.sh", "host-suite.sh", "prune-old-files.sh"):
         shutil.copy2(REPO / "scripts" / script, checkout / "scripts" / script)
     subprocess.run(["git", "add", "-A"], cwd=checkout, check=True)
     subprocess.run(["git", *GIT_ID, "commit", "-q", "--allow-empty", "-m", "deploy.sh"], cwd=checkout, check=True)
@@ -219,6 +219,26 @@ def test_old_releases_are_pruned_to_the_newest_five_but_never_the_current_one(de
 
     kept = {p.name for p in releases.iterdir()}
     assert kept == {p.name for p in stale[1:]} | {deploy.link("current").parent.name}
+
+
+def test_database_copies_are_pruned_to_the_newest_20_keeping_the_one_this_deploy_made(
+    deploy: Deploy, bridge_env: BridgeEnv
+) -> None:
+    backups = bridge_env.state_dir / "backups"
+    backups.mkdir(parents=True)
+    old = [backups / f"bridge-pre-old{i:02d}.db" for i in range(25)]
+    for age, path in enumerate(reversed(old)):
+        path.write_text("x")
+        os.utime(path, (1_700_000_000 - age, 1_700_000_000 - age))
+    (backups / "settings.json.20261017-202605").write_text("{}")
+
+    assert deploy.run().returncode == 0
+
+    made = next(backups.glob("bridge-pre-[0-9a-f]*.db"))
+    kept = {p.name for p in backups.iterdir()}
+    assert kept == {made.name, "settings.json.20261017-202605", *(p.name for p in old[-19:])}
+    deleted = (bridge_env.state_dir / "deploys/pruned-db-copies.txt").read_text()
+    assert [line.split()[2] for line in deleted.splitlines()] == [str(p) for p in reversed(old[:6])]
 
 
 def test_a_release_a_running_process_was_started_from_is_not_pruned(deploy: Deploy) -> None:

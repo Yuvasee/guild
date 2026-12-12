@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Daily encrypted backup of ~/.guild and the bridge DB, for a Mac where they are the only copy.
 #
-#   scripts/backup.sh               write ~/.guild/backups/<UTC date>.tar.age and keep the newest 14; the same into a
-#                                   second folder (e.g. one iCloud Drive syncs) if one is set: GUILD_BACKUP_COPY_DIR,
-#                                   else the first line of ~/.guild/backup-copy-dir.txt
+#   scripts/backup.sh               write ~/.guild/backups/<UTC date>.tar.age and keep the newest 3; the same into a
+#                                   second folder (e.g. one iCloud Drive syncs) if one is set, keeping the newest 7 there:
+#                                   GUILD_BACKUP_COPY_DIR, else the first line of ~/.guild/backup-copy-dir.txt
+#   scripts/backup.sh dry-run       print which old backups the next backup would delete
 #   scripts/backup.sh restore-test  decrypt the newest backup with the keychain identity, check it, delete the plaintext
 #   scripts/backup.sh install       run the backup daily at 03:30 through a launchd agent; `uninstall` removes it
 #
@@ -18,7 +19,10 @@ backups=$guild/backups
 recipients=$guild/backup-recipient.txt
 state=${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}
 db=$state/bridge.db
-keep=14
+keep_here=3
+keep_copies=7
+dated='[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].tar.age'
+prune=$(cd "$(dirname "$0")" && pwd)/prune-old-files.sh
 label=dev.guild.backup
 plist=$HOME/Library/LaunchAgents/$label.plist
 
@@ -53,10 +57,6 @@ list_backups() {
   (cd "$1" && printf '%s\n' *.tar.age) | backup_names
 }
 
-prune() {
-  list_backups "$1" | sort -r | tail -n +$((keep + 1)) | while read -r old; do rm -f "$1/$old"; done
-}
-
 read_copy_dir() {
   local file=$guild/backup-copy-dir.txt dir=${GUILD_BACKUP_COPY_DIR:-}
   [ -n "$dir" ] || [ ! -f "$file" ] || dir=$(grep -Ev '^[[:space:]]*(#|$)' "$file" | head -n 1 || true)
@@ -77,12 +77,14 @@ run_backup() {
   name=$(date -u +%Y-%m-%d).tar.age
   out=$backups/$name
   partial=$out.part
-  tar -C "$HOME" --exclude .guild/backups -cf - .guild -C "$work" bridge.db | age -R "$recipients" -o "$partial"
+  # Caches the tools fill again by themselves.
+  tar -C "$HOME" --exclude .guild/backups --exclude '.guild/codex-home/*/cache' --exclude '.guild/work/*/.cache' \
+    --exclude __pycache__ -cf - .guild -C "$work" bridge.db | age -R "$recipients" -o "$partial"
   mv -f "$partial" "$out"
   partial=
 
   step="prune $backups"
-  prune "$backups"
+  "$prune" "$backups" "$dated" "$keep_here"
   echo "backup: wrote $out ($(du -h "$out" | cut -f1 | tr -d ' '))"
 
   local copy_dir
@@ -98,8 +100,26 @@ run_backup() {
   mv -f "$partial" "$copy_dir/$name"
   partial=
   step="prune $copy_dir"
-  prune "$copy_dir"
+  "$prune" "$copy_dir" "$dated" "$keep_copies"
   echo "backup: copied to $copy_dir/$name"
+  evict_old_copies "$copy_dir" "$name"
+}
+
+# iCloud Drive keeps a copy on this disk too until it is evicted, and it can evict only what it has uploaded.
+evict_old_copies() {
+  case $1 in "$HOME/Library/Mobile Documents/"*) ;; *) return 0 ;; esac
+  local old
+  list_backups "$1" | while read -r old; do
+    [ "$old" = "$2" ] || brctl evict "$1/$old" >/dev/null 2>&1 \
+      || echo "backup: iCloud could not evict $old, so it stays on this disk too: not uploaded yet? see brctl status"
+  done
+}
+
+run_dry_run() {
+  "$prune" --dry-run "$backups" "$dated" "$keep_here"
+  local copy_dir
+  copy_dir=$(read_copy_dir)
+  [ -z "$copy_dir" ] || "$prune" --dry-run "$copy_dir" "$dated" "$keep_copies"
 }
 
 run_restore_test() {
@@ -178,11 +198,12 @@ run_uninstall() {
 
 case "$cmd" in
   backup) run_backup ;;
+  dry-run) run_dry_run ;;
   restore-test) run_restore_test ;;
   install) run_install ;;
   uninstall) run_uninstall ;;
   *)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
     exit 2
     ;;
 esac

@@ -235,6 +235,7 @@ from bridge.review_worktree import (
     pick_worktree_job,
     read_doc_image,
     read_registered_doc,
+    remove_hand_made_review_worktrees,
     spawn_worktree_job,
 )
 from bridge.reviews import add_owner_label, poll_review_queue, read_github_failure
@@ -1009,6 +1010,9 @@ class DashboardState:
 
     def check_disk_once(self, now: int) -> None:
         """Hourly, with every page closed too: free space for the page, and the assistant hears when it runs low."""
+        if self.config.review_worktrees_dir:
+            with self._connection() as conn:
+                remove_hand_made_review_worktrees(conn, self.config)
         reading = read_disk(now)
         if self._disk is None:
             self._disk = reading
