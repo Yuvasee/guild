@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Daily encrypted backup of ~/.guild and the bridge DB, for a Mac where they are the only copy.
 #
-#   scripts/backup.sh               write ~/.guild/backups/<UTC date>.tar.age; the same into a second folder (e.g. one
-#                                   iCloud Drive syncs) if one is set: GUILD_BACKUP_COPY_DIR, else the first line of
-#                                   ~/.guild/backup-copy-dir.txt. That folder keeps the newest 7. Here the newest 3 stay,
-#                                   and an older one stays too while its iCloud copy is not uploaded, up to 7 here
+#   scripts/backup.sh               write ~/.guild/backups/<UTC date>.tar.age and keep the newest 3; the same into a
+#                                   second folder (e.g. one iCloud Drive syncs) if one is set, keeping the newest 7 there:
+#                                   GUILD_BACKUP_COPY_DIR, else the first line of ~/.guild/backup-copy-dir.txt
 #   scripts/backup.sh dry-run       print which old backups the next backup would delete
 #   scripts/backup.sh restore-test  decrypt the newest backup with the keychain identity, check it, delete the plaintext
 #   scripts/backup.sh install       run the backup daily at 03:30 through a launchd agent; `uninstall` removes it
@@ -21,10 +20,9 @@ recipients=$guild/backup-recipient.txt
 state=${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}
 db=$state/bridge.db
 keep_here=3
-max_kept_here=7
 keep_copies=7
-pick_old_backups=$(cd "$(dirname "$0")" && pwd)/pick-old-backups.awk
-dry_run=
+dated='[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].tar.age'
+prune=$(cd "$(dirname "$0")" && pwd)/prune-old-files.sh
 label=dev.guild.backup
 plist=$HOME/Library/LaunchAgents/$label.plist
 
@@ -85,13 +83,14 @@ run_backup() {
   mv -f "$partial" "$out"
   partial=
 
+  step="prune $backups"
+  "$prune" "$backups" "$dated" "$keep_here"
   echo "backup: wrote $out ($(du -h "$out" | cut -f1 | tr -d ' '))"
 
   local copy_dir
   copy_dir=$(read_copy_dir)
   if [ -z "$copy_dir" ]; then
     echo "backup: no copy folder configured (GUILD_BACKUP_COPY_DIR or $guild/backup-copy-dir.txt); local copy only"
-    prune_backups_and_copies ""
     return
   fi
   step="copy to $copy_dir"
@@ -100,34 +99,30 @@ run_backup() {
   cp "$out" "$partial"
   mv -f "$partial" "$copy_dir/$name"
   partial=
+  step="prune $copy_dir"
+  "$prune" "$copy_dir" "$dated" "$keep_copies"
   echo "backup: copied to $copy_dir/$name"
-  prune_backups_and_copies "$copy_dir"
+  evict_old_copies "$copy_dir" "$name"
 }
 
-# Only an iCloud copy folder can lack an off-Mac copy: iCloud may not have uploaded it. $1 is the copy folder or "".
-prune_backups_and_copies() {
-  local uploaded=all icloud='' resolved icloud_root
+# iCloud Drive keeps a copy on this disk too until it is evicted. Only one iCloud reports uploaded is evicted: brctl
+# has evicted a copy iCloud still listed as waiting for upload.
+evict_old_copies() {
+  local resolved icloud_root uploaded old waiting=''
   # Resolved, so a symlink or a .. in the path still reads as iCloud.
-  if [ -n "$1" ] && resolved=$(cd -P "$1" 2>/dev/null && pwd -P) \
-    && icloud_root=$(cd -P "$HOME/Library/Mobile Documents" 2>/dev/null && pwd -P); then
-    case $resolved/ in "$icloud_root"/*) icloud=1 ;; esac
-  fi
-  if [ -n "$icloud" ]; then
-    step="ask iCloud what it has uploaded"
-    uploaded=$(list_uploaded "$1")
-  fi
-  step="prune $backups"
-  prune_folder "$backups" "$keep_here" "$max_kept_here" "$uploaded"
-  [ -n "$1" ] || return 0
-  step="prune $1"
-  if [ -z "$icloud" ]; then
-    prune_folder "$1" "$keep_copies" "$keep_copies" all
-    return
-  fi
-  # A copy also kept here is not lost with the one in the copy folder.
-  prune_folder "$1" "$keep_copies" "$keep_copies" "$uploaded
-$(list_backups "$backups" | grep -vxF -f <(awk '{print $2}' "$work/picked") || true)"
-  [ -n "$dry_run" ] || evict_uploaded "$1" "$uploaded"
+  resolved=$(cd -P "$1" 2>/dev/null && pwd -P) && icloud_root=$(cd -P "$HOME/Library/Mobile Documents" 2>/dev/null && pwd -P) \
+    || return 0
+  case $resolved/ in "$icloud_root"/*) ;; *) return 0 ;; esac
+  uploaded=$(list_uploaded "$1")
+  while read -r old; do
+    [ "$old" != "$2" ] || continue
+    if printf '%s\n' "$uploaded" | grep -qxF -- "$old"; then
+      brctl evict "$1/$old" >/dev/null 2>&1 || echo "backup: iCloud could not evict $old"
+    else
+      waiting="$waiting $old"
+    fi
+  done < <(list_backups "$1")
+  [ -z "$waiting" ] || echo "backup: not uploaded to iCloud yet, so also kept on this disk:$waiting"
 }
 
 # The names of the backups in iCloud folder $1 that iCloud reports uploaded; one it cannot tell about counts as not.
@@ -152,49 +147,18 @@ EOF
   sed 's|.*/||' "$work/uploaded"
 }
 
-# In folder $1 the newest $2 stay; an older one goes when it has an off-Mac copy, else stays until $3 are kept. $4 is
-# the names with an off-Mac copy, one per line, or "all". The dry run adds today's file first, as the backup would.
-prune_folder() {
-  local action name size note lost=''
-  {
-    [ -z "$dry_run" ] || [ -e "$1/$(date -u +%Y-%m-%d).tar.age" ] || echo "$(date -u +%Y-%m-%d).tar.age only-here"
-    list_backups "$1" | sort -r | while read -r name; do
-      if [ "$4" = all ] || printf '%s\n' "$4" | grep -qxF -- "$name"; then echo "$name off-mac"; else echo "$name only-here"; fi
-    done
-  } | awk -v keep="$2" -v cap="$3" -f "$pick_old_backups" >"$work/picked"
-  while read -r action name; do
-    # ls, as opening an evicted iCloud file would download it again.
-    size=$(ls -ln -- "$1/$name" | awk '{print $5}')
-    note=
-    [ "$action" = delete ] || note=", no off-Mac copy"
-    if [ -n "$dry_run" ]; then
-      echo "would delete $1/$name ($size bytes)$note"
-    else
-      rm -f -- "$1/$name"
-      echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) deleted $1/$name ($size bytes)$note"
-      [ -z "$note" ] || lost="$lost $name"
-    fi
-  done <"$work/picked"
-  [ -z "$lost" ] || echo "backup: deleted from $1 with no off-Mac copy:$lost"
-}
-
-# iCloud Drive keeps a copy on this disk too until it is evicted. Only an uploaded one is evicted, so none is lost.
-evict_uploaded() {
-  local name waiting=
-  while read -r name; do
-    [ "$name" != "$(date -u +%Y-%m-%d).tar.age" ] || continue
-    if printf '%s\n' "$2" | grep -qxF -- "$name"; then
-      brctl evict "$1/$name" >/dev/null 2>&1 || echo "backup: iCloud could not evict $name"
-    else
-      waiting="$waiting $name"
-    fi
-  done < <(list_backups "$1")
-  [ -z "$waiting" ] || echo "backup: not uploaded to iCloud yet, so also kept on this disk:$waiting"
-}
-
 run_dry_run() {
-  dry_run=1
-  prune_backups_and_copies "$(read_copy_dir)"
+  local copy_dir
+  dry_run_prune "$backups" "$keep_here"
+  copy_dir=$(read_copy_dir)
+  [ -z "$copy_dir" ] || dry_run_prune "$copy_dir" "$keep_copies"
+}
+
+# The next backup adds today's file first, unless there is one already, so one fewer of the old ones stays.
+dry_run_prune() {
+  local keep=$2
+  [ -e "$1/$(date -u +%Y-%m-%d).tar.age" ] || keep=$((keep - 1))
+  "$prune" --dry-run "$1" "$dated" "$keep"
 }
 
 run_restore_test() {

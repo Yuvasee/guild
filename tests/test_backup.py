@@ -10,7 +10,6 @@ import pytest
 from conftest import ON_MAC
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts/backup.sh"
-PICK = SCRIPT.with_name("pick-old-backups.awk")
 AGE = shutil.which("age") or ""
 AGE_KEYGEN = shutil.which("age-keygen") or ""
 
@@ -232,88 +231,39 @@ def test_install_writes_a_daily_agent_and_uninstall_removes_it(backup: Backup) -
     assert backup.launchctl_log.read_text().splitlines()[-1] == f"bootout gui/{uid}/dev.guild.backup"
 
 
-def pick(keep: int, cap: int, backups: list[tuple[str, bool]]) -> list[str]:
-    lines = "".join(f"{name} {'off-mac' if safe else 'only-here'}\n" for name, safe in backups)
-    done = subprocess.run(
-        ["awk", "-v", f"keep={keep}", "-v", f"cap={cap}", "-f", str(PICK)],
-        input=lines,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return done.stdout.splitlines()
-
-
-@pytest.mark.parametrize(
-    ("safe", "picked"),
-    [
-        ("111111111", ["delete d6", "delete d5", "delete d4", "delete d3", "delete d2", "delete d1"]),
-        ("000000000", ["lost d2", "lost d1"]),
-        ("000101000", ["delete d6", "delete d4"]),
-        ("000000011", ["delete d2", "delete d1"]),
-        ("111000000", ["lost d2", "lost d1"]),
-    ],
-)
-def test_past_the_newest_3_a_backup_goes_once_it_has_an_off_mac_copy_and_past_7_anyway(
-    safe: str, picked: list[str]
-) -> None:
-    newest_first = [(f"d{9 - i}", flag == "1") for i, flag in enumerate(safe)]
-
-    assert pick(3, 7, newest_first) == picked
-
-
-def test_a_backup_waits_here_until_icloud_has_uploaded_it_and_the_rest_is_logged(backup: Backup) -> None:
-    copy = backup.home / "Library/Mobile Documents/com~apple~CloudDocs/guild-backup"
-    copy.mkdir(parents=True)
-    old = write_old_backups(backup.backups, 9)
-    write_old_backups(copy, 9)
+def stub_icloud(backup: Backup, uploaded_script: str) -> Path:
     stub_bin = Path(backup.env["PATH"].split(os.pathsep)[0])
-    (stub_bin / "osascript").write_text(
-        "#!/bin/sh\ncat >/dev/null\nshift 3\n"
-        'for p in "$@"; do case " $UPLOADED " in *" ${p##*/} "*) echo "$p";; esac; done\n'
-    )
+    (stub_bin / "osascript").write_text(uploaded_script)
     (stub_bin / "brctl").write_text(f'#!/bin/sh\necho "$@" >> "{backup.tmp.parent}/brctl.log"\n')
     for name in ("osascript", "brctl"):
         (stub_bin / name).chmod(0o755)
-    uploaded = f"{old[4]} {old[1]}"
-
-    planned = backup.run("dry-run", GUILD_BACKUP_COPY_DIR=str(copy), UPLOADED=uploaded)
-
-    assert planned.returncode == 0, planned.stderr
-    assert planned.stdout.splitlines() == [
-        f"would delete {backup.backups}/{old[4]} (1 bytes)",
-        f"would delete {backup.backups}/{old[1]} (1 bytes)",
-        f"would delete {backup.backups}/{old[0]} (1 bytes), no off-Mac copy",
-        f"would delete {copy}/{old[2]} (1 bytes)",
-        f"would delete {copy}/{old[1]} (1 bytes)",
-        f"would delete {copy}/{old[0]} (1 bytes), no off-Mac copy",
-    ]
-
-    result = backup.run(GUILD_BACKUP_COPY_DIR=str(copy), UPLOADED=uploaded)
-
-    assert result.returncode == 0, result.stderr
-    here = [old[2], old[3], *old[5:], f"{today()}.tar.age"]
-    assert sorted(p.name for p in backup.backups.glob("*.tar.age")) == here
-    assert sorted(p.name for p in copy.glob("*.tar.age")) == [*old[3:], f"{today()}.tar.age"]
-    assert f"backup: deleted from {backup.backups} with no off-Mac copy: {old[0]}" in result.stdout
-    assert f"backup: deleted from {copy} with no off-Mac copy: {old[0]}" in result.stdout
-    assert (backup.tmp.parent / "brctl.log").read_text() == f"evict {copy}/{old[4]}\n"
-    waiting = " ".join([*old[3:4], *old[5:]])
-    assert f"backup: not uploaded to iCloud yet, so also kept on this disk: {waiting}" in result.stdout
-
-
-def test_when_icloud_cannot_be_asked_no_copy_counts_as_uploaded(backup: Backup) -> None:
     copy = backup.home / "Library/Mobile Documents/com~apple~CloudDocs/guild-backup"
     copy.mkdir(parents=True)
-    old = write_old_backups(backup.backups, 8)
-    write_old_backups(copy, 8)
-    stub_bin = Path(backup.env["PATH"].split(os.pathsep)[0])
-    (stub_bin / "osascript").write_text("#!/bin/sh\necho /x/" + old[0] + "\nexit 1\n")
-    (stub_bin / "osascript").chmod(0o755)
+    return copy
+
+
+def test_only_a_copy_icloud_reports_uploaded_is_evicted(backup: Backup) -> None:
+    copy = stub_icloud(
+        backup,
+        "#!/bin/sh\ncat >/dev/null\nshift 3\n"
+        'for p in "$@"; do case " $UPLOADED " in *" ${p##*/} "*) echo "$p";; esac; done\n',
+    )
+    old = write_old_backups(copy, 3)
+
+    result = backup.run(GUILD_BACKUP_COPY_DIR=str(copy), UPLOADED=f"{old[1]} {today()}.tar.age")
+
+    assert result.returncode == 0, result.stderr
+    assert (backup.tmp.parent / "brctl.log").read_text() == f"evict {copy}/{old[1]}\n"
+    assert f"backup: not uploaded to iCloud yet, so also kept on this disk: {old[0]} {old[2]}" in result.stdout
+
+
+def test_when_icloud_cannot_be_asked_nothing_is_evicted(backup: Backup) -> None:
+    copy = stub_icloud(backup, "#!/bin/sh\necho /x/2020-01-01.tar.age\nexit 1\n")
+    old = write_old_backups(copy, 2)
 
     result = backup.run(GUILD_BACKUP_COPY_DIR=str(copy))
 
     assert result.returncode == 0, result.stderr
     assert "could not ask iCloud what it has uploaded" in result.stderr
-    assert sorted(p.name for p in backup.backups.glob("*.tar.age")) == [*old[2:], f"{today()}.tar.age"]
-    assert f"backup: deleted from {backup.backups} with no off-Mac copy: {old[1]} {old[0]}" in result.stdout
+    assert not (backup.tmp.parent / "brctl.log").exists()
+    assert f"not uploaded to iCloud yet, so also kept on this disk: {old[0]} {old[1]}" in result.stdout
