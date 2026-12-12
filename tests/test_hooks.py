@@ -666,6 +666,62 @@ def test_a_bash_result_without_the_marker_is_left_alone_and_nothing_is_emitted()
     assert hooks.hide_sandbox_logins(_bash_payload("just output"), '{"x": 1}') == '{"x": 1}'
 
 
+def _codex_bash_payload(output: str) -> dict[str, object]:
+    return {"tool_name": "Bash", "tool_input": {"command": "gh pr view 1 --comments"}, "tool_response": output}
+
+
+def test_a_sandbox_logins_block_in_a_codex_result_is_hidden_by_a_block_decision() -> None:
+    body = f"Sandbox Ready\n{_LOGINS_OPEN}\nadmin@example.test / hunter2-invented\n{_LOGINS_CLOSE}\nbye\n"
+    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(body), ""))
+    assert reply["decision"] == "block"
+    assert reply["reason"] == f"{hooks.CODEX_HIDDEN_OUTPUT_HEADER}Sandbox Ready\n{hooks.SANDBOX_LOGINS_HIDDEN}\nbye\n"
+    assert reply["hookSpecificOutput"] == {"hookEventName": "PostToolUse"}
+
+
+def test_a_codex_result_without_the_marker_is_left_alone() -> None:
+    assert hooks.hide_sandbox_logins(_codex_bash_payload("just output"), "") == ""
+    assert hooks.hide_sandbox_logins(_codex_bash_payload("just output"), '{"x": 1}') == '{"x": 1}'
+
+
+def test_the_codex_block_decision_keeps_the_additional_context() -> None:
+    own = hooks.convert_context_to_hook_output("PostToolUse", "mail for you")
+    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), own))
+    assert reply["hookSpecificOutput"]["additionalContext"] == "mail for you"
+    assert reply["decision"] == "block"
+    assert "pw-invented" not in reply["reason"]
+    assert "updatedToolOutput" not in reply["hookSpecificOutput"]
+
+
+_CODEX_CUT = (
+    "Warning: truncated output (original token count: 50284)\nTotal output lines: 2365\n\n"
+    "head\n…40284 tokens truncated…\ntail"
+)
+
+
+def test_a_cut_codex_result_of_a_github_command_is_withheld_with_the_part_the_hook_saw() -> None:
+    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(_CODEX_CUT), ""))
+    assert reply["decision"] == "block"
+    assert reply["reason"] == hooks.CODEX_UNCHECKED_OUTPUT_HEADER + _CODEX_CUT
+
+
+def test_a_cut_codex_result_of_another_command_is_left_alone() -> None:
+    payload = {**_codex_bash_payload(_CODEX_CUT), "tool_input": {"command": "pytest -q"}}
+    assert hooks.hide_sandbox_logins(payload, "") == ""
+
+
+def test_a_cut_codex_result_with_the_block_in_its_visible_part_hides_it() -> None:
+    cut = f"{_CODEX_CUT}\n{_LOGINS_OPEN}\npw-invented\n{_LOGINS_CLOSE}"
+    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(cut), ""))
+    assert "pw-invented" not in reply["reason"]
+    assert reply["reason"].endswith(hooks.SANDBOX_LOGINS_HIDDEN)
+
+
+def test_a_claude_reply_has_no_block_decision() -> None:
+    reply = json.loads(hooks.hide_sandbox_logins(_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), ""))
+    assert "decision" not in reply
+    assert "reason" not in reply
+
+
 def test_the_marker_in_another_tool_is_left_alone() -> None:
     payload = {**_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), "tool_name": "Read"}
     assert hooks.hide_sandbox_logins(payload, "") == ""

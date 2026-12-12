@@ -306,12 +306,27 @@ _SANDBOX_LOGINS_RE = re.compile(
 _STREAMS = ("stdout", "stderr")
 
 
+CODEX_HIDDEN_OUTPUT_HEADER = "bridge: the command ran; its output follows with the sandbox logins hidden.\n"
+CODEX_UNCHECKED_OUTPUT_HEADER = (
+    "bridge: the command ran; its output was too long to check for sandbox logins, so only the part bridge saw "
+    "follows. Narrow the command (gh --json with --jq, head, grep) to read the rest.\n"
+)
+_CODEX_TRUNCATED_OUTPUT_RE = re.compile(r"\AWarning: truncated output \(original token count: \d+\)")
+_GITHUB_COMMAND_RE = re.compile(r"\bgh\b|github", re.I)
+
+
 def hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
     """A PR's sandbox comment wraps the test logins in sandbox-logins markers; a Bash result that reads it must not
     put their passwords into the agent's context. An unterminated block is hidden to the end. The replacement joins
     the reply already built (additionalContext) in one JSON object."""
     response = payload.get("tool_response")
-    if payload.get("tool_name") != "Bash" or not isinstance(response, dict):
+    if payload.get("tool_name") != "Bash":
+        return output
+    if isinstance(response, str):
+        tool_input = payload.get("tool_input")
+        command = str(cast(dict[str, object], tool_input).get("command")) if isinstance(tool_input, dict) else ""
+        return _hide_sandbox_logins_from_codex(response, command, output)
+    if not isinstance(response, dict):
         return output
     fields = cast(dict[str, object], response)
     if not any("sandbox-logins" in str(fields.get(key)) for key in _STREAMS):
@@ -320,6 +335,25 @@ def hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
     for key in _STREAMS:
         if isinstance(hidden.get(key), str):
             hidden[key] = _SANDBOX_LOGINS_RE.sub(SANDBOX_LOGINS_HIDDEN, cast(str, hidden[key]))
+    return _merge_into_post_tool_use_reply(output, {"updatedToolOutput": hidden}, {})
+
+
+def _hide_sandbox_logins_from_codex(response: str, command: str, output: str) -> str:
+    """Codex sends the command's output as one string and ignores updatedToolOutput; a block decision replaces the
+    output its model sees with the reason, shown as a failed script, so the header says the command did run.
+    A long output reaches the hook cut to its head and tail while the model's script gets all of it, so a cut one
+    from a GitHub command is withheld: its middle may hold the logins."""
+    unchecked = bool(_CODEX_TRUNCATED_OUTPUT_RE.match(response) and _GITHUB_COMMAND_RE.search(command))
+    if "sandbox-logins" not in response and not unchecked:
+        return output
+    header = CODEX_UNCHECKED_OUTPUT_HEADER if unchecked else CODEX_HIDDEN_OUTPUT_HEADER
+    reason = header + _SANDBOX_LOGINS_RE.sub(SANDBOX_LOGINS_HIDDEN, response)
+    return _merge_into_post_tool_use_reply(output, {}, {"decision": "block", "reason": reason})
+
+
+def _merge_into_post_tool_use_reply(
+    output: str, hook_specific_fields: dict[str, object], reply_fields: dict[str, object]
+) -> str:
     reply: dict[str, object] = {}
     specific: dict[str, object] = {}
     try:
@@ -329,8 +363,9 @@ def hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
     except (ValueError, AttributeError):
         log_error("hook PostToolUse", "sandbox logins hidden; the hook's own reply was not JSON and was dropped")
         reply, specific = {}, {}
-    specific.update({"hookEventName": "PostToolUse", "updatedToolOutput": hidden})
+    specific.update({"hookEventName": "PostToolUse", **hook_specific_fields})
     reply["hookSpecificOutput"] = specific
+    reply.update(reply_fields)
     return json.dumps(reply)
 
 

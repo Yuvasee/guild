@@ -74,7 +74,12 @@ def test_the_macs_shell_gate_starts_the_hook_without_a_claim(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize(
-    ("output", "started"), [("plain output", False), ("<!-- sandbox-logins -->\npw-invented", True)]
+    ("output", "started"),
+    [
+        ("plain output", False),
+        ("<!-- sandbox-logins -->\npw-invented", True),
+        ("Warning: truncated output (original token count: 50284)\nTotal output lines: 9", True),
+    ],
 )
 def test_a_pending_hint_does_not_skip_the_hook_for_a_result_with_sandbox_logins(
     tmp_path: Path, output: str, started: bool

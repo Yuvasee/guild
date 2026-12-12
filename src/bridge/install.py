@@ -66,9 +66,9 @@ _PIPE_GLOBS = (
     "*pre-commit*", "*pytest*", "*ruff*", "*mypy*", "*pyright*", "*git*commit*", "*npm*", "*pnpm*", "*yarn*",
     "*go*test*", "*cargo*", "*jest*", "*vitest*", "*eslint*", "*tsc*", "*tox*", "*nox*", "*make*",
 )  # fmt: skip
-_AGENT_TYPING_GLOBS = "*agtermctl*session*type*|*sandbox-logins*"
+_AGENT_TYPING_GLOBS = '*agtermctl*session*type*|*sandbox-logins*|*"Warning: truncated output"*'
 """A command typing into a tab: PostToolUse records its text for the stats page. A result holding the sandbox logins
-markers: the hook hides them, so a pending hint must not skip it."""
+markers, or a Codex result cut too long to check for them: the hook hides them, so a pending hint must not skip it."""
 _HEAVY_GLOBS = ("*uv*sync*", "*docker*build*")
 """Heavy jobs the pipe globs miss; only the Mac's gate has them, since a host's own load is not the Mac's."""
 _CODEX_READ_GLOBS = ("*git*rebase*", "*git*reset*", "*git*switch*", "*git*pull*")
