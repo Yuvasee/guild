@@ -15,6 +15,8 @@ from test_stall_guard import FAILURES, GUARDED
 
 from bridge import db, reviews, serve
 from bridge.errlog import REPEAT_WITHIN_S, RepeatedErrors, map_errors_log_to_entries
+from bridge.feed import record_failed_delivery
+from bridge.review_notices import send_to_handle
 from bridge.serve import LOOP_LOOK_EVERY_MS, DashboardState
 
 START_S = 1_900_000_000.0
@@ -174,6 +176,36 @@ def test_a_maintenance_round_commits_after_each_step_and_reads_stuck_deliveries_
     assert held[-1] == 0, "a read takes no write lock"
 
 
+def test_a_retry_picked_by_the_maintenance_round_is_typed_even_when_a_later_step_raises(tmp_path: Path) -> None:
+    """The pick is committed and holds the retry off for 2 min, so its typer must start in the same round."""
+    conn = setup_pr(tmp_path)
+    with db.transaction(conn):
+        add_session(conn, "conv-a", "alex")
+        message_id, _ = send_to_handle(conn, "alex", "please look", 1_000)
+        record_failed_delivery(conn, message_id, "conv-a", 1_000)
+    conn.close()
+    with (
+        mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
+        mock.patch("bridge.serve.now_ms", return_value=1_000 + 700_000),
+        mock.patch(
+            "bridge.serve.take_new_undelivered_tabs", side_effect=sqlite3.OperationalError("database is locked")
+        ),
+        mock.patch("bridge.serve.find_dead_instances", return_value=[]),
+        mock.patch("bridge.serve.spawn_typers") as spawned,
+        mock.patch.object(DashboardState, "_maybe_reconcile"),
+        mock.patch.object(DashboardState, "_reload_batch_settings"),
+        pytest.raises(sqlite3.OperationalError),
+    ):
+        DashboardState(GUARDED).maintain_once()
+    retried = [message for call in spawned.call_args_list for message, _ in call.args[0]]
+    assert message_id in retried, "the round still fails, but the picked retry is typed"
+    with db.connect(tmp_path / "t.db") as conn:
+        retried_at = conn.execute(
+            "SELECT delivery_retried_at FROM message_recipients WHERE message_id = ?", (message_id,)
+        )
+        assert retried_at.fetchone()[0] == 1_000 + 700_000, "committed: the next round leaves it for 2 min"
+
+
 def test_serve_waits_out_a_long_hold_as_a_typed_command_does(tmp_path: Path) -> None:
     with (
         mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
@@ -195,10 +227,8 @@ def _log_error_at(path: Path, at_s: float, context: str, last_line: str) -> None
 DB_LOCKED_ERROR = "sqlite3.OperationalError: database is locked"
 
 
-def take_twice(errors: RepeatedErrors, now_s: float) -> list[str]:
-    """Two looks: the first leaves the newest entry for the look that finds the log unchanged."""
-    errors.take(now_s)
-    return [found.error for found in errors.take(now_s)]
+def take_errors(errors: RepeatedErrors, now_s: float) -> list[tuple[str, str]]:
+    return [(found.context, found.error) for found in errors.take(now_s)]
 
 
 def test_an_entry_is_its_local_time_context_and_last_line() -> None:
@@ -211,48 +241,67 @@ def test_an_entry_is_its_local_time_context_and_last_line() -> None:
     ]
 
 
-def test_an_error_seen_three_times_in_ten_minutes_is_due_once_until_it_stops_for_ten(tmp_path: Path) -> None:
+def test_one_contexts_error_three_times_within_ten_minutes_is_due_until_told_and_again_after_ten_quiet(
+    tmp_path: Path,
+) -> None:
     log = tmp_path / "errors.log"
-    _log_error_at(log, START_S - 3600, "maintain_forever", DB_LOCKED_ERROR)
+    _log_error_at(log, START_S - 3600, "hook Stop", DB_LOCKED_ERROR)
     errors = RepeatedErrors(log)
-    _log_error_at(log, START_S, "hook PostToolUse", DB_LOCKED_ERROR)
+    hook = ("hook Stop", DB_LOCKED_ERROR)
+    _log_error_at(log, START_S, *hook)
+    _log_error_at(log, START_S + 60, *hook)
     _log_error_at(log, START_S + 60, "maintain_forever", DB_LOCKED_ERROR)
-    _log_error_at(log, START_S + 60, "agterm", "agtermctl tree --json: timed out")
-    assert take_twice(errors, START_S + 61) == [], "two, and the one from before the look started does not count"
-    _log_error_at(log, START_S + 500, "notify_urgent_forever", DB_LOCKED_ERROR)
-    assert take_twice(errors, START_S + 501) == [DB_LOCKED_ERROR]
-    [due] = errors.take(START_S + 502)
-    assert due.contexts == ["hook PostToolUse", "maintain_forever", "notify_urgent_forever"], "not told yet: due again"
-    errors.mark_told(DB_LOCKED_ERROR)
-    for at in (START_S + 700, START_S + 900, START_S + 1100):
-        _log_error_at(log, at, "hook Stop", DB_LOCKED_ERROR)
-    assert take_twice(errors, START_S + 1101) == [], "the same run, still coming"
+    assert take_errors(errors, START_S + 61) == [], "two, and the one from before the first look does not count"
+    _log_error_at(log, START_S + 500, *hook)
+    assert take_errors(errors, START_S + 501) == [hook]
+    [due] = errors.take(START_S + 1500)
+    assert due.seen_at == [START_S, START_S + 60, START_S + 500], "not told yet: still due, however late"
+    due.told = True
+    for at in (START_S + 900, START_S + 1000, START_S + 1100):
+        _log_error_at(log, at, *hook)
+    assert take_errors(errors, START_S + 1502) == [], "the same burst, still coming"
     quiet_until = START_S + 1100 + REPEAT_WITHIN_S
     for at in (quiet_until + 1, quiet_until + 2, quiet_until + 3):
-        _log_error_at(log, at, "hook Stop", DB_LOCKED_ERROR)
-    assert take_twice(errors, quiet_until + 3) == [DB_LOCKED_ERROR], "after ten quiet minutes it is a new run"
+        _log_error_at(log, at, *hook)
+    assert take_errors(errors, quiet_until + 3) == [hook], "after ten quiet minutes it is a new burst"
 
 
-def test_the_newest_entry_waits_until_the_log_is_unchanged_and_a_log_started_over_is_read_from_its_start(
+@pytest.mark.parametrize("logged_at", [(0, 300, 599), (0, 280, 560), (0, 300, 600, 900)])
+def test_three_entries_within_ten_minutes_are_told_once_when_looked_at_every_minute(
+    tmp_path: Path, logged_at: tuple[int, ...]
+) -> None:
+    log = tmp_path / "errors.log"
+    log.write_text("")
+    errors = RepeatedErrors(log)
+    pending = list(logged_at)
+    told: list[float] = []
+    for look in range(0, 1800, 60):
+        while pending and pending[0] <= look:
+            _log_error_at(log, START_S + pending.pop(0), "maintain_forever", DB_LOCKED_ERROR)
+        for found in errors.take(START_S + look):
+            found.told = True
+            told.append(look)
+    assert told == [600], "read at the first look after the third entry, and told once"
+
+
+def test_a_line_still_being_written_waits_for_its_end_and_a_log_started_over_is_read_from_its_start(
     tmp_path: Path,
 ) -> None:
     log = tmp_path / "errors.log"
     log.write_text("")
     errors = RepeatedErrors(log)
     _log_error_at(log, START_S, "a", DB_LOCKED_ERROR)
-    _log_error_at(log, START_S + 1, "b", DB_LOCKED_ERROR)
+    _log_error_at(log, START_S + 1, "a", DB_LOCKED_ERROR)
     with log.open("a") as f:
-        f.write(f"{_stamp(START_S + 2)} c\n")
-    assert errors.take(START_S + 3) == [], "c may still be being written"
+        f.write(f"{_stamp(START_S + 2)} a")
+    assert take_errors(errors, START_S + 3) == [], "the third entry's first line has no end yet"
     with log.open("a") as f:
-        f.write(f"Traceback\n{DB_LOCKED_ERROR}\n")
-    assert errors.take(START_S + 3) == [], "it grew, so c still waits"
-    [due] = errors.take(START_S + 3)
-    assert (due.error, due.contexts) == (DB_LOCKED_ERROR, ["a", "b", "c"]), "read whole once the log stood still"
+        f.write(f"\nTraceback\n{DB_LOCKED_ERROR}\n")
+    assert take_errors(errors, START_S + 3) == [("a", DB_LOCKED_ERROR)]
     log.write_text("")
-    for context in ("d", "e", "f"):
-        _log_error_at(log, START_S + 4, context, "OSError: disk full")
-    assert take_twice(errors, START_S + 5) == [DB_LOCKED_ERROR, "OSError: disk full"]
+    for at in range(3):
+        _log_error_at(log, START_S + 4 + at, "b", "OSError: disk full")
+    assert take_errors(errors, START_S + 7) == [("a", DB_LOCKED_ERROR), ("b", "OSError: disk full")]
 
 
 @pytest.mark.parametrize("on", [True, False])
@@ -275,12 +324,12 @@ def test_a_repeated_error_reaches_whoever_hears_bridges_failures_once_and_only_w
         state = DashboardState(replace(GUARDED, tell_repeated_errors=on))
         state._wake.counted_from = lambda: 0  # pyright: ignore[reportPrivateUsage]
         for at in range(3):
-            _log_error_at(log, START_S + at, "hook PostToolUse" if at else "maintain_forever", DB_LOCKED_ERROR)
+            _log_error_at(log, START_S + at, "hook PostToolUse", DB_LOCKED_ERROR)
         for _ in range(3):
             now["ms"] += LOOP_LOOK_EVERY_MS
             state._rest("read_tree_forever", 10)  # pyright: ignore[reportPrivateUsage]
     expected = (
-        "bridge: errors.log has the same error 3 times in 10 min, from maintain_forever, hook PostToolUse: "
+        "bridge: errors.log has the same error 3 times within 10 min, from hook PostToolUse: "
         f"{DB_LOCKED_ERROR}. bridge says it again only after 10 min without it."
     )
     assert told_to(tmp_path, FAILURES) == ([expected] if on else [])

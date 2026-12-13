@@ -102,7 +102,7 @@ from bridge.dream import (
 )
 from bridge.drivers import Link, load_drivers, scan_transcripts
 from bridge.enrich import collect_watched_refs, enrich_due, load_enrichment, provider_freshness
-from bridge.errlog import REPEAT_WITHIN_S, RepeatedErrors, StampedLines, log_error
+from bridge.errlog import REPEAT_COUNT, REPEAT_WITHIN_S, RepeatedErrors, StampedLines, log_error
 from bridge.errors import UsageError
 from bridge.feed import (
     AGTERM_SILENT,
@@ -445,7 +445,7 @@ LOOP_LOOK_EVERY_MS = 60_000
 """Loops rest every few seconds; a notice nobody could take is tried again at this pace, not at each rest."""
 LOOP_BACK = "bridge: serve's loop {loop} finishes rounds again, after {minutes} min without one."
 REPEATED_ERROR = (
-    "bridge: errors.log has the same error {count} times in {minutes} min, from {contexts}: {error}. "
+    "bridge: errors.log has the same error {count} times within {minutes} min, from {context}: {error}. "
     "bridge says it again only after {minutes} min without it."
 )
 
@@ -751,15 +751,10 @@ class DashboardState:
 
     def _tell_of_repeated_errors(self, errors: RepeatedErrors, now: int, to: tuple[str, ...]) -> None:
         for found in errors.take(now / 1000):
-            text = REPEATED_ERROR.format(
-                count=len(found.seen_at),
-                minutes=REPEAT_WITHIN_S // 60,
-                contexts=", ".join(found.contexts),
-                error=found.error,
-            )
+            minutes = REPEAT_WITHIN_S // 60
+            text = REPEATED_ERROR.format(count=REPEAT_COUNT, minutes=minutes, context=found.context, error=found.error)
             print(text, flush=True)
-            if self._tell_of_failure(text, to):
-                errors.mark_told(found.error)
+            found.told = self._tell_of_failure(text, to)
 
     def read_tree_once(self) -> None:
         """A page poll must not wait on agterm; when it stops answering the last tree stays, with its age."""
@@ -1115,7 +1110,7 @@ class DashboardState:
     def maintain_once(self) -> None:
         """Escalates overdue requests even when no session is active and nobody has the page open."""
         self._reload_batch_settings()
-        with self._connection() as conn:
+        with contextlib.ExitStack() as after_round, self._connection() as conn:
             # Locks and tab names must stay current with every page closed: hooks trust them.
             self._maybe_reconcile(conn)
             dead = find_dead_instances(conn)
@@ -1126,10 +1121,14 @@ class DashboardState:
                 flag_overdue(conn, now_ms(), batch_grace_ms(self.config))
             with transaction(conn):
                 release_dead_typing_claims(conn, now_ms())
+            ripe: list[tuple[int, Recipient]] = []
             with transaction(conn):
                 retries = take_delivery_retries(conn, now_ms())
+            # A pick is committed and held off for 2 min, so it is typed even when a later step raises.
+            after_round.callback(spawn_typers, ripe, hint=True)
+            after_round.callback(spawn_typers, retries)
             with transaction(conn):
-                ripe = take_ripe_batches(conn, self.config, now_ms(), self._batch_spawned_at)
+                ripe += take_ripe_batches(conn, self.config, now_ms(), self._batch_spawned_at)
             with transaction(conn):
                 undelivered = take_new_undelivered_tabs(conn, self.config, now_ms(), self._wake.counted_from())
             stuck = find_stuck_deliveries(conn, now_ms())
@@ -1155,8 +1154,6 @@ class DashboardState:
                 if not show_notification(text):
                     self._outages.release(cause)
             self._alert_watchers(conn)
-        spawn_typers(retries)
-        spawn_typers(ripe, hint=True)
         spawn_queued_retries()
         prune_typer_locks()
         prune_rewake_marks()

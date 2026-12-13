@@ -64,67 +64,55 @@ class StampedLines:
 REPEAT_COUNT = 3
 REPEAT_WITHIN_S = 600
 _ENTRY_START_RE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) (.*)$", re.MULTILINE)
-_ENTRY_START_BYTES_RE = re.compile(rb"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d ", re.MULTILINE)
 
 
 @dataclass
 class RepeatedError:
+    context: str
     error: str
-    """The entry's last line, e.g. "sqlite3.OperationalError: database is locked"; the same text is the same error."""
+    """The entry's last line, e.g. "sqlite3.OperationalError: database is locked"."""
     seen_at: list[float] = field(default_factory=list[float])
-    contexts: list[str] = field(default_factory=list[str])
-    """The contexts that logged it, e.g. "hook PostToolUse", "maintain_forever", first seen first."""
+    """The times of its last REPEAT_COUNT entries, as the entries are stamped."""
+    repeated: bool = False
     told: bool = False
 
 
 class RepeatedErrors:
-    """Reads what errors.log gained since the last look, from its end at start. An error seen REPEAT_COUNT times
-    within REPEAT_WITHIN_S is due to be told once; after that long without it, it is due again when it repeats."""
+    """Reads the whole lines errors.log gained since the last look, from its end at start. One context's error seen
+    REPEAT_COUNT times within REPEAT_WITHIN_S, by the entries' own times, is due until told; after that long without
+    it, it can be due again."""
 
     def __init__(self, path: Path) -> None:
         self._path = path
         self._offset = path.stat().st_size if path.exists() else 0
-        self._size_seen: int | None = None
-        self._errors: dict[str, RepeatedError] = {}
+        self._errors: dict[tuple[str, str], RepeatedError] = {}
 
     def take(self, now_s: float) -> list[RepeatedError]:
         for at, context, error in self._read_new_entries():
-            found = self._errors.setdefault(error, RepeatedError(error))
-            found.seen_at = [seen for seen in found.seen_at if at - seen <= REPEAT_WITHIN_S]
-            if not found.seen_at:
-                found.told, found.contexts = False, []
-            found.seen_at.append(at)
-            if context not in found.contexts:
-                found.contexts.append(context)
-        due: list[RepeatedError] = []
-        for error, found in list(self._errors.items()):
-            found.seen_at = [at for at in found.seen_at if now_s - at <= REPEAT_WITHIN_S]
-            if not found.seen_at:
-                del self._errors[error]
-            elif not found.told and len(found.seen_at) >= REPEAT_COUNT:
-                due.append(found)
-        return due
-
-    def mark_told(self, error: str) -> None:
-        if found := self._errors.get(error):
-            found.told = True
+            found = self._errors.setdefault((context, error), RepeatedError(context, error))
+            if found.seen_at and at - found.seen_at[-1] > REPEAT_WITHIN_S:
+                found.seen_at, found.repeated, found.told = [], False, False
+            found.seen_at = [*found.seen_at, at][-REPEAT_COUNT:]
+            if len(found.seen_at) == REPEAT_COUNT and at - found.seen_at[0] <= REPEAT_WITHIN_S:
+                found.repeated = True
+        for key, found in list(self._errors.items()):
+            # A repeat not yet told stays until it is: a failed send is tried again at the next look.
+            if now_s - found.seen_at[-1] > REPEAT_WITHIN_S and (found.told or not found.repeated):
+                del self._errors[key]
+        return [found for found in self._errors.values() if found.repeated and not found.told]
 
     def _read_new_entries(self) -> list[tuple[float, str, str]]:
         try:
-            size = self._path.stat().st_size
-            if size < self._offset:
-                self._offset = 0
             with self._path.open("rb") as f:
+                size = f.seek(0, 2)
+                if size < self._offset:
+                    self._offset = 0
                 f.seek(self._offset)
                 data = f.read(size - self._offset)
         except FileNotFoundError:
             self._offset = 0
             return []
-        if size != self._size_seen:
-            # The last entry may still be being written: it is read at the first look that finds the log unchanged.
-            self._size_seen = size
-            starts = [m.start() for m in _ENTRY_START_BYTES_RE.finditer(data)]
-            data = data[: starts[-1]] if starts else b""
+        data = data[: data.rfind(b"\n") + 1]
         self._offset += len(data)
         return map_errors_log_to_entries(data.decode("utf-8", "replace"))
 
