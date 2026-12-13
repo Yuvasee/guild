@@ -302,9 +302,8 @@ _GT = r"(?:>|\\u003e)"
 # The \u003c form is how Go's JSON encoder (gh --json) writes "<".
 _LOGINS_OPEN = rf"{_LT}!--\s*sandbox-logins\s*--{_GT}"
 _LOGINS_CLOSE = rf"{_LT}!--\s*/sandbox-logins\s*--{_GT}"
-_SANDBOX_LOGINS_RE = re.compile(
-    rf"\A(?:(?!{_LOGINS_OPEN}).)*?{_LOGINS_CLOSE}|{_LOGINS_OPEN}.*?(?:{_LOGINS_CLOSE}|\Z)", re.S | re.I
-)
+_SANDBOX_LOGINS_BLOCK_RE = re.compile(rf"{_LOGINS_OPEN}.*?(?:{_LOGINS_CLOSE}|\Z)", re.S | re.I)
+_LOGINS_CLOSE_RE = re.compile(_LOGINS_CLOSE, re.I)
 _SANDBOX_LOGINS_MARKER_RE = re.compile(rf"{_LOGINS_OPEN}|{_LOGINS_CLOSE}", re.I)
 _STREAMS = ("stdout", "stderr")
 
@@ -320,6 +319,13 @@ CODEX_WITHHELD_OUTPUT = (
 )
 _CODEX_TRUNCATED_OUTPUT_RE = re.compile(r"\AWarning: truncated output \(original token count: \d+\)")
 _GITHUB_COMMAND_RE = re.compile(r"\bgh\b|github", re.I)
+
+
+def _hide_logins_blocks(text: str) -> str:
+    hidden = _SANDBOX_LOGINS_BLOCK_RE.sub(SANDBOX_LOGINS_HIDDEN, text)
+    # A closing marker left now has lost its opening one.
+    lone_closes = list(_LOGINS_CLOSE_RE.finditer(hidden))
+    return SANDBOX_LOGINS_HIDDEN + hidden[lone_closes[-1].end() :] if lone_closes else hidden
 
 
 def hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
@@ -342,7 +348,7 @@ def hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
     hidden = dict(fields)
     for key in _STREAMS:
         if isinstance(hidden.get(key), str):
-            hidden[key] = _SANDBOX_LOGINS_RE.sub(SANDBOX_LOGINS_HIDDEN, cast(str, hidden[key]))
+            hidden[key] = _hide_logins_blocks(cast(str, hidden[key]))
     return _merge_into_post_tool_use_reply(output, {"updatedToolOutput": hidden}, {})
 
 
@@ -360,7 +366,7 @@ def _hide_sandbox_logins_from_codex(response: str, command: str, output: str) ->
         else:
             return output
     else:
-        hidden = _SANDBOX_LOGINS_RE.sub(SANDBOX_LOGINS_HIDDEN, response) if "sandbox-logins" in response else response
+        hidden = _hide_logins_blocks(response) if "sandbox-logins" in response else response
         if hidden == response:
             return output
         reason = CODEX_HIDDEN_OUTPUT_HEADER + hidden

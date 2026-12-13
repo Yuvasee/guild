@@ -715,17 +715,16 @@ def test_a_cut_codex_result_with_the_block_in_its_visible_part_is_withheld_whole
     assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
 
 
-def test_a_cut_codex_result_that_lost_the_opening_marker_is_withheld_whole() -> None:
-    cut = f"{_CODEX_CUT}\nuser / pw-invented\n{_LOGINS_CLOSE}\nend"
+def _go_escaped(marker: str) -> str:
+    return marker.replace("<", "\\u003c").replace(">", "\\u003e")
+
+
+@pytest.mark.parametrize("marker", [_LOGINS_OPEN, _LOGINS_CLOSE, _go_escaped(_LOGINS_OPEN), _go_escaped(_LOGINS_CLOSE)])
+def test_a_cut_codex_result_showing_one_marker_is_withheld_whole(marker: str) -> None:
+    cut = f"{_CODEX_CUT}\nuser / pw-invented\n{marker}\nend"
     payload = {**_codex_bash_payload(cut), "tool_input": {"command": "cat saved.txt"}}
     reply = json.loads(hooks.hide_sandbox_logins(payload, ""))
     assert reply["decision"] == "block"
-    assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
-
-
-def test_a_cut_codex_result_with_a_go_escaped_opening_marker_is_withheld_whole() -> None:
-    cut = f"{_CODEX_CUT}\n" + _LOGINS_OPEN.replace("<", "\\u003c").replace(">", "\\u003e") + "\npw-invented"
-    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(cut), ""))
     assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
 
 
@@ -738,6 +737,12 @@ def test_a_codex_result_with_only_a_closing_marker_is_hidden_from_the_start() ->
 def test_a_claude_result_with_only_a_closing_marker_is_hidden_from_the_start() -> None:
     updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(f"pw-invented\n{_LOGINS_CLOSE}\nok"), ""))
     assert updated["stdout"] == f"{hooks.SANDBOX_LOGINS_HIDDEN}\nok"
+
+
+def test_closing_markers_that_lost_their_opening_one_hide_from_the_start_after_a_whole_block() -> None:
+    body = f"{_LOGINS_OPEN}\npw-first\n{_LOGINS_CLOSE}\npw-second\n{_LOGINS_CLOSE}\npw-third\n{_LOGINS_CLOSE}\nbye"
+    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(body), ""))
+    assert reply["reason"] == f"{hooks.CODEX_HIDDEN_OUTPUT_HEADER}{hooks.SANDBOX_LOGINS_HIDDEN}\nbye"
 
 
 def test_a_codex_result_that_only_mentions_sandbox_logins_passes_with_the_own_reply() -> None:
