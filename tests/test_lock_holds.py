@@ -119,7 +119,7 @@ def test_a_notice_step_that_raises_fails_the_round_after_the_other_steps_with_th
 
 
 def test_serve_delivers_the_wakes_of_a_round_whose_notice_step_failed_and_counts_the_poll_as_failing(
-    tmp_path: Path,
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     setup_pr(tmp_path).close()
     wakes = [(7, mock.sentinel.tab)]
@@ -137,6 +137,7 @@ def test_serve_delivers_the_wakes_of_a_round_whose_notice_step_failed_and_counts
         state.poll_reviews_once()
     assert advanced.call_args[0][1] == wakes
     assert followed.call_args_list[0][0][1:] == ("tell_open_gates: database is locked", serve.POLL_FAILING)
+    assert "review queue poll failed: tell_open_gates: database is locked" in capsys.readouterr().out, "stall guard"
 
 
 def test_a_maintenance_round_commits_after_each_step_and_reads_stuck_deliveries_outside_any(tmp_path: Path) -> None:

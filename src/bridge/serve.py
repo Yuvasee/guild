@@ -1246,6 +1246,8 @@ class DashboardState:
                 except ReviewNoticesFailed as exc:
                     # The round goes on, so the other steps' notices are delivered; the poll still counts as failing.
                     sent, notices_error = exc.wakes, str(exc)
+                    # The stall guard's notice sends the reader to this line in serve.log.
+                    print(f"review queue poll failed: {notices_error}", flush=True)
                 try:
                     sent = [*sent, *run_auto_merge(conn, self.config, now_ms())]
                 except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, MessageStateError) as exc:
