@@ -289,7 +289,7 @@ def poll_review_queue(
     with transaction(conn):
         store_merge_blocks(conn, config)
     wakes: list[tuple[int, Recipient]] = []
-    failed_steps: list[str] = []
+    step_errors: list[str] = []
     for name, tell in (
         ("take_comment_wakes", lambda: take_comment_wakes(conn, config, now)),
         ("tell_ready_to_merge", lambda: tell_ready_to_merge(conn, config, now)),
@@ -308,12 +308,12 @@ def poll_review_queue(
                 wakes += tell()
         except Exception as exc:
             log_error(f"review notices {name}", traceback.format_exc())
-            failed_steps.append(f"{name}: {exc}")
+            step_errors.append(f"{name}: {exc}")
     took = time.monotonic() - started
     if took >= SLOW_ROUND_S:
         log_slow("review poll", f"round took {took:.0f} s: {gh_round.calls} gh calls, {gh_round.failed} failed")
-    if failed_steps:
-        raise ReviewNoticesFailed(wakes, "; ".join(failed_steps))
+    if step_errors:
+        raise ReviewNoticesFailed(wakes, "; ".join(step_errors))
     return wakes
 
 

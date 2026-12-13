@@ -1243,9 +1243,9 @@ class DashboardState:
                     sent = poll_review_queue(
                         conn, self.config, now_ms(), self._tree[0], self._scanned_from, self._refresh_pr_projects
                     )
-                except ReviewNoticesFailed as failed:
+                except ReviewNoticesFailed as exc:
                     # The round goes on, so the other steps' notices are delivered; the poll still counts as failing.
-                    sent, notices_error = failed.wakes, str(failed)
+                    sent, notices_error = exc.wakes, str(exc)
                 try:
                     sent = [*sent, *run_auto_merge(conn, self.config, now_ms())]
                 except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, MessageStateError) as exc:

@@ -17,7 +17,6 @@ from bridge import db, reviews, serve
 from bridge.errlog import REPEAT_WITHIN_S, RepeatedErrors, map_errors_log_to_entries
 from bridge.serve import LOOP_LOOK_EVERY_MS, DashboardState
 
-MIN = 60_000
 START_S = 1_900_000_000.0
 
 
@@ -97,7 +96,7 @@ def test_a_review_round_commits_after_each_step_so_a_hook_never_waits_on_the_who
     assert sent == [wake for name in REVIEW_STEPS for wake in wakes.get(name, [])], "every step's wakes, in order"
 
 
-def test_a_notice_step_that_raises_is_raised_after_the_round_with_the_wakes_of_the_steps_before_and_after_it(
+def test_a_notice_step_that_raises_fails_the_round_after_the_other_steps_with_their_wakes(
     tmp_path: Path,
 ) -> None:
     """Its earlier neighbours have committed their notices, so their wakes must still be returned to be typed in."""
