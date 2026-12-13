@@ -406,7 +406,7 @@ GITHUB_FAILING = (
 )
 
 LOOP_STALL_AFTER_MIN = {
-    # Three missed rounds, and never under 10 min: a round can wait out a few 5 s lock or agterm timeouts in a row.
+    # Three missed rounds, and never under 10 min: a round can wait out several 20 s lock waits or agterm timeouts.
     "maintain_forever": 10,
     "post_signals_forever": 10,
     "watch_blocked_tabs_forever": 10,
