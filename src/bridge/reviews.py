@@ -2,6 +2,7 @@ import json
 import random
 import sqlite3
 import time
+import traceback
 from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any
@@ -13,7 +14,7 @@ from bridge.board import (
 from bridge.config import Config
 from bridge.db import transaction
 from bridge.enrich import PrStatus, fetch_prs
-from bridge.errlog import log_slow
+from bridge.errlog import log_error, log_slow
 from bridge.guard import (
     GITHUB_STALE_S,
 )
@@ -268,8 +269,7 @@ def poll_review_queue(
             print(error, flush=True)
             with transaction(conn):
                 record_poll_error(conn, error, now)
-    # One transaction per step: under load the whole round held the lock up to 34 s, past every hook's wait. Each
-    # step reads and marks its own rows; one that raises leaves the earlier ones' notices stored, for the next hook.
+    # One transaction per step: under load the whole round held the lock up to 34 s, past every hook's wait.
     with transaction(conn):
         record_tab_parents(conn, tree)
     if scanned_from is not None:
@@ -281,21 +281,24 @@ def poll_review_queue(
     with transaction(conn):
         store_merge_blocks(conn, config)
     wakes: list[tuple[int, Recipient]] = []
-    for tell in (
-        take_comment_wakes,
-        tell_ready_to_merge,
-        tell_review_waits,
-        tell_open_gates,
-        tell_stale_list,
-        tell_stale_drafts,
-        tell_bot_waits,
-        tell_issue_missing,
-        tell_overlaps,
+    for name, tell in (
+        ("take_comment_wakes", lambda: take_comment_wakes(conn, config, now)),
+        ("tell_ready_to_merge", lambda: tell_ready_to_merge(conn, config, now)),
+        ("tell_review_waits", lambda: tell_review_waits(conn, config, now)),
+        ("tell_open_gates", lambda: tell_open_gates(conn, config, now)),
+        ("tell_stale_list", lambda: tell_stale_list(conn, config, now)),
+        ("tell_stale_drafts", lambda: tell_stale_drafts(conn, config, now)),
+        ("tell_bot_waits", lambda: tell_bot_waits(conn, config, now)),
+        ("tell_issue_missing", lambda: tell_issue_missing(conn, config, now)),
+        ("tell_overlaps", lambda: tell_overlaps(conn, config, now)),
+        ("tell_bot_round_cap", lambda: tell_bot_round_cap(conn, config, bot_rounds, now)),
     ):
-        with transaction(conn):
-            wakes += tell(conn, config, now)
-    with transaction(conn):
-        wakes += tell_bot_round_cap(conn, config, bot_rounds, now)
+        # The steps before this one have committed their notices, and only the wakes returned get them typed in.
+        try:
+            with transaction(conn):
+                wakes += tell()
+        except Exception:
+            log_error(f"review notices {name}", traceback.format_exc())
     took = time.monotonic() - started
     if took >= SLOW_ROUND_S:
         log_slow("review poll", f"round took {took:.0f} s: {gh_round.calls} gh calls, {gh_round.failed} failed")

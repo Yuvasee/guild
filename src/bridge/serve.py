@@ -102,7 +102,7 @@ from bridge.dream import (
 )
 from bridge.drivers import Link, load_drivers, scan_transcripts
 from bridge.enrich import collect_watched_refs, enrich_due, load_enrichment, provider_freshness
-from bridge.errlog import REPEAT_WINDOW_S, RepeatedErrors, StampedLines, log_error
+from bridge.errlog import REPEAT_WITHIN_S, RepeatedErrors, StampedLines, log_error
 from bridge.errors import UsageError
 from bridge.feed import (
     AGTERM_SILENT,
@@ -445,7 +445,7 @@ LOOP_LOOK_EVERY_MS = 60_000
 """Loops rest every few seconds; a notice nobody could take is tried again at this pace, not at each rest."""
 LOOP_BACK = "bridge: serve's loop {loop} finishes rounds again, after {minutes} min without one."
 REPEATED_ERROR = (
-    "bridge: errors.log has the same error {count} times in {minutes} min, from {sources}: {error}. "
+    "bridge: errors.log has the same error {count} times in {minutes} min, from {contexts}: {error}. "
     "bridge says it again only after {minutes} min without it."
 )
 
@@ -752,9 +752,9 @@ class DashboardState:
     def _tell_of_repeated_errors(self, errors: RepeatedErrors, now: int, to: tuple[str, ...]) -> None:
         for found in errors.take(now / 1000):
             text = REPEATED_ERROR.format(
-                count=len(found.times),
-                minutes=REPEAT_WINDOW_S // 60,
-                sources=", ".join(found.sources),
+                count=len(found.seen_at),
+                minutes=REPEAT_WITHIN_S // 60,
+                contexts=", ".join(found.contexts),
                 error=found.error,
             )
             print(text, flush=True)
