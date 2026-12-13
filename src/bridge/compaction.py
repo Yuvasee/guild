@@ -64,8 +64,9 @@ CONTINUE_PROMPTS = {
 }
 """By what reached the session at the compaction's start, so the prompt never points at notes that are not there."""
 _EMPTY_PROMPT_RE = re.compile(r"^\u276f[\s\u00a0]*$")
-_DIALOG_MARKERS = ("Enter to confirm", "Esc to cancel")
-_BUSY_MARKERS = ("esc to interrupt", *_DIALOG_MARKERS, "-- NORMAL --", "Compacting")
+# The account dialog's lowercase footer counts only as a whole line: prose often says "enter to confirm".
+_DIALOG_RE = re.compile(r"Enter to confirm|Esc to cancel|^\s*enter to confirm · esc to exit\s*$")
+_BUSY_MARKERS = ("esc to interrupt", "-- NORMAL --", "Compacting")
 _SPINNER_RE = re.compile(r"^[\u00b7\u2722\u2733\u2736\u273b\u273d*] \S[^(]*\u2026\s*\(\d")
 """A turn's spinner line, such as "· Photosynthesizing… (50s · ↓ 4.2k tokens)": it no longer says esc to interrupt.
 Only at the line's start: the transcript indents what it quotes."""
@@ -405,7 +406,7 @@ def map_screen_to_busy(screen: str) -> bool:
     """A spinner, a dialog or vim normal mode: keys sent now would not reach the input box as typed text."""
     tail = _find_live_tail(screen)
     return any(marker in line for line in tail for marker in _BUSY_MARKERS) or any(
-        _SPINNER_RE.match(line) for line in tail
+        _DIALOG_RE.search(line) or _SPINNER_RE.match(line) for line in tail
     )
 
 
@@ -428,7 +429,7 @@ def map_screen_to_vim_normal(screen: str) -> bool:
 
 
 def map_screen_to_dialog(screen: str) -> bool:
-    return any(marker in line for line in _find_live_tail(screen) for marker in _DIALOG_MARKERS)
+    return any(_DIALOG_RE.search(line) for line in _find_live_tail(screen))
 
 
 def _find_live_tail(screen: str) -> list[str]:

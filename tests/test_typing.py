@@ -312,6 +312,26 @@ def test_busy_reads_a_live_spinner_and_a_ruled_dialog_but_not_quotes_of_them() -
     assert not map_screen_to_dialog(f"{rule}\n{PROMPT} [bridge] quoting: Esc to cancel\n{rule}")
 
 
+def test_the_account_dialogs_lowercase_footer_is_a_dialog_but_prose_saying_it_is_not() -> None:
+    rule = RULE * 10
+    dialog = "\n".join(
+        [
+            "  This session belongs to another account",
+            f"  {PROMPT} Exit Claude Code",
+            "    Change login",
+            f"  enter to confirm {chr(0xB7)} esc to exit",
+        ]
+    )
+    prose = f"{chr(0x23FA)} Press enter to confirm, or esc to exit.\n{rule}\n{PROMPT} \n{rule}"
+
+    for screen in (dialog, f"{rule}\n{dialog}"):
+        assert map_screen_to_dialog(screen)
+        assert map_screen_to_busy(screen)
+        assert not map_screen_to_idle(screen)
+    assert not map_screen_to_dialog(prose)
+    assert map_screen_to_idle(prose)
+
+
 def test_a_draft_under_an_indented_rule_is_neither_an_empty_box_nor_cut_at_it() -> None:
     rule = RULE * 10
     screen = f"{rule}\n{PROMPT}\n  {RULE}\n  my notes: Esc to cancel\n{rule}\n  -- INSERT --"
