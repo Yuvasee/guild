@@ -316,7 +316,7 @@ missing file keeps the generic text, or drops the line. `{owner}` and `{assistan
 | `lead-heavy-work.md` | the lead role's line on what it coordinates ({owner}, {assistant}) |
 | `lead-reviews.md` | the lead role, before the merge rule ({owner}, {assistant}) |
 | `assistant-rules.md` | Right Hand's role, in place of the generic deploy line ({owner}) |
-| `brief-reviews.md` | worker briefs, in place of the generic Reviews rule ({owner}) |
+| `brief-reviews.md` | worker briefs, in place of the generic Reviews and review doc rules ({owner}) |
 | `doc-reviews.md` | bridge's request for a large PR's review doc |
 | `issue-sync-grooming.md` | issue sync's note to a lead about issues held in grooming ({owner}) |
 | `issue-sync-grooming-questions.md` | issue sync's note that the grooming bot waits for answers ({bot}) |

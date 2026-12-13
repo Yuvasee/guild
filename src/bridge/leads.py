@@ -70,9 +70,8 @@ LINEAR_CREATE_RULE = (
     "(Tech Debt if it can), with {owner}'s OK; out of scope too."
 )
 WORKER_ISSUE_RULE = (
-    "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue. A fix PR or "
-    "issue needs an observed harm (a failure, user impact, real cost or lost time) with its artifact; a could-happen "
-    "or one self-caused occurrence: one line in your report, no issue, no PR."
+    "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue. One "
+    "self-caused occurrence: one line in your report, no issue, no PR."
 )
 
 
@@ -161,9 +160,26 @@ BRIEF_REVIEWS_RULE = (
     "Every code PR's review doc gets, in its folded Checks section, a part headed Reviews: each review that ran, its "
     "findings that changed code or are still open one line each with the outcome (fixed in <commit> / deferred: "
     "reason + issue), the rejected ones with their reasons in a plain fold. Under 100 lines the same short list goes "
-    "in the PR body."
+    "in the PR body. "
+    f"A PR's review doc follows {REVIEW_DOC_SPEC}: its sections, order and rules. It opens with the plain story "
+    "of what is changed, in full sentences, for a reader who never saw the code, then a User story only when the "
+    "PR changes what a real person (a user, an admin, an operator) does or sees: one person, at least three "
+    "numbered steps, what they do and see today and after the PR; internal plumbing (stored records, clean-up "
+    "jobs, refactors, schemas) gets none, never a stretched one. A PR that adds or changes a model, schema, "
+    "API or event contract or stored shape has a visible Fields section: each changed field, what it is, why "
+    "it is needed (who writes and reads it), its limits. Every internal name is a click "
+    "term at its first use in each section; one concrete scenario per change. A PR that only enables something "
+    "(a flag off by default, an opt-in value, one step of a plan) has a description section 'How this will be "
+    "used': the problem today, the plan's numbered steps with links (built / not built), what switches it on "
+    "and who decides, what happens if it never is, the risk of using it wrong. Before writing, read the reference "
+    "example house.md names, if any; before registering, pass the spec's first-reader check. A PR's description "
+    "opens, for a colleague with no context, with the spec's three parts: context (what, where from, why now), a "
+    "user story in numbered steps with concrete actors only when the PR changes what a person does or sees "
+    "(otherwise skip it), and how it is solved in principle; an enabling PR's 'How "
+    "this will be used' comes right after them, not folded; other details folded after; "
+    'a few key terms defined at first use as <ins title="definition">term</ins>.'
 )
-"""The generic text of the brief-reviews overlay slot."""
+"""The generic text of the brief-reviews overlay slot: the Reviews and review doc rules."""
 FIRST_JOB = (
     "Your notes are empty, so start here: make an honest pass over your scope in Linear "
     "(what is real, what is stale), post one summary line on the board, and write your notes."
@@ -246,25 +262,6 @@ def map_names_to_brief_rules(names: list[str], config: Config) -> str:
     grooming = read_overlay(config, "grooming", owner=owner, assistant=assistant)
     linear = "\n".join(t for t in (WORKER_ISSUE_RULE + say_no_issue_repos(config), grooming) if t)
     reviews = read_overlay(config, "brief-reviews", BRIEF_REVIEWS_RULE, owner=owner)
-    review_doc = (
-        f"A PR's review doc follows {REVIEW_DOC_SPEC}: its sections, order and rules. It opens with the plain story "
-        "of what is changed, in full sentences, for a reader who never saw the code, then a User story only when the "
-        "PR changes what a real person (a user, an admin, an operator) does or sees: one person, at least three "
-        "numbered steps, what they do and see today and after the PR; internal plumbing (stored records, clean-up "
-        "jobs, refactors, schemas) gets none, never a stretched one. A PR that adds or changes a model, schema, "
-        "API or event contract or stored shape has a visible Fields section: each changed field, what it is, why "
-        "it is needed (who writes and reads it), its limits. Every internal name is a click "
-        "term at its first use in each section; one concrete scenario per change. A PR that only enables something "
-        "(a flag off by default, an opt-in value, one step of a plan) has a description section 'How this will be "
-        "used': the problem today, the plan's numbered steps with links (built / not built), what switches it on "
-        "and who decides, what happens if it never is, the risk of using it wrong. Before writing, read the reference "
-        "example house.md names, if any; before registering, pass the spec's first-reader check. A PR's description "
-        "opens, for a colleague with no context, with the spec's three parts: context (what, where from, why now), a "
-        "user story in numbered steps with concrete actors only when the PR changes what a person does or sees "
-        "(otherwise skip it), and how it is solved in principle; an enabling PR's 'How "
-        "this will be used' comes right after them, not folded; other details folded after; "
-        'a few key terms defined at first use as <ins title="definition">term</ins>.'
-    )
     evidence_log = (
         "Raw output of a command you cite as evidence is saved to a log file outside your worktree (it is removed "
         "when you close), and the claim cites that path."
@@ -274,8 +271,7 @@ def map_names_to_brief_rules(names: list[str], config: Config) -> str:
         "and why. When a merge from main conflicts with a narrower scope main chose on purpose, keep main's intent "
         "and read that PR before overriding it or its tests."
     )
-    docs = " ".join(t for t in (reviews, review_doc) if t)
-    return f"{claude}\n{linear}\n{EVIDENCE_RULE} {evidence_log}\n{docs}\n{scope}"
+    return f"{claude}\n{linear}\n{EVIDENCE_RULE} {evidence_log}\n{reviews}\n{scope}"
 
 
 def list_leads(conn: sqlite3.Connection, include_retired: bool = False) -> list[Lead]:
