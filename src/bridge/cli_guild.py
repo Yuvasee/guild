@@ -951,11 +951,16 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         raise UsageError(
             f"--engine codex needs a Codex home for {me.handle} in worker_codex_homes and your own tab running Codex"
         )
-    engine = "codex" if codex_home is not None else "claude"
     if codex_home is None and not args.model:
         raise UsageError("--model is required for a Claude worker: opus, sonnet or haiku")
     model = WORKER_MODELS[args.model] if args.model else ""
-    tab_name = map_task_name_to_worker_tab_name(name, args.model)
+    # A Codex worker runs its home's model: --model only sets its effort, so the tab gets no model letter.
+    tab_name = map_task_name_to_worker_tab_name(name, args.model if codex_home is None else None)
+    engine_model = f"claude, {args.model}"
+    effort = None
+    if codex_home is not None:
+        effort = CODEX_WORKER_EFFORTS.get(args.model or "")
+        engine_model = f"codex, effort {effort}" if effort else "codex, the home's effort"
     if args.deny and codex_home is not None:
         raise UsageError("--deny sets Claude Code deny rules, and this worker would run Codex: add --engine claude")
     if codex_home is not None and not (codex_home / "auth.json").exists():
@@ -977,13 +982,10 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         print(marked)
     brief = state_dir() / "worker-briefs" / f"{uuid.uuid4().hex}.md"
     brief.parent.mkdir(parents=True, exist_ok=True)
-    engine_model = f"{engine}, {args.model}" if args.model else f"{engine}, the model of its home"
     brief.write_text(build_worker_brief(conn, config, prompt, f"bridge send {me.handle}", engine=engine_model))
     first_prompt = f"Your brief is in {brief}. Read it and do it."
     if codex_home is not None:
-        launcher = write_worker_launcher(
-            state_dir() / "worker-launchers", codex_home, CODEX_WORKER_EFFORTS.get(args.model or "")
-        )
+        launcher = write_worker_launcher(state_dir() / "worker-launchers", codex_home, effort)
         command = "zsh -lc " + shlex.quote(shlex.join([str(launcher), first_prompt]))
     else:
         command = "zsh -lc " + shlex.quote(
@@ -1001,7 +1003,7 @@ def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         )
         return 0
     session_id = start_worker_tab(conn, config, parent, tab_name, cwd, command)
-    print(f"tab {session_id}: {tab_name} ({engine}, {args.model or 'home model'})")
+    print(f"tab {session_id}: {tab_name} ({engine_model})")
     if codex_home is not None:
         return _await_host_worker_start(conn, config, session_id, codex=True)
     return _await_worker_start(config, session_id)

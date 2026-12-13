@@ -59,9 +59,13 @@ def test_a_codex_leads_worker_starts_codex_here_in_its_home_on_the_mapped_effort
 
     assert _run_worker(bridge_env, team, monkeypatch, alias) == 0
 
-    assert "on this Mac: Codex workers run only here" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "on this Mac: Codex workers run only here" in out
+    assert f"Check claims (codex, effort {effort})" in out
+    [brief] = (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / "worker-briefs").glob("*.md")
+    assert f"Your engine and model: codex, effort {effort}." in brief.read_text()
     launch = _launch_line(bridge_env)
-    assert f"--name {alias[0].upper()} Check claims" in launch
+    assert "--name Check claims" in launch
     assert "claude " not in launch and "--settings" not in launch
     launcher = Path(launch.split("worker-launchers/", 1)[0].rsplit(" ", 1)[-1].lstrip("'") + "worker-launchers")
     [script] = launcher.glob("codex-*.sh")
@@ -73,13 +77,19 @@ def test_a_codex_leads_worker_starts_codex_here_in_its_home_on_the_mapped_effort
 
 
 def test_a_codex_leads_worker_without_model_passes_no_model_and_no_effort_and_its_tab_has_no_letter(
-    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+    bridge_env: BridgeEnv,
+    spawn_process: SpawnProcess,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     team = Team(bridge_env, spawn_process)
     _use_codex_home(bridge_env, bridge_env.root / "codex-workers")
 
     assert _run_worker(bridge_env, team, monkeypatch, None) == 0
 
+    assert "Check claims (codex, the home's effort)" in capsys.readouterr().out
+    [brief] = (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / "worker-briefs").glob("*.md")
+    assert "Your engine and model: codex, the home's effort." in brief.read_text()
     launch = _launch_line(bridge_env)
     assert "--name Check claims" in launch
     launcher = Path(launch.split("worker-launchers/", 1)[0].rsplit(" ", 1)[-1].lstrip("'") + "worker-launchers")
@@ -178,9 +188,9 @@ def test_engine_codex_is_named_in_the_output_and_the_brief_for_a_codex_lead(
 
     assert _run_worker(bridge_env, team, monkeypatch, "opus", "--engine", "codex") == 0
 
-    assert "(codex, opus)" in capsys.readouterr().out
+    assert "(codex, effort high)" in capsys.readouterr().out
     [brief] = (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / "worker-briefs").glob("*.md")
-    assert "Your engine and model: codex, opus." in brief.read_text()
+    assert "Your engine and model: codex, effort high." in brief.read_text()
 
 
 def test_engine_codex_is_refused_where_no_codex_home_applies(
