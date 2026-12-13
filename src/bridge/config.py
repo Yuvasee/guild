@@ -198,8 +198,8 @@ class Config:
     """serve records each /stats line's value per day in the database every 30 minutes, and the page reads only that
     record. Off, serve records nothing and the page counts from transcripts, GitHub and the database at each load."""
     tell_repeated_errors: bool = False
-    """serve tells whoever hears bridge's failures (auto_merge_failures_to, else the assistant) when one error comes
-    back 3 times within 10 minutes in errors.log, once until it stops for 10 minutes. Off, no one reads errors.log."""
+    """One error 3 times in 10 minutes in errors.log is told to auto_merge_failures_to, else the assistant.
+    It is told again only after 10 minutes without it. Off, no one reads errors.log."""
     review_post_dry_run: bool = True
     """Writes the Slack post to a log instead of sending it."""
     review_channel_id: str = ""

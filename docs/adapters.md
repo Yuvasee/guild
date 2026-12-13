@@ -287,7 +287,7 @@ verifier_lead = "dana"                    # verifies claims first (empty: the le
 auto_merge = "off"                        # off (the default), dry-run or on: merge queue PRs under the standing rule
 auto_merge_decision = "Q#41"              # your decision that set that rule, cited in each merge's feed line
 auto_merge_failures_to = "lead-x"         # told of a failed auto-merge, a failing review poll, a review stalled by bridge itself (not one only waiting on its owner) or a serve loop; default: the assistant
-tell_repeated_errors = true               # the same handle is also told when one error repeats 3 times in 10 min in errors.log, once per run (default false)
+tell_repeated_errors = true               # the same handle is also told when one error repeats 3 times in 10 min in errors.log, once per burst of it (default false)
 ```
 
 **Another team's code** (`[[restricted_paths]]`, none by default): a `gh pr create`, a body edit and a merge of a

@@ -396,7 +396,7 @@ def spawn_typers(typers: list[tuple[int, Recipient]], hint: bool = False) -> Non
 
 POLL_FAILING = (
     "bridge: the review-queue poll has failed for {minutes} min, so new PR comments, review notices and auto-merges "
-    "reach no one. Last error: {error}. bridge says once when it works again.",
+    "may reach no one. Last error: {error}. bridge says once when it works again.",
     "bridge: the review-queue poll works again after {minutes} min.",
 )
 GITHUB_FAILING = (
