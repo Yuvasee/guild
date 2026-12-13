@@ -268,25 +268,34 @@ def poll_review_queue(
             print(error, flush=True)
             with transaction(conn):
                 record_poll_error(conn, error, now)
+    # One transaction per step: under load the whole round held the lock up to 34 s, past every hook's wait. Each
+    # step reads and marks its own rows; one that raises leaves the earlier ones' notices stored, for the next hook.
     with transaction(conn):
         record_tab_parents(conn, tree)
-        if scanned_from is not None:
+    if scanned_from is not None:
+        with transaction(conn):
             classify_pending_comments(conn, config, scanned_from)
             prune_marks(conn, now)
+    with transaction(conn):
         log_unclassified_comments(conn, now, scanned_from)
+    with transaction(conn):
         store_merge_blocks(conn, config)
-        wakes = [
-            *take_comment_wakes(conn, config, now),
-            *tell_ready_to_merge(conn, config, now),
-            *tell_review_waits(conn, config, now),
-            *tell_open_gates(conn, config, now),
-            *tell_stale_list(conn, config, now),
-            *tell_stale_drafts(conn, config, now),
-            *tell_bot_waits(conn, config, now),
-            *tell_issue_missing(conn, config, now),
-            *tell_overlaps(conn, config, now),
-            *tell_bot_round_cap(conn, config, bot_rounds, now),
-        ]
+    wakes: list[tuple[int, Recipient]] = []
+    for tell in (
+        take_comment_wakes,
+        tell_ready_to_merge,
+        tell_review_waits,
+        tell_open_gates,
+        tell_stale_list,
+        tell_stale_drafts,
+        tell_bot_waits,
+        tell_issue_missing,
+        tell_overlaps,
+    ):
+        with transaction(conn):
+            wakes += tell(conn, config, now)
+    with transaction(conn):
+        wakes += tell_bot_round_cap(conn, config, bot_rounds, now)
     took = time.monotonic() - started
     if took >= SLOW_ROUND_S:
         log_slow("review poll", f"round took {took:.0f} s: {gh_round.calls} gh calls, {gh_round.failed} failed")

@@ -2,6 +2,8 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TextIO
 
 from bridge.config import state_dir
@@ -57,3 +59,86 @@ class StampedLines:
 
     def __getattr__(self, name: str) -> object:
         return getattr(self._stream, name)
+
+
+REPEAT_COUNT = 3
+REPEAT_WINDOW_S = 600
+_ENTRY_RE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d) (.*)$", re.MULTILINE)
+_ENTRY_START_RE = re.compile(rb"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d ", re.MULTILINE)
+
+
+@dataclass
+class RepeatedError:
+    error: str
+    """The entry's last line, e.g. "sqlite3.OperationalError: database is locked"; the same text is the same error."""
+    times: list[float] = field(default_factory=list[float])
+    sources: list[str] = field(default_factory=list[str])
+    """The contexts that logged it, e.g. "hook PostToolUse", "maintain_forever", first seen first."""
+    told: bool = False
+
+
+class RepeatedErrors:
+    """Reads what errors.log gained since the last look, from its end at start. An error seen REPEAT_COUNT times
+    within REPEAT_WINDOW_S is due to be told once; after that long without it, it is due again when it repeats."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._offset = path.stat().st_size if path.exists() else 0
+        self._size_seen: int | None = None
+        self._errors: dict[str, RepeatedError] = {}
+
+    def take(self, now_s: float) -> list[RepeatedError]:
+        for at, source, error in self._read_new():
+            found = self._errors.setdefault(error, RepeatedError(error))
+            found.times = [seen for seen in found.times if at - seen <= REPEAT_WINDOW_S]
+            if not found.times:
+                found.told, found.sources = False, []
+            found.times.append(at)
+            if source not in found.sources:
+                found.sources.append(source)
+        due: list[RepeatedError] = []
+        for error, found in list(self._errors.items()):
+            found.times = [at for at in found.times if now_s - at <= REPEAT_WINDOW_S]
+            if not found.times:
+                del self._errors[error]
+            elif not found.told and len(found.times) >= REPEAT_COUNT:
+                due.append(found)
+        return due
+
+    def mark_told(self, error: str) -> None:
+        if found := self._errors.get(error):
+            found.told = True
+
+    def _read_new(self) -> list[tuple[float, str, str]]:
+        try:
+            size = self._path.stat().st_size
+            if size < self._offset:
+                self._offset = 0
+            with self._path.open("rb") as f:
+                f.seek(self._offset)
+                data = f.read(size - self._offset)
+        except FileNotFoundError:
+            self._offset = 0
+            return []
+        if size != self._size_seen:
+            # The last entry may still be being written: it is read at the first look that finds the log unchanged.
+            self._size_seen = size
+            starts = [m.start() for m in _ENTRY_START_RE.finditer(data)]
+            data = data[: starts[-1]] if starts else b""
+        self._offset += len(data)
+        return map_errors_log_to_entries(data.decode("utf-8", "replace"))
+
+
+def map_errors_log_to_entries(text: str) -> list[tuple[float, str, str]]:
+    """errors.log entries as (local time in epoch seconds, context, last line); its times are local, as _append writes
+    them."""
+    starts = list(_ENTRY_RE.finditer(text))
+    entries: list[tuple[float, str, str]] = []
+    for number, start in enumerate(starts):
+        detail = text[start.end() : starts[number + 1].start() if number + 1 < len(starts) else len(text)]
+        lines = [line.strip() for line in detail.splitlines() if line.strip()]
+        source = start.group(2).strip()
+        entries.append(
+            (time.mktime(time.strptime(start.group(1), "%Y-%m-%dT%H:%M:%S")), source, (lines or [source])[-1][:300])
+        )
+    return entries

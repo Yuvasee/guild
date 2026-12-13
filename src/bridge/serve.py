@@ -79,7 +79,7 @@ from bridge.colleague_comments import (
 from bridge.compaction import give_up_driving, map_screen_to_draft
 from bridge.config import Config, config_path, db_path, load_config, state_dir
 from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_screen, record_context_screens
-from bridge.db import connect, now_ms, transaction
+from bridge.db import CLI_LOCK_WAIT_MS, connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
 from bridge.doc_nav import (
     THEMES,
@@ -102,7 +102,7 @@ from bridge.dream import (
 )
 from bridge.drivers import Link, load_drivers, scan_transcripts
 from bridge.enrich import collect_watched_refs, enrich_due, load_enrichment, provider_freshness
-from bridge.errlog import StampedLines, log_error
+from bridge.errlog import REPEAT_WINDOW_S, RepeatedErrors, StampedLines, log_error
 from bridge.errors import UsageError
 from bridge.feed import (
     AGTERM_SILENT,
@@ -444,6 +444,10 @@ STATS_PLACEHOLDER = "/*STATS*/null"
 LOOP_LOOK_EVERY_MS = 60_000
 """Loops rest every few seconds; a notice nobody could take is tried again at this pace, not at each rest."""
 LOOP_BACK = "bridge: serve's loop {loop} finishes rounds again, after {minutes} min without one."
+REPEATED_ERROR = (
+    "bridge: errors.log has the same error {count} times in {minutes} min, from {sources}: {error}. "
+    "bridge says it again only after {minutes} min without it."
+)
 
 
 def _convert_html_to_timed(html: bytes, page: Page) -> bytes:
@@ -468,6 +472,7 @@ class DashboardState:
         self._loops_logged: dict[str, int | None] = {}
         """Each stalled loop whose stack is in serve.log, by the last round it had finished: a new stall logs anew."""
         self._loops_looked_at = 0
+        self._repeated_errors = RepeatedErrors(state_dir() / "errors.log") if config.tell_repeated_errors else None
         self._github_spell = FailureSpell()
         self._projects_retry_at = 0
         self._unpublished_told: dict[str, int] = {}
@@ -739,8 +744,22 @@ class DashboardState:
                 print(text, flush=True)
                 if self._tell_of_failure(text, to, wakes=False):
                     self._loops.mark_back(loop)
+            if self._repeated_errors is not None:
+                self._tell_of_repeated_errors(self._repeated_errors, now, to)
         finally:
             self._loops_lock.release()
+
+    def _tell_of_repeated_errors(self, errors: RepeatedErrors, now: int, to: tuple[str, ...]) -> None:
+        for found in errors.take(now / 1000):
+            text = REPEATED_ERROR.format(
+                count=len(found.times),
+                minutes=REPEAT_WINDOW_S // 60,
+                sources=", ".join(found.sources),
+                error=found.error,
+            )
+            print(text, flush=True)
+            if self._tell_of_failure(text, to):
+                errors.mark_told(found.error)
 
     def read_tree_once(self) -> None:
         """A page poll must not wait on agterm; when it stops answering the last tree stays, with its age."""
@@ -1100,14 +1119,20 @@ class DashboardState:
             # Locks and tab names must stay current with every page closed: hooks trust them.
             self._maybe_reconcile(conn)
             dead = find_dead_instances(conn)
+            # One transaction per step: under load each hold stretches, and hooks wait at most about 1.2 s.
             with transaction(conn):
                 end_instances(conn, dead, now_ms())
+            with transaction(conn):
                 flag_overdue(conn, now_ms(), batch_grace_ms(self.config))
+            with transaction(conn):
                 release_dead_typing_claims(conn, now_ms())
+            with transaction(conn):
                 retries = take_delivery_retries(conn, now_ms())
+            with transaction(conn):
                 ripe = take_ripe_batches(conn, self.config, now_ms(), self._batch_spawned_at)
+            with transaction(conn):
                 undelivered = take_new_undelivered_tabs(conn, self.config, now_ms(), self._wake.counted_from())
-                stuck = find_stuck_deliveries(conn, now_ms())
+            stuck = find_stuck_deliveries(conn, now_ms())
             sync_claims_flag(conn)
             for found in stuck:
                 box = self._read_stuck_box(found)
@@ -1724,7 +1749,8 @@ class DashboardState:
         return True, "ok"
 
     def _connection(self) -> "_Closing":
-        return _Closing(connect(db_path()))
+        # As a typed command does: a hold stretched by load is waited out, not turned into a failed round or click.
+        return _Closing(connect(db_path(), CLI_LOCK_WAIT_MS))
 
     def _maybe_reconcile(self, conn: sqlite3.Connection) -> None:
         with self._lock:

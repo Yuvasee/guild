@@ -197,6 +197,9 @@ class Config:
     stats_from_daily_stats: bool = False
     """serve records each /stats line's value per day in the database every 30 minutes, and the page reads only that
     record. Off, serve records nothing and the page counts from transcripts, GitHub and the database at each load."""
+    tell_repeated_errors: bool = False
+    """serve tells whoever hears bridge's failures (auto_merge_failures_to, else the assistant) when one error comes
+    back 3 times within 10 minutes in errors.log, once until it stops for 10 minutes. Off, no one reads errors.log."""
     review_post_dry_run: bool = True
     """Writes the Slack post to a log instead of sending it."""
     review_channel_id: str = ""
@@ -541,6 +544,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         answers_to_you=_bool(raw, "answers_to_you", defaults.answers_to_you),
         ask_claim_not_built=_bool(raw, "ask_claim_not_built", defaults.ask_claim_not_built),
         stats_from_daily_stats=_bool(raw, "stats_from_daily_stats", defaults.stats_from_daily_stats),
+        tell_repeated_errors=_bool(raw, "tell_repeated_errors", defaults.tell_repeated_errors),
         review_post_dry_run=_bool(raw, "review_post_dry_run", defaults.review_post_dry_run),
         review_ignored_posts=_str_list(raw, "review_ignored_posts", defaults.review_ignored_posts),
         agent_prefix_from_ms=_int(raw, "agent_prefix_from_ms", defaults.agent_prefix_from_ms),
