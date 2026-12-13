@@ -128,6 +128,7 @@ from bridge.leads import (
     find_lead_conversations,
     find_lead_of,
     find_lead_on_surface,
+    find_outside_guild_refusal,
     forget_assistant_role,
     forget_lead_role,
     is_assistant_surface,
@@ -2779,6 +2780,10 @@ def handle_hook(
         except sqlite3.Error:
             log_error("compact-drive", traceback.format_exc())
     text = packed.text if packed else "\n\n".join(contexts)
+    # A tab outside Guild is registered as any other but told nothing; sends to it are refused.
+    tab = None if surface else env.get("AGTERM_SESSION_ID")
+    if (text or stop_reason) and find_outside_guild_refusal(conn, config, surface or env.get("AGTERM_PANE_ID"), tab):
+        text, stop_reason = "", None
     output = convert_context_to_hook_output(event, cap_context(text)) if text else ""
     if stop_reason:
         output = json.dumps({"decision": "block", "reason": stop_reason})

@@ -480,7 +480,7 @@ def test_a_non_english_session_title_is_not_set_and_the_session_is_asked(
     assert "English name" not in again
 
 
-ASSISTANT_ROLE_MAX_CHARS = 2000
+ASSISTANT_ROLE_MAX_CHARS = 2200
 
 
 def test_assistant_role_comes_with_every_start_and_keeps_its_notes(

@@ -35,7 +35,7 @@ from bridge.review_post import record_published_elsewhere
 from bridge.review_queue import COMMENTS_OPEN, FIXED, WAITING_FOR_OWNER, map_db_to_reviews
 from bridge.reviews import store_open_prs
 
-ROLE_MAX_CHARS = 3250
+ROLE_MAX_CHARS = 3450
 ONBOARDING = Project("onboarding", ("PROJ-39",))
 EXPORT = Project("export", ("PROJ-27",))
 

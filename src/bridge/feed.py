@@ -41,10 +41,11 @@ from bridge.config import Config, state_dir
 from bridge.db import is_lock_error, map_ms_to_local_time, now_ms, transaction
 from bridge.errlog import log_error
 from bridge.inject import Part
-from bridge.leads import find_lead_conversations, is_conversation_locked, is_surface_locked, list_leads
+from bridge.leads import find_lead_conversations, is_conversation_locked, is_member_tab, is_surface_locked, list_leads
 from bridge.procinfo import pid_alive, process_start_ms
 from bridge.refs import extract_refs
 from bridge.registry import PROC_START_TOLERANCE_MS, RECENT_REF_TURNS, current_ref_sql
+from bridge.restricted import find_session_surface
 from bridge.rewake_marks import WaiterDeferral
 from bridge.tabinput import (
     BRIDGE_TEXT_PREFIX,
@@ -763,6 +764,10 @@ def reject_locked_recipients(conn: sqlite3.Connection, config: Config, recipient
     for recipient in recipients:
         if is_conversation_locked(conn, config, recipient.conversation_id):
             raise AddressError(f"{recipient.handle} is in a locked tab, and locked tabs are left out")
+        if config.members_only and not is_member_tab(
+            conn, config, find_session_surface(conn, recipient.conversation_id)
+        ):
+            raise AddressError(f"{recipient.handle} is outside Guild (not a lead, worker or the assistant)")
 
 
 def list_team(conn: sqlite3.Connection, config: Config) -> list[Recipient]:

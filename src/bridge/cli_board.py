@@ -58,7 +58,7 @@ from bridge.feed import (
     spawn_typed_delivery,
     withdraw_post,
 )
-from bridge.identity import current_party
+from bridge.identity import current_party, reject_outside_guild
 from bridge.leads import find_lead_conversations, find_lead_of, is_conversation_locked, is_lead_tab
 from bridge.pages import NO_LINK_FLAG, find_unlinked_page_mention
 from bridge.pins import pin_link_once
@@ -236,6 +236,7 @@ def reject_locked_sender(conn: sqlite3.Connection, config: Config, me: Party) ->
 
 
 def cmd_send(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    reject_outside_guild(conn, config)
     me = current_party(conn)
     prod_alarm = read_now_reason(args, config, me)
     handles = [h.strip() for h in str(args.to).split(",") if h.strip()]
@@ -392,6 +393,7 @@ def find_card_line_problem(words: str | None) -> str | None:
 
 
 def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    reject_outside_guild(conn, config)
     me = current_party(conn)
     if args.kind == POST_RESOLVE:
         return _withdraw_post(conn, me, str(args.title), config.assistant_handle)
@@ -622,6 +624,7 @@ def _withdraw_post(conn: sqlite3.Connection, me: Party, text: str, assistant: st
 
 
 def cmd_tell_user(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    reject_outside_guild(conn, config)
     me = current_party(conn)
     if problem := find_unlinked_page_mention(conn, str(args.text), [], bool(args.no_link)):
         raise UsageError(f'{problem}. tell-user carries no link: use `bridge post {args.kind} "…" --link …`')
@@ -641,6 +644,7 @@ def cmd_tell_user(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
 
 
 def cmd_board(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    reject_outside_guild(conn, config)
     me = current_party(conn)
     prod_alarm = read_now_reason(args, config, me)
     at = now_ms()

@@ -7,7 +7,7 @@ from bridge.board import SYSTEM_CONVERSATION, AddressError, Party, Recipient, re
 from bridge.compaction import map_screen_to_dialog
 from bridge.config import Config
 from bridge.feed import BLOCKED_TAB, resolve_tab
-from bridge.leads import find_lead_conversations, is_conversation_locked
+from bridge.leads import find_lead_conversations, is_conversation_locked, is_member_tab
 from bridge.registry import record_tab_parent
 from bridge.tabinput import run_agterm
 from bridge.workers import find_live_lead
@@ -154,6 +154,7 @@ def notify_blocked_tabs(
     agterm's status alone is not a dialog: it stays "blocked" after Claude Code times a dialog out, until a tool ends.
     """
     blocked = [tab for tab in blocked if map_screen_to_dialog(screens.get(tab.session_id, ""))]
+    blocked = [tab for tab in blocked if not config.members_only or is_member_tab(conn, config, None, tab.session_id)]
     current = {tab.session_id for tab in blocked}
     for row in conn.execute("SELECT agterm_session FROM blocked_notices").fetchall():
         if row[0] not in current:

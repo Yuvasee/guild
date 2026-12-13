@@ -69,7 +69,7 @@ from bridge.feed import (
     tell_assistant_of_draft,
 )
 from bridge.host_workers import HOST_KIND_PREFIX, run_tab_loop, sync_rules_to_remotes
-from bridge.identity import ensure_current_instance
+from bridge.identity import ensure_current_instance, reject_outside_guild
 from bridge.inject import measure_chars
 from bridge.install import (
     CODEX_HOOK_EVENTS,
@@ -325,6 +325,7 @@ def cmd_whoami(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
 
 
 def cmd_focus(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    reject_outside_guild(conn, config)
     instance_id = ensure_current_instance(conn)
     conversation_id = _conversation_of(conn, instance_id)
     if args.clear:

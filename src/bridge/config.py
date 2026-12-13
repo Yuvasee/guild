@@ -173,6 +173,10 @@ class Config:
     gh_quota_reserve: int = 1500
     """Core GitHub quota a worker's gh call must leave: below it the call is refused until the reset; 0 turns the
     guard off. Leads, the assistant and bridge's own polling keep this reserve for themselves."""
+    members_only: bool = False
+    """Only the assistant, the leads and the tabs under either are in Guild: any other session gets no context from
+    bridge's hooks, no one can message it, and its bridge post, board, send, focus and claim are refused. Off, every
+    unlocked session takes part."""
     actionlint_on_push: bool = False
     """Whether the guard runs actionlint on the workflow files a git push changes and refuses the push when it
     fails; a machine without actionlint passes."""
@@ -530,6 +534,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         codex_usage_homes=_str_list(raw, "codex_usage_homes", defaults.codex_usage_homes),
         heavy_job_load_per_core=_non_negative(raw, "heavy_job_load_per_core", defaults.heavy_job_load_per_core),
         gh_quota_reserve=int(_non_negative(raw, "gh_quota_reserve", defaults.gh_quota_reserve)),
+        members_only=_bool(raw, "members_only", defaults.members_only),
         actionlint_on_push=_bool(raw, "actionlint_on_push", defaults.actionlint_on_push),
         host_script_check=_bool(raw, "host_script_check", defaults.host_script_check),
         assistant_result_block=_bool(raw, "assistant_result_block", defaults.assistant_result_block),

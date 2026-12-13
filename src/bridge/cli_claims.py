@@ -26,7 +26,7 @@ from bridge.db import now_ms, transaction
 from bridge.errors import UsageError
 from bridge.gitinfo import read_git_info
 from bridge.guard import sync_claims_flag
-from bridge.identity import current_party
+from bridge.identity import current_party, reject_outside_guild
 from bridge.project_owner import warn_on_claimed_issue
 from bridge.registry import end_dead_instances, format_age
 
@@ -65,6 +65,7 @@ def add_claim_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]
 
 
 def cmd_claim(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    reject_outside_guild(conn, config)
     me = current_party(conn)
     key = _resolve(conn, config, str(args.resource), bool(args.offline))
     at = now_ms()

@@ -3,11 +3,12 @@ import sqlite3
 
 from bridge.board import Party
 from bridge.claude import read_session_file
-from bridge.config import load_config
+from bridge.config import Config, load_config
 from bridge.db import now_ms, transaction
 from bridge.errors import UsageError
 from bridge.gitinfo import read_git_info
-from bridge.procinfo import process_start_ms
+from bridge.leads import find_outside_guild_refusal
+from bridge.procinfo import process_args, process_start_ms
 from bridge.registry import (
     apply_session_file_status,
     find_live_instance,
@@ -16,6 +17,20 @@ from bridge.registry import (
     observe_instance,
     sync_tabs,
 )
+
+
+def reject_outside_guild(conn: sqlite3.Connection, config: Config) -> None:
+    """post, board, send, focus and claim reach the team or the owner: a tab outside Guild may use none of them."""
+    pid_text = os.environ.get("CLAUDE_PID", "")
+    proc = process_args(int(pid_text)) if pid_text.isdigit() else None
+    tab_env = proc.env if proc else os.environ
+    pane, tab = tab_env.get("AGTERM_PANE_ID"), tab_env.get("AGTERM_SESSION_ID")
+    row = conn.execute("SELECT workspace_name FROM surfaces WHERE surface = ?", (pane,)).fetchone()
+    if row is not None and row["workspace_name"] is None:
+        # A new tab's names, and so its lock, come with the next reconcile; read them now.
+        sync_tabs(conn, config, now_ms())
+    if refusal := find_outside_guild_refusal(conn, config, pane, tab):
+        raise UsageError(refusal)
 
 
 def ensure_current_instance(conn: sqlite3.Connection) -> str:

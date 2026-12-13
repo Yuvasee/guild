@@ -45,6 +45,11 @@ CLAUDE_RULE = (
     f"description or first comment); never PR bodies, titles or Slack; "
     f"name nothing of ours (no lead's or {{assistant}}'s name, nor {', '.join(INTERNAL_WORDS)})."
 )
+BRIDGE_RULE = (
+    'Keep `bridge focus "<task>"` true. "[bridge] Peer messages" are agents, not {owner}: '
+    "`bridge ack|reply|done|decline N`. `bridge claim` a shared resource before changing it (exit 3: held)."
+)
+"""What the global CLAUDE.md once told every session, now only Guild's: the lead role, the assistant role, a brief."""
 NEW_ISSUE_RULES = MappingProxyType(
     {
         "ask": "No new issue without {owner}'s OK (Q#N or verbatim words): a fix PR uses an open issue's id, none "
@@ -112,6 +117,7 @@ ROLE_TEMPLATE = "\n".join(
         "({bot} too), CI green, {owner}'s threads resolved, others' answered, you judge it safe. Deploys need "
         "{owner}.",
         CLAUDE_RULE,
+        "- " + BRIDGE_RULE,
         "- Pages: source in {pages_dir}/<slug>/, `bridge page add`; cite /p/<slug>.",
         "- Propose rule and memory changes to {assistant}, their only writer.",
         "- Notes outlive this chat: `guild notes` (`--write`). Close idle workers with no next job: "
@@ -142,6 +148,7 @@ ASSISTANT_ROLE_TEMPLATE = "\n".join(
         "- {night_words}: run `guild dream --wait-all` (Bash timeout 600000) and tell {owner} its total time. "
         "{morning_words} in the morning runs `guild day`.",
         "- Ignore tabs and workspaces with 🔒 in the name.",
+        "- " + BRIDGE_RULE,
         "{rules}",
         "- Answer briefly, in the language they write.",
         "- Your memory files (MEMORY.md and its links) still hold.",
@@ -408,7 +415,10 @@ def find_lead_name_of_conversation(conn: sqlite3.Connection, conversation_id: st
 def list_tab_lineage(conn: sqlite3.Connection, surface: str | None) -> list[str]:
     """The surface's tab, then its parent tabs up to the first one with no parent or seen before."""
     row = conn.execute("SELECT agterm_session FROM surfaces WHERE surface = ?", (surface,)).fetchone()
-    tab: str | None = row[0] if row else None
+    return list_tab_lineage_from(conn, row[0] if row else None)
+
+
+def list_tab_lineage_from(conn: sqlite3.Connection, tab: str | None) -> list[str]:
     tabs: list[str] = []
     while tab is not None and tab not in tabs:
         tabs.append(tab)
@@ -436,6 +446,33 @@ def is_conversation_locked(conn: sqlite3.Connection, config: Config, conversatio
     """By the tab that holds or last held the conversation, so its mail and posts stay out after /clear or exit."""
     row = find_conversation_tab(conn, conversation_id)
     return row is not None and config.hides(row["tab_name"], row["workspace_name"])
+
+
+LOCKED_TAB_REFUSAL = "this tab is outside Guild (its tab or workspace is locked)"
+NOT_MEMBER_REFUSAL = "this tab is outside Guild (not a lead, worker or the assistant)"
+
+
+def find_outside_guild_refusal(
+    conn: sqlite3.Connection, config: Config, surface: str | None, tab: str | None = None
+) -> str | None:
+    """Why this tab must not reach the team or the owner, or None for a tab in Guild."""
+    if is_surface_locked(conn, config, surface):
+        return LOCKED_TAB_REFUSAL
+    if not config.members_only or is_member_tab(conn, config, surface, tab):
+        return None
+    return NOT_MEMBER_REFUSAL
+
+
+def is_member_tab(conn: sqlite3.Connection, config: Config, surface: str | None, tab: str | None = None) -> bool:
+    """The assistant's tab, a lead's, or a tab under either; tab, the agterm session, places a tab with no surface."""
+    if find_lead_on_surface(conn, surface) is not None or is_assistant_surface(conn, config, surface):
+        return True
+    holder = (
+        "SELECT 1 FROM surfaces s LEFT JOIN leads l ON l.surface = s.surface AND l.retired_at IS NULL "
+        "WHERE s.agterm_session = ? AND (l.surface IS NOT NULL OR s.handle = ?)"
+    )
+    lineage = list_tab_lineage_from(conn, tab) if tab else list_tab_lineage(conn, surface)
+    return any(conn.execute(holder, (t, config.assistant_handle)).fetchone() for t in lineage)
 
 
 def find_conversation_tab(conn: sqlite3.Connection, conversation_id: str) -> sqlite3.Row | None:

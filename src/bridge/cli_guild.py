@@ -105,6 +105,7 @@ from bridge.identity import current_party, ensure_current_instance
 from bridge.inject import measure_chars
 from bridge.install import list_guard_globs
 from bridge.leads import (
+    BRIDGE_RULE,
     GUILD_WORKSPACE,
     NOTES_INJECT_MAX_CHARS,
     Lead,
@@ -1043,7 +1044,7 @@ def build_worker_brief(
         f"{constitution}\n\n{place}# Your task\n\n{prompt.strip()}\n\n{rules}\n"
         f"{WORKER_BROWSER_RULE.format(owner=config.owner_name)}\n{WORKER_PAGES_RULE}\n{WORKER_SIZES_RULE}\n"
         f"{WORKER_CODEX_RULE}\n{WORKER_REVIEW_ROUNDS_RULE}\n{WORKER_PAST_WORK_RULE}\n{WORKER_SCREENSHOTS_RULE}\n"
-        f"{WORKER_STAGING_RULE}\n{WORKER_PR_RULE}\n\n{report}\n"
+        f"{WORKER_STAGING_RULE}\n{WORKER_PR_RULE}\n{BRIDGE_RULE.format(owner=config.owner_name)}\n\n{report}\n"
     )
 
 
