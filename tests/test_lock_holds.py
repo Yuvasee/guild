@@ -97,7 +97,9 @@ def test_a_review_round_commits_after_each_step_so_a_hook_never_waits_on_the_who
     assert sent == [wake for name in REVIEW_STEPS for wake in wakes.get(name, [])], "every step's wakes, in order"
 
 
-def test_a_notice_step_that_raises_keeps_the_wakes_of_the_steps_before_and_after_it(tmp_path: Path) -> None:
+def test_a_notice_step_that_raises_is_raised_after_the_round_with_the_wakes_of_the_steps_before_and_after_it(
+    tmp_path: Path,
+) -> None:
     """Its earlier neighbours have committed their notices, so their wakes must still be returned to be typed in."""
     conn = setup_pr(tmp_path)
     steps = Steps()
@@ -107,12 +109,35 @@ def test_a_notice_step_that_raises_keeps_the_wakes_of_the_steps_before_and_after
         mock.patch.object(reviews, "read_github"),
         replaced(reviews, **names),
         mock.patch.object(reviews, "log_error") as logged,
+        pytest.raises(reviews.ReviewNoticesFailed) as failed,
     ):
-        sent = reviews.poll_review_queue(conn, CONFIG, 1_000, None, scanned_from=500)
+        reviews.poll_review_queue(conn, CONFIG, 1_000, None, scanned_from=500)
     told = REVIEW_STEPS[REVIEW_STEPS.index("take_comment_wakes") :]
-    assert [n for n, _ in sent] == [REVIEW_STEPS.index(name) for name in told if name != "tell_open_gates"]
+    assert [n for n, _ in failed.value.wakes] == [REVIEW_STEPS.index(n) for n in told if n != "tell_open_gates"]
+    assert str(failed.value) == "tell_open_gates: database is locked"
     assert logged.call_args[0][0] == "review notices tell_open_gates"
     assert "database is locked" in logged.call_args[0][1]
+
+
+def test_serve_delivers_the_wakes_of_a_round_whose_notice_step_failed_and_counts_the_poll_as_failing(
+    tmp_path: Path,
+) -> None:
+    setup_pr(tmp_path).close()
+    wakes = [(7, mock.sentinel.tab)]
+    failed = reviews.ReviewNoticesFailed(wakes, "tell_open_gates: database is locked")
+    with (
+        mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
+        mock.patch("bridge.serve.poll_review_queue", side_effect=failed),
+        mock.patch("bridge.serve.run_auto_merge", return_value=[]),
+        mock.patch("bridge.serve.settle_unfinished_choices", return_value=[]),
+        mock.patch("bridge.serve.probe_sandboxes"),
+        mock.patch.object(DashboardState, "_advance_reviews") as advanced,
+        mock.patch.object(DashboardState, "_follow_spell") as followed,
+    ):
+        state = DashboardState(GUARDED)
+        state.poll_reviews_once()
+    assert advanced.call_args[0][1] == wakes
+    assert followed.call_args_list[0][0][1:] == ("tell_open_gates: database is locked", serve.POLL_FAILING)
 
 
 def test_a_maintenance_round_commits_after_each_step_and_reads_stuck_deliveries_outside_any(tmp_path: Path) -> None:

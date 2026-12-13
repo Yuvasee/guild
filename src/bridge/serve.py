@@ -237,7 +237,7 @@ from bridge.review_worktree import (
     read_registered_doc,
     spawn_worktree_job,
 )
-from bridge.reviews import add_owner_label, poll_review_queue, read_github_failure
+from bridge.reviews import ReviewNoticesFailed, add_owner_label, poll_review_queue, read_github_failure
 from bridge.rewake_marks import prune_rewake_marks
 from bridge.sandbox_card import SandboxCard, probe_sandboxes, read_card, render_card
 from bridge.shadow_filter import EVERY_S as SHADOW_EVERY_S
@@ -1236,11 +1236,16 @@ class DashboardState:
         """With every page closed too: the queue stays current and the owner's comments reach their owners. A GitHub
         read that fails ends the round as usual, kept as the poll's error, so GitHub failing is told apart from bridge
         failing."""
+        notices_error: str | None = None
         try:
             with self._connection() as conn:
-                sent = poll_review_queue(
-                    conn, self.config, now_ms(), self._tree[0], self._scanned_from, self._refresh_pr_projects
-                )
+                try:
+                    sent = poll_review_queue(
+                        conn, self.config, now_ms(), self._tree[0], self._scanned_from, self._refresh_pr_projects
+                    )
+                except ReviewNoticesFailed as failed:
+                    # The round goes on, so the other steps' notices are delivered; the poll still counts as failing.
+                    sent, notices_error = failed.wakes, str(failed)
                 try:
                     sent = [*sent, *run_auto_merge(conn, self.config, now_ms())]
                 except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, MessageStateError) as exc:
@@ -1259,7 +1264,7 @@ class DashboardState:
             self._tell_of_stalls_alone()
             self._follow_spell(self._poll_spell, str(exc).replace("/p/", "p/"), POLL_FAILING)
         else:
-            self._follow_spell(self._poll_spell, None, POLL_FAILING)
+            self._follow_spell(self._poll_spell, notices_error, POLL_FAILING)
         self._follow_github_spell()
 
     def _follow_github_spell(self) -> None:
