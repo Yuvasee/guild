@@ -93,7 +93,7 @@ NO_LINK_HELP = "the words page, analysis, explainer, write-up or doc here name n
 def add_board_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]", config: Config) -> None:  # pyright: ignore[reportPrivateUsage]
     p = sub.add_parser("send", help="message other sessions by handle (comma-separated)")
     p.add_argument("to", help="handle[,handle…]")
-    p.add_argument("text")
+    p.add_argument("text", help="the message; - reads it from stdin")
     p.add_argument("--request", action="store_true", help="expects a response (ack/reply/done/decline)")
     p.add_argument("--respond-within", type=convert_duration_to_seconds, default=DEFAULT_RESPOND_WITHIN_S)
     p.add_argument("--now", action="store_true", help=NOW_HELP)
@@ -103,7 +103,7 @@ def add_board_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]
 
     p = sub.add_parser("reply", help="reply to a message")
     p.add_argument("id", type=int)
-    p.add_argument("text")
+    p.add_argument("text", help="the message; - reads it from stdin")
     p.add_argument("--done", action="store_true", help="also close the request")
     p.add_argument("--now", action="store_true", help=NOW_HELP)
     p.add_argument("--prod-alarm", metavar="WHAT_IS_DOWN", help=PROD_ALARM_HELP)
@@ -235,8 +235,21 @@ def reject_locked_sender(conn: sqlite3.Connection, config: Config, me: Party) ->
         raise MessageStateError("this tab is locked, and locked tabs are left out of the team")
 
 
+def read_dash_text(text: str) -> str:
+    """'-' reads the message from stdin, as bridge post --body - does."""
+    if text != "-":
+        return text
+    if sys.stdin.isatty():
+        raise UsageError("'-' reads the message from stdin, but stdin is a terminal: pipe the text in")
+    body = sys.stdin.read().strip()
+    if not body:
+        raise UsageError("'-' reads the message from stdin, but stdin was empty")
+    return body
+
+
 def cmd_send(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     reject_outside_guild(conn, config)
+    args.text = read_dash_text(str(args.text))
     me = current_party(conn)
     prod_alarm = read_now_reason(args, config, me)
     handles = [h.strip() for h in str(args.to).split(",") if h.strip()]
@@ -287,6 +300,7 @@ def sync_tabs_on_handle_miss(conn: sqlite3.Connection, config: Config, handles: 
 
 
 def cmd_reply(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    args.text = read_dash_text(str(args.text))
     me = current_party(conn)
     prod_alarm = read_now_reason(args, config, me)
     at = now_ms()
