@@ -38,6 +38,8 @@ def find_refusal(command: str, cwd: str | None = "/src/widgets", env: dict[str, 
         ("cd /src/widgets && gh run rerun 123 --failed", "/src/gadgets"),
         ("cd ../widgets; timeout 60 gh run rerun 123 --failed", "/src/gadgets"),
         ("GH_REPO=acme/widgets env gh run rerun 123 --failed", "/src/gadgets"),
+        ("R=acme/widgets; gh run view 123 -R $R && gh run rerun 123 -R $R --failed", "/src/gadgets"),
+        ('R=acme/widgets; gh run rerun 123 --repo="${R}" --failed', "/src/gadgets"),
     ],
 )
 def test_a_rerun_of_failed_jobs_in_a_listed_repo_is_refused_with_its_message(command: str, cwd: str | None) -> None:
@@ -55,6 +57,8 @@ def test_a_rerun_of_failed_jobs_in_a_listed_repo_is_refused_with_its_message(com
         "gh run rerun 123 --failed -R acme/gadgets",
         "GH_REPO=acme/gadgets gh run rerun 123 --failed",
         "gh run rerun 123 --failed -R $REPO",
+        "R=acme/gadgets; gh run rerun 123 -R $R --failed",
+        "R=acme/widgets gh run rerun 123 -R $R --failed",
         "cd /src/gadgets && gh run rerun 123 --failed",
         "cd $DIR && gh run rerun 123 --failed",
         "git commit -m 'gh run rerun 123 --failed'",

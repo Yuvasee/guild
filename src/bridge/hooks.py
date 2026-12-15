@@ -1236,12 +1236,16 @@ def find_rerun_failed_refusal(
     env: Mapping[str, str],
     home: str | None = None,
 ) -> str | None:
-    """The configured message for a gh run rerun of failed jobs or one job in a repo of refusals. The repo is -R, else
-    GH_REPO, else the checkout's origin; a repo it cannot tell passes."""
+    """The configured message for a gh run rerun of failed jobs or one job in a repo of refusals. The repo is -R (a
+    $NAME set earlier in the command read through), else GH_REPO, else the checkout's origin; a repo it cannot tell
+    passes."""
     messages = {repo.lower(): message for repo, message in refusals.items()}
     prefixes: list[list[str]] = []
     found = list_commands_with_directory(command, cwd, home, prefixes) if messages else []
+    variables: dict[str, str] = {}
     for (words, directory, _), dropped in zip(found, prefixes, strict=True):
+        if not words:
+            variables |= dict(w.split("=", 1) for w in dropped if w.split("=", 1)[0].isidentifier())
         if not words or os.path.basename(words[0]) != "gh":
             continue
         positional, options = _split_gh_args(words[1:])
@@ -1251,9 +1255,11 @@ def find_rerun_failed_refusal(
         ]  # fmt: skip
         if [word for _, word in positional[:2]] != ["run", "rerun"] or not partial:
             continue
-        repos = [value for name, value in options if name in ("-R", "--repo")]
+        repos = [value or "" for name, value in options if name in ("-R", "--repo")]
         assigned = [w.split("=", 1)[1] for w in dropped if w.startswith("GH_REPO=")]
         repo = repos[-1] if repos else assigned[-1] if assigned else env.get("GH_REPO")
+        if repo and repo.startswith("$"):
+            repo = variables.get(repo.lstrip("$").strip("{}"), repo)
         if repo is None and directory is not None and (facts := read_repo(directory)):
             repo = facts.repo
         if message := messages.get((repo or "").removeprefix("https://").removeprefix("github.com/").lower()):
