@@ -96,12 +96,14 @@ from bridge.guard import (
     SSH_VALUE_OPTIONS,
     WRAPPED,
     HostRepoReader,
+    RepoReader,
     Unreadable,
     add_merge_base_targets,
     find_conflicts,
     find_held_writes,
     find_merge_blocks,
     find_substitution_end,
+    list_commands_with_directory,
     list_input_files,
     list_wrapped_runs,
     map_command_to_targets,
@@ -1197,9 +1199,9 @@ _RUN_WATCH = (
 # Options of gh, gh pr merge and gh run watch that take a value: the value is not read as a flag or a subcommand.
 _GH_VALUE_OPTIONS = frozenset({
     "-R", "--repo", "-t", "--subject", "-b", "--body", "-F", "--body-file", "--match-head-commit", "-A",
-    "--author-email", "-c", "--comment", "-i", "--interval",
+    "--author-email", "-c", "--comment", "-i", "--interval", "-j", "--job",
 })  # fmt: skip
-_GH_VALUE_LETTERS = frozenset("RtbFAci")
+_GH_VALUE_LETTERS = frozenset("RtbFAcij")
 
 
 def _map_gh_to_refusal(args: list[str], config: Config) -> str | None:
@@ -1224,6 +1226,39 @@ def _map_gh_to_refusal(args: list[str], config: Config) -> str | None:
         elif method not in ("GET", "HEAD") and _API_RULES_RE.search(path):
             what = "a ruleset or branch protection change"
     return _ADMIN_RIGHTS.format(what=what, assistant=config.assistant_handle) if what else None
+
+
+def find_rerun_failed_refusal(
+    command: str,
+    cwd: str | None,
+    refusals: Mapping[str, str],
+    read_repo: RepoReader,
+    env: Mapping[str, str],
+    home: str | None = None,
+) -> str | None:
+    """The configured message for a gh run rerun of failed jobs or one job in a repo of refusals. The repo is -R, else
+    GH_REPO, else the checkout's origin; a repo it cannot tell passes."""
+    messages = {repo.lower(): message for repo, message in refusals.items()}
+    prefixes: list[list[str]] = []
+    found = list_commands_with_directory(command, cwd, home, prefixes) if messages else []
+    for (words, directory, _), dropped in zip(found, prefixes, strict=True):
+        if not words or os.path.basename(words[0]) != "gh":
+            continue
+        positional, options = _split_gh_args(words[1:])
+        partial = [
+            name for name, value in options
+            if name in ("-j", "--job") or (name == "--failed" and (value or "true").lower() not in ("false", "f", "0"))
+        ]  # fmt: skip
+        if [word for _, word in positional[:2]] != ["run", "rerun"] or not partial:
+            continue
+        repos = [value for name, value in options if name in ("-R", "--repo")]
+        assigned = [w.split("=", 1)[1] for w in dropped if w.startswith("GH_REPO=")]
+        repo = repos[-1] if repos else assigned[-1] if assigned else env.get("GH_REPO")
+        if repo is None and directory is not None and (facts := read_repo(directory)):
+            repo = facts.repo
+        if message := messages.get((repo or "").removeprefix("https://").removeprefix("github.com/").lower()):
+            return message
+    return None
 
 
 def _split_gh_args(args: list[str]) -> tuple[list[tuple[int, str]], list[tuple[str, str | None]]]:
@@ -2140,6 +2175,9 @@ def find_text_denial(
         or find_codex_stdin_refusal(command)
         or (CARD_ANSWER_REFUSAL if is_card_answer(command) else None)
         or find_rule_refusal(command, config)
+        or find_rerun_failed_refusal(
+            command, cwd, config.rerun_failed_refusals, host_checkout or read_repo_facts, env or {}, home
+        )
         or (find_kept_sandbox_refusal(conn, config, command) if conn else None)
         or find_unnamed_cluster_refusal(command)
         or (find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd()) if local else None)

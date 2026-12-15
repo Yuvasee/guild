@@ -185,6 +185,11 @@ command it does not.
 `AWS_PROFILE`) for the rule list's `context = "prod"` entries in `src/bridge/command_rules.toml`, such as two aws writes
 chained in one command; empty, the default, marks none.
 
+`rerun_failed_refusals = { "acme/widgets" = "Rerun the whole run: ..." }` maps a repo to the message that refuses
+`gh run rerun --failed` or `--job` there, for a repo whose CI needs the whole run again (one that removes what its
+jobs share when the run ends). The repo is `-R`, else `GH_REPO`, else the checkout's `origin`, matched in any case. A
+rerun whose repo cannot be told passes. Empty, the default, refuses nothing.
+
 `secret_dirs = ["~/vault"]` names directories of secret files. The guard refuses a shell command that prints a file
 in one, under rule R1j: cat, less, more, head, tail, sed, awk, cut, xxd, od, strings and base64 with the file as an
 argument or on stdin, and grep or rg unless -c, -l, -q (grep also -L) or a long form of them keeps lines out, also

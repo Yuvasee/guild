@@ -2261,14 +2261,20 @@ _INPUT_REDIRECTION_RE = re.compile(r"\d*<(?![<>&])")
 
 
 def list_commands_with_directory(
-    command: str, cwd: str | None, home: str | None = None
+    command: str, cwd: str | None, home: str | None = None, prefixes: list[list[str]] | None = None
 ) -> list[tuple[list[str], str | None, list[str]]]:
     """Each simple command with the directory it runs in, following cd, and its redirections; the directory is None
-    after a cd to a path the shell builds. With home, paths are a worker host's, as in _resolve."""
+    after a cd to a path the shell builds. With home, paths are a worker host's, as in _resolve. prefixes gets each
+    found command's dropped assignments and wrappers."""
     found: list[tuple[list[str], str | None, list[str]]] = []
     redirections: list[list[str]] = []
+    dropped: list[list[str]] = []
     directory: str | None = cwd
-    for (tokens, _), redirected in zip(segment_command(command, redirections=redirections), redirections, strict=True):
+    segments = segment_command(command, prefixes=dropped, redirections=redirections)
+    # Unbalanced quotes give no segments but leave the ones read so far in the other lists.
+    if not segments:
+        return []
+    for (tokens, _), redirected, words_dropped in zip(segments, redirections, dropped, strict=True):
         while tokens and tokens[0] in SHELL_KEYWORDS:
             tokens = tokens[1:]
         if tokens[:1] == ["cd"]:
@@ -2278,6 +2284,8 @@ def list_commands_with_directory(
             directory = None if directory is None or hidden else _resolve(directory, destination, home)
             continue
         found.append((tokens, directory, redirected))
+        if prefixes is not None:
+            prefixes.append(words_dropped)
     return found
 
 

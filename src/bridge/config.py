@@ -233,6 +233,8 @@ class Config:
     prod_kube_contexts: tuple[str, ...] = ()
     """Kube contexts that are production, as names or fnmatch patterns (acme-prod, *-prod): the guard lets kubectl and
     helm only read there."""
+    rerun_failed_refusals: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+    """owner/repo to the message that refuses gh run rerun --failed or --job there: its CI needs the whole run again."""
     prod_aws_profiles: tuple[str, ...] = ()
     """AWS profiles that are production (--profile, AWS_PROFILE), as names or fnmatch patterns, for the rule list."""
     secret_dirs: tuple[str, ...] = ()
@@ -568,6 +570,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         links=tuple(map_table_to_link(t) for t in _tables(raw, "links")),
         restricted_paths=tuple(map_table_to_restricted_path(t) for t in _tables(raw, "restricted_paths")),
         prod_kube_contexts=_str_list(raw, "prod_kube_contexts", defaults.prod_kube_contexts),
+        rerun_failed_refusals=MappingProxyType(_str_table(raw, "rerun_failed_refusals")),
         prod_aws_profiles=_str_list(raw, "prod_aws_profiles", defaults.prod_aws_profiles),
         secret_dirs=_str_list(raw, "secret_dirs", defaults.secret_dirs),
         prod_kube_writable_namespaces=_str_list(
