@@ -211,7 +211,7 @@ reviewed an earlier head, and stays last and folded.
 
 A PR whose repo has a sandbox also gets a **How to test** `h2`, after **Where to look** and outside any closed fold: a
 numbered list of the clicks through the feature's UI flow (where to click, what to expect, the expectation after a `→`),
-with at most one sentence of set-up before it. The sandbox card on the Guild page shows this section next to the
+with at most one sentence of set-up before it. It starts from a URL, and each step names what the screen shows, in quotes, exactly as labelled (a button, tab, link, icon or tooltip: the ↗ icon, tooltip "View in Conversations"), never a word of ours ("the inbox link"). The sandbox card on the Guild page shows this section next to the
 sandbox's logins; `guild review doc` warns, never refuses, when the PR has a sandbox and the doc has no such heading.
 
 In **Where to look**, each file is named once, by its full path from the repo root (`src/app/run.py`, not `run.py`,
