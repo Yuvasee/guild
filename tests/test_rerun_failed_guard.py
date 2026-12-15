@@ -90,6 +90,8 @@ def test_the_sessions_gh_repo_names_the_repo_before_the_checkout() -> None:
     assert find_refusal("gh run rerun 1 --failed", "/src/gadgets", {"GH_REPO": "acme/widgets"}) == MESSAGE
     assert find_refusal("gh run rerun 1 --failed", env={"GH_REPO": "acme/gadgets"}) is None
     assert find_refusal("unset GH_REPO; gh run rerun 1 --failed", "/src/gadgets", {"GH_REPO": "acme/widgets"}) is None
+    assert find_refusal("gh run rerun 1 --failed", env={"GIT_DIR": "/src/gadgets/.git"}) is None
+    assert find_refusal("gh run rerun 1 --failed -R acme/widgets", env={"GH_HOST": "ghe.example.com"}) is None
 
 
 def test_a_checkout_with_two_github_remotes_passes_since_gh_may_pick_either() -> None:

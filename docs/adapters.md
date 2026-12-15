@@ -185,12 +185,13 @@ command it does not.
 `AWS_PROFILE`) for the rule list's `context = "prod"` entries in `src/bridge/command_rules.toml`, such as two aws writes
 chained in one command; empty, the default, marks none.
 
-`rerun_failed_refusals = { "acme/widgets" = "Rerun the whole run: ..." }` maps a repo to the message that refuses
-`gh run rerun --failed` or `--job` there, for a repo whose CI needs the whole run again (one that removes what its
-jobs share when the run ends). The repo is `-R` (a `$NAME` set earlier in the same command is read), else `GH_REPO`,
-else the checkout's only GitHub remote after any `cd`, matched in any case. A rerun whose repo cannot be told passes:
-a checkout with two GitHub remotes, a command that names `GH_HOST` anywhere, or `GH_REPO` or `GIT_DIR` when it gives no
-`-R`, and a rerun inside `bash -c` or `ssh`. Empty, the default, refuses nothing.
+`rerun_failed_refusals = { "acme/widgets" = "Rerun the whole run: ..." }` maps a repo to a refusal message. The
+guard then refuses `gh run rerun --failed`, `--job` or `-j` there with that message. It is for a repo whose CI must
+run whole, such as one that removes a shared resource when a run ends. The repo is read in `gh`'s order: `-R`, then
+`GH_REPO`, then the checkout's only GitHub remote after any `cd`. A `-R $NAME` reads a `NAME=` set earlier in the
+same command. Repo names match in any case. When the repo cannot be told, the rerun passes. That covers a checkout
+with two GitHub remotes, a command or session that sets `GH_HOST`, `GIT_DIR` or `GIT_WORK_TREE`, and a rerun inside
+`bash -c` or `ssh`. Empty, the default, refuses nothing.
 
 `secret_dirs = ["~/vault"]` names directories of secret files. The guard refuses a shell command that prints a file
 in one, under rule R1j: cat, less, more, head, tail, sed, awk, cut, xxd, od, strings and base64 with the file as an

@@ -1263,7 +1263,9 @@ def find_rerun_failed_refusal(
         # An export, unset or prefix of these anywhere in the command may change what gh reads: no guess then.
         repo_env_changed = any(REPO_ENV_RE.match(w) and not w.startswith("GH_REPO=") for w in dropped) or (
             "GH_HOST" in command
+            or "GH_HOST" in env
             or (not repos and not assigned_gh_repos and re.search(r"GH_REPO|GIT_DIR|GIT_WORK_TREE", command))
+            or (not repos and not assigned_gh_repos and ("GIT_DIR" in env or "GIT_WORK_TREE" in env))
         )
         if repo_env_changed or "-C" in dropped or any(w.startswith("--chdir") for w in dropped):
             continue
