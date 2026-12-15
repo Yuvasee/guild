@@ -1112,39 +1112,152 @@ def write_denial(reason: str) -> None:
 
 
 def run_hook(home: Path, event: str) -> None:
-    """Fails open: a hook must never stop the session, whatever happens to the tunnel."""
+    """Fails open: a hook must never stop the session, whatever happens to the tunnel. The sandbox logins are hidden
+    here, not on the Mac: the Mac never gets the tool result, and it may be asleep."""
+    output = ""
+    payload: dict[str, Any] = {}
     try:
-        if event in GATED_EVENTS and time.time() < read_hint(home):
-            return
         raw: Any = json.loads(sys.stdin.read() or "{}")
         payload = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
-        trimmed = {k: v for k, v in payload.items() if k in HOOK_FIELDS}
-        for key in ("prompt", "last_assistant_message"):
-            if isinstance(trimmed.get(key), str):
-                trimmed[key] = trimmed[key][:TEXT_MAX_CHARS]
-        cwd = trimmed.get("cwd")
-        git = read_git_info(cwd) if isinstance(cwd, str) else None
-        body = {"event": event, "payload": trimmed, "git": git}
-        try:
-            answer = post(home, "/hook", body, HOOK_TIMEOUT_S)
-        except OSError:
-            if event in REPLAYED_EVENTS:
-                keep_for_replay(home, body)
-            raise
-        # Whatever this hook says is newer than a state still waiting to be replayed.
-        (home / PENDING_FILE).unlink(missing_ok=True)
-        save_globs(home, answer.get("globs"))
-        save_roots(home, answer.get("roots"))
-        save_flag_file(home, ACTIONLINT_ON_FILE, answer.get("actionlint_on_push"))
-        save_flag_file(home, SCRIPT_CHECK_ON_FILE, answer.get("host_script_check"))
-        due = answer.get("hint_due")
-        if isinstance(due, int):
-            write_hint(home, due)
-        output = answer.get("output")
-        if isinstance(output, str) and output:
-            sys.stdout.write(output)
+        if not (event in GATED_EVENTS and time.time() < read_hint(home)):
+            output = send_hook(home, event, payload)
     except Exception as exc:
         log(home, f"hook {event}: {type(exc).__name__}: {exc}")
+    if event == "PostToolUse":
+        try:
+            output = hide_sandbox_logins(payload, output, lambda context, detail: log(home, f"{context}: {detail}"))
+        except Exception as exc:
+            log(home, f"hook {event}: hiding sandbox logins failed: {type(exc).__name__}: {exc}")
+    if output:
+        sys.stdout.write(output)
+
+
+def send_hook(home: Path, event: str, payload: dict[str, Any]) -> str:
+    """The Mac's reply to the hook: its output, or "" when it has none."""
+    trimmed = {k: v for k, v in payload.items() if k in HOOK_FIELDS}
+    for key in ("prompt", "last_assistant_message"):
+        if isinstance(trimmed.get(key), str):
+            trimmed[key] = trimmed[key][:TEXT_MAX_CHARS]
+    cwd = trimmed.get("cwd")
+    git = read_git_info(cwd) if isinstance(cwd, str) else None
+    body = {"event": event, "payload": trimmed, "git": git}
+    try:
+        answer = post(home, "/hook", body, HOOK_TIMEOUT_S)
+    except OSError:
+        if event in REPLAYED_EVENTS:
+            keep_for_replay(home, body)
+        raise
+    # Whatever this hook says is newer than a state still waiting to be replayed.
+    (home / PENDING_FILE).unlink(missing_ok=True)
+    save_globs(home, answer.get("globs"))
+    save_roots(home, answer.get("roots"))
+    save_flag_file(home, ACTIONLINT_ON_FILE, answer.get("actionlint_on_push"))
+    save_flag_file(home, SCRIPT_CHECK_ON_FILE, answer.get("host_script_check"))
+    due = answer.get("hint_due")
+    if isinstance(due, int):
+        write_hint(home, due)
+    output = answer.get("output")
+    return output if isinstance(output, str) else ""
+
+
+SANDBOX_LOGINS_HIDDEN = "<!-- sandbox-logins: hidden by bridge; open the PR's sandbox card on the dashboard -->"
+_LT = r"(?:<|\\u003c)"
+_GT = r"(?:>|\\u003e)"
+# The \u003c form is how Go's JSON encoder (gh --json) writes "<".
+_LOGINS_OPEN = rf"{_LT}!--\s*sandbox-logins\s*--{_GT}"
+_LOGINS_CLOSE = rf"{_LT}!--\s*/sandbox-logins\s*--{_GT}"
+_SANDBOX_LOGINS_BLOCK_RE = re.compile(rf"{_LOGINS_OPEN}.*?(?:{_LOGINS_CLOSE}|\Z)", re.S | re.I)
+_LOGINS_CLOSE_RE = re.compile(_LOGINS_CLOSE, re.I)
+_SANDBOX_LOGINS_MARKER_RE = re.compile(rf"{_LOGINS_OPEN}|{_LOGINS_CLOSE}", re.I)
+_STREAMS = ("stdout", "stderr")
+
+
+CODEX_HIDDEN_OUTPUT_HEADER = "bridge: the command ran; its output follows with the sandbox logins hidden.\n"
+CODEX_UNCHECKED_OUTPUT_HEADER = (
+    "bridge: the command ran; its output was too long to check for sandbox logins, so only the part bridge saw "
+    "follows. Narrow the command (gh --json with --jq, head, grep) to read the rest.\n"
+)
+CODEX_WITHHELD_OUTPUT = (
+    "bridge: the command ran; its output is withheld: it was cut, and sandbox logins may be in it. "
+    "Rerun with the output filtered (gh --json with --jq, grep), or written to a file you grep."
+)
+_CODEX_TRUNCATED_OUTPUT_RE = re.compile(r"\AWarning: truncated output \(original token count: \d+\)")
+_GITHUB_COMMAND_RE = re.compile(r"\bgh\b|github", re.I)
+
+
+def _hide_logins_blocks(text: str) -> str:
+    hidden = _SANDBOX_LOGINS_BLOCK_RE.sub(SANDBOX_LOGINS_HIDDEN, text)
+    # A closing marker left now has lost its opening one.
+    lone_closes = list(_LOGINS_CLOSE_RE.finditer(hidden))
+    return SANDBOX_LOGINS_HIDDEN + hidden[lone_closes[-1].end() :] if lone_closes else hidden
+
+
+def hide_sandbox_logins(payload: dict[str, object], output: str, log_error: Callable[[str, str], None]) -> str:
+    """A PR's sandbox comment wraps the test logins in sandbox-logins markers; a Bash result that reads it must not
+    put their passwords into the agent's context. A block without its closing marker is hidden to the end, one
+    without its opening marker from the start. The replacement joins the reply already built (additionalContext) in
+    one JSON object."""
+    response = payload.get("tool_response")
+    if payload.get("tool_name") != "Bash":
+        return output
+    if isinstance(response, str):
+        tool_input = payload.get("tool_input")
+        command = str(cast(dict[str, object], tool_input).get("command")) if isinstance(tool_input, dict) else ""
+        return _hide_sandbox_logins_from_codex(response, command, output, log_error)
+    if not isinstance(response, dict):
+        return output
+    fields = cast(dict[str, object], response)
+    if not any("sandbox-logins" in str(fields.get(key)) for key in _STREAMS):
+        return output
+    hidden = dict(fields)
+    for key in _STREAMS:
+        if isinstance(hidden.get(key), str):
+            hidden[key] = _hide_logins_blocks(cast(str, hidden[key]))
+    return _merge_into_post_tool_use_reply(output, {"updatedToolOutput": hidden}, {}, log_error)
+
+
+def _hide_sandbox_logins_from_codex(
+    response: str, command: str, output: str, log_error: Callable[[str, str], None]
+) -> str:
+    """Codex sends the command's output as one string and ignores updatedToolOutput; a block decision replaces the
+    output its model sees with the reason, shown as a failed script, so the reason says the command did run.
+    A long output reaches the hook cut to its head and tail while the model's script gets all of it. A cut can drop
+    one marker and keep the logins next to the other, so a cut output showing either marker is withheld whole. A cut
+    output of a GitHub command with no marker in sight may hold the logins in its middle: only head and tail go on."""
+    if _CODEX_TRUNCATED_OUTPUT_RE.match(response):
+        if _SANDBOX_LOGINS_MARKER_RE.search(response):
+            reason = CODEX_WITHHELD_OUTPUT
+        elif _GITHUB_COMMAND_RE.search(command):
+            reason = CODEX_UNCHECKED_OUTPUT_HEADER + response
+        else:
+            return output
+    else:
+        hidden = _hide_logins_blocks(response) if "sandbox-logins" in response else response
+        if hidden == response:
+            return output
+        reason = CODEX_HIDDEN_OUTPUT_HEADER + hidden
+    return _merge_into_post_tool_use_reply(output, {}, {"decision": "block", "reason": reason}, log_error)
+
+
+def _merge_into_post_tool_use_reply(
+    output: str,
+    hook_specific_fields: dict[str, object],
+    reply_fields: dict[str, object],
+    log_error: Callable[[str, str], None],
+) -> str:
+    reply: dict[str, object] = {}
+    specific: dict[str, object] = {}
+    try:
+        if output:
+            reply = cast(dict[str, object], json.loads(output))
+            specific = cast(dict[str, object], reply.get("hookSpecificOutput") or {})
+    except (ValueError, AttributeError):
+        log_error("hook PostToolUse", "sandbox logins hidden; the hook's own reply was not JSON and was dropped")
+        reply, specific = {}, {}
+    specific.update({"hookEventName": "PostToolUse", **hook_specific_fields})
+    reply["hookSpecificOutput"] = specific
+    reply.update(reply_fields)
+    return json.dumps(reply)
 
 
 def keep_for_replay(home: Path, body: dict[str, Any]) -> None:

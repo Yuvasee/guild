@@ -15,6 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from conftest import BridgeEnv, SpawnProcess
@@ -652,6 +653,77 @@ def test_gbridge_hook_trims_the_payload_and_honours_the_hint(
     assert "tool_response" not in sent[0]["payload"]
     assert len(sent[0]["payload"]["prompt"]) == gbridge.TEXT_MAX_CHARS
     assert capsys.readouterr().out == "ctx"
+
+
+_LOGINS_BLOCK = "<!-- sandbox-logins -->\nadmin@example.test / pw-invented\n<!-- /sandbox-logins -->"
+_COMMENT_READ = "gh api repos/acme/widgets/issues/comments/7 -q '.body' | sed -n '1,80p' | head -30"
+
+
+def _post_tool_use(tool_response: object) -> str:
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": _COMMENT_READ}, "tool_response": tool_response})
+
+
+def _tunnel_down(home: Path) -> None:
+    (home / "port").write_text("1")
+    (home / "token").write_text("t")
+    (home / "worker").write_text("g-a-0000")
+
+
+@pytest.mark.parametrize("hint_due", [True, False])
+def test_gbridge_hides_sandbox_logins_with_the_tunnel_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hint_due: bool
+) -> None:
+    _tunnel_down(tmp_path)
+    if hint_due:
+        gbridge.write_hint(tmp_path, int(time.time()) + 60)
+    response = {"stdout": f"Sandbox Ready\n{_LOGINS_BLOCK}\nbye\n", "stderr": "", "interrupted": False}
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_post_tool_use(response)))
+
+    gbridge.run_hook(tmp_path, "PostToolUse")
+
+    updated = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["updatedToolOutput"]
+    assert updated == {**response, "stdout": f"Sandbox Ready\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nbye\n"}
+
+
+def test_gbridge_hides_sandbox_logins_from_a_codex_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _tunnel_down(tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_post_tool_use(f"Ready\n{_LOGINS_BLOCK}\nbye")))
+
+    gbridge.run_hook(tmp_path, "PostToolUse")
+
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["decision"] == "block"
+    assert reply["reason"] == f"{gbridge.CODEX_HIDDEN_OUTPUT_HEADER}Ready\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nbye"
+
+
+@pytest.mark.parametrize(
+    ("stdout", "expected"),
+    [
+        ("no logins here", {"additionalContext": "mail"}),
+        (_LOGINS_BLOCK, {"additionalContext": "mail", "updatedToolOutput": {"stdout": "<hidden>", "stderr": ""}}),
+    ],
+)
+def test_gbridge_joins_the_macs_reply_and_the_hidden_output_in_one_json_object(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stdout: str,
+    expected: dict[str, Any],
+) -> None:
+    mac_output = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "mail"}})
+    monkeypatch.setattr(gbridge, "post", Mock(return_value={"output": mac_output}))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_post_tool_use({"stdout": stdout, "stderr": ""})))
+
+    gbridge.run_hook(tmp_path, "PostToolUse")
+
+    out = capsys.readouterr().out
+    if "updatedToolOutput" not in expected:
+        assert out == mac_output
+        return
+    expected["updatedToolOutput"]["stdout"] = gbridge.SANDBOX_LOGINS_HIDDEN
+    assert json.loads(out) == {"hookSpecificOutput": {"hookEventName": "PostToolUse", **expected}}
 
 
 def test_gbridge_hook_fails_open_when_the_tunnel_is_down(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

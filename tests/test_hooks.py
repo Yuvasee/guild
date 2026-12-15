@@ -15,7 +15,7 @@ import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess, wait_for
 from test_leads import Team
 
-from bridge import db, hooks
+from bridge import db, gbridge, hooks
 from bridge.config import Config, load_config
 from bridge.hooks import handle_hook
 from bridge.procinfo import process_age_us, process_start_ms
@@ -631,15 +631,19 @@ def _bash_payload(stdout: str, stderr: str = "") -> dict[str, object]:
     return {"tool_name": "Bash", "tool_input": {"command": "gh pr view 1 --comments"}, "tool_response": response}
 
 
+def _hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
+    return gbridge.hide_sandbox_logins(payload, output, Mock())
+
+
 def _read_updated_output(reply: str) -> dict[str, object]:
     return json.loads(reply)["hookSpecificOutput"]["updatedToolOutput"]
 
 
 def test_a_sandbox_logins_block_is_hidden_from_a_bash_result() -> None:
     body = f"Sandbox Ready\n{_LOGINS_OPEN}\nadmin@example.test / hunter2-invented\n{_LOGINS_CLOSE}\nbye\n"
-    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(body), ""))
+    updated = _read_updated_output(_hide_sandbox_logins(_bash_payload(body), ""))
     assert updated == {
-        "stdout": f"Sandbox Ready\n{hooks.SANDBOX_LOGINS_HIDDEN}\nbye\n",
+        "stdout": f"Sandbox Ready\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nbye\n",
         "stderr": "",
         "interrupted": False,
         "isImage": False,
@@ -649,21 +653,21 @@ def test_a_sandbox_logins_block_is_hidden_from_a_bash_result() -> None:
 def test_two_sandbox_logins_blocks_are_both_hidden() -> None:
     block = f"{_LOGINS_OPEN}\nuser / pw-one-invented\n{_LOGINS_CLOSE}"
     other = f"{_LOGINS_OPEN}\nuser / pw-two-invented\n{_LOGINS_CLOSE}"
-    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(f"a\n{block}\nb\n{other}\nc"), ""))
-    assert updated["stdout"] == f"a\n{hooks.SANDBOX_LOGINS_HIDDEN}\nb\n{hooks.SANDBOX_LOGINS_HIDDEN}\nc"
+    updated = _read_updated_output(_hide_sandbox_logins(_bash_payload(f"a\n{block}\nb\n{other}\nc"), ""))
+    assert updated["stdout"] == f"a\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nb\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nc"
 
 
 def test_an_unterminated_sandbox_logins_block_is_hidden_to_the_end() -> None:
     updated = _read_updated_output(
-        hooks.hide_sandbox_logins(_bash_payload("top\n", f"{_LOGINS_OPEN}\nuser / pw-invented\nmore"), "")
+        _hide_sandbox_logins(_bash_payload("top\n", f"{_LOGINS_OPEN}\nuser / pw-invented\nmore"), "")
     )
     assert updated["stdout"] == "top\n"
-    assert updated["stderr"] == hooks.SANDBOX_LOGINS_HIDDEN
+    assert updated["stderr"] == gbridge.SANDBOX_LOGINS_HIDDEN
 
 
 def test_a_bash_result_without_the_marker_is_left_alone_and_nothing_is_emitted() -> None:
-    assert hooks.hide_sandbox_logins(_bash_payload("just output"), "") == ""
-    assert hooks.hide_sandbox_logins(_bash_payload("just output"), '{"x": 1}') == '{"x": 1}'
+    assert _hide_sandbox_logins(_bash_payload("just output"), "") == ""
+    assert _hide_sandbox_logins(_bash_payload("just output"), '{"x": 1}') == '{"x": 1}'
 
 
 def _codex_bash_payload(output: str) -> dict[str, object]:
@@ -672,20 +676,21 @@ def _codex_bash_payload(output: str) -> dict[str, object]:
 
 def test_a_sandbox_logins_block_in_a_codex_result_is_hidden_by_a_block_decision() -> None:
     body = f"Sandbox Ready\n{_LOGINS_OPEN}\nadmin@example.test / hunter2-invented\n{_LOGINS_CLOSE}\nbye\n"
-    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(body), ""))
+    reply = json.loads(_hide_sandbox_logins(_codex_bash_payload(body), ""))
     assert reply["decision"] == "block"
-    assert reply["reason"] == f"{hooks.CODEX_HIDDEN_OUTPUT_HEADER}Sandbox Ready\n{hooks.SANDBOX_LOGINS_HIDDEN}\nbye\n"
+    hidden = f"Sandbox Ready\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nbye\n"
+    assert reply["reason"] == gbridge.CODEX_HIDDEN_OUTPUT_HEADER + hidden
     assert reply["hookSpecificOutput"] == {"hookEventName": "PostToolUse"}
 
 
 def test_a_codex_result_without_the_marker_is_left_alone() -> None:
-    assert hooks.hide_sandbox_logins(_codex_bash_payload("just output"), "") == ""
-    assert hooks.hide_sandbox_logins(_codex_bash_payload("just output"), '{"x": 1}') == '{"x": 1}'
+    assert _hide_sandbox_logins(_codex_bash_payload("just output"), "") == ""
+    assert _hide_sandbox_logins(_codex_bash_payload("just output"), '{"x": 1}') == '{"x": 1}'
 
 
 def test_the_codex_block_decision_keeps_the_additional_context() -> None:
     own = hooks.convert_context_to_hook_output("PostToolUse", "mail for you")
-    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), own))
+    reply = json.loads(_hide_sandbox_logins(_codex_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), own))
     assert reply["hookSpecificOutput"]["additionalContext"] == "mail for you"
     assert reply["decision"] == "block"
     assert "pw-invented" not in reply["reason"]
@@ -699,20 +704,20 @@ _CODEX_CUT = (
 
 
 def test_a_cut_codex_result_of_a_github_command_is_withheld_with_the_part_the_hook_saw() -> None:
-    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(_CODEX_CUT), ""))
+    reply = json.loads(_hide_sandbox_logins(_codex_bash_payload(_CODEX_CUT), ""))
     assert reply["decision"] == "block"
-    assert reply["reason"] == hooks.CODEX_UNCHECKED_OUTPUT_HEADER + _CODEX_CUT
+    assert reply["reason"] == gbridge.CODEX_UNCHECKED_OUTPUT_HEADER + _CODEX_CUT
 
 
 def test_a_cut_codex_result_of_another_command_is_left_alone() -> None:
     payload = {**_codex_bash_payload(_CODEX_CUT), "tool_input": {"command": "pytest -q"}}
-    assert hooks.hide_sandbox_logins(payload, "") == ""
+    assert _hide_sandbox_logins(payload, "") == ""
 
 
 def test_a_cut_codex_result_with_the_block_in_its_visible_part_is_withheld_whole() -> None:
     cut = f"{_CODEX_CUT}\n{_LOGINS_OPEN}\npw-invented\n{_LOGINS_CLOSE}"
-    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(cut), ""))
-    assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
+    reply = json.loads(_hide_sandbox_logins(_codex_bash_payload(cut), ""))
+    assert reply["reason"] == gbridge.CODEX_WITHHELD_OUTPUT
 
 
 def _go_escaped(marker: str) -> str:
@@ -723,45 +728,45 @@ def _go_escaped(marker: str) -> str:
 def test_a_cut_codex_result_showing_one_marker_is_withheld_whole(marker: str) -> None:
     cut = f"{_CODEX_CUT}\nuser / pw-invented\n{marker}\nend"
     payload = {**_codex_bash_payload(cut), "tool_input": {"command": "cat saved.txt"}}
-    reply = json.loads(hooks.hide_sandbox_logins(payload, ""))
+    reply = json.loads(_hide_sandbox_logins(payload, ""))
     assert reply["decision"] == "block"
-    assert reply["reason"] == hooks.CODEX_WITHHELD_OUTPUT
+    assert reply["reason"] == gbridge.CODEX_WITHHELD_OUTPUT
 
 
 def test_a_codex_result_with_only_a_closing_marker_is_hidden_from_the_start() -> None:
     body = f"user / pw-invented\n{_LOGINS_CLOSE}\nbye"
-    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(body), ""))
-    assert reply["reason"] == f"{hooks.CODEX_HIDDEN_OUTPUT_HEADER}{hooks.SANDBOX_LOGINS_HIDDEN}\nbye"
+    reply = json.loads(_hide_sandbox_logins(_codex_bash_payload(body), ""))
+    assert reply["reason"] == f"{gbridge.CODEX_HIDDEN_OUTPUT_HEADER}{gbridge.SANDBOX_LOGINS_HIDDEN}\nbye"
 
 
 def test_a_claude_result_with_only_a_closing_marker_is_hidden_from_the_start() -> None:
-    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(f"pw-invented\n{_LOGINS_CLOSE}\nok"), ""))
-    assert updated["stdout"] == f"{hooks.SANDBOX_LOGINS_HIDDEN}\nok"
+    updated = _read_updated_output(_hide_sandbox_logins(_bash_payload(f"pw-invented\n{_LOGINS_CLOSE}\nok"), ""))
+    assert updated["stdout"] == f"{gbridge.SANDBOX_LOGINS_HIDDEN}\nok"
 
 
 def test_closing_markers_that_lost_their_opening_one_hide_from_the_start_after_a_whole_block() -> None:
     body = f"{_LOGINS_OPEN}\npw-first\n{_LOGINS_CLOSE}\npw-second\n{_LOGINS_CLOSE}\npw-third\n{_LOGINS_CLOSE}\nbye"
-    reply = json.loads(hooks.hide_sandbox_logins(_codex_bash_payload(body), ""))
-    assert reply["reason"] == f"{hooks.CODEX_HIDDEN_OUTPUT_HEADER}{hooks.SANDBOX_LOGINS_HIDDEN}\nbye"
+    reply = json.loads(_hide_sandbox_logins(_codex_bash_payload(body), ""))
+    assert reply["reason"] == f"{gbridge.CODEX_HIDDEN_OUTPUT_HEADER}{gbridge.SANDBOX_LOGINS_HIDDEN}\nbye"
 
 
 def test_a_codex_result_that_only_mentions_sandbox_logins_passes_with_the_own_reply() -> None:
     own = hooks.convert_context_to_hook_output("PostToolUse", "mail")
     mention = "the hook hides sandbox-logins blocks"
-    assert hooks.hide_sandbox_logins(_codex_bash_payload(mention), own) == own
-    already_hidden = f"a\n{hooks.SANDBOX_LOGINS_HIDDEN}\nb"
-    assert hooks.hide_sandbox_logins(_codex_bash_payload(already_hidden), "") == ""
+    assert _hide_sandbox_logins(_codex_bash_payload(mention), own) == own
+    already_hidden = f"a\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nb"
+    assert _hide_sandbox_logins(_codex_bash_payload(already_hidden), "") == ""
 
 
 def test_a_claude_reply_has_no_block_decision() -> None:
-    reply = json.loads(hooks.hide_sandbox_logins(_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), ""))
+    reply = json.loads(_hide_sandbox_logins(_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), ""))
     assert "decision" not in reply
     assert "reason" not in reply
 
 
 def test_the_marker_in_another_tool_is_left_alone() -> None:
     payload = {**_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), "tool_name": "Read"}
-    assert hooks.hide_sandbox_logins(payload, "") == ""
+    assert _hide_sandbox_logins(payload, "") == ""
 
 
 @pytest.mark.parametrize("encoder", ["gh_api", "go_json"])
@@ -770,19 +775,19 @@ def test_the_json_escaped_form_of_a_sandbox_logins_block_is_hidden(encoder: str)
     escaped = json.dumps({"body": body})
     if encoder == "go_json":
         escaped = escaped.replace("<", "\\u003c").replace(">", "\\u003e")
-    updated = _read_updated_output(hooks.hide_sandbox_logins(_bash_payload(escaped), ""))
+    updated = _read_updated_output(_hide_sandbox_logins(_bash_payload(escaped), ""))
     assert "pw-invented" not in str(updated["stdout"])
-    shown = str(updated["stdout"]).replace(hooks.SANDBOX_LOGINS_HIDDEN, "X")
+    shown = str(updated["stdout"]).replace(gbridge.SANDBOX_LOGINS_HIDDEN, "X")
     assert json.loads(shown)["body"] == "Ready\nX\nend"
 
 
 def test_the_hidden_result_joins_the_additional_context_in_one_reply() -> None:
     own = hooks.convert_context_to_hook_output("PostToolUse", "mail for you")
-    reply = json.loads(hooks.hide_sandbox_logins(_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), own))
+    reply = json.loads(_hide_sandbox_logins(_bash_payload(f"{_LOGINS_OPEN}\npw-invented"), own))
     specific = reply["hookSpecificOutput"]
     assert specific["additionalContext"] == "mail for you"
     assert specific["hookEventName"] == "PostToolUse"
-    assert specific["updatedToolOutput"]["stdout"] == hooks.SANDBOX_LOGINS_HIDDEN
+    assert specific["updatedToolOutput"]["stdout"] == gbridge.SANDBOX_LOGINS_HIDDEN
 
 
 def test_run_hook_hides_sandbox_logins_in_a_post_tool_use_reply(
@@ -798,4 +803,4 @@ def test_run_hook_hides_sandbox_logins_in_a_post_tool_use_reply(
     hooks.run_hook("PostToolUse")
     specific = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
     assert specific["additionalContext"] == "mail"
-    assert specific["updatedToolOutput"]["stdout"] == hooks.SANDBOX_LOGINS_HIDDEN
+    assert specific["updatedToolOutput"]["stdout"] == gbridge.SANDBOX_LOGINS_HIDDEN

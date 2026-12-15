@@ -86,6 +86,7 @@ from bridge.feed import (
     spawn_typed_delivery,
     take_command_waiver,
 )
+from bridge.gbridge import hide_sandbox_logins
 from bridge.gh_quota import find_quota_refusal, is_quota_spending
 from bridge.gitinfo import GitInfo, read_git_info, read_repo_facts
 from bridge.guard import (
@@ -294,105 +295,10 @@ def run_hook(event: str) -> int:
         except Exception:
             log_error(f"hook {event}", traceback.format_exc())
     if event == "PostToolUse":
-        output = hide_sandbox_logins(payload, output)
+        output = hide_sandbox_logins(payload, output, log_error)
     if output:
         sys.stdout.write(output)
     return 0
-
-
-SANDBOX_LOGINS_HIDDEN = "<!-- sandbox-logins: hidden by bridge; open the PR's sandbox card on the dashboard -->"
-_LT = r"(?:<|\\u003c)"
-_GT = r"(?:>|\\u003e)"
-# The \u003c form is how Go's JSON encoder (gh --json) writes "<".
-_LOGINS_OPEN = rf"{_LT}!--\s*sandbox-logins\s*--{_GT}"
-_LOGINS_CLOSE = rf"{_LT}!--\s*/sandbox-logins\s*--{_GT}"
-_SANDBOX_LOGINS_BLOCK_RE = re.compile(rf"{_LOGINS_OPEN}.*?(?:{_LOGINS_CLOSE}|\Z)", re.S | re.I)
-_LOGINS_CLOSE_RE = re.compile(_LOGINS_CLOSE, re.I)
-_SANDBOX_LOGINS_MARKER_RE = re.compile(rf"{_LOGINS_OPEN}|{_LOGINS_CLOSE}", re.I)
-_STREAMS = ("stdout", "stderr")
-
-
-CODEX_HIDDEN_OUTPUT_HEADER = "bridge: the command ran; its output follows with the sandbox logins hidden.\n"
-CODEX_UNCHECKED_OUTPUT_HEADER = (
-    "bridge: the command ran; its output was too long to check for sandbox logins, so only the part bridge saw "
-    "follows. Narrow the command (gh --json with --jq, head, grep) to read the rest.\n"
-)
-CODEX_WITHHELD_OUTPUT = (
-    "bridge: the command ran; its output is withheld: it was cut, and sandbox logins may be in it. "
-    "Rerun with the output filtered (gh --json with --jq, grep), or written to a file you grep."
-)
-_CODEX_TRUNCATED_OUTPUT_RE = re.compile(r"\AWarning: truncated output \(original token count: \d+\)")
-_GITHUB_COMMAND_RE = re.compile(r"\bgh\b|github", re.I)
-
-
-def _hide_logins_blocks(text: str) -> str:
-    hidden = _SANDBOX_LOGINS_BLOCK_RE.sub(SANDBOX_LOGINS_HIDDEN, text)
-    # A closing marker left now has lost its opening one.
-    lone_closes = list(_LOGINS_CLOSE_RE.finditer(hidden))
-    return SANDBOX_LOGINS_HIDDEN + hidden[lone_closes[-1].end() :] if lone_closes else hidden
-
-
-def hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
-    """A PR's sandbox comment wraps the test logins in sandbox-logins markers; a Bash result that reads it must not
-    put their passwords into the agent's context. A block without its closing marker is hidden to the end, one
-    without its opening marker from the start. The replacement joins the reply already built (additionalContext) in
-    one JSON object."""
-    response = payload.get("tool_response")
-    if payload.get("tool_name") != "Bash":
-        return output
-    if isinstance(response, str):
-        tool_input = payload.get("tool_input")
-        command = str(cast(dict[str, object], tool_input).get("command")) if isinstance(tool_input, dict) else ""
-        return _hide_sandbox_logins_from_codex(response, command, output)
-    if not isinstance(response, dict):
-        return output
-    fields = cast(dict[str, object], response)
-    if not any("sandbox-logins" in str(fields.get(key)) for key in _STREAMS):
-        return output
-    hidden = dict(fields)
-    for key in _STREAMS:
-        if isinstance(hidden.get(key), str):
-            hidden[key] = _hide_logins_blocks(cast(str, hidden[key]))
-    return _merge_into_post_tool_use_reply(output, {"updatedToolOutput": hidden}, {})
-
-
-def _hide_sandbox_logins_from_codex(response: str, command: str, output: str) -> str:
-    """Codex sends the command's output as one string and ignores updatedToolOutput; a block decision replaces the
-    output its model sees with the reason, shown as a failed script, so the reason says the command did run.
-    A long output reaches the hook cut to its head and tail while the model's script gets all of it. A cut can drop
-    one marker and keep the logins next to the other, so a cut output showing either marker is withheld whole. A cut
-    output of a GitHub command with no marker in sight may hold the logins in its middle: only head and tail go on."""
-    if _CODEX_TRUNCATED_OUTPUT_RE.match(response):
-        if _SANDBOX_LOGINS_MARKER_RE.search(response):
-            reason = CODEX_WITHHELD_OUTPUT
-        elif _GITHUB_COMMAND_RE.search(command):
-            reason = CODEX_UNCHECKED_OUTPUT_HEADER + response
-        else:
-            return output
-    else:
-        hidden = _hide_logins_blocks(response) if "sandbox-logins" in response else response
-        if hidden == response:
-            return output
-        reason = CODEX_HIDDEN_OUTPUT_HEADER + hidden
-    return _merge_into_post_tool_use_reply(output, {}, {"decision": "block", "reason": reason})
-
-
-def _merge_into_post_tool_use_reply(
-    output: str, hook_specific_fields: dict[str, object], reply_fields: dict[str, object]
-) -> str:
-    reply: dict[str, object] = {}
-    specific: dict[str, object] = {}
-    try:
-        if output:
-            reply = cast(dict[str, object], json.loads(output))
-            specific = cast(dict[str, object], reply.get("hookSpecificOutput") or {})
-    except (ValueError, AttributeError):
-        log_error("hook PostToolUse", "sandbox logins hidden; the hook's own reply was not JSON and was dropped")
-        reply, specific = {}, {}
-    specific.update({"hookEventName": "PostToolUse", **hook_specific_fields})
-    reply["hookSpecificOutput"] = specific
-    reply.update(reply_fields)
-    return json.dumps(reply)
 
 
 def run_artifact_hook() -> int:
