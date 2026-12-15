@@ -1239,38 +1239,42 @@ def find_rerun_failed_refusal(
 ) -> str | None:
     """The configured message for a gh run rerun of failed jobs or one job in a repo of refusals. The repo is -R (a
     $NAME set earlier in the command read through), else GH_REPO, else the checkout's only GitHub remote; a repo it
-    cannot tell passes, as does a command that changes GH_REPO, GH_HOST or git's repo through its environment."""
+    cannot tell passes, as does a command that names GH_HOST, or GH_REPO or GIT_DIR when no -R is given."""
     messages = {repo.lower(): message for repo, message in refusals.items()}
     prefixes: list[list[str]] = []
     found = list_commands_with_directory(command, cwd, home, prefixes) if messages else []
     variables: dict[str, str] = {}
     for (words, directory, _), dropped in zip(found, prefixes, strict=True):
-        if not words:
-            variables |= {m[1]: m[2] for w in dropped if (m := _ASSIGNMENT_RE.fullmatch(w))}
+        if not words or words[0] == "export":
+            variables |= {m[1]: m[2] for w in dropped + words[1:] if (m := _ASSIGNMENT_RE.fullmatch(w))}
         if not words or os.path.basename(words[0]) != "gh" or _asks_help("gh", words[1:]):
             continue
         positional, options = _split_gh_args(words[1:])
-        failed = [(value or "true").lower() not in ("false", "f", "0") for name, value in options if name == "--failed"]
+        failed_values = [(v or "true").lower() not in ("false", "f", "0") for name, v in options if name == "--failed"]
         # -j and --job take the job id, the next word when not attached; gh reruns the whole run for an empty one.
         one_job = any(
             (name in ("-j", "--job") and value != "") or (name.startswith("-j") and len(name) > 2)
             for name, value in options
         )
-        if [word for _, word in positional[:2]] != ["run", "rerun"] or not (one_job or failed[-1:] == [True]):
+        if [word for _, word in positional[:2]] != ["run", "rerun"] or not (one_job or failed_values[-1:] == [True]):
             continue
-        assigned = [w.split("=", 1)[1] for w in dropped if w.startswith("GH_REPO=")]
-        moved = any(REPO_ENV_RE.match(w) and not w.startswith("GH_REPO=") for w in dropped)
-        if moved or "-C" in dropped or any(w.startswith("--chdir") for w in dropped):
-            continue
+        assigned_gh_repos = [w.split("=", 1)[1] for w in dropped if w.startswith("GH_REPO=")]
         repos = [value for name, value in options if name in ("-R", "--repo") and value]
-        repo = repos[-1] if repos else (assigned[-1] if assigned else env.get("GH_REPO")) or None
+        # An export, unset or prefix of these anywhere in the command may change what gh reads: no guess then.
+        repo_env_changed = any(REPO_ENV_RE.match(w) and not w.startswith("GH_REPO=") for w in dropped) or (
+            "GH_HOST" in command
+            or (not repos and not assigned_gh_repos and re.search(r"GH_REPO|GIT_DIR|GIT_WORK_TREE", command))
+        )
+        if repo_env_changed or "-C" in dropped or any(w.startswith("--chdir") for w in dropped):
+            continue
+        repo = repos[-1] if repos else (assigned_gh_repos[-1] if assigned_gh_repos else env.get("GH_REPO")) or None
         if repo and repo.startswith("$"):
             repo = variables.get(repo.lstrip("$").strip("{}"), repo)
-        if repo is None and ("GH_REPO" in command or directory is None):
+        if repo is None and directory is None:
             continue
         if repo is None and (facts := read_repo(directory or "")):
-            github = {remote for remote in facts.remotes.values() if remote}
-            repo = next(iter(github)) if len(github) == 1 else None
+            github_repos = {remote for remote in facts.remotes.values() if remote}
+            repo = next(iter(github_repos)) if len(github_repos) == 1 else None
         repo = (repo or "").lower().removeprefix("https://").removeprefix("github.com/").rstrip("/")
         if message := messages.get(repo):
             return message
