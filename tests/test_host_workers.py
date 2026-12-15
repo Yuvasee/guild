@@ -670,12 +670,12 @@ def _write_home_with_the_tunnel_down(home: Path) -> None:
     (home / "worker").write_text("g-a-0000")
 
 
-@pytest.mark.parametrize("hint_due", [True, False])
+@pytest.mark.parametrize("skipped_by_the_hint_gate", [True, False])
 def test_gbridge_hides_sandbox_logins_with_the_tunnel_down(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hint_due: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], skipped_by_the_hint_gate: bool
 ) -> None:
     _write_home_with_the_tunnel_down(tmp_path)
-    if hint_due:
+    if skipped_by_the_hint_gate:
         gbridge.write_hint(tmp_path, int(time.time()) + 60)
     response = {"stdout": f"Sandbox Ready\n{_LOGINS_BLOCK}\nbye\n", "stderr": "", "interrupted": False}
     monkeypatch.setattr(sys, "stdin", io.StringIO(_bash_payload_json(response)))
