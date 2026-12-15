@@ -656,14 +656,15 @@ def test_gbridge_hook_trims_the_payload_and_honours_the_hint(
 
 
 _LOGINS_BLOCK = "<!-- sandbox-logins -->\nadmin@example.test / pw-invented\n<!-- /sandbox-logins -->"
-_COMMENT_READ = "gh api repos/acme/widgets/issues/comments/7 -q '.body' | sed -n '1,80p' | head -30"
+_READ_COMMENT_COMMAND = "gh api repos/acme/widgets/issues/comments/7 -q '.body' | sed -n '1,80p' | head -30"
 
 
-def _post_tool_use(tool_response: object) -> str:
-    return json.dumps({"tool_name": "Bash", "tool_input": {"command": _COMMENT_READ}, "tool_response": tool_response})
+def _bash_payload_json(tool_response: object) -> str:
+    tool_input = {"command": _READ_COMMENT_COMMAND}
+    return json.dumps({"tool_name": "Bash", "tool_input": tool_input, "tool_response": tool_response})
 
 
-def _tunnel_down(home: Path) -> None:
+def _write_home_with_the_tunnel_down(home: Path) -> None:
     (home / "port").write_text("1")
     (home / "token").write_text("t")
     (home / "worker").write_text("g-a-0000")
@@ -673,11 +674,11 @@ def _tunnel_down(home: Path) -> None:
 def test_gbridge_hides_sandbox_logins_with_the_tunnel_down(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], hint_due: bool
 ) -> None:
-    _tunnel_down(tmp_path)
+    _write_home_with_the_tunnel_down(tmp_path)
     if hint_due:
         gbridge.write_hint(tmp_path, int(time.time()) + 60)
     response = {"stdout": f"Sandbox Ready\n{_LOGINS_BLOCK}\nbye\n", "stderr": "", "interrupted": False}
-    monkeypatch.setattr(sys, "stdin", io.StringIO(_post_tool_use(response)))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_bash_payload_json(response)))
 
     gbridge.run_hook(tmp_path, "PostToolUse")
 
@@ -691,12 +692,12 @@ def test_gbridge_run_alone_as_the_host_runs_it_hides_sandbox_logins(tmp_path: Pa
     shutil.copy(gbridge.__file__, script)
     home = tmp_path / "home"
     home.mkdir()
-    _tunnel_down(home)
+    _write_home_with_the_tunnel_down(home)
     response = {"stdout": f"Ready\n{_LOGINS_BLOCK}\n", "stderr": ""}
 
     done = subprocess.run(
         [sys.executable, "-I", "-S", str(script), "hook", "PostToolUse"],
-        input=_post_tool_use(response),
+        input=_bash_payload_json(response),
         capture_output=True,
         text=True,
         env={**os.environ, "GBRIDGE_DIR": str(home)},
@@ -711,8 +712,8 @@ def test_gbridge_run_alone_as_the_host_runs_it_hides_sandbox_logins(tmp_path: Pa
 def test_gbridge_hides_sandbox_logins_from_a_codex_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _tunnel_down(tmp_path)
-    monkeypatch.setattr(sys, "stdin", io.StringIO(_post_tool_use(f"Ready\n{_LOGINS_BLOCK}\nbye")))
+    _write_home_with_the_tunnel_down(tmp_path)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_bash_payload_json(f"Ready\n{_LOGINS_BLOCK}\nbye")))
 
     gbridge.run_hook(tmp_path, "PostToolUse")
 
@@ -737,7 +738,7 @@ def test_gbridge_joins_the_macs_reply_and_the_hidden_output_in_one_json_object(
 ) -> None:
     mac_output = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": "mail"}})
     monkeypatch.setattr(gbridge, "post", Mock(return_value={"output": mac_output}))
-    monkeypatch.setattr(sys, "stdin", io.StringIO(_post_tool_use({"stdout": stdout, "stderr": ""})))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(_bash_payload_json({"stdout": stdout, "stderr": ""})))
 
     gbridge.run_hook(tmp_path, "PostToolUse")
 
