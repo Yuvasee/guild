@@ -186,13 +186,18 @@ command it does not.
 chained in one command; empty, the default, marks none.
 
 `rerun_failed_refusals = { "acme/widgets" = "Rerun the whole run: ..." }` maps a repo to a refusal message. The
-guard then refuses `gh run rerun --failed`, `--job` or `-j` there with that message. It is for a repo whose CI must
-run whole, such as one that removes a shared resource when a run ends. The repo is read in `gh`'s order: `-R`, then
-`GH_REPO`, then the checkout's only GitHub remote after any `cd`. A `-R $NAME` reads a `NAME=` set earlier in the
-same command. Repo names match in any case. When the repo cannot be told, the rerun passes. One case is a checkout
-with two GitHub remotes. Another is a rerun inside `bash -c` or `ssh`. A command that names `GH_HOST` passes too, and
-so does one without `-R` that names `GIT_DIR` or `GIT_WORK_TREE`. On this Mac the session's own values of these count
-as well; a worker host does not send its session's values. Empty, the default, refuses nothing.
+guard then refuses `gh run rerun --failed`, `--job` or `-j` there with that message. Use it for a repo whose CI must
+always rerun whole. The repo is read in `gh`'s order: `-R`, then `GH_REPO`, then the checkout's only GitHub remote
+after any `cd`. A `-R $NAME` reads a `NAME=` set earlier in the same command. Repo names match in any case. When the
+repo cannot be told, the rerun passes:
+
+- a checkout with two GitHub remotes;
+- a command that names `GH_HOST`;
+- a command without `-R` that names `GH_REPO`, `GIT_DIR` or `GIT_WORK_TREE`, for example `export GH_REPO=...`;
+- on the Mac, a session that sets `GH_HOST`, or `GIT_DIR` or `GIT_WORK_TREE` with no `-R`. A worker host does not send
+  its session's environment.
+
+A rerun inside `bash -c` or `ssh` is not read at all. Empty, the default, refuses nothing.
 
 `secret_dirs = ["~/vault"]` names directories of secret files. The guard refuses a shell command that prints a file
 in one, under rule R1j: cat, less, more, head, tail, sed, awk, cut, xxd, od, strings and base64 with the file as an
