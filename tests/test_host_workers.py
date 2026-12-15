@@ -685,6 +685,29 @@ def test_gbridge_hides_sandbox_logins_with_the_tunnel_down(
     assert updated == {**response, "stdout": f"Sandbox Ready\n{gbridge.SANDBOX_LOGINS_HIDDEN}\nbye\n"}
 
 
+def test_gbridge_run_alone_as_the_host_runs_it_hides_sandbox_logins(tmp_path: Path) -> None:
+    """The host gets gbridge.py as one file with no bridge package: an import of bridge code fails only there."""
+    script = tmp_path / "gbridge"
+    shutil.copy(gbridge.__file__, script)
+    home = tmp_path / "home"
+    home.mkdir()
+    _tunnel_down(home)
+    response = {"stdout": f"Ready\n{_LOGINS_BLOCK}\n", "stderr": ""}
+
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", str(script), "hook", "PostToolUse"],
+        input=_post_tool_use(response),
+        capture_output=True,
+        text=True,
+        env={**os.environ, "GBRIDGE_DIR": str(home)},
+        cwd=home,
+        check=True,
+    )
+
+    updated = json.loads(done.stdout)["hookSpecificOutput"]["updatedToolOutput"]
+    assert updated["stdout"] == f"Ready\n{gbridge.SANDBOX_LOGINS_HIDDEN}\n"
+
+
 def test_gbridge_hides_sandbox_logins_from_a_codex_result(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
