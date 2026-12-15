@@ -49,7 +49,7 @@ _ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _REDIRECTION_RE = re.compile(r"(?:\d+|&)?(?:>>?|>\||<>?|>&|<&)(?!<)(.*)", re.DOTALL)
 _TIMEOUT_DURATION_RE = re.compile(r"\d+(?:\.\d+)?[smhd]?")
 # Variables that make git or gh act on another repo, config or program than the checkout's own.
-_REPO_ENV_RE = re.compile(
+REPO_ENV_RE = re.compile(
     r"^(GH_REPO|GH_HOST|GH_CONFIG_DIR|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_EXEC_PATH|GIT_CONFIG\w*"
     r"|HOME|XDG_CONFIG_HOME|PATH)="
 )
@@ -354,7 +354,7 @@ def map_command_to_targets(
             note(COMMAND, [*prefixes[index], *tokens])
             continue
         if not tokens:
-            if strict and any(_REPO_ENV_RE.match(w) for w in env):
+            if strict and any(REPO_ENV_RE.match(w) for w in env):
                 note(COMMAND, env)
             continue
         if strict and (joined_by in ("(", ")") or tokens[0] in SHELL_KEYWORDS):
@@ -616,7 +616,7 @@ def _read_strict_verdict(tokens: list[str], env: list[str], body: str, joined_by
         if not all(_HARMLESS_ENV_RE.match(w) for w in env):
             return "unread"
         return None if (_git_is_read(tokens[1:]) if head == "git" else _gh_is_read(tokens[1:])) else "unread"
-    if any(_REPO_ENV_RE.match(w) for w in (*env, *tokens)):
+    if any(REPO_ENV_RE.match(w) for w in (*env, *tokens)):
         return "unread"
     mentions = _mentions_trigger(" ".join([*env, *tokens, body]))
     if head in _INERT_COMMANDS:
@@ -1051,7 +1051,7 @@ def _git_targets(
     """The branches a git push updates, and whether config, options or environment the guard does not read may send it
     elsewhere: the Mac still checks those targets, a worker host refuses the push."""
     directory = cwd
-    unsure = any(_REPO_ENV_RE.match(w) for w in env)
+    unsure = any(REPO_ENV_RE.match(w) for w in env)
     i = 0
     while i < len(args) and args[i].startswith("-"):
         arg = args[i]
@@ -1931,7 +1931,7 @@ def _gh_pr_targets(
         or (selector is not None and _is_expanded(selector))
         or (repo is not None and _is_expanded(repo))
         # Another git dir or config makes gh read another checkout's remotes.
-        or (from_checkout and any(_REPO_ENV_RE.match(w) for w in env))
+        or (from_checkout and any(REPO_ENV_RE.match(w) for w in env))
         or ((from_checkout or not selector) and dir_hidden)
     )
     git = read_repo(cwd)

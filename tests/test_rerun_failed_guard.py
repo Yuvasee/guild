@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from bridge.config import load_config
+from bridge.config import Config, load_config
 from bridge.gbridge import may_need_guard
 from bridge.gitinfo import RepoFacts
-from bridge.hooks import find_rerun_failed_refusal
+from bridge.hooks import find_rerun_failed_refusal, find_rule_refusal
 from bridge.install import convert_event_to_command, list_guard_globs
 
 MESSAGE = "Rerun the whole run: CI removes the PR's preview at the end of a run."
@@ -35,6 +35,10 @@ def find_refusal(command: str, cwd: str | None = "/src/widgets", env: dict[str, 
         ("gh run rerun 123 --failed -R acme/widgets", "/src/gadgets"),
         ("gh run rerun 123 --repo=ACME/WIDGETS --failed", "/src/gadgets"),
         ("gh run rerun 123 -R github.com/acme/widgets --failed", None),
+        ("gh run rerun 123 -R https://github.com/acme/widgets/ --failed=false --failed", None),
+        ("gh run rerun 123 --failed -R GITHUB.COM/acme/widgets", None),
+        ("gh run rerun 123 --failed --repo= ", "/src/widgets"),
+        ("env | sort; gh run rerun 123 -j 456", "/src/widgets"),
         ("cd /src/widgets && gh run rerun 123 --failed", "/src/gadgets"),
         ("cd ../widgets; timeout 60 gh run rerun 123 --failed", "/src/gadgets"),
         ("GH_REPO=acme/widgets env gh run rerun 123 --failed", "/src/gadgets"),
@@ -52,6 +56,16 @@ def test_a_rerun_of_failed_jobs_in_a_listed_repo_is_refused_with_its_message(com
         "gh run rerun 123",
         "gh run rerun 123 --debug",
         "gh run rerun 123 --failed=false",
+        "gh run rerun 123 --failed --failed=false",
+        "env | sort; time; gh run rerun 123",
+        "gh run rerun 123 --job=",
+        "gh run rerun 123 --failed --help",
+        "gh -q.j api -X DELETE repos/acme/widgets/branches/main/protection",
+        "export GH_REPO=acme/gadgets; gh run rerun 123 --failed",
+        "GH_REPO= gh run rerun 123 --failed",
+        "GIT_DIR=/src/gadgets/.git gh run rerun 123 --failed",
+        "GH_HOST=ghe.example.com gh run rerun 123 --failed -R acme/widgets",
+        "env -C /src/gadgets gh run rerun 123 --failed",
         "gh run view 123 --job 456",
         "gh run view 123 --log-failed",
         "gh run rerun 123 --failed -R acme/gadgets",
@@ -72,6 +86,19 @@ def test_a_whole_rerun_another_repo_or_an_unknown_repo_passes(command: str) -> N
 def test_the_sessions_gh_repo_names_the_repo_before_the_checkout() -> None:
     assert find_refusal("gh run rerun 1 --failed", "/src/gadgets", {"GH_REPO": "acme/widgets"}) == MESSAGE
     assert find_refusal("gh run rerun 1 --failed", env={"GH_REPO": "acme/gadgets"}) is None
+
+
+def test_a_checkout_with_two_github_remotes_passes_since_gh_may_pick_either() -> None:
+    def read_fork(directory: str) -> RepoFacts:
+        return RepoFacts(directory, "main", {"origin": "acme/widgets", "upstream": "acme/gadgets"})
+
+    assert find_rerun_failed_refusal("gh run rerun 1 --failed", "/src/fork", REFUSALS, read_fork, {}) is None
+
+
+def test_the_admin_rule_still_reads_a_jq_filter_ending_in_j() -> None:
+    refusal = find_rule_refusal("gh -q.j api -X DELETE repos/acme/widgets/branches/main/protection", Config())
+
+    assert refusal is not None
 
 
 def test_outside_a_checkout_with_no_repo_named_it_passes() -> None:

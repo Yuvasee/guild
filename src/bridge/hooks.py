@@ -92,6 +92,7 @@ from bridge.guard import (
     CLOSE,
     MERGE,
     PUSH,
+    REPO_ENV_RE,
     SHELL_KEYWORDS,
     SSH_VALUE_OPTIONS,
     WRAPPED,
@@ -1199,9 +1200,9 @@ _RUN_WATCH = (
 # Options of gh, gh pr merge and gh run watch that take a value: the value is not read as a flag or a subcommand.
 _GH_VALUE_OPTIONS = frozenset({
     "-R", "--repo", "-t", "--subject", "-b", "--body", "-F", "--body-file", "--match-head-commit", "-A",
-    "--author-email", "-c", "--comment", "-i", "--interval", "-j", "--job",
+    "--author-email", "-c", "--comment", "-i", "--interval",
 })  # fmt: skip
-_GH_VALUE_LETTERS = frozenset("RtbFAcij")
+_GH_VALUE_LETTERS = frozenset("RtbFAci")
 
 
 def _map_gh_to_refusal(args: list[str], config: Config) -> str | None:
@@ -1237,32 +1238,41 @@ def find_rerun_failed_refusal(
     home: str | None = None,
 ) -> str | None:
     """The configured message for a gh run rerun of failed jobs or one job in a repo of refusals. The repo is -R (a
-    $NAME set earlier in the command read through), else GH_REPO, else the checkout's origin; a repo it cannot tell
-    passes."""
+    $NAME set earlier in the command read through), else GH_REPO, else the checkout's only GitHub remote; a repo it
+    cannot tell passes, as does a command that changes GH_REPO, GH_HOST or git's repo through its environment."""
     messages = {repo.lower(): message for repo, message in refusals.items()}
     prefixes: list[list[str]] = []
     found = list_commands_with_directory(command, cwd, home, prefixes) if messages else []
     variables: dict[str, str] = {}
     for (words, directory, _), dropped in zip(found, prefixes, strict=True):
         if not words:
-            variables |= dict(w.split("=", 1) for w in dropped if w.split("=", 1)[0].isidentifier())
-        if not words or os.path.basename(words[0]) != "gh":
+            variables |= {m[1]: m[2] for w in dropped if (m := _ASSIGNMENT_RE.fullmatch(w))}
+        if not words or os.path.basename(words[0]) != "gh" or _asks_help("gh", words[1:]):
             continue
         positional, options = _split_gh_args(words[1:])
-        partial = [
-            name for name, value in options
-            if name in ("-j", "--job") or (name == "--failed" and (value or "true").lower() not in ("false", "f", "0"))
-        ]  # fmt: skip
-        if [word for _, word in positional[:2]] != ["run", "rerun"] or not partial:
+        failed = [(value or "true").lower() not in ("false", "f", "0") for name, value in options if name == "--failed"]
+        # -j and --job take the job id, the next word when not attached; gh reruns the whole run for an empty one.
+        one_job = any(
+            (name in ("-j", "--job") and value != "") or (name.startswith("-j") and len(name) > 2)
+            for name, value in options
+        )
+        if [word for _, word in positional[:2]] != ["run", "rerun"] or not (one_job or failed[-1:] == [True]):
             continue
-        repos = [value or "" for name, value in options if name in ("-R", "--repo")]
         assigned = [w.split("=", 1)[1] for w in dropped if w.startswith("GH_REPO=")]
-        repo = repos[-1] if repos else assigned[-1] if assigned else env.get("GH_REPO")
+        moved = any(REPO_ENV_RE.match(w) and not w.startswith("GH_REPO=") for w in dropped)
+        if moved or "-C" in dropped or any(w.startswith("--chdir") for w in dropped):
+            continue
+        repos = [value for name, value in options if name in ("-R", "--repo") and value]
+        repo = repos[-1] if repos else (assigned[-1] if assigned else env.get("GH_REPO")) or None
         if repo and repo.startswith("$"):
             repo = variables.get(repo.lstrip("$").strip("{}"), repo)
-        if repo is None and directory is not None and (facts := read_repo(directory)):
-            repo = facts.repo
-        if message := messages.get((repo or "").removeprefix("https://").removeprefix("github.com/").lower()):
+        if repo is None and ("GH_REPO" in command or directory is None):
+            continue
+        if repo is None and (facts := read_repo(directory or "")):
+            github = {remote for remote in facts.remotes.values() if remote}
+            repo = next(iter(github)) if len(github) == 1 else None
+        repo = (repo or "").lower().removeprefix("https://").removeprefix("github.com/").rstrip("/")
+        if message := messages.get(repo):
             return message
     return None
 
