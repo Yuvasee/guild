@@ -8,7 +8,6 @@ Standard library only. Not named bridge: on Linux that is the network tool.
 import contextlib
 import fcntl
 import fnmatch
-import http.client
 import io
 import json
 import os
@@ -19,11 +18,8 @@ import signal
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
-import urllib.error
-import urllib.request
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -218,6 +214,8 @@ def send_write(home: Path, argv: list[str], stdin: str, request_id: str) -> int:
 
 def post_write(home: Path, argv: list[str], stdin: str, request_id: str, timeout: float) -> dict[str, Any]:
     """OSError when the command may not have run: no answer, a cut one, or bridge failing on the Mac."""
+    import http.client
+
     body = {"argv": argv, "stdin": stdin, "id": request_id}
     try:
         answer = post(home, "/cli", body, max(1.0, min(CLI_TIMEOUT_S, timeout)))
@@ -812,6 +810,8 @@ def read_empty_diffs(directory: str, branch: str) -> list[str]:
 def read_workflow_lint(home: Path, directory: str, branch: str) -> str:
     """bridge.workflow_lint on this host: actionlint's findings on the workflow files the branch changes that its base
     revisions do not have; "" when the Mac's key is off, none changed, actionlint is missing, slow or finds none new."""
+    import tarfile
+
     if not (home / ACTIONLINT_ON_FILE).exists():
         return ""
     listed = run_local_git(directory, "rev-list", "--boundary", branch, "--not", "--remotes")
@@ -868,6 +868,8 @@ def lint_tree(
 ) -> list[dict[str, object]] | str | None:
     """bridge.workflow_lint's copy: actionlint's findings on those of the paths the tree has, run in its .github
     folder beside an empty .git; actionlint's error when it fails, None without .github."""
+    import tarfile
+
     archive = subprocess.run(
         ["git", "-C", top, "archive", tree, ".github"],
         capture_output=True,
@@ -1301,6 +1303,9 @@ def replay_pending(home: Path) -> None:
 
 
 def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+    import urllib.error
+    import urllib.request
+
     port = (home / "port").read_text().strip()
     if not port.isdigit():
         raise OSError("no tunnel port yet")
