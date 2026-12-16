@@ -275,6 +275,7 @@ review_stale_drafts = true         # a draft GitHub saw no change to for 7 days 
 issue_stale_list = true            # the daily list also names your In Progress issues with no PR, no change for 7 days (default false)
 ask_stale_list = true              # the daily list also names asks with no note or state change for 3 days (default false)
 host_script_check = true           # a worker host sends the guard the shell scripts a command runs, to refuse one that pushes, merges, closes or contains 🤖 (default false)
+draft_on_owner_changes = true      # guild ask start on an ask that names an open ready PR marks it a draft again (default false)
 ask_spot_check = false             # the daily sample of asks leads verified, for the assistant to check again (default true)
 issue_no_project_recheck_minutes = 10     # ask Linear this soon again for a PR's issue seen with no project (0: six hours)
 review_owner_label = "owner-reviewed"     # label put on a PR once you press Publish; agents may not set it; empty is off

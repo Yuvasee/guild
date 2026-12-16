@@ -288,6 +288,8 @@ class Config:
     ask_stale_list: bool = False
     """The assistant's daily list also names every live ask with no note or state change for 3 days; it goes out from
     the review poll, which runs only with review_org and review_author set."""
+    draft_on_owner_changes: bool = False
+    """Starting an ask whose words name an open ready queue PR marks that PR a draft again."""
     ask_spot_check: bool = True
     """The assistant gets a daily random sample of the asks leads verified, to check again; false turns it off."""
     linear_require_project: bool = False
@@ -587,6 +589,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_stale_drafts=_bool(raw, "review_stale_drafts", defaults.review_stale_drafts),
         issue_stale_list=_bool(raw, "issue_stale_list", defaults.issue_stale_list),
         ask_stale_list=_bool(raw, "ask_stale_list", defaults.ask_stale_list),
+        draft_on_owner_changes=_bool(raw, "draft_on_owner_changes", defaults.draft_on_owner_changes),
         ask_spot_check=_bool(raw, "ask_spot_check", defaults.ask_spot_check),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
         pr_issue_in_title_or_branch=_bool(raw, "pr_issue_in_title_or_branch", defaults.pr_issue_in_title_or_branch),

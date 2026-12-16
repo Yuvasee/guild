@@ -46,6 +46,7 @@ from bridge.errors import UsageError
 from bridge.feed import spawn_typed_delivery
 from bridge.identity import current_party, ensure_current_instance
 from bridge.leads import LeadError, find_lead_on_surface, get_lead, is_assistant_surface, is_surface_locked
+from bridge.review_github import GitHubError, run_gh
 
 WORDS_SHOWN_CHARS = 100
 
@@ -230,7 +231,43 @@ def cmd_ask_start(args: argparse.Namespace, conn: sqlite3.Connection, config: Co
     with transaction(conn):
         ask = start_ask(conn, int(args.id), actor, now_ms())
     print(f"#{ask.id} in progress")
+    if config.draft_on_owner_changes:
+        draft_named_prs(conn, config, ask)
     return 0
+
+
+def draft_named_prs(conn: sqlite3.Connection, config: Config, ask: Ask) -> None:
+    """An ask that names a ready PR asks for more work on it: the PR is a draft again until that is done."""
+    short_names = config.pr_short_names.items()
+    rows = conn.execute("SELECT ref, repo, number, url FROM review_prs WHERE closed_at IS NULL AND draft = 0")
+    for row in rows.fetchall():
+        repo, number = str(row["repo"]), int(row["number"])
+        names = [repo, repo.partition("/")[2], *(short for short, full in short_names if full == repo)]
+        named = "|".join(map(re.escape, names))
+        written = rf"(?:(?<![\w./-])(?:{named})#|github\.com/{re.escape(repo)}/pull/){number}(?!\d)"
+        key = f"draft-ask:{ask.id}:{row['ref']}"
+        if not re.search(written, ask.words, re.IGNORECASE):
+            continue
+        if conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone():
+            continue
+        try:
+            run_gh(["pr", "ready", str(number), "-R", repo, "--undo"])
+        except GitHubError as exc:
+            print(
+                f"warning: {row['url']} was not marked draft ({exc}): gh pr ready {number} -R {repo} --undo",
+                file=sys.stderr,
+            )
+            continue
+        with transaction(conn):
+            conn.execute(
+                "INSERT OR IGNORE INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)", (key, now_ms())
+            )
+            # Until the next poll reads GitHub, no notice may call it ready.
+            conn.execute("UPDATE review_prs SET draft = 1 WHERE ref = ?", (row["ref"],))
+        print(
+            f"{row['url']} is back to draft: {config.owner_name} asked for changes. "
+            "Mark it ready again when they are done."
+        )
 
 
 def cmd_ask_note(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
