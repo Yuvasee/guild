@@ -548,6 +548,9 @@ def find_top_problems(body: DocBody) -> list[str]:
     return problems
 
 
+_REPLACED_SECTION_RE = re.compile(r"\s*(?:in short|user story)\b", re.IGNORECASE)
+
+
 def find_section_problems(headings: list[str]) -> list[str]:
     """Every doc has What else could break, Where to look and Checks; Tests, Reviews and Verified sit folded under
     Checks."""
@@ -556,6 +559,10 @@ def find_section_problems(headings: list[str]) -> list[str]:
         if _LOOSE_CHECK_RE.match(text):
             problems.append(
                 f"'{text}' is an h2; Tests, Reviews and Verified are h3s inside the folded '{CHECKS}' section"
+            )
+        if _REPLACED_SECTION_RE.match(text):
+            problems.append(
+                f"'{text}' is replaced by the first screen: For, Problem today, After, You decide, Size and risk"
             )
     if not any(_CLOSE_BREAK_RE.match(text) for text in headings):
         problems.append(f"it has no '{_CLOSE_BREAK}' h2: each other caller, reader or version the change touches")

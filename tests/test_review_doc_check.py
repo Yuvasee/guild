@@ -893,3 +893,11 @@ def test_the_verified_part_says_blind_reader_right_in_round_n() -> None:
     assert problems(make_doc()) == []
     (refused,) = problems(make_doc().replace(PASSED.encode(), b"<p>A reader read it.</p>"))
     assert refused.startswith("Checks does not say 'blind reader: right in round <n>'")
+
+
+def test_an_in_short_or_user_story_section_after_the_first_screen_is_refused() -> None:
+    for title in ("In short", "User story"):
+        mixed = make_doc(last=f"<h2>{title}</h2><p>Old summary.</p>")
+        assert [p for p in problems(mixed, files=FILES) if "replaced by the first screen" in p] == [
+            f"'{title}' is replaced by the first screen: For, Problem today, After, You decide, Size and risk"
+        ]
