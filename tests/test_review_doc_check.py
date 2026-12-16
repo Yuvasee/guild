@@ -580,12 +580,12 @@ def test_changes_outside_the_ui_paths_and_tests_need_no_screenshot() -> None:
     assert review_doc_check.find_screenshot_problems(page, None, (), []) == []
 
 
-def test_changed_files_that_cannot_be_read_refuse_the_doc_when_ui_paths_are_set() -> None:
+def test_changed_files_that_cannot_be_read_are_reported_when_ui_paths_are_set() -> None:
     page = make_doc().decode()
     unreadable: list[list[str] | None] = [None, []]
     for changed in unreadable:
         (refused,) = review_doc_check.find_screenshot_problems(page, changed, UI, ["shot.png"])
-        assert "changed files cannot be read" in refused and "once the PR has its review worktree" in refused
+        assert "changed files cannot be read" in refused
 
 
 SANDBOX = "https://pr-12.sandbox.example.com/"
@@ -647,7 +647,7 @@ def test_tests_stories_snapshots_and_under_100_ui_lines_need_no_sandbox() -> Non
     assert find_sandbox(page, {"web/app/Button.tsx": 99, "web/b.snap": 99}) == []
 
 
-def test_line_counts_that_cannot_be_read_refuse_the_doc_when_ui_paths_are_set() -> None:
+def test_line_counts_that_cannot_be_read_are_reported_when_ui_paths_are_set() -> None:
     (refused,) = find_sandbox(make_doc().decode(), None)
     assert "line counts cannot be read" in refused
     assert review_doc_check.find_sandbox_problems(make_doc().decode(), None, (), ()) == []
@@ -718,8 +718,9 @@ def test_registration_refuses_a_doc_without_a_screenshot_when_the_pr_changes_ui(
         register_doc(conn, config, REF, source, NOW)
     with transaction(conn):
         conn.execute("UPDATE review_prs SET wt_path = ''")
-    with pytest.raises(DocError, match="changed files cannot be read"), transaction(conn):
-        register_doc(conn, config, REF, source, NOW)
+    with transaction(conn):
+        _, unchecked = register_doc(conn, config, REF, source, NOW)
+    assert "changed files cannot be read" in unchecked[0]
 
 
 def test_a_pr_with_no_review_worktree_is_checked_from_the_paths_the_queue_holds(
@@ -731,18 +732,18 @@ def test_a_pr_with_no_review_worktree_is_checked_from_the_paths_the_queue_holds(
     source = tmp_path / "doc.html"
     source.write_bytes(make_doc())
 
-    def register_with_files(files: str) -> None:
+    def register_with_files(files: str) -> list[str]:
         with transaction(conn):
             conn.execute("UPDATE review_prs SET wt_path = '', files = ?", (files,))
-            register_doc(conn, config, REF, source, NOW)
+            return register_doc(conn, config, REF, source, NOW)[1]
 
     register_with_files('[".github/workflows/ci.yml", "tests/test_run.py"]')
     with pytest.raises(DocError, match="has no screenshot"):
         register_with_files('["src/app/run.py"]')
     source.write_bytes(make_doc().replace(b"</body>", SHOT.encode() + b"</body>"))
     (tmp_path / "shot.png").write_bytes(b"\x89PNG-bytes")
-    with pytest.raises(DocError, match="line counts cannot be read"):
-        register_with_files('["src/app/run.py"]')
+    (unchecked,) = register_with_files('["src/app/run.py"]')
+    assert "line counts cannot be read" in unchecked
 
 
 def test_svg_text_under_14px_is_flagged_by_the_rule_or_element_that_sets_it_and_14px_passes() -> None:

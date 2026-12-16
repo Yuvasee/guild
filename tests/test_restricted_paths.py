@@ -408,6 +408,21 @@ UNREAD_CREATE = (
 )
 
 
+def test_a_repo_that_never_had_a_closed_area_may_commit_and_open_a_pr_in_one_command(
+    tmp_path: Path, checkout: Path
+) -> None:
+    conn = connect(tmp_path / "t.db")
+    closed = RestrictedPath(path="elsewhere/", label="Elsewhere", owner="Zed", refusal="closed")
+    config = replace(CLOSED_CONFIG, restricted_paths=(closed,))
+    command = "git commit -qm x --allow-empty && gh pr create -t Round -b x"
+
+    subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", "git@github.com:Org/app.git"], check=True)
+    for allowed in (command, command.replace("gh pr create", "gh pr create -R org/app")):
+        assert find_restricted_path_refusal(conn, config, allowed, str(checkout), "c", None) is None, allowed
+    for refused in (command.replace("gh pr create", "gh pr create -R Org/other"), f"cd {tmp_path} && {command}"):
+        assert find_restricted_path_refusal(conn, config, refused, str(checkout), "c", None) == CHANGED_CREATE
+
+
 def test_a_host_create_is_judged_for_closed_areas_by_its_gbridges_files(tmp_path: Path) -> None:
     conn = connect(tmp_path / "t.db")
     facts = RepoFacts("/home/dev/app", "dev/x", {"origin": "Org/app"})

@@ -1076,9 +1076,9 @@ def register_doc(
     ref: str,
     source: Path,
     now: int,
-) -> bytes:
+) -> tuple[bytes, list[str]]:
     """Copied in, so the page serves what was registered and never follows a path it was handed later. A new doc starts
-    the update requests and the assistant's notice over. Returns the page as registered."""
+    the update requests and the assistant's notice over. Returns the page as registered and what was not checked."""
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (ref,)).fetchone()
     if row is None:
         raise DocError(f"{ref} is not in the queue")
@@ -1099,18 +1099,17 @@ def register_doc(
     )
     wt = Path(str(row["wt_path"])) if row["wt_path"] else None
     images = list_doc_images(text, source.parent)
-    problems.extend(
-        find_change_problems(
-            text,
-            images,
-            wt,
-            str(row["base"]),
-            commit,
-            config.review_ui_paths,
-            config.review_generated_files,
-            json.loads(str(row["files"] or "[]")),
-        )
+    change_problems, unchecked = find_change_problems(
+        text,
+        images,
+        wt,
+        str(row["base"]),
+        commit,
+        config.review_ui_paths,
+        config.review_generated_files,
+        json.loads(str(row["files"] or "[]")),
     )
+    problems.extend(change_problems)
     own_repo, _, number = ref.removeprefix("pr:").rpartition("#")
     if number.isdigit():
         problems.extend(find_other_pr_problems(text, int(number), own_repo))
@@ -1141,7 +1140,7 @@ def register_doc(
             ref,
         ),
     )
-    return page
+    return page, unchecked
 
 
 def warn_lost_fixes(conn: sqlite3.Connection, ref: str, page: bytes) -> list[str]:

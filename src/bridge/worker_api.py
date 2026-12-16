@@ -114,10 +114,6 @@ def map_json_to_host_checkouts(raw: object, git: object, cwd: str) -> list[HostC
         if isinstance(directory, str) and isinstance(real_root, str) and directory and real_root:
             diffs = data.get("empty_diffs")
             empty = tuple(d for d in cast(list[object], diffs) if isinstance(d, str)) if isinstance(diffs, list) else ()
-            dirty = data.get("dirty")
-            listed = (
-                tuple(d for d in cast(list[object], dirty) if isinstance(d, str)) if isinstance(dirty, list) else None
-            )
             raw_changed = data.get("changed_files")
             changed = (
                 tuple(f for f in cast(list[object], raw_changed) if isinstance(f, str))
@@ -126,7 +122,7 @@ def map_json_to_host_checkouts(raw: object, git: object, cwd: str) -> list[HostC
             )
             lint = data.get("workflow_lint")
             found.append(
-                HostCheckout(directory, facts, real_root, empty, listed, changed, lint if isinstance(lint, str) else "")
+                HostCheckout(directory, facts, real_root, empty, changed, lint if isinstance(lint, str) else "")
             )
     return found
 

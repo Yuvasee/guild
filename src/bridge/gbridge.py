@@ -105,7 +105,6 @@ LINEAR_ISSUE_TOOLS = ("mcp__claude_ai_Linear__save_issue",)
 _FORCED_SWITCH_RE = re.compile(
     r"\bgit\b[^;&|\n]*?\b(?:checkout|switch)\b[^;&|\n]*?\s(?:-[BC]|--force-create)[\s=]+([^\s;&|()]+)"
 )
-_OVERWRITE_RE = re.compile(r"\bgit\b.*\b(?:checkout|restore)\b", re.S)
 _OTHER_WORKTREES_RE = re.compile(r"\bgit\b[^;&|\n]*?\b(?:checkout|switch)\b[^;&|\n]*?\s--ignore-other-worktrees\b")
 _COMMIT_RE = re.compile(r"\bgit\b[^;&|\n]*?\scommit\b")
 LOCAL_GIT_TIMEOUT_S = 3
@@ -767,10 +766,6 @@ def read_guard_checkouts(
             plain = _QUOTING_RE.sub("", command.replace("\\\n", ""))
             if PR_CREATE_RE.search(plain) and (changed := read_changed_files(directory)) is not None:
                 entry["changed_files"] = changed
-            if _OVERWRITE_RE.search(command):
-                done = run_local_git(directory, "status", "--porcelain", "--untracked-files=no")
-                if done is not None and done.returncode == 0:
-                    entry["dirty"] = [line[3:] for line in done.stdout.splitlines()[:5]]
             found.append(entry)
     return found
 

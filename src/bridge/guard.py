@@ -205,8 +205,6 @@ class HostCheckout:
     """facts.repo_root with symlinks resolved on the host."""
     empty_diffs: tuple[str, ...] = ()
     """For a push command: raw diffs of the empty files the checkout's branch adds, per remote commit it builds on."""
-    dirty: tuple[str, ...] | None = None
-    """For a git checkout or restore: up to 5 tracked files with uncommitted changes, () if clean, None if unread."""
     changed_files: tuple[str, ...] | None = None
     """For a gh pr create: the files a PR from it would change since the default branch; None if unread."""
     workflow_lint: str = ""
@@ -239,10 +237,6 @@ class HostRepoReader:
             if _is_under(checkout.facts.repo_root, roots) and _is_under(checkout.real_root, roots):
                 return checkout.facts
         return None
-
-    def read_dirty(self, directory: str) -> tuple[str, ...] | None:
-        checkout = self._find_checkout(directory)
-        return checkout.dirty if checkout else None
 
     def read_changed_files(self, directory: str) -> tuple[str, ...] | None:
         checkout = self._find_checkout(directory)

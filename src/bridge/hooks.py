@@ -38,7 +38,7 @@ from bridge.board import (
 from bridge.claims import take_expired_claim_reminder
 from bridge.claude import read_session_file
 from bridge.codex import CODEX_INTERRUPT, is_nested_codex_hook, map_transcript_to_agent
-from bridge.codex_reads import find_codex_read_refusal, find_overwrite_refusal
+from bridge.codex_reads import find_codex_read_refusal
 from bridge.command_rules import (
     CONFIRM_ENV,
     MIN_REASON_WORDS,
@@ -71,7 +71,7 @@ from bridge.compaction import (
     reset_after_compaction,
     take_phase,
 )
-from bridge.config import Config, db_path, load_config
+from bridge.config import Config, db_path, load_config, state_dir
 from bridge.db import HOOK_BUSY_TIMEOUT_MS, HOOK_RETRY_BUSY_TIMEOUT_MS, connect, now_ms, transaction
 from bridge.entry import import_modules
 from bridge.errlog import log_error, log_slow
@@ -161,7 +161,7 @@ from bridge.registry import (
     set_start_source,
     take_english_name_nudge,
 )
-from bridge.secret_files import find_secret_read_refusal
+from bridge.secret_files import find_secret_read_refusal, prints_no_value, reads_only_example_files
 from bridge.start_context import (
     KEEP_COMMAND,
     UNREADABLE_START_LINE,
@@ -332,6 +332,11 @@ _XARGS_VALUE_OPTIONS = frozenset({"-n", "-L", "-I", "-P", "-s", "-d", "-E", "-a"
 CARD_ANSWER_REFUSAL = "bridge: only the owner answers their cards, on the dashboard."
 # Read from the raw text: a mistake-stopper for the plain routes, not a parser a deliberate dodge cannot get past.
 _CARD_ANSWER_URL_RE = re.compile(r"/api/items/[^/\s]+/(?:answer|reply)\b")
+_LIVE_STATE_RE = re.compile(
+    r"\.local/state/bridge(?![\w.-])|BRIDGE_STATE_DIR\b|\bdb_path\(\)"
+    # A database given as a bare variable may be the live one.
+    r"|\bsqlite3\s+(?:-\S+\s+)*[\"']?\$\{?\w+\}?[\"']?(?!\S)"
+)
 _CARD_WRITE_SQL_RE = re.compile(r"\b(?:update|into|delete\s+from)\s+user_items\b", re.I)
 
 
@@ -342,9 +347,15 @@ _SCRIPT_PROGRAM_RE = re.compile(r"python[\d.]*|node(?:js)?")
 
 def is_card_answer(command: str) -> bool:
     """An HTTP client (curl, wget, httpie, python or node with a request library in -c/-e) posting to a card's answer
-    or reply route, or a hand write of the cards' table, would arm a production waiver the owner never gave. Text that
-    only names the route (a heredoc, an echo, a comment) is data."""
-    return _runs_card_route_client(command) or ("sqlite3" in command and bool(_CARD_WRITE_SQL_RE.search(command)))
+    or reply route, or a hand write of the cards' table in bridge's own database, would arm a production waiver the
+    owner never gave. Text that only names the route (a heredoc, an echo, a comment) is data."""
+    return _runs_card_route_client(command) or (
+        "sqlite3" in command and bool(_CARD_WRITE_SQL_RE.search(command)) and _names_live_db(command)
+    )
+
+
+def _names_live_db(command: str) -> bool:
+    return bool(_LIVE_STATE_RE.search(command)) or str(state_dir()) in command
 
 
 def _runs_card_route_client(command: str, depth: int = 0) -> bool:
@@ -957,6 +968,8 @@ def _find_matched_pattern(rule: CommandRule, words: list[str], config: Config, a
         ):
             break
     else:
+        return None
+    if rule.id == "R1j" and (prints_no_value(program, words[1:]) or reads_only_example_files(words[1:])):
         return None
     if rule.context != "prod":
         return pattern
@@ -2124,7 +2137,6 @@ def find_text_denial(
         or (find_kept_sandbox_refusal(conn, config, command) if conn else None)
         or find_unnamed_cluster_refusal(command)
         or (find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd()) if local else None)
-        or find_overwrite_refusal(command, _str(payload, "cwd") or os.getcwd(), host_checkout)
         or (find_mac_suite_refusal(conn, config, command, _str(payload, "session_id"), env or {}) if local else None)
         or (map_titles_to_denial(titles) if (titles := find_prefixed_titles(command)) else None)
         or (PR_BODY_RULE if find_prefixed_pr_body(command, cwd, read_files=local) else None)

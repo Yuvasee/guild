@@ -24,7 +24,7 @@ from bridge.backport import is_backport_base
 from bridge.colleague_comments import SUBSTANTIVE, list_unhandled_colleague_comments
 from bridge.config import Config
 from bridge.domains import find_issue_keys
-from bridge.gitinfo import RepoFacts, read_repo_facts
+from bridge.gitinfo import RepoFacts, read_git_info, read_repo_facts
 from bridge.guard import SHELL_KEYWORDS, SHELLS, HostRepoReader, RepoReader, segment_command
 from bridge.refs import names_issue, needs_issue
 from bridge.restricted import (
@@ -640,7 +640,7 @@ def _check_pr_restricted(
     branch = facts.branch if facts and not call.branch_moved else None
     files: list[str] = []
     if positional[1] != "edit":
-        closed_areas = any(r.refusal for r in config.restricted_paths)
+        closed_areas = _may_change_closed_area(config, call, values)
         if call.files_changed and closed_areas:
             return f"bridge: {_CHANGED_CREATE}"
         listed = _list_create_files(call, values, facts, read_repo, command, deadline)
@@ -690,6 +690,35 @@ _UNREAD_BODY_HINT = (
     "This command's body could not be read here (a $ or backtick in it, or a file on a worker host): give it as a "
     "plain --body."
 )
+
+
+CLOSED_PATH_TIMEOUT_S = 2
+
+
+def _may_change_closed_area(config: Config, call: _GhCall, values: dict[str, list[str]]) -> bool:
+    """False only where the create's own repo neither has nor ever had a closed path; another repo it names, or a
+    directory that is no git checkout here (a worker host's), may have one."""
+    paths = [r.path for r in config.restricted_paths if r.refusal]
+    if not paths or not call.directory:
+        return bool(paths)
+    info = read_git_info(os.path.realpath(call.directory))
+    if info is None or any(os.path.exists(os.path.join(info.repo_root, p)) for p in paths):
+        return True
+    named = values.get("repo") or [v for v in [call.env.get("GH_REPO")] if v]
+    if named and (info.repo is None or (_read_repo(named, None) or "").lower() != info.repo.lower()):
+        return True
+    try:
+        listed = subprocess.run(
+            ["git", "-C", call.directory, "rev-list", "-1", "--all", "--", *(f":(top){p}" for p in paths)],
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=CLOSED_PATH_TIMEOUT_S,
+            check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return bool(listed.stdout.strip())
 
 
 def _list_create_files(

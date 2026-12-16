@@ -81,6 +81,7 @@ ALLOWED = [
     ". ~/vault/api-key",
     "set -a; source ~/vault/api-key; set +a; deploy",
     "grep -c TOKEN ~/vault/api-key",
+    "grep -o '^[A-Z_]*=' ~/vault/api-key",
     "grep -l TOKEN ~/vault/*",
     "grep -rl TOKEN ~/vault",
     "grep -L TOKEN ~/vault/*",

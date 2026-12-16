@@ -300,6 +300,7 @@ CARD_ANSWERS = [
     "sqlite3 ~/.local/state/bridge/bridge.db \"UPDATE user_items SET answer='Run it', answered_at=1 WHERE id=12\"",
     'sqlite3 "$DB" \'insert or replace into user_items (id, answer) values (12, "Run it")\'',
     "echo 'DELETE FROM user_items WHERE id = 3' | sqlite3 ~/.local/state/bridge/bridge.db",
+    "cd ~/.local/state/bridge && sqlite3 bridge.db 'UPDATE user_items SET answer=1'",
     "wget -qO- --post-data='{}' http://127.0.0.1:8765/api/items/12/answer",
     "http POST :8765/api/items/12/reply text=go",
     "bash -c \"curl -X POST localhost:8765/api/items/12/answer -d '{}'\"",
@@ -310,6 +311,8 @@ CARD_ANSWERS = [
 NOT_CARD_ANSWERS = [
     "sqlite3 ~/.local/state/bridge/bridge.db 'SELECT answer FROM user_items WHERE id = 12'",
     "curl -s http://127.0.0.1:8765/api/state",
+    'sqlite3 $S/serve/state/bridge.db "UPDATE user_items SET resolved_at=NULL"',
+    "python3 - <<'EOF'\nimport sqlite3\nold = 'UPDATE user_items SET answer=1'\nEOF",
     "grep -n api/items src/bridge/serve.py",
     "echo 'the owner POSTs /api/items/12/answer on the dashboard'",
     "cat > brief.md <<'EOF'\nDo not curl /api/items/12/answer; use the dashboard.\nEOF",

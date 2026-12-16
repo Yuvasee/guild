@@ -1,6 +1,7 @@
 """Rule R1j for the files in the config's secret_dirs, whose names need not say they hold secrets."""
 
 import os
+import re
 import shlex
 
 from bridge.command_rules import RULE_REFUSED, load_command_rules
@@ -15,6 +16,10 @@ _SEARCH_PROGRAMS = {"grep": "clLq", "rg": "clq"}
 _SILENT_LONG_FLAGS = frozenset({
     "--count", "--count-matches", "--files-with-matches", "--files-without-match", "--quiet", "--silent",
 })  # fmt: skip
+_KEY_NAME_RE = re.compile(r"\^(?:(?:\[(?:A-Z|0-9|_)+\]|[A-Z0-9_])(?:\*|\+|\\\+)?)+=")
+"""A grep pattern that matches a line's start up to its =, in capitals only: a base64 line of a key file in the same
+directory is not one."""
+_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 _SEARCH_VALUE_LETTERS = frozenset("efmABCgt")
 
 
@@ -48,7 +53,7 @@ def _find_secret_print_refusal(
             if found := _find_secret_print_refusal(args[args.index("-c") + 1], secret_dirs, directory, home, depth + 1):
                 return found
             continue
-        if program in _SEARCH_PROGRAMS and _prints_nothing(args, _SEARCH_PROGRAMS[program]):
+        if program in _SEARCH_PROGRAMS and prints_no_value(program, args):
             continue
         if program not in (*_PRINTING_PROGRAMS, *_SEARCH_PROGRAMS, "tee"):
             continue
@@ -63,6 +68,42 @@ def _find_secret_print_refusal(
 def _map_path_to_refusal(path: str) -> str:
     says = next(rule.says for rule in load_command_rules() if rule.id == "R1j")
     return RULE_REFUSED.format(id="R1j", says=f"{says} {_SECRET_DIR_HINT.format(path=path)}")
+
+
+def prints_no_value(program: str, args: list[str]) -> bool:
+    """A search that prints no matched line (-c, -l, -q), or only the key names of a KEY=value file (-o '^[A-Z_]*=')."""
+    return program in _SEARCH_PROGRAMS and (_prints_nothing(args, _SEARCH_PROGRAMS[program]) or _prints_key_names(args))
+
+
+def reads_only_example_files(args: list[str]) -> bool:
+    """Every .env or credentials file named is a committed sample of one, such as .env.example."""
+    names = [os.path.basename(a) for a in args]
+    secrets = [n for n in names if n.startswith(".env") or n.endswith(("credentials", "credentials.json"))]
+    return bool(secrets) and all(n.endswith(_EXAMPLE_SUFFIXES) for n in secrets)
+
+
+def _prints_key_names(args: list[str]) -> bool:
+    """Only the flags listed pass: -v, -i, -r (rg's replace) and context lines would print more than the match."""
+    letters: set[str] = set()
+    patterns: list[str] = []
+    positional: list[str] = []
+    words = iter(args)
+    for arg in words:
+        if arg.startswith("--"):
+            if arg not in ("--only-matching", "--no-filename", "--"):
+                return False
+            letters.add("o" if arg == "--only-matching" else "h")
+        elif arg.startswith("-") and len(arg) > 1:
+            flags, taken, value = arg[1:].partition("e")
+            if set(flags) - set("oEhHns"):
+                return False
+            letters |= set(flags)
+            if taken:
+                patterns.append(value or next(words, ""))
+        else:
+            positional.append(arg)
+    patterns = patterns or positional[:1]
+    return "o" in letters and bool(patterns) and all(_KEY_NAME_RE.fullmatch(p) for p in patterns)
 
 
 def _prints_nothing(args: list[str], silent_letters: str) -> bool:

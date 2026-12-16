@@ -1046,11 +1046,12 @@ def find_change_problems(
     ui_paths: tuple[str, ...],
     generated_files: tuple[str, ...],
     queue_files: list[str] | None = None,
-) -> list[str]:
+) -> tuple[list[str], list[str]]:
     """What registration checks against the PR's changed files in `worktree`: the screenshots and the sandbox link a
     UI change needs. `images` are the doc's image files beside it (list_doc_images). A PR under the large size gets no
     worktree, so `queue_files`, the paths the queue read from GitHub, stand in: they show a change has no UI file, but
-    no line counts, so a UI file still refuses."""
+    no line counts. Returns (problems, warnings): what git could not read leaves a warning, as no edit of the doc would
+    change it."""
     changed = list_changed_files(worktree, base, commit) if worktree else None
     shots = [name for name in images if Path(name).suffix.lower() in RASTER_SUFFIXES]
     counts = count_changed_lines(worktree, base, commit) if worktree and ui_paths else None
@@ -1058,8 +1059,10 @@ def find_change_problems(
         changed = queue_files
         if not any(_is_counted_ui_file(path, ui_paths) for path in queue_files):
             counts = {}
-    problems = find_screenshot_problems(page, changed, ui_paths, shots)
-    return problems + find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
+    found = find_screenshot_problems(page, changed, ui_paths, shots)
+    found += find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
+    unread = (_UNREAD_FILES, _UNREAD_LINE_COUNTS)
+    return [p for p in found if p not in unread], [p for p in found if p in unread]
 
 
 def read_install_config() -> dict[str, object] | str:
@@ -1093,6 +1096,12 @@ def read_install_ui_settings(raw: dict[str, object] | str) -> tuple[tuple[str, .
     return settings[0], settings[1]
 
 
+_UNREAD_LINE_COUNTS = (
+    "the PR's changed line counts cannot be read, so the sandbox link a big UI change needs was not checked"
+)
+_UNREAD_FILES = "the PR's changed files cannot be read, so the screenshots a UI change needs were not checked"
+
+
 def find_sandbox_problems(
     page: str,
     line_counts: dict[str, int] | None,
@@ -1102,15 +1111,11 @@ def find_sandbox_problems(
     """A PR with SANDBOX_MIN_UI_LINES or more changed lines in UI files (tests, stories, snapshots and `skipped` base
     names left out) shows a sandbox link (find_sandbox_urls) outside any closed <details>; the sandbox lane makes
     those links and the owner opens them, so they are not fetched here. `line_counts` is added + deleted per changed
-    file; None when they cannot be read, which refuses: it comes from a separate git call than the file names."""
+    file; None when they cannot be read: it comes from a separate git call than the file names."""
     if not ui_paths:
         return []
     if line_counts is None:
-        return [
-            "the PR's changed line counts cannot be read, so the doc cannot be checked for the sandbox link a big UI "
-            "change needs: register it again once the PR has its review worktree (a PR under 100 lines never gets "
-            "one and needs no doc: its review list goes in the PR body)"
-        ]
+        return [_UNREAD_LINE_COUNTS]
     lines = sum(
         count
         for path, count in line_counts.items()
@@ -1135,16 +1140,11 @@ def find_screenshot_problems(
 ) -> list[str]:
     """A PR that changes UI code (a file under a configured glob that is not a test) ships a doc with a screenshot: a
     raster image (`shots`, the doc's png/jpg/jpeg/webp files that exist beside it). `changed` is the PR's changed
-    files; None or empty when they cannot be read, which refuses, as UI code cannot be ruled out."""
+    files; None or empty when they cannot be read."""
     if not ui_paths:
         return []
     if not changed:
-        return [
-            "the PR's changed files cannot be read (it has no review worktree yet, or the worktree lacks its commits), "
-            "so the doc cannot be checked for the screenshots a UI change needs: register it again once the PR has "
-            "its review worktree (a PR under 100 lines never gets one and needs no doc: its review list goes in the "
-            "PR body)"
-        ]
+        return [_UNREAD_FILES]
     ui = [
         path
         for path in changed
@@ -1741,7 +1741,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         text = page.decode("utf-8", "surrogateescape")
         images = list_doc_images(text, Path(args.file).parent)
-        problems.extend(find_change_problems(text, images, Path(args.repo), args.base, commit, *ui_settings))
+        found, unread = find_change_problems(text, images, Path(args.repo), args.base, commit, *ui_settings)
+        problems.extend(found)
+        for warning in unread:
+            print(f"warning: {warning}")
     for problem in problems:
         print(f"- {problem}")
     for lost in find_lost_fixes(page.decode("utf-8", "replace"), args.repo, commit):

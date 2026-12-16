@@ -1749,9 +1749,9 @@ def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: C
             "Remove the claim, or bring the sandbox back"
         )
     with transaction(conn):
-        page = register_doc(conn, config, ref, source, now_ms())
+        page, unchecked = register_doc(conn, config, ref, source, now_ms())
     print(f"{ref}: document registered")
-    for warning in [*warn_lost_fixes(conn, ref, page), *screen_doc_for_warnings(page, config)]:
+    for warning in [*unchecked, *warn_lost_fixes(conn, ref, page), *screen_doc_for_warnings(page, config)]:
         print(f"warning: {warning}", file=sys.stderr)
     if config.has_sandbox(ref.removeprefix("pr:").rsplit("#", 1)[0]):
         for warning in find_missing_how_to_test(page.decode("utf-8", "replace")):
