@@ -1,18 +1,22 @@
 import json
 import os
+import signal
 import subprocess
+import threading
 import time
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess
 from test_leads import Team
 
-from bridge import workers
+from bridge import leftovers, workers
 from bridge.cli_guild import parse_args
+from bridge.drivers import map_iso_to_ms
 from bridge.leads import ROLE_TEMPLATE
-from bridge.procinfo import ProcessArgs
+from bridge.procinfo import ProcessArgs, pid_alive
 from bridge.workers import ChildTab, TabSession, map_tab_to_closed_records
 
 LEAD_TAB = "TAB-A"
@@ -191,11 +195,115 @@ def test_a_shell_of_another_session_does_not_refuse(worker: Worker) -> None:
     assert worker.close().returncode == 0
 
 
-def test_a_detached_process_of_this_tab_refuses(worker: Worker, spawn_process: SpawnProcess) -> None:
-    mine = spawn_process(env={"AGTERM_SESSION_ID": WORKER_TAB})
-    worker.stub_output("ps", f"{mine} 1 nohup-job\n")
+def test_close_stops_the_detached_processes_of_this_tab_and_their_children(
+    worker: Worker, spawn_process: SpawnProcess
+) -> None:
+    server = spawn_process(env={"AGTERM_SESSION_ID": WORKER_TAB})
+    child = spawn_process()
+    other = spawn_process(env={"AGTERM_SESSION_ID": "TAB-ELSE"})
+    worker.stub_output("ps", f"{server} 1 npm exec expo start\n{child} {server} node metro\n{other} 1 nohup-job\n")
+    # Reaped as they die, as launchd does: a zombie still answers kill(pid, 0).
+    reapers = [threading.Thread(target=os.waitpid, args=(pid, 0)) for pid in (server, child)]
+    for reaper in reapers:
+        reaper.start()
 
-    worker.assert_refused(worker.close(), f"detached process {mine}: nohup-job")
+    done = worker.close()
+
+    assert done.returncode == 0, done.stderr
+    assert f"stopped process {server}: npm exec expo start" in done.stdout
+    assert f"stopped process {child}: node metro" in done.stdout
+    assert str(other) not in done.stdout
+    assert pid_alive(other)
+    for reaper in reapers:
+        reaper.join(timeout=10)
+        assert not reaper.is_alive()
+
+
+def test_a_refused_close_stops_nothing(worker: Worker, spawn_process: SpawnProcess) -> None:
+    server = spawn_process(env={"AGTERM_SESSION_ID": WORKER_TAB})
+    shell = "/bin/zsh -c source /home/u/.claude/shell-snapshots/snapshot-zsh-1.sh && long-job"
+    worker.stub_output("ps", f"900 {worker.team.b} {shell}\n{server} 1 nohup-job\n")
+
+    worker.assert_refused(worker.close(), "background shell 900")
+    assert pid_alive(server)
+
+
+def test_a_process_that_ignores_sigterm_is_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[signal.Signals] = []
+    clock = iter(range(100))
+
+    def record_signal(pid: int, sig: signal.Signals) -> None:
+        sent.append(sig)
+
+    def start_ms(pid: int) -> int:
+        return 7
+
+    def is_alive(pid: int) -> bool:
+        return True
+
+    def sleep(seconds: float) -> None:
+        pass
+
+    monkeypatch.setattr(leftovers.os, "kill", record_signal)
+    monkeypatch.setattr(leftovers, "pid_alive", is_alive)
+    monkeypatch.setattr(leftovers, "process_start_ms", start_ms)
+    monkeypatch.setattr(leftovers.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(leftovers.time, "sleep", sleep)
+
+    lines = leftovers.stop_processes([leftovers.StartedProcess(4242, 7, "node metro")])
+
+    assert sent == [signal.SIGTERM, signal.SIGKILL]
+    assert lines == ["stopped process 4242 (SIGKILL): node metro"]
+
+
+def stub_simctl(worker: Worker, **booted_at: str) -> Path:
+    devices = [{"udid": u, "name": u, "state": "Booted", "lastBootedAt": at} for u, at in booted_at.items()]
+    log = worker.stubs / "simctl.log"
+    listed = worker.stubs / "simctl.json"
+    listed.write_text(json.dumps({"devices": {"iOS": devices}}))
+    stub = worker.stubs / "xcrun"
+    stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$2" = list ] && cat {listed}\nexit 0\n')
+    stub.chmod(0o755)
+    conn = worker.env.connect()
+    try:
+        with conn:
+            conn.execute("UPDATE instances SET first_seen_at = ?", (map_iso_to_ms("2026-01-02T00:00:00Z"),))
+    finally:
+        conn.close()
+    return log
+
+
+def test_close_shuts_down_the_simulator_booted_since_the_worker_started(worker: Worker) -> None:
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    log = stub_simctl(worker, MINE=now, EARLIER="2026-01-01T00:00:00Z")
+    worker.write_transcript('xcrun simctl boot "$UDID"')
+
+    done = worker.close()
+
+    assert done.returncode == 0, done.stderr
+    assert "shut down simulator MINE (MINE)" in done.stdout
+    assert log.read_text().splitlines() == ["simctl list devices booted -j", "simctl shutdown MINE"]
+
+
+def test_close_leaves_simulators_alone_when_the_worker_booted_none(worker: Worker) -> None:
+    log = stub_simctl(worker, OTHER=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    worker.write_transcript("grep -r 'simctl boot' .", "npx expo start --port 8090")
+
+    assert worker.close().returncode == 0
+    assert not log.exists()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "xcrun simctl bootstatus $UDID -b",
+        "(CI=1 nohup npx expo start --ios > metro.log 2>&1 &)",
+        "npx expo run:ios",
+        "open -a Simulator",
+    ],
+)
+def test_a_command_that_boots_a_simulator_is_recognised(command: str) -> None:
+    assert leftovers.is_simulator_boot_command(command)
 
 
 def test_detached_processes_that_are_not_this_tabs_work_do_not_refuse(

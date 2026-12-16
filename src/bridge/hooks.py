@@ -587,6 +587,11 @@ def find_unnamed_cluster_refusal(command: str) -> str | None:
     return None
 
 
+def list_command_words(command: str) -> list[list[str]]:
+    """The words of each command a line runs, those inside ssh, a shell's -c and substitutions included."""
+    return [words for line, _ in _list_command_lines(command) for words, _ in line if words]
+
+
 def _list_command_lines(
     command: str, depth: int = 0, chained_outside: bool = False
 ) -> Generator[tuple[list[tuple[list[str], str]], bool]]:

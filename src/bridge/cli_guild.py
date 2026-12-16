@@ -138,9 +138,17 @@ from bridge.leads import (
     sync_lead_terminal,
     write_notes,
 )
+from bridge.leftovers import (
+    StartedProcess,
+    find_process_trees,
+    has_booted_simulator,
+    shutdown_simulators,
+    stop_processes,
+)
 from bridge.linear_cli import add_linear_commands
 from bridge.owner_stats import map_json_to_day_tokens, record_daily_tokens
 from bridge.page_check import check_review_doc
+from bridge.procinfo import read_process_table
 from bridge.project_owner import find_domain_overlaps, warn_on_taken_issues
 from bridge.refs import map_text_to_ref
 from bridge.registry import (
@@ -193,10 +201,13 @@ from bridge.workers import (
     count_busy_agents,
     find_closed_worker,
     find_conversation_runs,
+    find_detached_processes,
     find_live_lead,
     find_mid_turn,
     find_reopened_tabs,
     find_tab_sessions,
+    find_tab_start_ms,
+    find_tab_transcripts,
     find_undelivered_reports,
     forget_closed_workers,
     hand_closed_workers_to_lead,
@@ -206,6 +217,7 @@ from bridge.workers import (
     is_reopen_queued,
     list_closed_workers,
     list_live_workers,
+    map_detached_processes_to_work,
     map_host_tab_to_closed_records,
     map_resume_command_to_cwd,
     map_resume_command_to_host_resume,
@@ -281,7 +293,12 @@ def parse_args(argv: list[str], config: Config | None = None) -> argparse.Namesp
 def build_worker_lifecycle_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="guild worker")
     sub = parser.add_subparsers(dest="worker_command", required=True)
-    p = sub.add_parser("close", help="close your own nested tab and keep what resumes it")
+    p = sub.add_parser(
+        "close",
+        help="close your own nested tab and keep what resumes it",
+        description="Close your own nested tab and keep what resumes it. On this machine it also stops what the tab "
+        "left detached and shuts down a simulator booted by it.",
+    )
     p.add_argument("tab", help="the tab's name or agterm id")
     p.add_argument("--force", action="store_true", help="close even if it is mid-turn or has a live background run")
     p.add_argument(
@@ -1357,6 +1374,7 @@ def cmd_worker_close(args: argparse.Namespace, conn: sqlite3.Connection, config:
         _read_handover_lead(conn, config, me.handle, mine, to.name)
     with transaction(conn):
         ids = record_closed_workers(conn, records, tab.name, me.handle, parent, mine.name if mine else None, now_ms())
+    leftover_processes = [] if host else _find_leftover_processes(tab)
     # Recorded first: a crash between the two leaves an extra line, never a closed tab nobody can resume.
     if run_agterm(config, ["session", "close", "--target", tab.id]) is None:
         # A timeout can lose the answer to a close that happened, and then the record is all that resumes the work.
@@ -1370,6 +1388,15 @@ def cmd_worker_close(args: argparse.Namespace, conn: sqlite3.Connection, config:
             print(f"agterm could not close {tab.name}; it stays open", file=sys.stderr)
             return 1
     print(f"closed {tab.name}")
+    for line in stop_processes(leftover_processes):
+        print(line)
+    started_at = None if host else find_tab_start_ms(conn, tab)
+    if started_at is not None and has_booted_simulator(find_tab_transcripts(conn, tab), now_ms()):
+        stopped, failed = shutdown_simulators(started_at, now_ms())
+        for line in stopped:
+            print(line)
+        for line in failed:
+            print(line, file=sys.stderr)
     removed: dict[str, Any] = {}
     if host:
         removed = run_on_host(Remote(name=host.host, ssh=host.ssh), {"op": "remove", "worker": host.worker})
@@ -1402,6 +1429,14 @@ def cmd_worker_close(args: argparse.Namespace, conn: sqlite3.Connection, config:
             hand_closed_workers_to_lead(conn, [r.conversation_id for r in records], tab.id, to.name)
         _tell_handover_lead(conn, me, mine.display_name if mine else me.handle, to, tab.name, ids, host)
     return 0
+
+
+def _find_leftover_processes(tab: ChildTab) -> list[StartedProcess]:
+    rows = read_process_table()
+    if rows is None:
+        print("not known: ps failed, so detached processes were not stopped", file=sys.stderr)
+        return []
+    return find_process_trees(rows, find_detached_processes(rows, tab.id))
 
 
 def _read_handover_lead(
@@ -1617,7 +1652,8 @@ def _close_stray_tab(conn: sqlite3.Connection, config: Config, tab: ChildTab) ->
     if fresh is None:
         raise UsageError(f"{tab.name} ({tab.id}), where it runs outside your tree, could not be read again")
     _check_stray_tab_may_close(config, fresh)
-    blockers = [*find_mid_turn(fresh, find_tab_sessions(conn, fresh)), *work.live]
+    mid_turn = find_mid_turn(fresh, find_tab_sessions(conn, fresh))
+    blockers = [*mid_turn, *work.live, *map_detached_processes_to_work(work.detached)]
     if blockers:
         raise UsageError(f"it runs in {tab.name} ({tab.id}), outside your tree: {'; '.join(blockers)}. "
                          "Reopen it when it is idle")  # fmt: skip

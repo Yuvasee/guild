@@ -8,7 +8,7 @@ import time
 import uuid
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import cast
 
@@ -80,6 +80,7 @@ class TabSession:
 class WorkCheck:
     live: list[str]
     unknown: list[str]
+    detached: list[ProcessRow] = field(default_factory=list[ProcessRow])
 
 
 @dataclass(frozen=True)
@@ -205,6 +206,17 @@ def _find_tab_conversations(conn: sqlite3.Connection, tab: ChildTab) -> list[tup
     return [(str(r["conversation_id"]), r["transcript_path"]) for r in rows]
 
 
+def find_tab_start_ms(conn: sqlite3.Connection, tab: ChildTab) -> int | None:
+    marks = ",".join("?" * len(tab.panes))
+    row = conn.execute(f"SELECT min(first_seen_at) FROM instances WHERE surface IN ({marks})", tab.panes).fetchone()
+    return None if row[0] is None else int(row[0])
+
+
+def find_tab_transcripts(conn: sqlite3.Connection, tab: ChildTab) -> list[Path]:
+    found = (find_transcript(c, known) for c, known in _find_tab_conversations(conn, tab))
+    return [path for path in found if path is not None]
+
+
 def find_mid_turn(tab: ChildTab, sessions: list[TabSession]) -> list[str]:
     if any(s.live and s.status == "active" for s in sessions) or tab.status == "active":
         return [f"{tab.name} is mid-turn"]
@@ -213,10 +225,12 @@ def find_mid_turn(tab: ChildTab, sessions: list[TabSession]) -> list[str]:
 
 
 def map_processes_to_live_work(rows: list[ProcessRow], claude_pids: set[int], agterm_session: str) -> list[str]:
-    """Bash-tool shells a claude still owns, and what they left behind: MCP servers and caffeinate do not count.
+    """Bash-tool shells a claude still owns, and what they left behind: MCP servers and caffeinate do not count."""
+    detached = find_detached_processes(rows, agterm_session)
+    return [*map_processes_to_shell_work(rows, claude_pids), *map_detached_processes_to_work(detached)]
 
-    A nohup'd or disowned command loses its parent, and only its inherited tab id still ties it to the tab.
-    """
+
+def map_processes_to_shell_work(rows: list[ProcessRow], claude_pids: set[int]) -> list[str]:
     children: dict[int, list[ProcessRow]] = {}
     for row in rows:
         children.setdefault(row.ppid, []).append(row)
@@ -226,11 +240,25 @@ def map_processes_to_live_work(rows: list[ProcessRow], claude_pids: set[int], ag
             running = children.get(row.pid)
             label = running[0].command if running else "a shell"
             work.append(f"background shell {row.pid}: {label[:_LABEL_MAX_CHARS]}")
-        elif row.ppid == 1 and not _is_orphan_not_work(row.command):
+    return work
+
+
+def find_detached_processes(rows: list[ProcessRow], agterm_session: str) -> list[ProcessRow]:
+    """A nohup'd or disowned command loses its parent, and only its inherited tab id still ties it to the tab.
+
+    macOS does not show the environment of Apple's own binaries, so a detached /bin/sleep is not found.
+    """
+    found: list[ProcessRow] = []
+    for row in rows:
+        if row.ppid == 1 and not _is_orphan_not_work(row.command):
             args = process_args(row.pid)
             if args is not None and args.env.get("AGTERM_SESSION_ID") == agterm_session:
-                work.append(f"detached process {row.pid}: {row.command[:_LABEL_MAX_CHARS]}")
-    return work
+                found.append(row)
+    return found
+
+
+def map_detached_processes_to_work(detached: list[ProcessRow]) -> list[str]:
+    return [f"detached process {row.pid}: {row.command[:_LABEL_MAX_CHARS]}" for row in detached]
 
 
 def find_unrecognised_children(rows: list[ProcessRow], claude_pids: set[int]) -> list[str]:
@@ -256,12 +284,14 @@ def check_background_work(
 ) -> WorkCheck:
     live: list[str] = []
     unknown: list[str] = []
+    detached: list[ProcessRow] = []
     rows = read_process_table()
     claude_pids = {s.pid for s in sessions if s.live}
     if rows is None:
         unknown.append("ps failed, so background shells in the tab were not checked")
     else:
-        live.extend(map_processes_to_live_work(rows, claude_pids, tab.id))
+        live.extend(map_processes_to_shell_work(rows, claude_pids))
+        detached = find_detached_processes(rows, tab.id)
         unknown.extend(find_unrecognised_children(rows, claude_pids))
     for conversation_id, known_path in _find_tab_conversations(conn, tab):
         path = find_transcript(conversation_id, known_path)
@@ -274,7 +304,7 @@ def check_background_work(
         elif quiet:
             unknown.append("a native subagent silent for over 2 minutes cannot be told from a finished one")
         _check_tmux_work(conn, config, conversation_id, path, live, unknown)
-    return WorkCheck(live, unknown)
+    return WorkCheck(live, unknown, detached)
 
 
 def _read_subagent_logs(path: Path) -> tuple[bool, bool]:

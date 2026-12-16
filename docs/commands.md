@@ -867,6 +867,9 @@ close your own nested tab and keep what resumes it
 ```text
 usage: guild worker close [-h] [--force] [--to LEAD] tab
 
+Close your own nested tab and keep what resumes it. On this machine it also stops what the tab left detached and shuts
+down a simulator booted by it.
+
 positional arguments:
   tab         the tab's name or agterm id
 
@@ -876,6 +879,10 @@ options:
   --to LEAD   hand it to that lead (yours or the assistant's call): it becomes the worker's lead, is told, and brings
               it back with its whole conversation by guild worker reopen from its own tab
 ```
+
+A close that goes through also stops, on this machine, the processes the tab left detached (with their children;
+SIGTERM, then SIGKILL after 5 s) and shuts down a simulator booted while the tab ran, if its transcripts hold a command
+that boots one. macOS hides the environment of Apple's own binaries, so a detached `/bin/sleep` is not found.
 
 ### guild worker closed
 
