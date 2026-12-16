@@ -323,9 +323,7 @@ def test_a_merge_waits_for_approval_owners_comments_and_green_ci_by_number_and_b
     assert "waits for Acme/Lib#3 to merge (the PRs its body names merge first" in refusal("gh pr merge 12")
     update("UPDATE review_prs SET dep_blockers = NULL")
     assert (bridge_env.state_dir / "claims-active").exists()
-    passed = json.loads(_run_guard(bridge_env, pair.b, "conv-b", "gh pr merge 12", web))["hookSpecificOutput"]
-    assert "permissionDecision" not in passed
-    assert passed["additionalContext"].startswith("bridge: no claim held on pr:Acme/Web#12:")
+    assert _run_guard(bridge_env, pair.b, "conv-b", "gh pr merge 12", web) == ""
     update("UPDATE review_prs SET approved_by = '[]', checks = 'FAILURE'")
     assert "not mergeable yet: not approved; CI red." in refusal("gh pr merge 12")
     for command in ("gh pr ready 12", "gh pr edit 12 --add-label bug"):

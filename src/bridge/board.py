@@ -20,7 +20,7 @@ USER_ITEM_MAX_CHARS = 140
 INJECT_BUDGET_BYTES = 1500
 DEFAULT_RESPOND_WITHIN_S = 900
 BACKOFF_S = (120, 240, 480, 960, 1800)
-OBLIGATION_REMIND_EVERY_S = 1800
+OBLIGATION_REMIND_EVERY_S = 7200
 HINT_RECHECK_S = 30
 HINT_SENT = 0
 """A hint file's value once mail waits for its session; the rewake waiter acts on this value alone."""

@@ -254,21 +254,6 @@ def record_claim_event(
     )
 
 
-def record_nudges(conn: sqlite3.Connection, me: Party, resources: list[str], at_ms: int) -> list[str]:
-    """The resources this session had no nudge on yet, now recorded; checked inside the caller's write transaction,
-    so of two hooks at once only one gets each."""
-    new: list[str] = []
-    for resource in resources:
-        told = conn.execute(
-            "SELECT 1 FROM claim_events WHERE kind = 'nudged' AND conversation_id = ? AND resource = ?",
-            (me.conversation_id, resource),
-        ).fetchone()
-        if told is None:
-            record_claim_event(conn, "nudged", resource, me, None, at_ms)
-            new.append(resource)
-    return new
-
-
 @dataclass(frozen=True)
 class Hotspots:
     resources: list[tuple[str, int]]

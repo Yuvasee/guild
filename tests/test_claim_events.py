@@ -17,11 +17,10 @@ from bridge.board import Party
 from bridge.claims import HOTSPOT_WINDOW_MS, Holder, load_hotspots, record_claim_event
 from bridge.db import connect, transaction
 from bridge.gitinfo import RepoFacts
-from bridge.guard import HostCheckout, Target, make_host_repo_reader
+from bridge.guard import HostCheckout, make_host_repo_reader
 from bridge.guildview import map_db_to_guild
 from bridge.hooks import handle_pre_tool_use
 from bridge.reviews import store_open_prs
-from bridge.title_guard import find_unclaimed_prs
 
 NOW = 1_800_000_000_000
 FACTS = RepoFacts("/w/app", "dev/x", {"origin": "Org/app"})
@@ -145,65 +144,6 @@ def test_the_dashboard_shows_hotspots_with_lead_names_and_nothing_when_there_wer
     assert [(r["resource"], r["label"], r["count"]) for r in hotspots["resources"]] == [("pr:org/app#7", "app#7", 1)]
 
 
-def test_a_change_to_a_queued_pr_with_no_claim_is_nudged_once_per_pr_and_session_and_recorded(
-    conn: sqlite3.Connection,
-) -> None:
-    first = guard(conn, "anna", "gh pr comment 7 -b hi")
-
-    assert first == "bridge: no claim held on pr:Org/app#7: bridge claim it first (`bridge claim pr:Org/app#7`); " \
-        "this note comes once per PR."  # fmt: skip
-    assert guard(conn, "anna", "git push origin dev/x") == ""
-    assert "pr:Org/app#7" in guard(conn, "bert", "gh pr edit 7 --title New")
-    rows = [tuple(r) for r in conn.execute("SELECT kind, resource, handle, lead FROM claim_events ORDER BY id")]
-    assert rows == [("nudged", "pr:Org/app#7", "anna", "anna"), ("nudged", "pr:Org/app#7", "bert", "bert")]
-
-
-@pytest.mark.parametrize(
-    ("command", "ref"),
-    [
-        ("git push", "pr:Org/app#7"),
-        ("git push origin dev/x", "pr:Org/app#7"),
-        ("gh pr edit --add-label x", "pr:Org/app#7"),
-        ("gh pr comment 7 -b hi", "pr:Org/app#7"),
-    ],
-)
-def test_each_pr_change_is_nudged(conn: sqlite3.Connection, command: str, ref: str) -> None:
-    assert f"no claim held on {ref}:" in guard(conn, "anna", command)
-
-
-def test_a_merge_the_owners_rule_lets_pass_is_nudged(conn: sqlite3.Connection) -> None:
-    """The hook would read GitHub for the owner's merge rule first; the nudge reads the same merge target."""
-    for key in ("pr:org/app#7", "branch:org/app:dev/x"):
-        merge = [Target(key, "gh pr merge")]
-        assert find_unclaimed_prs(conn, "", None, merge, "conv-anna", lambda _d: None) == ["pr:Org/app#7"]
-
-
-@pytest.mark.parametrize(
-    "command", ["git push origin other", "gh pr comment 8 -b hi", "gh pr view 7", "gh pr comment 7 --help"]
-)
-def test_a_command_that_changes_no_queued_pr_is_not_nudged(conn: sqlite3.Connection, command: str) -> None:
-    assert guard(conn, "anna", command) == ""
-
-
-def test_a_claim_held_by_the_session_or_its_team_by_pr_or_by_head_branch_needs_no_nudge(
-    conn: sqlite3.Connection,
-) -> None:
-    claim(conn, "anna")
-    assert guard(conn, "anna", "git push origin dev/x") == ""
-    assert guard(conn, "w1", "git push origin dev/x") == ""
-    # Another team's claim whose holder is not running is no conflict, and no claim of this team's.
-    assert "no claim held" in guard(conn, "w2", "git push origin dev/x")
-    with transaction(conn):
-        conn.execute("DELETE FROM claims")
-    claim(conn, "w1", resource="branch:org/app:dev/x")
-    assert guard(conn, "anna", "gh pr comment 7 -b hi") == ""
-
-
-def test_a_host_worker_is_told_to_ask_its_lead(conn: sqlite3.Connection) -> None:
-    note = guard(conn, "w1", "git push origin dev/x", host=True)
-    assert note.startswith("bridge: no claim held on pr:Org/app#7: ask your lead to claim it first;")
-
-
 def test_hotspots_leave_out_a_collision_with_a_locked_session(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         conn.execute("UPDATE surfaces SET tab_name = '🔒 private' WHERE handle = 'solo'")
@@ -217,66 +157,3 @@ def test_hotspots_leave_out_a_collision_with_a_locked_session(conn: sqlite3.Conn
 
     assert [r["resource"] for r in hotspots["resources"]] == ["env:staging"]
     assert hotspots["pairs"] == [{"a": "Anna", "b": "Bert", "count": 1}]
-
-
-@pytest.mark.parametrize("command", ["gh -R Org/app pr comment 7 -b hi", "gh --repo Org/app pr edit 7 --title New"])
-def test_a_repo_option_before_the_subcommand_is_still_nudged(conn: sqlite3.Connection, command: str) -> None:
-    assert "no claim held on pr:Org/app#7:" in guard(conn, "anna", command)
-
-
-@pytest.mark.parametrize("command", ["git push --all origin", "git push --mirror origin"])
-def test_a_push_of_every_branch_is_nudged_for_its_repos_queued_prs(conn: sqlite3.Connection, command: str) -> None:
-    assert "no claim held on pr:Org/app#7:" in guard(conn, "anna", command)
-
-
-def test_a_claim_on_a_branch_of_another_case_is_not_the_prs(conn: sqlite3.Connection) -> None:
-    with transaction(conn):
-        conn.execute("UPDATE review_prs SET head = 'Dev/X'")
-    claim(conn, "anna", resource="branch:org/app:dev/x")
-    assert "no claim held on pr:Org/app#7:" in guard(conn, "anna", "gh pr comment 7 -b hi")
-    with transaction(conn):
-        conn.execute("DELETE FROM claims")
-        conn.execute("DELETE FROM claim_events")
-    claim(conn, "anna", resource="branch:org/app:Dev/X")
-    assert guard(conn, "anna", "gh pr comment 7 -b hi") == ""
-
-
-def test_an_ended_teammates_claim_does_not_count(conn: sqlite3.Connection) -> None:
-    claim(conn, "w1")
-    with transaction(conn):
-        conn.execute("UPDATE instances SET ended_at = 1, status = 'ended' WHERE conversation_id = 'conv-w1'")
-    assert "no claim held on pr:Org/app#7:" in guard(conn, "anna", "gh pr comment 7 -b hi")
-
-
-def test_two_hooks_that_both_read_no_note_yet_give_it_once(
-    conn: sqlite3.Connection, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Both read before either wrote: the record decides which one tells.
-    def unclaimed(*_: object) -> list[str]:
-        return ["pr:Org/app#7"]
-
-    monkeypatch.setattr("bridge.title_guard.find_unclaimed_prs", unclaimed)
-    first = guard(conn, "anna", "gh pr comment 7 -b hi")
-    second = guard(conn, "anna", "gh pr comment 7 -b hi")
-
-    assert "no claim held on pr:Org/app#7:" in first and second == ""
-    assert conn.execute("SELECT count(*) FROM claim_events WHERE kind = 'nudged'").fetchone()[0] == 1
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "git push origin dev/x --tags",
-        "git push --prune origin dev/x",
-        "git push --prune",
-        "git push --all --prune origin",
-    ],
-)
-def test_a_branch_push_with_tags_or_any_push_with_prune_is_nudged(conn: sqlite3.Connection, command: str) -> None:
-    assert "no claim held on pr:Org/app#7:" in guard(conn, "anna", command)
-    assert conn.execute("SELECT count(*) FROM claim_events WHERE kind = 'nudged'").fetchone()[0] == 1
-
-
-@pytest.mark.parametrize("command", ["git push origin --tags", "git push --tags"])
-def test_a_tags_only_push_is_not_nudged(conn: sqlite3.Connection, command: str) -> None:
-    assert guard(conn, "anna", command) == ""

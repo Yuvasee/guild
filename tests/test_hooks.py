@@ -13,13 +13,11 @@ from unittest.mock import Mock
 
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess, wait_for
-from test_leads import Team
 
 from bridge import db, gbridge, hooks
 from bridge.config import Config, load_config
 from bridge.hooks import handle_hook
 from bridge.procinfo import process_age_us, process_start_ms
-from bridge.registry import add_refs, take_focus_nudge
 from bridge.start_context import (
     PendingStart,
     finish_taken_start,
@@ -73,117 +71,6 @@ def test_turn_lifecycle_updates_registry(bridge_env: BridgeEnv, spawn_process: S
     }
     assert (surface["surface"], surface["agterm_workspace"]) == ("PANE-1", "WS-1")
     assert not (bridge_env.state_dir / "errors.log").exists()
-
-
-def test_focus_nudge_after_min_turns_then_throttled(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
-    pid = spawn_process()
-    payload = {"session_id": "conv-n", "cwd": str(bridge_env.root), "prompt": "hi"}
-
-    outputs = [bridge_env.hook("UserPromptSubmit", payload, pid).stdout for _ in range(3)]
-
-    assert outputs[0] == ""
-    context = json.loads(outputs[1])["hookSpecificOutput"]
-    assert context["hookEventName"] == "UserPromptSubmit"
-    assert "focus line is not set" in context["additionalContext"]
-    assert outputs[2] == ""
-    assert bridge_env.cli("focus", "bridge phase 1", pid=pid).returncode == 0
-    with bridge_env.connect() as conn:
-        assert conn.execute("SELECT focus FROM conversations").fetchone()["focus"] == "bridge phase 1"
-
-
-def test_a_lead_woken_by_mail_or_a_task_notification_is_nudged_about_a_stale_focus(
-    bridge_env: BridgeEnv, spawn_process: SpawnProcess
-) -> None:
-    pid = spawn_process()
-    typed = {"session_id": "conv-l", "cwd": str(bridge_env.root), "prompt": "start"}
-    bridge_env.hook("UserPromptSubmit", typed, pid)
-    old = int(time.time() * 1000) - 7 * 3_600_000
-    with bridge_env.connect() as conn:
-        conn.execute("UPDATE conversations SET focus = 'yesterday', focus_at = ?", (old,))
-        conn.execute("INSERT INTO surfaces (surface, handle, updated_at) VALUES ('PANE-L', 'ana', 0)")
-        conn.execute("UPDATE instances SET surface = 'PANE-L'")
-    harness = {**typed, "prompt": "<task-notification>\n<summary>bridge mail</summary>\n</task-notification>"}
-
-    as_tab = bridge_env.hook("UserPromptSubmit", harness, pid).stdout
-    with bridge_env.connect() as conn:
-        conn.execute(
-            "INSERT INTO leads (name, display_name, scope, linear_refs, tint, surface, created_at, domains)"
-            " VALUES ('ana', 'Ana', 'scope', '[]', 'blue', 'PANE-L', 0, '[]')"
-        )
-    as_lead = bridge_env.hook("UserPromptSubmit", harness, pid).stdout
-    again = bridge_env.hook("UserPromptSubmit", harness, pid).stdout
-
-    assert as_tab == "", "a tab that is not a lead is nudged on typed prompts only"
-    assert 'focus line is 7.0h old: "yesterday"' in json.loads(as_lead)["hookSpecificOutput"]["additionalContext"]
-    assert again == ""
-
-
-def test_a_leads_half_hour_old_focus_is_nudged_once_its_last_turns_name_refs_it_does_not(
-    bridge_env: BridgeEnv,
-) -> None:
-    now = 2_000_000_000_000
-    focus_at = now - 31 * 60_000
-    with bridge_env.connect() as conn:
-        conn.execute(
-            "INSERT INTO conversations (conversation_id, focus, focus_at, turns, first_seen_at, last_seen_at) "
-            "VALUES ('c', 'reviewing web#12 and ACME-3', ?, 9, 0, 0)",
-            (focus_at,),
-        )
-        add_refs(conn, "c", ["pr:acme/web#2071"], "prompt", focus_at - 1)
-        add_refs(conn, "c", ["pr:acme/web#12", "issue:acme-3"], "prompt", now)
-        add_refs(conn, "c", ["issue:ACME-5"], "reply", focus_at - 1)
-        add_refs(conn, "c", ["issue:ACME-5"], "branch", now)
-        named_only = take_focus_nudge(conn, "c", now, lead=True)
-        add_refs(conn, "c", ["issue:ACME-77"], "branch", focus_at - 1)
-        add_refs(conn, "c", ["issue:ACME-77"], "reply", now - 1)
-        spoken = take_focus_nudge(conn, "c", now, lead=True)
-        conn.execute("UPDATE conversations SET focus_nudged_at = NULL")
-        add_refs(conn, "c", ["pr:acme/web#120"], "reply", now)
-        not_a_lead = take_focus_nudge(conn, "c", now, lead=False)
-        nudge = take_focus_nudge(conn, "c", now, lead=True)
-        again = take_focus_nudge(conn, "c", now + 60_000, lead=True)
-
-    assert (named_only, not_a_lead, again) == (None, None, None)
-    assert spoken is not None and "were about ACME-77." in spoken, "first seen on an old branch, said since"
-    assert nudge is not None
-    assert 'is 31 min old: "reviewing web#12 and ACME-3", and your last turns were about acme/web#120, ACME-77.' in (
-        nudge
-    )
-
-
-def test_a_focus_on_a_longer_issue_key_does_not_name_a_shorter_one(bridge_env: BridgeEnv) -> None:
-    now = 2_000_000_000_000
-    with bridge_env.connect() as conn:
-        conn.execute(
-            "INSERT INTO conversations (conversation_id, focus, focus_at, turns, first_seen_at, last_seen_at) "
-            "VALUES ('c', 'reviewing ACME-50', ?, 9, 0, 0)",
-            (now - 31 * 60_000,),
-        )
-        add_refs(conn, "c", ["issue:ACME-50"], "prompt", now)
-        named = take_focus_nudge(conn, "c", now, lead=True)
-        add_refs(conn, "c", ["issue:acme-5"], "reply", now)
-        nudge = take_focus_nudge(conn, "c", now, lead=True)
-
-    assert named is None
-    assert nudge is not None and "were about acme-5." in nudge
-
-
-def test_only_a_lead_hears_of_refs_its_half_hour_old_focus_leaves_out(
-    bridge_env: BridgeEnv, spawn_process: SpawnProcess
-) -> None:
-    team = Team(bridge_env, spawn_process)
-    assert team.enroll().returncode == 0
-    for pid in (team.a, team.b):
-        assert bridge_env.cli("focus", "export PROJ-8", pid=pid).returncode == 0
-    with bridge_env.connect() as conn:
-        conn.execute("UPDATE conversations SET focus_at = focus_at - 31 * 60000, turns = 5")
-
-    told = {
-        conv: team.prompt(pid, conv, "check acme/web#555") for pid, conv in ((team.a, "conv-a"), (team.b, "conv-b"))
-    }
-
-    assert "your last turns were about acme/web#555" in told["conv-a"]
-    assert "focus line" not in told["conv-b"]
 
 
 def test_out_of_order_event_does_not_regress_status(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:

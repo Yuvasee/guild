@@ -111,6 +111,22 @@ def test_the_note_joins_the_pipe_note(tmp_path: Path, monkeypatch: pytest.Monkey
     assert "PIPESTATUS" in out["additionalContext"] and "load is 40" in out["additionalContext"]
 
 
+def test_each_note_comes_once_in_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    monkeypatch.setattr(os, "getloadavg", lambda: (40.0, 0.0, 0.0))
+
+    piped = _run(tmp_path, "uv run pytest tests/test_a.py | tail")
+    heavy = _run(tmp_path, "uv run pytest | tail")
+    again = _run(tmp_path, "uv run pytest | tail")
+
+    assert piped is not None and "PIPESTATUS" in piped["additionalContext"]
+    assert heavy is not None and "load is 40" in heavy["additionalContext"]
+    assert "PIPESTATUS" not in heavy["additionalContext"]
+    assert again is None
+    assert (tmp_path / "slow.log").read_text().count("load note:") == 2
+
+
 def test_without_a_worker_host_the_note_says_to_narrow_or_wait(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path))
     monkeypatch.setattr(os, "cpu_count", lambda: 8)

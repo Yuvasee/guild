@@ -3851,7 +3851,7 @@ def setup_overlap(tmp_path: Path, a: dict[str, Any], b: dict[str, Any], seen_bef
     return conn
 
 
-def test_two_prs_changing_one_file_tell_each_owner_once(tmp_path: Path) -> None:
+def test_two_prs_changing_one_file_tell_the_newer_prs_owner_once(tmp_path: Path) -> None:
     files = ("app/a.py", "app/b.py", "app/c.py", "app/d.py", "app/e.py")
     conn = setup_overlap(tmp_path, {"files": files}, {"files": (*files, "app/f.py")})
     with transaction(conn):
@@ -3862,8 +3862,8 @@ def test_two_prs_changing_one_file_tell_each_owner_once(tmp_path: Path) -> None:
         second = tell_overlaps(conn, CONFIG, 2000)
     bodies = {r[0] for r in conn.execute("SELECT body FROM messages")}
     assert unowned == [] and second == []
-    assert sorted(recipient.handle for _, recipient in first) == ["ana", "ben"]
-    assert len(conn.execute("SELECT 1 FROM signal_posts WHERE key LIKE 'overlap:%'").fetchall()) == 2
+    assert [recipient.handle for _, recipient in first] == ["ben"]
+    assert len(conn.execute("SELECT 1 FROM signal_posts WHERE key LIKE 'overlap:%'").fetchall()) == 1
     assert bodies == {
         "https://github.com/Org/app/pull/7 (T) and https://x/8 (U) change the same files (app/a.py, app/b.py, "
         "app/c.py, +2 more): stack one on the other, or say why they are independent. "
@@ -3875,7 +3875,7 @@ def test_two_prs_changing_one_file_tell_each_owner_once(tmp_path: Path) -> None:
 def test_a_pair_is_told_only_when_two_polls_in_a_row_find_it(tmp_path: Path) -> None:
     conn = setup_overlap(tmp_path, {"files": ("app/a.py",)}, {"files": ("app/a.py",)}, seen_before=False)
     with transaction(conn):
-        add_session(conn, "c1", "ana", branch="dev/a")
+        add_session(conn, "c1", "ana", branch="dev/b")
         first = tell_overlaps(conn, CONFIG, 1000)
         conn.execute("UPDATE review_prs SET files = '[\"app/z.py\"]' WHERE ref = ?", (OTHER,))
         apart = tell_overlaps(conn, CONFIG, 2000)
@@ -3904,7 +3904,7 @@ def test_no_ask_for_a_related_line_when_both_prs_have_it_but_the_pair_is_still_t
         {"files": ("app/a.py",), "related_prs": ("Org/app#7",)},
     )
     with transaction(conn):
-        add_session(conn, "c1", "ana", branch="dev/a")
+        add_session(conn, "c1", "ana", branch="dev/b")
         told = tell_overlaps(conn, CONFIG, 1000)
     body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
     assert len(told) == 1 and "needs a line" not in body and "change the same files" in body
@@ -3913,7 +3913,7 @@ def test_no_ask_for_a_related_line_when_both_prs_have_it_but_the_pair_is_still_t
 def test_the_ask_names_the_other_pr_when_only_it_lacks_the_line(tmp_path: Path) -> None:
     conn = setup_overlap(tmp_path, {"files": ("app/a.py",), "related_prs": ("Org/app#8",)}, {"files": ("app/a.py",)})
     with transaction(conn):
-        add_session(conn, "c1", "ana", branch="dev/a")
+        add_session(conn, "c1", "ana", branch="dev/b")
         told = tell_overlaps(conn, CONFIG, 1000)
     body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
     assert len(told) == 1 and body.count("needs a line") == 1 and "https://x/8 needs a line" in body
@@ -3922,7 +3922,7 @@ def test_the_ask_names_the_other_pr_when_only_it_lacks_the_line(tmp_path: Path) 
 def test_a_pair_that_stops_overlapping_is_forgotten_and_told_again_if_it_overlaps_again(tmp_path: Path) -> None:
     conn = setup_overlap(tmp_path, {"files": ("app/a.py",)}, {"files": ("app/a.py",)})
     with transaction(conn):
-        add_session(conn, "c1", "ana", branch="dev/a")
+        add_session(conn, "c1", "ana", branch="dev/b")
         first = tell_overlaps(conn, CONFIG, 1000)
         conn.execute("UPDATE review_prs SET files = '[\"app/z.py\"]' WHERE ref = ?", (OTHER,))
         apart = tell_overlaps(conn, CONFIG, 2000)
@@ -3983,7 +3983,7 @@ def test_no_overlap_inside_a_stack_whose_pr_was_retargeted_past_its_parent_or_lo
         told = tell_overlaps(conn, CONFIG, 1000)
     pairs = {tuple(re.findall(r"https://x/(\d+) \(", str(r[0]))) for r in conn.execute("SELECT body FROM messages")}
     assert pairs == {(str(n), "9") for n in (1, 2, 3, 4)}, "only the PR outside the stack overlaps"
-    assert len(told) == 8
+    assert [recipient.handle for _, recipient in told] == ["s9"] * 4
 
 
 def test_an_overlapping_pr_is_ready_only_once_its_body_names_the_other_on_a_related_line(tmp_path: Path) -> None:
@@ -4001,7 +4001,7 @@ def test_an_overlapping_pr_is_ready_only_once_its_body_names_the_other_on_a_rela
     assert drafted[8]["reviews_gap"] is None
 
 
-def test_an_owner_found_after_the_other_was_told_is_told_too(tmp_path: Path) -> None:
+def test_the_notice_waits_for_the_newer_prs_owner(tmp_path: Path) -> None:
     conn = setup_overlap(tmp_path, {"files": ("app/a.py",)}, {"files": ("app/a.py",)})
     with transaction(conn):
         add_session(conn, "c1", "ana", branch="dev/a")
@@ -4009,14 +4009,14 @@ def test_an_owner_found_after_the_other_was_told_is_told_too(tmp_path: Path) -> 
         add_session(conn, "c2", "ben", branch="dev/b")
         later = tell_overlaps(conn, CONFIG, 2000)
         after = tell_overlaps(conn, CONFIG, 3000)
-    assert [r.handle for _, r in first] == ["ana"] and [r.handle for _, r in later] == ["ben"] and after == []
+    assert first == [] and [r.handle for _, r in later] == ["ben"] and after == []
 
 
 def test_long_paths_and_titles_keep_the_overlap_notice_under_the_message_limit(tmp_path: Path) -> None:
     files = tuple(f"{'d' * 490}/{n}.py" for n in range(3))
     conn = setup_overlap(tmp_path, {"files": files, "title": "t" * 250}, {"files": files, "title": "u" * 250})
     with transaction(conn):
-        add_session(conn, "c1", "ana", branch="dev/a")
+        add_session(conn, "c1", "ana", branch="dev/b")
         told = tell_overlaps(conn, CONFIG, 1000)
     body = conn.execute("SELECT body FROM messages").fetchone()[0]
     assert len(told) == 1 and len(body) <= BODY_MAX_CHARS and "d/0.py, …d" in body and "(tt" in body

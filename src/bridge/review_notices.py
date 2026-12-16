@@ -274,11 +274,7 @@ def map_items_to_wake(url: str, title: str, items: list[WakeItem], config: Confi
     if approvers:
         rule = read_overlay(config, "merge-rule", "the merge rule")
         lines.append(f"{', '.join(approvers)} approved: apply {rule}.")
-    lines.append(
-        f"Each comment you post on GitHub starts with '{AGENT_PREFIX}'; a PR description and a title never do. "
-        "Run gh in plain sight in a Bash command, not "
-        f"from a script, so bridge can tell your words from {config.owner_name}'s."
-    )
+    lines.append(f"Start each GitHub comment with '{AGENT_PREFIX}' and post it with plain gh in Bash (bridge skill).")
     return map_items_to_text(" ".join(lines), url, items)
 
 
@@ -540,8 +536,8 @@ def tell_issue_missing(conn: sqlite3.Connection, config: Config, now: int) -> li
 
 
 def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """Two open PRs changing the same files: the owner of each is told once per pair, in one message when one owns
-    both. A PR with no owner yet waits for one; a pair that no longer overlaps is forgotten. A pair is told only when
+    """Two open PRs changing the same files: the newer one's owner is told once per pair. A PR
+    with no owner yet waits for one; a pair that no longer overlaps is forgotten. A pair is told only when
     the poll before also found it: a PR opened on the default branch and retargeted seconds later shows its parent's
     files until the next poll."""
     rows = conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall()
@@ -561,10 +557,9 @@ def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tu
         "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
         [(f"{OVERLAP_SEEN_KEY}{p}", now) for p in pairs_now - seen_before],
     )
-    all_keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}" for a, b in overlaps for ref in (a, b)}
-    keys = {
-        f"{OVERLAP_KEY}{a}|{b}|{ref}": ((a, b), ref) for a, b in overlaps if f"{a}|{b}" in seen_before for ref in (a, b)
-    }
+    newer = {(a, b): max(a, b, key=lambda ref: int(by_ref[ref]["number"])) for a, b in overlaps}
+    all_keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}" for (a, b), ref in newer.items()}
+    keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}": ((a, b), ref) for (a, b), ref in newer.items() if f"{a}|{b}" in seen_before}
     told = {
         str(r[0])
         for r in conn.execute(

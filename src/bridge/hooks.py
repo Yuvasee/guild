@@ -21,7 +21,6 @@ from bridge.board import (
     HINT_SENT,
     INJECT_BUDGET_BYTES,
     SYSTEM_CONVERSATION,
-    AddressError,
     Party,
     Recipient,
     is_delivery_owner,
@@ -29,7 +28,6 @@ from bridge.board import (
     merge_user_messages,
     next_hint_epoch,
     record_owner_message,
-    resolve_handle,
     retarget_open_messages,
     send_message,
     split_user_parts,
@@ -37,7 +35,7 @@ from bridge.board import (
     take_user_messages,
     write_hint,
 )
-from bridge.claims import record_nudges, take_expired_claim_reminder
+from bridge.claims import take_expired_claim_reminder
 from bridge.claude import read_session_file
 from bridge.codex import CODEX_INTERRUPT, is_nested_codex_hook, map_transcript_to_agent
 from bridge.codex_reads import find_codex_read_refusal, find_overwrite_refusal
@@ -129,7 +127,6 @@ from bridge.inject import (
 )
 from bridge.leads import (
     add_tool_calls_since_worker,
-    find_lead_conversations,
     find_lead_of,
     find_lead_on_surface,
     find_outside_guild_refusal,
@@ -163,7 +160,6 @@ from bridge.registry import (
     set_attention,
     set_start_source,
     take_english_name_nudge,
-    take_focus_nudge,
 )
 from bridge.secret_files import find_secret_read_refusal
 from bridge.start_context import (
@@ -1620,11 +1616,27 @@ def handle_pre_tool_use(
     decision = _check_pre_tool_use(conn, payload, config, host_checkout, env)
     if decision or not bash or not isinstance(command, str):
         return decision
-    notes = [find_hidden_exit_code_note(command)]
+    session = _str(payload, "session_id")
+    notes = {"pipe": find_hidden_exit_code_note(command)}
     if host_checkout is None and config.heavy_job_load_per_core and (job := find_heavy_job(command)):
-        notes.append(find_load_note(conn, config, job, _str(payload, "session_id")))
-    text = "\n".join(n for n in notes if n)
+        notes["load"] = find_load_note(conn, config, job, session)
+    text = "\n".join(n for hint, n in notes.items() if n and _take_first_hint(conn, hint, session))
     return _note(text) if text else ""
+
+
+def _take_first_hint(conn: sqlite3.Connection, hint: str, conversation_id: str | None) -> bool:
+    """Whether this session has not had the hint yet, now recorded. No while the database is busy: a later command
+    brings it."""
+    if not conversation_id:
+        return True
+    try:
+        added = conn.execute(
+            "INSERT OR IGNORE INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
+            (f"hint:{hint}:{conversation_id}", time.time_ns() // 1_000_000),
+        )
+    except sqlite3.OperationalError:
+        return False
+    return added.rowcount == 1
 
 
 def find_host_script_refusal(scripts: object) -> str | None:
@@ -2153,7 +2165,6 @@ def _check_pre_tool_use(
         find_colleague_reply_refusal,
         find_missing_issue_refusal,
         find_restricted_path_refusal,
-        find_unclaimed_prs,
     )
 
     raw_input = payload.get("tool_input")
@@ -2260,13 +2271,7 @@ def _check_pre_tool_use(
 
             with transaction(conn):
                 record_host_pushes(conn, config, conversation_id, pushed, time.time_ns() // 1_000_000)
-        notes = waived
-        if conversation_id:
-            read_repo = host_checkout if host_checkout is not None else read_repo_facts
-            unclaimed = find_unclaimed_prs(conn, command, where, targets, conversation_id, read_repo)
-            if unclaimed and (told := _record_nudges(conn, conversation_id, unclaimed)):
-                notes = [*waived, *(map_unclaimed_pr_to_note(ref, host_checkout is not None) for ref in told)]
-        return _note("\n".join(notes)) if notes else ""
+        return _note("\n".join(waived)) if waived else ""
     lines = map_held_writes_to_lines(held, config.owner_name, now)
     lines += map_merge_blocks_to_lines(blocks, config.owner_name, config.owner_name_at_start)
     readable = host_checkout.roots if host_checkout is not None else None
@@ -2286,23 +2291,6 @@ def _check_pre_tool_use(
         "user it is blocked by this reservation; only the user may take it over."
     )
     return _deny("\n".join(lines))
-
-
-def map_unclaimed_pr_to_note(ref: str, on_host: bool) -> str:
-    if on_host:
-        return f"bridge: no claim held on {ref}: ask your lead to claim it first; this note comes once per PR."
-    return f"bridge: no claim held on {ref}: bridge claim it first (`bridge claim {ref}`); this note comes once per PR."
-
-
-def _record_nudges(conn: sqlite3.Connection, conversation_id: str, refs: list[str]) -> list[str]:
-    """The refs to tell about. None while the database is busy: the note comes on a later change, not a slow hook."""
-    me = Party(conversation_id, _find_handle(conn, conversation_id) or conversation_id[:8])
-    try:
-        with transaction(conn, retry_busy_timeout_ms=HOOK_RETRY_BUSY_TIMEOUT_MS):
-            return record_nudges(conn, me, refs, time.time_ns() // 1_000_000)
-    except sqlite3.OperationalError:
-        log_error("hook PreToolUse", f"claim nudge not recorded: {traceback.format_exc(limit=1)}")
-        return []
 
 
 def map_unreadable_to_line(unreadable: Unreadable, readable: tuple[str, ...] | None) -> str:
@@ -2529,12 +2517,6 @@ def handle_hook(
             if (text or "").lstrip().startswith(TASK_NOTIFICATION):
                 # Mail or a finished task started a turn after compaction: it goes on without a typed "continue".
                 take_phase(conn, conversation_id, PHASE_CONTINUE, None)
-            # A lead turns mostly on mail and task notifications, rarely on typed prompts: its card's focus line
-            # would otherwise go stale unnoticed while it works.
-            if observed.current and conversation_id in find_lead_conversations(conn):
-                nudge = take_focus_nudge(conn, conversation_id, at_ms, lead=True, min_turns=0)
-                if nudge:
-                    contexts.append(nudge)
         elif event == "UserPromptSubmit" and conversation_id:
             fresh = record_prompt(conn, conversation_id, text or "", prompt_id, at_ms)
             # The user picked the conversation up again; a typed "continue" would now land on top of their work.
@@ -2545,18 +2527,6 @@ def handle_hook(
                 record_owner_message(conn, conversation_id, at_ms)
                 add_refs(conn, conversation_id, refs, "prompt", at_ms)
                 add_branch_refs(conn, conversation_id, git.branch if git else None, config, at_ms)
-                nudge = (
-                    take_focus_nudge(
-                        conn,
-                        conversation_id,
-                        at_ms,
-                        lead=conversation_id in find_lead_conversations(conn),
-                    )
-                    if observed.current
-                    else None
-                )
-                if nudge:
-                    contexts.append(nudge)
         elif event == "Stop":
             if observed.current:
                 record_activity(conn, instance_id, "idle", event_ns)
@@ -2666,7 +2636,7 @@ def handle_hook(
                     name, calls = counted
                     counts_tool_calls = calls < limit
                     if not counts_tool_calls:
-                        sent_mail += send_no_worker_notices(conn, config, name, calls, conversation_id, surface, at_ms)
+                        send_no_worker_notices(conn, name, calls, conversation_id, surface, at_ms)
                 for note in (
                     take_expired_claim_reminder(conn, conversation_id, at_ms),
                     take_english_name_nudge(conn, surface),
@@ -2760,26 +2730,14 @@ def handle_hook(
 
 
 def send_no_worker_notices(
-    conn: sqlite3.Connection,
-    config: Config,
-    lead_name: str,
-    calls: int,
-    conversation_id: str,
-    surface: str | None,
-    at_ms: int,
-) -> list[tuple[int, Recipient]]:
-    """Tells the lead, whose own hook delivers it now, and the assistant; returns what still has to reach a tab."""
+    conn: sqlite3.Connection, lead_name: str, calls: int, conversation_id: str, surface: str | None, at_ms: int
+) -> None:
+    """Tells the lead, whose own hook delivers it now."""
     system = Party(SYSTEM_CONVERSATION, "bridge")
     row = conn.execute("SELECT handle FROM surfaces WHERE surface = ?", (surface,)).fetchone()
     lead = resolve_tab(conn, conversation_id, str(row["handle"] or lead_name.lower()))
     text = f"{calls} tool calls in your tab since your last worker: hand the rest to a worker, or say why not."
     send_message(conn, system, [lead], "info", text, at_ms)
-    try:
-        assistant = resolve_handle(conn, config.assistant_handle)
-    except AddressError:
-        return []
-    text = f"{lead_name}: {calls} tool calls in its tab since its last worker; it was told."
-    return [(send_message(conn, system, [assistant], "info", text, at_ms).message_id, assistant)]
 
 
 def record_made_up_start(

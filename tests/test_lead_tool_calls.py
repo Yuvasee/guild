@@ -52,7 +52,7 @@ def _team_with_lead_and_assistant(bridge_env: BridgeEnv, spawn_process: SpawnPro
     return team
 
 
-def test_a_lead_and_the_assistant_are_told_once_when_the_count_reaches_the_limit(
+def test_a_lead_is_told_once_when_the_count_reaches_the_limit(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
     _set_limit(bridge_env, 3)
@@ -66,10 +66,7 @@ def test_a_lead_and_the_assistant_are_told_once_when_the_count_reaches_the_limit
 
     assert NOTICE not in first + second + "".join(later)
     assert f"3 {NOTICE}" in third
-    assert _notices(bridge_env) == [
-        ("conv-a", f"3 {NOTICE}"),
-        ("conv-b", "Alex: 3 tool calls in its tab since its last worker; it was told."),
-    ]
+    assert _notices(bridge_env) == [("conv-a", f"3 {NOTICE}")]
     assert _count(bridge_env) == 3
 
 

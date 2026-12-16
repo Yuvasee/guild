@@ -20,13 +20,6 @@ SESSION_FILE_START_TOLERANCE_MS = 60_000
 RECENT_REF_TURNS = 5
 NEVER_RECENT_TURN = -1_000_000_000
 STALE_AFTER_S = 900
-FOCUS_STALE_AFTER_S = 7200
-FOCUS_NUDGE_EVERY_S = 1800
-FOCUS_NUDGE_MIN_TURNS = 2
-LEAD_FOCUS_STALE_AFTER_S = 1800
-LEAD_FOCUS_REF_TURNS = 3
-LEAD_FOCUS_REFS_SHOWN = 3
-"""last_turn of a PR link that was never mentioned in a turn: no session is young enough to count it as recent."""
 
 
 def current_ref_sql(min_turn: str, *, for_polling: bool = False) -> str:
@@ -344,81 +337,10 @@ def add_branch_refs(
         add_refs(conn, conversation_id, extract_branch_refs(branch, config.issue_prefixes), "branch", at_ms)
 
 
-def _find_refs_outside_focus(
-    conn: sqlite3.Connection, conversation_id: str, focus: str, focus_at: int, turns: int
-) -> list[str]:
-    """PRs and issues a prompt or reply of the last turns named since the focus line was set that it does not name."""
-    rows = conn.execute(
-        """
-        SELECT ref FROM refs WHERE conversation_id = ? AND spoken_at > ? AND spoken_turn > ?
-        ORDER BY spoken_at DESC
-        """,
-        (conversation_id, focus_at, turns - LEAD_FOCUS_REF_TURNS),
-    )
-    others = [
-        name
-        for (ref,) in rows
-        if (name := str(ref).partition(":")[2]) and not _names_ref(focus, str(ref).partition(":")[0], name)
-    ]
-    return others[:LEAD_FOCUS_REFS_SHOWN]
-
-
-def _names_ref(focus: str, kind: str, name: str) -> bool:
-    if kind == "issue":
-        return re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?!\d)", focus, re.IGNORECASE) is not None
-    number = name.rpartition("#")[2]
-    return re.search(rf"(?<!\d){re.escape(number)}(?!\d)", focus) is not None
-
-
 def set_focus(conn: sqlite3.Connection, conversation_id: str, focus: str | None, at_ms: int) -> None:
     conn.execute(
         "UPDATE conversations SET focus = ?, focus_at = ? WHERE conversation_id = ?",
         (focus[:FOCUS_MAX_CHARS] if focus else None, at_ms if focus else None, conversation_id),
-    )
-
-
-def take_focus_nudge(
-    conn: sqlite3.Connection,
-    conversation_id: str,
-    at_ms: int,
-    lead: bool = False,
-    min_turns: int = FOCUS_NUDGE_MIN_TURNS,
-) -> str | None:
-    """Returns a reminder to refresh focus when it is missing or old, at most once per nudge interval. A lead's goes
-    sooner, once its last turns are about refs its focus line does not name: its card is where the owner looks."""
-    row = conn.execute(
-        "SELECT focus, focus_at, focus_nudged_at, turns FROM conversations WHERE conversation_id = ?",
-        (conversation_id,),
-    ).fetchone()
-    if row is None or int(row["turns"]) < min_turns:
-        return None
-    nudged_at = row["focus_nudged_at"]
-    if nudged_at is not None and at_ms - int(nudged_at) < FOCUS_NUDGE_EVERY_S * 1000:
-        return None
-    focus = row["focus"]
-    if focus is None:
-        state = "is not set"
-    elif at_ms - int(row["focus_at"]) > FOCUS_STALE_AFTER_S * 1000:
-        hours = (at_ms - int(row["focus_at"])) / 3_600_000
-        state = f'is {hours:.1f}h old: "{focus}"'
-    elif (
-        lead
-        and at_ms - int(row["focus_at"]) > LEAD_FOCUS_STALE_AFTER_S * 1000
-        and (
-            others := _find_refs_outside_focus(
-                conn, conversation_id, str(focus), int(row["focus_at"]), int(row["turns"])
-            )
-        )
-    ):
-        minutes = (at_ms - int(row["focus_at"])) // 60_000
-        state = f'is {minutes} min old: "{focus}", and your last turns were about {", ".join(others)}'
-    else:
-        return None
-    conn.execute("UPDATE conversations SET focus_nudged_at = ? WHERE conversation_id = ?", (at_ms, conversation_id))
-    return (
-        f"[bridge registry] This session's focus line {state}. If it does not describe your current task, "
-        f'run: bridge focus "<what you are working on, under {FOCUS_MAX_CHARS} chars>". '
-        "Other sessions and the user's dashboard read it."
     )
 
 

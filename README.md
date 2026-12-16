@@ -245,8 +245,8 @@ verifications, and the assistant picks what lands there.
 
 **Why:** a glance should tell you what every agent is on, without reading its tab.
 
-**How:** each agent keeps a one-line focus; the page and the other agents read it, and bridge nags an agent whose
-focus is missing or stale.
+**How:** each agent keeps a one-line focus; the page and the other agents read it, and bridge reminds a team lead whose
+focus has been stale for 6 hours.
 </details>
 
 <details>
