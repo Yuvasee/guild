@@ -1193,6 +1193,38 @@ def test_a_pr_missing_from_search_is_closed_only_when_github_says_so(tmp_path: P
     assert conn.execute("SELECT closed_at FROM review_prs").fetchone()[0] == 900
 
 
+def test_a_merged_stack_parent_tells_its_childrens_owner_once_to_merge_the_base(tmp_path: Path) -> None:
+    conn = connect(tmp_path / "t.db")
+    config = replace(CONFIG, stack_parent_merged_notice=True)
+
+    def pr(number: int, **changes: Any) -> OpenPr:
+        url = f"https://github.com/Org/app/pull/{number}"
+        oid = f"oid{number}"
+        values = {"ref": f"pr:Org/app#{number}", "number": number, "url": url, "head": f"dev/{number}"}
+        return make_pr(**{**values, "head_oid": oid, "commits": ((oid, 1000),), **changes})
+
+    with transaction(conn):
+        # The second child already shows no parent: a poll saw it retargeted before it saw the merge.
+        retargeted = pr(3, commits=(("oid1", 900), ("oid3", 1000)))
+        store_open_prs(conn, [pr(1), pr(2, stack_parent="pr:Org/app#1", base="dev/1"), retargeted], 500)
+        add_session(conn, "c", "dev-owner", branch="dev/2")
+        conn.execute("INSERT INTO review_branch_writes VALUES ('c', 'dev/3', 1, '')")
+    merged = mock.Mock(spec=["state"], state="MERGED")
+    with (
+        mock.patch("bridge.reviews.fetch_open_prs", return_value=[pr(2), retargeted]),
+        mock.patch("bridge.reviews.fetch_prs", return_value={"pr:Org/app#1": merged}),
+        mock.patch("bridge.reviews.PrStatus", mock.Mock),
+        mock.patch("bridge.reviews.fetch_comments", return_value=[]),
+    ):
+        poll_review_queue(conn, config, 900, None, None)
+        poll_review_queue(conn, config, 90_900, None, None)
+    bodies = [r[0] for r in conn.execute("SELECT body FROM messages WHERE body LIKE '%no rebase%'")]
+    assert bodies == [
+        "https://github.com/Org/app/pull/1 merged; merge main into https://github.com/Org/app/pull/2, "
+        "https://github.com/Org/app/pull/3 (a plain merge, no rebase), so each keeps its own diff."
+    ]
+
+
 def test_an_excluded_repo_leaves_the_queue_silently_and_never_comes_back(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     config = replace(CONFIG, review_excluded_repos=("org/APP",))

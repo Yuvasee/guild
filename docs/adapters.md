@@ -271,6 +271,7 @@ pr_issue_in_title_or_branch = true # a PR's issue key counts only in its title o
 review_gate_reminders = true       # a gate holding a ready PR is told to its owner again after 4 h, then daily (default false)
 review_gate_list = true            # one list a day to the assistant of every gate open over 24 h, and of PRs waiting 24 h on a re-review (default false)
 review_digest_rereview = true      # the review digest also lists approved PRs still waiting on a colleague to re-review (default false)
+stack_parent_merged_notice = true  # when a PR others are stacked on merges, their owner is told once to merge its base into them (default false)
 review_stale_drafts = true         # a draft GitHub saw no change to for 7 days is told once to its lead (default false)
 issue_stale_list = true            # the daily list also names your In Progress issues with no PR, no change for 7 days (default false)
 ask_stale_list = true              # the daily list also names asks with no note or state change for 3 days (default false)

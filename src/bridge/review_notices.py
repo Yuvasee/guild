@@ -361,6 +361,68 @@ def tell_ready_to_merge(conn: sqlite3.Connection, config: Config, now: int) -> l
     return sent
 
 
+STACK_MERGED_KEY = "stack-merged:"
+"""signal_posts rows, one per merged parent and stacked PR; message_id 0 until its owner is told."""
+
+
+def record_stack_parent_merges(
+    conn: sqlite3.Connection, merged: list[str], stacked_before: dict[str, str | None], now: int
+) -> None:
+    """stacked_before is each open PR's stack parent before this poll: GitHub retargets the stacked ones on merge.
+    A poll that saw the retarget before the merge lost it, so the parent's head among a PR's commits counts too."""
+    for parent in merged:
+        row = conn.execute("SELECT repo, head_oid FROM review_prs WHERE ref = ?", (parent,)).fetchone()
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO signal_posts (key, message_id, posted_at)
+            SELECT ? || ref, 0, ? FROM review_prs
+            WHERE closed_at IS NULL AND repo = ? AND (ref IN (SELECT value FROM json_each(?))
+                OR (stack_parent IS NULL AND ? IN (SELECT value FROM json_each(commit_oids))))
+            """,
+            (
+                f"{STACK_MERGED_KEY}{parent}|",
+                now,
+                row["repo"],
+                json.dumps([ref for ref, before in stacked_before.items() if before == parent]),
+                row["head_oid"],
+            ),
+        )
+
+
+def tell_stack_parent_merged(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """One message per merged parent and owner. With no owner it waits for one."""
+    if not config.stack_parent_merged_notice:
+        return []
+    due: dict[tuple[str, str, str], tuple[Owner, list[sqlite3.Row], list[str]]] = {}
+    for (key,) in conn.execute(
+        "SELECT key FROM signal_posts WHERE substr(key, 1, ?) = ? AND message_id = 0 ORDER BY key",
+        (len(STACK_MERGED_KEY), STACK_MERGED_KEY),
+    ).fetchall():
+        parent, ref = str(key).removeprefix(STACK_MERGED_KEY).split("|")
+        row = conn.execute("SELECT * FROM review_prs WHERE ref = ? AND closed_at IS NULL", (ref,)).fetchone()
+        if row is None:
+            conn.execute("DELETE FROM signal_posts WHERE key = ?", (key,))
+            continue
+        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
+        if owner is None:
+            continue
+        _, rows, keys = due.setdefault((parent, owner.handle, owner.conversation_id), (owner, [], []))
+        rows.append(row)
+        keys.append(key)
+    sent: list[tuple[int, Recipient]] = []
+    for (parent, _, _), (owner, rows, keys) in due.items():
+        merged = conn.execute("SELECT url, base FROM review_prs WHERE ref = ?", (parent,)).fetchone()
+        text = (
+            f"{merged['url']} merged; merge {merged['base']} into {', '.join(str(r['url']) for r in rows)} "
+            "(a plain merge, no rebase), so each keeps its own diff."
+        )
+        message_id, recipient = tell_owner(conn, owner, text, now)
+        sent.append((message_id, recipient))
+        for key in keys:
+            record_signal_post(conn, key, message_id, now)
+    return sent
+
+
 def tell_review_waits(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """Its owner is told once per set of reasons it can fix that keep a PR out of the owner's review order, whatever
     the head and whatever clears by itself; once the PR is clear they are forgotten, so the next one is told. With no

@@ -48,6 +48,7 @@ from bridge.review_merge import (
     store_merge_blocks,
 )
 from bridge.review_notices import (
+    record_stack_parent_merges,
     take_comment_wakes,
     tell_bot_round_cap,
     tell_bot_waits,
@@ -56,6 +57,7 @@ from bridge.review_notices import (
     tell_overlaps,
     tell_ready_to_merge,
     tell_review_waits,
+    tell_stack_parent_merged,
     tell_stale_drafts,
     tell_stale_list,
 )
@@ -300,6 +302,7 @@ def poll_review_queue(
         ("tell_bot_waits", lambda: tell_bot_waits(conn, config, now)),
         ("tell_issue_missing", lambda: tell_issue_missing(conn, config, now)),
         ("tell_overlaps", lambda: tell_overlaps(conn, config, now)),
+        ("tell_stack_parent_merged", lambda: tell_stack_parent_merged(conn, config, now)),
         ("tell_bot_round_cap", lambda: tell_bot_round_cap(conn, config, bot_rounds, now)),
     ):
         # The steps before this one have committed their notices, and only the wakes returned get them typed in.
@@ -338,16 +341,22 @@ def read_github(
             with transaction(conn):
                 drop_excluded_repos(conn, excluded)
         missing = list_missing_refs(conn, prs)
-        gone = [
-            ref
+        gone = {
+            ref: status.state
             for ref, status in (fetch_prs(missing) if missing else {}).items()
             if isinstance(status, PrStatus) and status.state != "OPEN"
-        ]
+        }
         states = read_dependency_states(prs)
         bot_rounds.update({pr.ref: pr.bot_rounds for pr in prs})
         with transaction(conn):
+            stacked_before = dict(
+                conn.execute("SELECT ref, stack_parent FROM review_prs WHERE closed_at IS NULL").fetchall()
+            )
             store_open_prs(conn, prs, now)
-            mark_closed(conn, gone, now)
+            mark_closed(conn, list(gone), now)
+            if config.stack_parent_merged_notice:
+                merged = [ref for ref, state in gone.items() if state == "MERGED"]
+                record_stack_parent_merges(conn, merged, stacked_before, now)
             store_dependencies(conn, map_prs_to_dependencies(prs, states, config.backport_bases))
         if after_store is not None:
             after_store(conn)

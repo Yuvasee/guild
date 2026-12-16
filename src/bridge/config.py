@@ -277,6 +277,8 @@ class Config:
     review_digest_rereview: bool = False
     """The review channel's digest also lists PRs a colleague approved while another's changes-requested review still
     stands though we answered it, naming who must re-review."""
+    stack_parent_merged_notice: bool = False
+    """When a PR others are stacked on merges, the owner of those is told once to merge its base branch into them."""
     review_stale_drafts: bool = False
     """A GitHub draft with no push, comment or edit for 7 days is told once to its lead: finish or close."""
     issue_stale_list: bool = False
@@ -591,6 +593,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_gate_reminders=_bool(raw, "review_gate_reminders", defaults.review_gate_reminders),
         review_gate_list=_bool(raw, "review_gate_list", defaults.review_gate_list),
         review_digest_rereview=_bool(raw, "review_digest_rereview", defaults.review_digest_rereview),
+        stack_parent_merged_notice=_bool(raw, "stack_parent_merged_notice", defaults.stack_parent_merged_notice),
         review_stale_drafts=_bool(raw, "review_stale_drafts", defaults.review_stale_drafts),
         issue_stale_list=_bool(raw, "issue_stale_list", defaults.issue_stale_list),
         ask_stale_list=_bool(raw, "ask_stale_list", defaults.ask_stale_list),
