@@ -18,7 +18,7 @@ from test_sandbox_card import COMMENT
 from bridge import pinpoint, sandbox_card, serve
 from bridge.config import load_config
 from bridge.db import transaction
-from bridge.doc_nav import remove_injected_parts
+from bridge.doc_nav import build_doc_style, remove_injected_parts
 from bridge.pages import add_page
 from bridge.pinpoint import (
     MAX_PINPOINT_BYTES,
@@ -343,6 +343,20 @@ def test_every_page_and_review_doc_gets_the_diagram_zoom_and_the_dashboard_does_
         page = server.request("GET", path=path)[2]
         assert page.count(zoom) == 1 and page.index(zoom) < page.rindex("</body>"), path
     assert "pinpoint" not in server.request("GET", path="/reviews/Org/app/7/doc")[2], "a <base> doc gets no pinpoint"
+
+
+def test_a_review_doc_with_the_doc_style_gets_the_widget(
+    server: Server, installed_bundle: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    style = build_doc_style()
+    assert "<base>" in style, "the doc style mentions <base> in a script, as served docs carry it"
+    styled = f"<html><head>{style}</head><body><h1>Doc</h1></body></html>".encode()
+
+    def serve_styled_doc(*_: object) -> bytes:
+        return styled
+
+    monkeypatch.setattr(serve, "map_doc_to_served", serve_styled_doc)
+    assert 'data-bridge-added="pinpoint"' in server.request("GET", path="/reviews/Org/app/7/doc")[2]
 
 
 def test_a_sandbox_card_never_gets_the_widget(

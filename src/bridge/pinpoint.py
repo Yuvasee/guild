@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import cast
 
 from bridge.config import Config, state_dir
-from bridge.doc_nav import ADDED, add_before_body_end
+from bridge.doc_nav import ADDED, add_before_body_end, remove_injected_parts
 from bridge.host_workers import HOST_KIND_PREFIX
 from bridge.pages import find_page, map_request_path_to_slug
 from bridge.review_owner import find_owner_of_ref
@@ -65,7 +65,9 @@ def convert_doc_to_pinpointed(doc: bytes, repo: str, number: int, key: str) -> b
     """A review doc's opaque origin can post its report and re-read its own images for the snapshot only with its key,
     which the loader adds to them, so another doc or an outside site cannot do either."""
     # Under a <base> the loader, the library and the report address could all resolve to another site, with the key.
-    if not bundle_file().is_file() or _BASE_TAG.search(doc):
+    # Only the author's part counts: bridge's own added scripts mention <base> in their text.
+    authored, _ = remove_injected_parts(doc.decode("utf-8", "replace"))
+    if not bundle_file().is_file() or _BASE_TAG.search(authored.encode()):
         return doc
     url = html.escape(f"/api/pinpoint?doc={repo}/{number}")
     return convert_page_to_pinpointed(doc, f' data-key="{key}" data-url="{url}"')
