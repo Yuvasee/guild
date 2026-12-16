@@ -1,4 +1,4 @@
-"""What a closed worker left running on this machine: detached processes and simulators it booted."""
+"""What a closed worker left running on this machine: detached processes and booted simulators."""
 
 import json
 import os
@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bridge.drivers import map_iso_to_ms, read_new_entries
-from bridge.hooks import list_command_words
 from bridge.procinfo import ProcessRow, pid_alive, process_start_ms
 
 TERM_WAIT_S = 5
@@ -29,7 +28,7 @@ class StartedProcess:
 class BootedSimulator:
     udid: str
     name: str
-    booted_at_ms: int
+    booted_at_ms: int | None
 
 
 def find_process_trees(rows: list[ProcessRow], roots: list[ProcessRow]) -> list[StartedProcess]:
@@ -75,31 +74,17 @@ def _send_signal(pid: int, sig: signal.Signals) -> bool:
     return True
 
 
-def is_simulator_boot_command(command: str) -> bool:
-    for words in list_command_words(command):
-        lowered = [w.casefold() for w in words]
-        names = [os.path.basename(w) for w in lowered]
-        if names[:1] == ["xcrun"]:
-            names, lowered = names[1:], lowered[1:]
-        if names[:2] == ["simctl", "boot"] or (names[:2] == ["simctl", "bootstatus"] and "-b" in lowered):
-            return True
-        if names[:1] == ["open"] and any("simulator" in w for w in names[1:]):
-            return True
-        if "expo" in names[:2] and ("run:ios" in lowered or ("start" in lowered and {"--ios", "-i"} & set(lowered))):
-            return True
-    return False
-
-
-def has_booted_simulator(transcripts: Iterable[Path], at_ms: int) -> bool:
+def read_commands_since(transcripts: Iterable[Path], started_at_ms: int, at_ms: int) -> list[str]:
+    """Commands of the transcripts and their subagents; a forked or reopened history holds older ones."""
+    commands: list[str] = []
     for transcript in transcripts:
         for path in (transcript, *sorted(transcript.with_suffix("").glob("subagents/*.jsonl"))):
             try:
                 entries = read_new_entries(path, -1, at_ms, first_scan_bytes=path.stat().st_size)
             except OSError:
                 continue
-            if any(is_simulator_boot_command(command) for command, _ in entries.commands):
-                return True
-    return False
+            commands.extend(command for command, used_at in entries.commands if used_at >= started_at_ms)
+    return commands
 
 
 def list_booted_simulators() -> list[BootedSimulator] | None:
@@ -109,31 +94,40 @@ def list_booted_simulators() -> list[BootedSimulator] | None:
     try:
         runtimes = json.loads(done.stdout)["devices"].values()
         return [
-            BootedSimulator(str(d["udid"]), str(d["name"]), booted_at_ms)
+            BootedSimulator(str(d["udid"]), str(d["name"]), map_iso_to_ms(d.get("lastBootedAt")))
             for devices in runtimes
             for d in devices
-            if d.get("state") == "Booted" and (booted_at_ms := map_iso_to_ms(d.get("lastBootedAt"))) is not None
+            if d.get("state") == "Booted"
         ]
     except (ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
-def shutdown_simulators(started_at_ms: int, closed_at_ms: int) -> tuple[list[str], list[str]]:
-    """(stopped, failed) lines for the simulators booted between the two times."""
+def shutdown_simulators(commands: list[str], started_at_ms: int, closed_at_ms: int) -> tuple[list[str], list[str]]:
+    """(done, to say) lines. Only a device whose udid a command names is shut down: a boot time alone cannot tell
+    whose a device is, so one booted between the two times is only named."""
+    # Without this folder no simulator ever ran here, and xcrun on a Mac with no developer tools opens a dialog.
+    if not (Path.home() / "Library/Developer/CoreSimulator/Devices").is_dir():
+        return [], []
     booted = list_booted_simulators()
     if booted is None:
         return [], ["simctl did not list the booted simulators, so none was shut down"]
+    command_text = "\n".join(commands).casefold()
     stopped: list[str] = []
-    failed: list[str] = []
+    notes: list[str] = []
     for device in booted:
-        if not started_at_ms <= device.booted_at_ms <= closed_at_ms:
-            continue
-        done = _run_simctl("shutdown", device.udid)
-        if done is not None and done.returncode == 0:
-            stopped.append(f"shut down simulator {device.name} ({device.udid})")
-        else:
-            failed.append(f"could not shut down simulator {device.name}: xcrun simctl shutdown {device.udid}")
-    return stopped, failed
+        if device.udid.casefold() in command_text:
+            done = _run_simctl("shutdown", device.udid)
+            if done is not None and done.returncode == 0:
+                stopped.append(f"shut down simulator {device.name} ({device.udid})")
+            else:
+                notes.append(f"could not shut down simulator {device.name}: xcrun simctl shutdown {device.udid}")
+        elif device.booted_at_ms is not None and started_at_ms <= device.booted_at_ms <= closed_at_ms:
+            notes.append(
+                f"{device.name} {device.udid} booted while this tab ran; if it was this worker's: "
+                f"xcrun simctl shutdown {device.udid}"
+            )
+    return stopped, notes
 
 
 def _run_simctl(*args: str) -> subprocess.CompletedProcess[str] | None:

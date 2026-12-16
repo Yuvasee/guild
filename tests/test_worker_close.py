@@ -44,6 +44,9 @@ class Worker:
             stub.chmod(0o755)
         self.stub_output("ps", "")
         self.stub_output("tmux", "", rc=1, stderr="no server running on /tmp/tmux\n")
+        xcrun = self.stubs / "xcrun"
+        xcrun.write_text("#!/bin/sh\necho '{\"devices\": {}}'\n")
+        xcrun.chmod(0o755)
         self.write_tree()
 
     def stub_output(self, name: str, out: str, rc: int = 0, stderr: str = "") -> None:
@@ -261,9 +264,11 @@ def stub_simctl(worker: Worker, **booted_at: str) -> Path:
     log = worker.stubs / "simctl.log"
     listed = worker.stubs / "simctl.json"
     listed.write_text(json.dumps({"devices": {"iOS": devices}}))
+    home = worker.env.root / "home"
+    (home / "Library/Developer/CoreSimulator/Devices").mkdir(parents=True)
+    worker.env.env["HOME"] = str(home)
     stub = worker.stubs / "xcrun"
     stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$2" = list ] && cat {listed}\nexit 0\n')
-    stub.chmod(0o755)
     conn = worker.env.connect()
     try:
         with conn:
@@ -273,37 +278,28 @@ def stub_simctl(worker: Worker, **booted_at: str) -> Path:
     return log
 
 
-def test_close_shuts_down_the_simulator_booted_since_the_worker_started(worker: Worker) -> None:
+def test_close_shuts_down_only_the_simulator_a_command_of_this_tab_names(worker: Worker) -> None:
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    log = stub_simctl(worker, MINE=now, EARLIER="2026-01-01T00:00:00Z")
-    worker.write_transcript('xcrun simctl boot "$UDID"')
+    log = stub_simctl(worker, **{"AAAA-1": "2026-01-01T00:00:00Z", "BBBB-2": now, "CCCC-3": "2026-01-01T00:00:00Z"})
+    worker.write_transcript('S=aaaa-1; xcrun simctl boot "$S"')
 
     done = worker.close()
 
     assert done.returncode == 0, done.stderr
-    assert "shut down simulator MINE (MINE)" in done.stdout
-    assert log.read_text().splitlines() == ["simctl list devices booted -j", "simctl shutdown MINE"]
+    assert "shut down simulator AAAA-1 (AAAA-1)" in done.stdout
+    hint = "BBBB-2 BBBB-2 booted while this tab ran; if it was this worker's: xcrun simctl shutdown BBBB-2"
+    assert hint in done.stderr
+    assert "CCCC-3" not in done.stdout + done.stderr
+    assert log.read_text().splitlines() == ["simctl list devices booted -j", "simctl shutdown AAAA-1"]
 
 
-def test_close_leaves_simulators_alone_when_the_worker_booted_none(worker: Worker) -> None:
-    log = stub_simctl(worker, OTHER=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
-    worker.write_transcript("grep -r 'simctl boot' .", "npx expo start --port 8090")
+def test_a_command_from_before_the_tab_started_names_no_simulator_of_its_own(worker: Worker) -> None:
+    log = stub_simctl(worker, **{"AAAA-1": "2026-01-01T00:00:00Z"})
+    transcript = worker.write_transcript("xcrun simctl boot AAAA-1")
+    transcript.write_text(transcript.read_text().replace("2026-11-02", "2026-01-01"))
 
     assert worker.close().returncode == 0
-    assert not log.exists()
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        "xcrun simctl bootstatus $UDID -b",
-        "(CI=1 nohup npx expo start --ios > metro.log 2>&1 &)",
-        "npx expo run:ios",
-        "open -a Simulator",
-    ],
-)
-def test_a_command_that_boots_a_simulator_is_recognised(command: str) -> None:
-    assert leftovers.is_simulator_boot_command(command)
+    assert log.read_text().splitlines() == ["simctl list devices booted -j"]
 
 
 def test_detached_processes_that_are_not_this_tabs_work_do_not_refuse(

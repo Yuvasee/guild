@@ -141,7 +141,7 @@ from bridge.leads import (
 from bridge.leftovers import (
     StartedProcess,
     find_process_trees,
-    has_booted_simulator,
+    read_commands_since,
     shutdown_simulators,
     stop_processes,
 )
@@ -297,7 +297,7 @@ def build_worker_lifecycle_parser() -> argparse.ArgumentParser:
         "close",
         help="close your own nested tab and keep what resumes it",
         description="Close your own nested tab and keep what resumes it. On this machine it also stops what the tab "
-        "left detached and shuts down a simulator booted by it.",
+        "left detached and shuts down a booted simulator that its commands name.",
     )
     p.add_argument("tab", help="the tab's name or agterm id")
     p.add_argument("--force", action="store_true", help="close even if it is mid-turn or has a live background run")
@@ -1391,11 +1391,12 @@ def cmd_worker_close(args: argparse.Namespace, conn: sqlite3.Connection, config:
     for line in stop_processes(leftover_processes):
         print(line)
     started_at = None if host else find_tab_start_ms(conn, tab)
-    if started_at is not None and has_booted_simulator(find_tab_transcripts(conn, tab), now_ms()):
-        stopped, failed = shutdown_simulators(started_at, now_ms())
+    if started_at is not None:
+        commands = read_commands_since(find_tab_transcripts(conn, tab), started_at, now_ms())
+        stopped, notes = shutdown_simulators(commands, started_at, now_ms())
         for line in stopped:
             print(line)
-        for line in failed:
+        for line in notes:
             print(line, file=sys.stderr)
     removed: dict[str, Any] = {}
     if host:
