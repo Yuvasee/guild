@@ -263,7 +263,6 @@ review_bot_name = "ReviewBot"             # your review bot as people name it; i
 required_reviews = ["Codex"]              # reviews a large PR's doc must name before it reaches you
 no_issue_repos = ["owner/tool"]           # repos whose PRs carry no issue id; the lead role and worker rules say so
 doc_naming_check = true                   # a review doc's Checks must say "naming check: passed" (default false)
-doc_origin_check = true                   # a review doc must have a "Where this came from" part right after the top lines (default false)
 review_bot_ssh = "reviewbot-host"         # ssh host where gh is logged in as the bot, for `guild review force-approve`
 review_stall_status = "reviewbot/stall"   # the commit status your bot sets red when it stalls; empty watches none
 linear_require_project = true      # refuse a new Linear issue, or a gh pr create, with no project (default false)

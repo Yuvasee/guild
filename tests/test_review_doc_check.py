@@ -238,12 +238,6 @@ def test_registration_and_the_lone_script_ask_for_the_naming_check_line_where_th
     assert done.returncode == 1 and "naming check: passed" in done.stdout
 
 
-def test_the_limits_must_be_at_least_one() -> None:
-    assert map_toml_to_config({"doc_sentence_max_words": 40}).doc_sentence_max_words == 40
-    with pytest.raises(ValueError, match="doc_sentence_max_words must be at least 1"):
-        map_toml_to_config({"doc_sentence_max_words": 0})
-
-
 FIELD = (
     '<details class="field" data-status="{}"><summary><span class="field-name">refund_reason</span></summary>'
     "<dl><dt>What it is</dt><dd>Why the order was refunded.</dd><dt>Who writes, who reads</dt><dd>form, report</dd>"

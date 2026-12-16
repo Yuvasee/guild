@@ -360,19 +360,9 @@ class Config:
     gets each night's new dreams to find candidate rules in (empty: nobody)."""
     doc_naming_check: bool = False
     """guild review doc refuses a review doc whose Checks section does not say 'naming check: passed'."""
-    doc_origin_check: bool = False
-    """No longer read: the first screen's Problem today replaces the 'Where this came from' part."""
     doc_screen: bool = False
     """Sends each visible sentence of a registered review doc to the classifier (shadow_filter_url) and prints the
     sentences it flags as warnings. Needs shadow_filter_key_file."""
-    doc_in_short_max_bullets: int = 5
-    """No longer read: review docs have no In short."""
-    doc_bullet_max_words: int = 25
-    """No longer read: review docs have no In short."""
-    doc_sentence_max_words: int = 30
-    """No longer read: the checker limits the first screen's words, not each sentence."""
-    doc_visible_max_words: int = 900
-    """No longer read: the checker limits the first screen's words, not all visible words."""
     auto_merge: str = "off"
     """off, dry-run (logs what it would merge) or on: bridge merges a queue PR by itself under the owner's standing
     rule (the owner published it or pressed Merge, a colleague approved, CI green, the review bot cleared the head, no
@@ -633,11 +623,6 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         verifier_lead=_str(raw, "verifier_lead", defaults.verifier_lead).strip().lower(),
         doc_screen=_bool(raw, "doc_screen", defaults.doc_screen),
         doc_naming_check=_bool(raw, "doc_naming_check", defaults.doc_naming_check),
-        doc_origin_check=_bool(raw, "doc_origin_check", defaults.doc_origin_check),
-        doc_in_short_max_bullets=_positive(raw, "doc_in_short_max_bullets", defaults.doc_in_short_max_bullets),
-        doc_bullet_max_words=_positive(raw, "doc_bullet_max_words", defaults.doc_bullet_max_words),
-        doc_sentence_max_words=_positive(raw, "doc_sentence_max_words", defaults.doc_sentence_max_words),
-        doc_visible_max_words=_positive(raw, "doc_visible_max_words", defaults.doc_visible_max_words),
         auto_merge=_choice(raw, "auto_merge", defaults.auto_merge, AUTO_MERGE_MODES),
         auto_merge_decision=_str(raw, "auto_merge_decision", defaults.auto_merge_decision),
         auto_merge_failures_to=_str(raw, "auto_merge_failures_to", defaults.auto_merge_failures_to),
