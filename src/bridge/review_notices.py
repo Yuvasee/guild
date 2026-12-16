@@ -412,15 +412,28 @@ def tell_stack_parent_merged(conn: sqlite3.Connection, config: Config, now: int)
     sent: list[tuple[int, Recipient]] = []
     for (parent, _, _), (owner, rows, keys) in due.items():
         merged = conn.execute("SELECT url, base FROM review_prs WHERE ref = ?", (parent,)).fetchone()
+        chain = [link for r in rows for link in _list_stack_links(conn, str(r["ref"]), str(r["url"]))]
+        then = f" Then merge each into the PR stacked on it, in this order: {', '.join(chain)}." if chain else ""
         text = (
             f"{merged['url']} merged; merge {merged['base']} into {', '.join(str(r['url']) for r in rows)} "
-            "(a plain merge, no rebase), so each keeps its own diff."
+            f"(a plain merge, no rebase), so each keeps its own diff.{then}"
         )
         message_id, recipient = tell_owner(conn, owner, text, now)
         sent.append((message_id, recipient))
         for key in keys:
             record_signal_post(conn, key, message_id, now)
     return sent
+
+
+def _list_stack_links(conn: sqlite3.Connection, ref: str, url: str) -> list[str]:
+    """'<parent> into <child>' for every open PR stacked on ref, however deep, parents first."""
+    links: list[str] = []
+    for child_ref, child_url in conn.execute(
+        "SELECT ref, url FROM review_prs WHERE stack_parent = ? AND closed_at IS NULL ORDER BY number", (ref,)
+    ).fetchall():
+        links.append(f"{url} into {child_url}")
+        links += _list_stack_links(conn, str(child_ref), str(child_url))
+    return links
 
 
 def tell_review_waits(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:

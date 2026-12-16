@@ -1206,12 +1206,13 @@ def test_a_merged_stack_parent_tells_its_childrens_owner_once_to_merge_the_base(
     with transaction(conn):
         # The second child already shows no parent: a poll saw it retargeted before it saw the merge.
         retargeted = pr(3, commits=(("oid1", 900), ("oid3", 1000)))
-        store_open_prs(conn, [pr(1), pr(2, stack_parent="pr:Org/app#1", base="dev/1"), retargeted], 500)
+        grandchild = pr(4, stack_parent="pr:Org/app#2", base="dev/2")
+        store_open_prs(conn, [pr(1), pr(2, stack_parent="pr:Org/app#1", base="dev/1"), retargeted, grandchild], 500)
         add_session(conn, "c", "dev-owner", branch="dev/2")
         conn.execute("INSERT INTO review_branch_writes VALUES ('c', 'dev/3', 1, '')")
     merged = mock.Mock(spec=["state"], state="MERGED")
     with (
-        mock.patch("bridge.reviews.fetch_open_prs", return_value=[pr(2), retargeted]),
+        mock.patch("bridge.reviews.fetch_open_prs", return_value=[pr(2), retargeted, grandchild]),
         mock.patch("bridge.reviews.fetch_prs", return_value={"pr:Org/app#1": merged}),
         mock.patch("bridge.reviews.PrStatus", mock.Mock),
         mock.patch("bridge.reviews.fetch_comments", return_value=[]),
@@ -1221,7 +1222,8 @@ def test_a_merged_stack_parent_tells_its_childrens_owner_once_to_merge_the_base(
     bodies = [r[0] for r in conn.execute("SELECT body FROM messages WHERE body LIKE '%no rebase%'")]
     assert bodies == [
         "https://github.com/Org/app/pull/1 merged; merge main into https://github.com/Org/app/pull/2, "
-        "https://github.com/Org/app/pull/3 (a plain merge, no rebase), so each keeps its own diff."
+        "https://github.com/Org/app/pull/3 (a plain merge, no rebase), so each keeps its own diff. Then merge each "
+        "into the PR stacked on it, in this order: https://github.com/Org/app/pull/2 into https://github.com/Org/app/pull/4."
     ]
 
 
