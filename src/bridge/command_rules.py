@@ -34,7 +34,6 @@ class CommandRule:
     tool: str = ""
     field: str = ""
     unless: tuple[str, ...] = ()
-    count: int = 1
 
 
 @cache
@@ -62,7 +61,7 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
 
     rule = CommandRule(
         id=text("id"), action=text("action"), says=text("says"), match=texts("match"), context=text("context"),
-        tool=text("tool"), field=text("field"), unless=texts("unless"), count=_read_count(table),
+        tool=text("tool"), field=text("field"), unless=texts("unless"),
     )  # fmt: skip
     if unknown := set(table) - set(CommandRule.__dataclass_fields__):
         raise ValueError(f"rule {rule.id!r}: unknown keys {sorted(unknown)}")
@@ -78,13 +77,6 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
     if bad := [g for g in rule.match if not _PATTERN_RE.fullmatch(g)]:
         raise ValueError(f"rule {rule.id!r}: patterns may only use letters, digits, spaces and * _ . / -: {bad}")
     return rule
-
-
-def _read_count(table: dict[str, object]) -> int:
-    count = table.get("count", 1)
-    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
-        raise ValueError(f"rule {table.get('id')!r}: count must be a whole number from 1")
-    return count
 
 
 def list_command_rule_globs() -> list[str]:

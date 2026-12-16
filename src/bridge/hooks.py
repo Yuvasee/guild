@@ -795,6 +795,7 @@ _CLAUDE_OPTIONAL_VALUE_OPTIONS = frozenset({
 _AWS_BOOLEANS = frozenset({
     "--debug", "--no-verify-ssl", "--no-paginate", "--no-sign-request", "--no-cli-pager", "--cli-auto-prompt",
     "--no-cli-auto-prompt",
+    "--only-show-errors", "--quiet", "-q", "--recursive", "--dryrun", "--delete", "--no-progress",
 })  # fmt: skip
 _TMUX_SEND_VALUE_OPTIONS = frozenset({"-t", "-N", "-c"})
 _AGTERM_VALUE_OPTIONS = frozenset({"--pane", "--target", "--socket", "--window", "--pane-id"})
@@ -879,7 +880,7 @@ def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: 
     confirm = _read_confirm(command)
     fired = [
         r for r in rules
-        if r.match and sum(bool(_find_matched_pattern(r, w, config, profile)) for w, profile in lines) >= r.count
+        if r.match and any(_find_matched_pattern(r, w, config, profile) for w, profile in lines)
     ]  # fmt: skip
     if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
@@ -1299,7 +1300,7 @@ def _list_aws_positionals(args: list[str], limit: int | None = 2) -> list[str]:
     found: list[str] = []
     at = 0
     while at < len(args) and (limit is None or len(found) < limit):
-        if args[at].startswith("-"):
+        if args[at].startswith("-") and args[at] != "-":
             at += 1 if args[at] in _AWS_BOOLEANS or "=" in args[at] else 2
         else:
             found.append(args[at])

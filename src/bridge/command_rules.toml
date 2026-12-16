@@ -5,7 +5,6 @@
 # match     patterns on each command the guard reads (split at ;, &&, ssh, sh -c, env prefixes): the program, its
 #           subcommand words (its first positional words), flags it must carry anywhere, and globs (with *) that
 #           later positional words or their file names match in order; case does not matter. Nothing leaves the Mac.
-# count     how many of one command's parts must meet a pattern (default 1): 2 is a chain of two
 # context   "prod": only on a context the config's prod_kube_contexts names (--context or --kube-context), or for
 #           aws a profile its prod_aws_profiles names (--profile or AWS_PROFILE)
 # tool      a tool call instead of a command, with `field` set and not one of `unless`
@@ -61,11 +60,13 @@ says = "Never read secret values, even filtered. Key names only."
 id = "R4j"
 match = [
     "aws * put-*", "aws * create-*", "aws * update-*", "aws * delete-*", "aws * modify-*", "aws * set-*",
-    "aws * terminate-*", "aws * reboot-*", "aws * stop-*", "aws * start-*", "aws * run-*", "aws * authorize-*",
-    "aws * revoke-*", "aws * attach-*", "aws * detach-*", "aws * invoke", "aws * batch-write-*", "aws * batch-delete-*",
-    "aws s3 rm", "aws s3 cp", "aws s3 mv", "aws s3 sync", "aws cloudformation deploy",
+    "aws * terminate-*", "aws * reboot-*", "aws * stop-*", "aws * run-*", "aws * authorize-*", "aws * revoke-*",
+    "aws * attach-*", "aws * detach-*", "aws * invoke", "aws * batch-write-*", "aws * batch-delete-*",
+    "aws autoscaling start-*", "aws codebuild start-*", "aws codepipeline start-*", "aws ec2 start-*",
+    "aws ecs start-*", "aws rds start-*", "aws stepfunctions start-*", "aws ssm start-automation-execution",
+    "aws ssm send-command", "aws s3 rm", "aws s3 mv", "aws s3 cp * s3*", "aws s3 sync * s3*",
+    "aws cloudformation deploy", "aws cloudformation execute-change-set",
 ]
-count = 2
 context = "prod"
 action = "confirm"
-says = "Run each production or secret write through aws as its own step, and read its result before the next."
+says = "Confirm each production or secret write through aws, and read its result before the next."
