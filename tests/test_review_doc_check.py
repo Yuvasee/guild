@@ -901,3 +901,10 @@ def test_an_in_short_or_user_story_section_after_the_first_screen_is_refused() -
         assert [p for p in problems(mixed, files=FILES) if "replaced by the first screen" in p] == [
             f"'{title}' is replaced by the first screen: For, Problem today, After, You decide, Size and risk"
         ]
+
+
+def test_open_naming_findings_reported_by_count_pass_the_naming_check() -> None:
+    page = make_doc().replace(
+        b"blind reader: right in round 1.", b"blind reader: right in round 1. naming check: 2 open: run_id, ctx"
+    )
+    assert not [p for p in find_doc_problems(page, False, "Sam", FILES, naming_check=True) if "naming check" in p]

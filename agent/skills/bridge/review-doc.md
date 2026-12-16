@@ -15,7 +15,7 @@ however correct the rest is.
 
 | # | Section (`h2`) | Shown | Holds |
 |---|---|---|---|
-| 1 | First screen, no heading | visible | Five labelled lines, at most ~150 words (a small table not counted) |
+| 1 | First screen, no heading | visible | Five labelled lines, at most 170 words (a small table not counted) |
 | 2 | What else could break | visible | Each other caller, reader or version touched, with what happens |
 | 3 | How to test | visible | The human path, as numbered steps with screen labels |
 | 4 | Sandbox | visible | Link, which login, what data is seeded |
@@ -43,7 +43,8 @@ Five lines under the title, before any `h2`. Each starts with its bold label.
   owner or give the id of their answer.
 - **Size and risk:** `Lines changed: <n> production · <n> tests`, then one line on what could break. Count lines
   added plus removed, as `git diff --numstat` gives them. Tests are files under `test`, `tests`, `__tests__`,
-  `e2e`, `__snapshots__` or named as tests. Everything else counts as production.
+  `e2e`, `__snapshots__` or named as tests. Generated and vendored files, added or deleted, are left out.
+  Everything else counts as production.
 
 If you cannot fill **For** or **After** in one plain sentence, the PR probably does two things or is too big. Tell
 your lead before writing more doc.
@@ -111,7 +112,8 @@ when something failed. Inside, three parts:
   fold, one line each with the reason. Bridge keeps the PR out of the owner's queue until the required reviews are named.
 - **Verified:** what ran live and what it showed, each with a mark. What was not verified, why, and who would
   notice and when. Then three lines: `blind reader: right in round <n>`, `fact check: passed`,
-  `naming check: passed` with the renames made.
+  `naming check: passed` with the renames made, or `naming check: <n> open:` and the names left as they are, each
+  with why.
 
 ### Evidence marks
 

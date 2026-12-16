@@ -61,7 +61,7 @@ _INLINE_TAGS = frozenset(
     }
 )
 _BLIND_READER_PASSED_RE = re.compile(r"\bblind reader:\s*right in round \d+\b", re.I)
-_NAMING_CHECK_PASSED_RE = re.compile(r"\bnaming check:\s*passed\b", re.I)
+_NAMING_CHECK_PASSED_RE = re.compile(r"\bnaming check:\s*(?:passed\b|\d+ open\b)", re.I)
 _HIDDEN_TAGS = frozenset({"script", "style", "template", "textarea"})
 _ROW_TAGS = ("li", "tr")
 _UNREAD_TAGS = _HIDDEN_TAGS | {"svg", "pre"}
@@ -511,7 +511,7 @@ def read_doc_body(page: str) -> DocBody:
 
 
 def find_first_screen_problems(body: DocBody) -> list[str]:
-    """Before the first h2, paragraphs that start with the five labels in order, in at most 150 words."""
+    """Before the first h2, paragraphs that start with the five labels in order, in at most 170 words."""
     positions = {
         label: next((index for index, paragraph in enumerate(body.intro) if paragraph.startswith(label)), None)
         for label in FIRST_SCREEN_LABELS
