@@ -407,6 +407,9 @@ def find_codex_stdin_refusal(command: str) -> str | None:
     """Top-level segments only: a run wrapped in bash -c, ssh, ( ) or { } is not read."""
     redirections: list[list[str]] = []
     segments = segment_command(command, redirections=redirections)
+    # Unbalanced quotes give no segments, though redirections read before them stay listed.
+    if not segments:
+        return None
     depth = 0
     for (tokens, joined_by), redirected in zip(segments, redirections, strict=True):
         depth += (joined_by == "(") - (joined_by == ")") + (tokens[:1] == ["{"]) - (tokens[:1] == ["}"])
@@ -907,9 +910,9 @@ def _list_rule_lines(command: str) -> list[tuple[list[str], str]]:
     redirections: list[list[str]] = []
     own: list[tuple[list[str], str]] = []
     exported = ""
-    for (words, _), prefix, redirected in zip(
-        segment_command(command, prefixes=prefixes, redirections=redirections), prefixes, redirections, strict=True
-    ):
+    segments = segment_command(command, prefixes=prefixes, redirections=redirections)
+    # Unbalanced quotes give no segments, though prefixes and redirections read before them stay listed.
+    for (words, _), prefix, redirected in zip(segments, prefixes, redirections, strict=bool(segments)):
         # Only a prefix or an export operand sets the profile, never an argument (--value AWS_PROFILE=dev).
         assigned = [*prefix, *(words[1:] if words[:1] == ["export"] else [])]
         sets = [w.partition("=")[2] for w in assigned if w.startswith("AWS_PROFILE=")]
