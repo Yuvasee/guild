@@ -18,7 +18,7 @@ previous=$root/previous
 bin=$HOME/.local/bin
 keep=5
 keep_db_copies=20
-pinpoint_ref=cd38502c307e23cf2febddf2b4d3faeaea48d970
+pinpoint_ref=a96619cde6e64fc01a681831265d32c2012863ec
 # Tests set a check that opens no agterm tab and starts no Claude.
 check=${BRIDGE_DEPLOY_CHECK:-deploy-check}
 # Tests set a type check that needs no network: pyright fetches its own Node package on first use under a new HOME.
