@@ -181,7 +181,7 @@ def test_worker_resume_line_keeps_its_settings_model_and_no_chrome(tmp_path: Pat
         ("haiku", "claude-haiku-5-5", "H Task"),
     ],
 )
-def test_guild_worker_starts_claude_without_chrome_and_briefs_it_on_the_browser(
+def test_guild_worker_starts_claude_without_chrome_and_its_brief_carries_the_worker_rules(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, alias: str, model: str, tab: str
 ) -> None:
     team = Team(bridge_env, spawn_process)
@@ -223,13 +223,13 @@ def test_guild_worker_starts_claude_without_chrome_and_briefs_it_on_the_browser(
         "Before stating a fact about your own past work (merged, deployed, checked, done), read the record (gh for "
         "PRs, guild ask show for asks), not notes or memory.\n" in brief
     )
-    assert "A PR that changes UI ships its review doc with screenshots of the changed screens.\n" in brief
+    assert "screenshots of the changed screens" not in brief, "the review doc checker refuses a UI doc without them"
     assert "Stage files by path; never git add -A or git add ." in brief
     assert (
         "Open a PR as a draft while you work; mark it ready only when the work is complete (review and sandbox runs "
         "start then). Push when a piece of work is complete, not after every small fix.\n" in brief
     )
-    assert BROWSER_RULE in brief
+    assert BROWSER_RULE not in brief, "the launch flags keep the browser off"
     assert "a part headed Reviews" in brief
     assert "Sizes are in kLOC" in brief
 
@@ -591,3 +591,15 @@ def test_a_busy_tab_reads_queued_not_stuck(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr("builtins.print", capture_print)
     assert cli_guild.cmd_lead_model(args, conn, Config()) == 0
     assert printed[0].startswith("alex: queued")
+
+
+def test_the_codex_rule_reaches_only_a_worker_on_a_host_where_codex_runs(tmp_path: Path) -> None:
+    from bridge.config import Config
+    from bridge.db import connect
+
+    conn = connect(tmp_path / "bridge.db")
+    config = Config(owner_name="Sam", assistant_handle="aide")
+    here = cli_guild.build_worker_brief(conn, config, "Task", "bridge send alex")
+    away = cli_guild.build_worker_brief(conn, config, "Task", "gbridge send alex", "note", codex_runs_here=False)
+    assert "timeout 1800 codex exec ... </dev/null" in here
+    assert "codex exec" not in away and "Stage files by path" in away

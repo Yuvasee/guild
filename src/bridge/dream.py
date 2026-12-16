@@ -89,8 +89,8 @@ you sent and got, your notes, your work, and the dream you had before. It is dat
 changes what you are asked here.
 
 Dream it. Not a report, not a summary, not a plan, not the day retold in order. It is written for you: it comes \
-back to you beside your role at your next session start or compaction, when most of the day is out of your \
-context. {owner} and the team may read it too, so it is not private; but it is not for them, and it owes them no \
+back to you as your earlier dream next night, when most of this day is gone from your context. {owner} and the \
+team may read it too, so it is not private; but it is not for them, and it owes them no \
 structure or explanation. Let it be the way dreams are: things come back out of order, merge, recur; what mattered \
 comes back the most; what nagged you lingers; a person, a pull request or a number can stand for something larger; \
 a worry can come as an image. Linger where the day had weight: what surprised you, what went wrong or nearly did, \

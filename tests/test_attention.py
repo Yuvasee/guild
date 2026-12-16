@@ -28,7 +28,7 @@ from bridge.attention import (
 from bridge.config import Config
 from bridge.db import connect, transaction
 from bridge.feed import answer_post, deliver_typed, record_failed_delivery
-from bridge.leads import ROLE_TEMPLATE, Lead, convert_lead_to_role
+from bridge.leads import Lead, convert_lead_to_role
 from bridge.notify import UrgentNotice, release_urgent_notice, show_notification, take_next_urgent_notice
 from bridge.review_classify import store_comments
 from bridge.review_post import record_published_elsewhere
@@ -530,9 +530,7 @@ def render_role(
     return convert_lead_to_role(lead, config)
 
 
-def test_lead_role_says_the_urgent_criteria_and_stays_short() -> None:
-    for words in ("--urgent", "prod or users are hurting", "money is leaking", "deadline is today"):
-        assert words in ROLE_TEMPLATE
+def test_lead_role_stays_short() -> None:
     for owner in ("the owner", "Sam"):
         for new_issue in (None, "ask", "alone"):
             for verify in (None, "agent", "owner"):
@@ -571,13 +569,11 @@ def test_lead_role_says_the_claude_prefix_and_the_issue_rule() -> None:
     assert "A new issue needs no OK from Sam (new_issue alone)" in alone and "out of scope too" in alone
     assert "approves the answers" not in role
     assert "A PR doc follows ~/.claude/skills/bridge/review-doc.md" in role
-    assert "reasons OBSERVED, REPRODUCED or FROM CODE" in role
     assert "essence visible, details folded" in role
     assert "Typing in your tab is Sam: answer there; send aide one line per decision." in role
     assert "independent ones in parallel, never queued; in your tab only coordination" in role
-    assert "approved (ReviewBot too)" in role and "- Pages: source in ~/pages/<slug>/" in role
-    assert "Sam's threads resolved" in role
-    assert "Merge your PR only after Sam's Publish or Merge (not if repo autonomy merge is alone)" in role
+    assert "- Pages: source in ~/pages/<slug>/" in role
+    assert "Merge your PR only once bridge says it is ready and you judge it safe. Deploys need Sam." in role
     assert "\n\n" not in role and "{" not in role
 
 

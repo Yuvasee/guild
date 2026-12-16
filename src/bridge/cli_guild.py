@@ -58,7 +58,7 @@ from bridge.colleague_comments import (
     record_draft,
     record_small_call,
 )
-from bridge.config import Config, Remote, config_path, db_path, load_config, state_dir
+from bridge.config import Config, Remote, config_path, db_path, load_config, read_overlay, state_dir
 from bridge.context_watch import map_screen_to_model_pct
 from bridge.db import map_ms_to_local_time, now_ms, run_typed_command, transaction
 from bridge.doc_screen import screen_doc_for_warnings
@@ -229,18 +229,15 @@ HOST_WORKER_START_WAIT_S = 120
 WORKER_CLAUDE_FLAGS = "--dangerously-skip-permissions --no-chrome"
 # Playwright's MCP opens a visible browser window, so workers go without it.
 WORKER_DISABLED_PLUGINS = ("playwright@claude-plugins-official",)
-WORKER_BROWSER_RULE = (
-    "No browser use (Claude in Chrome, Playwright) unless the task says so, and then only in a hidden tab group: "
-    "{owner}'s screen is often shared. Linear and the other claude.ai connectors are your tools."
-)
 WORKER_PAGES_RULE = (
     "Pages are local, never claude.ai: write _pages/<slug>/index.html and run `bridge page add <slug>` (on a worker "
     "host, push the page or tell your lead its path); the Artifact tool is refused."
 )
 WORKER_SIZES_RULE = "Sizes are in kLOC (lines of code added or changed), never in days or weeks of someone's time."
 # Without a terminal on stdin, codex exec waits for more input forever: two reviews hung for hours at 0% CPU.
+# 1800 s as in the bridge skill: a run queued behind the install's Codex cap waits inside the timeout.
 WORKER_CODEX_RULE = (
-    "Run codex exec with </dev/null and under a timeout (timeout 900 codex exec ... </dev/null); "
+    "Run codex exec with </dev/null and under a timeout (timeout 1800 codex exec ... </dev/null); "
     "without them it waits on stdin forever."
 )
 WORKER_REVIEW_ROUNDS_RULE = (
@@ -252,7 +249,6 @@ WORKER_PAST_WORK_RULE = (
     "Before stating a fact about your own past work (merged, deployed, checked, done), read the record (gh for PRs, "
     "guild ask show for asks), not notes or memory."
 )
-WORKER_SCREENSHOTS_RULE = "A PR that changes UI ships its review doc with screenshots of the changed screens."
 # git add -A once committed a stray empty file an unquoted heredoc had made; the push guard refuses such a file too.
 WORKER_STAGING_RULE = "Stage files by path; never git add -A or git add ."
 WORKER_PR_RULE = (
@@ -1035,17 +1031,23 @@ def find_down_worker_host(config: Config, now: int) -> str | None:
 
 
 def build_worker_brief(
-    conn: sqlite3.Connection, config: Config, prompt: str, report_command: str, where: str = "", engine: str = ""
+    conn: sqlite3.Connection,
+    config: Config,
+    prompt: str,
+    report_command: str,
+    where: str = "",
+    engine: str = "",
+    codex_runs_here: bool = True,
 ) -> str:
     report = f'Report to the lead that started you when done or stuck: {report_command} "…"'
     rules = map_names_to_brief_rules(list_internal_names(conn, config), config)
     constitution = CONSTITUTION_PATH.read_text(encoding="utf-8").strip()
     place = f"{where}\n" if where else ""
     place += f"Your engine and model: {engine}. Say it in your report.\n" if engine else ""
+    codex = f"{WORKER_CODEX_RULE}\n" if codex_runs_here else ""
     return (
         f"{constitution}\n\n{place}# Your task\n\n{prompt.strip()}\n\n{rules}\n"
-        f"{WORKER_BROWSER_RULE.format(owner=config.owner_name)}\n{WORKER_PAGES_RULE}\n{WORKER_SIZES_RULE}\n"
-        f"{WORKER_CODEX_RULE}\n{WORKER_REVIEW_ROUNDS_RULE}\n{WORKER_PAST_WORK_RULE}\n{WORKER_SCREENSHOTS_RULE}\n"
+        f"{WORKER_PAGES_RULE}\n{WORKER_SIZES_RULE}\n{codex}{WORKER_REVIEW_ROUNDS_RULE}\n{WORKER_PAST_WORK_RULE}\n"
         f"{WORKER_STAGING_RULE}\n{WORKER_PR_RULE}\n{BRIDGE_RULE.format(owner=config.owner_name)}\n\n{report}\n"
     )
 
@@ -1075,7 +1077,11 @@ def _start_host_worker(
     token = new_token()
     mapped_root = find_mapped_root(remote_cwd, dict(config.worker_path_map)) or remote_cwd
     note = build_host_brief_note(config, remote.name, worker, lead, mapped_root)
-    brief = build_worker_brief(conn, config, prompt, f"gbridge send {lead}", note, f"claude, {model_alias}")
+    # A host whose overlay says Codex cannot run there gets no Codex rule; its note says to ask the lead instead.
+    codex_runs_here = not read_overlay(config, "host-worker-codex")
+    brief = build_worker_brief(
+        conn, config, prompt, f"gbridge send {lead}", note, f"claude, {model_alias}", codex_runs_here=codex_runs_here
+    )
     # Its deny rules go in its Claude flags, not settings.json: the resume line keeps the flags, so a reopen keeps them.
     deny_flags = [shlex.quote(f"--disallowedTools={rule}") for rule in denied_tools]
     record = HostWorker(

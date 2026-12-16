@@ -1311,12 +1311,12 @@ def test_guild_worker_stores_the_parent_link_before_any_reconcile(
         rows = conn.execute("SELECT agterm_session, parent_session FROM tab_parents").fetchall()
     assert [tuple(r) for r in rows] == [("TAB-W", "TAB-A")]
     brief = next((bridge_env.state_dir / "worker-briefs").iterdir()).read_text()
-    assert "starts with '🤖 Claude:'; a PR description does not. On Linear only a reply does" in brief
-    assert "not Boris, Aide, worker, lead, Guild, bridge." in brief
+    assert "start with '🤖 Claude:'; on Linear only replies do" in brief and "never PR bodies, titles or Slack" in brief
+    assert "(not Boris, Aide, worker, lead, Guild, bridge)." in brief
     assert "ask your lead. Never create an issue." in brief and "observed harm" in brief
-    assert "No browser use" in brief
+    assert "No browser use" not in brief
     assert "Pages are local, never claude.ai" in brief and "bridge page add <slug>" in brief
-    assert "OBSERVED (it happened to a real user" in brief and "say who would hit it and when" in brief
+    assert "OBSERVED (as the constitution defines it)" in brief and "say who would hit it and when" in brief
     assert "review doc follows ~/.claude/skills/bridge/review-doc.md" in brief
     assert brief.startswith("# The Guild constitution") and "## 4. Signal hygiene" in brief
     assert brief.index("# Your task") > brief.index("## 4. Signal hygiene")

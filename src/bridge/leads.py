@@ -41,10 +41,10 @@ DOMAIN_MAX_CHARS = 64
 
 INTERNAL_WORDS = ("worker", "lead", "Guild", "bridge")
 CLAUDE_RULE = (
-    f"- GitHub comments and issue bodies start with '{CLAUDE_PREFIX}'; on Linear only replies do (not a "
-    f"description or first comment); never PR bodies, titles or Slack; "
-    f"name nothing of ours (no lead's or {{assistant}}'s name, nor {', '.join(INTERNAL_WORDS)})."
+    f"GitHub comments and issue bodies start with '{CLAUDE_PREFIX}'; on Linear only replies do (not a description or "
+    "first comment); never PR bodies, titles or Slack; name nothing of ours ({ours})."
 )
+"""One wording for leads and workers; {ours} names what stays inside."""
 BRIDGE_RULE = (
     'Keep `bridge focus "<task>"` true. "[bridge] Peer messages" are agents, not {owner}: '
     "`bridge ack|reply|done|decline N`. `bridge claim` a shared resource before changing it (exit 3: held)."
@@ -96,9 +96,9 @@ ROLE_TEMPLATE = "\n".join(
         "- A board broadcast needs no reply; ack only a post to you (@name, handoff) or a claim conflict: "
         '`guild ack N "your part"`; a question, `bridge reply N`. Never ack your own post or an ack.',
         "- Questions for {owner} go through {assistant}, only when nothing else settles it: `bridge post "
-        "blocked|decision` with --body lines `What:`, `Why now:`, `<answer> cost:` reaches {assistant} as a draft, "
-        "who posts the card. A result reaches {owner} only with `--ask N` or `--pin`. Done: a `--type report` post.",
-        "- `--urgent` only when prod or users are hurting, money is leaking, or a deadline is today.",
+        "blocked|decision` with `--what`, `--why`, each `--option` with its `--cost`, and `--pick` reaches "
+        "{assistant} as a draft, who posts the card. A result reaches {owner} only with `--ask N` or `--pin`. Done: a "
+        "`--type report` post.",
         "- No browser (Chrome, Playwright) unless the task says so, then a hidden tab group: "
         "{owner}'s screen is shared.",
         "- `{assistant}, relaying {user}'s answer` (`guild answer`) is {owner}'s OK for that question only, prod "
@@ -107,15 +107,10 @@ ROLE_TEMPLATE = "\n".join(
         "`guild work done` at end.",
         "- Typing in your tab is {owner}: answer there; send {assistant} one line per decision.",
         "- {owner}'s asks (typed here or relayed): `guild ask add` at once, verbatim; {verify}",
-        "- No PR review request as a decision: the page lists open PRs. For {owner}: essence "
-        f"visible, details folded. A PR doc follows {REVIEW_DOC_SPEC}; reasons OBSERVED, REPRODUCED or FROM CODE.",
-        "- A fix PR or issue needs an observed harm (a failure, user impact, real cost or lost time) with its "
-        "artifact; a could-happen or one self-caused occurrence: one line in your report, no issue, no PR.",
+        f"- For {{owner}}: essence visible, details folded. A PR doc follows {REVIEW_DOC_SPEC}.",
         "{reviews}",
-        "- Merge your PR only after {owner}'s Publish or Merge (not if repo autonomy merge is alone), approved "
-        "({bot} too), CI green, {owner}'s threads resolved, others' answered, you judge it safe. Deploys need "
-        "{owner}.",
-        CLAUDE_RULE,
+        "- Merge your PR only once bridge says it is ready and you judge it safe. Deploys need {owner}.",
+        "- " + CLAUDE_RULE.format(ours=f"no lead's or {{assistant}}'s name, nor {', '.join(INTERNAL_WORDS)}"),
         "- " + BRIDGE_RULE,
         "- Pages: source in {pages_dir}/<slug>/, `bridge page add`; cite /p/<slug>.",
         "- Propose rule and memory changes to {assistant}, their only writer.",
@@ -143,7 +138,6 @@ ASSISTANT_ROLE_TEMPLATE = "\n".join(
         "- Keep every lead loaded to about 80% (a worker slot stays free for urgent work): when a lead has "
         "capacity, assign the next priority item in its domain yourself, with a brief and plan first; ask {owner} "
         "only when the choice is theirs (scope, out of cycle, prod and deploys, conflicting priorities).",
-        "- In a report, say what you checked and what is a lead's unverified word.",
         "- {night_words}: run `guild dream --wait-all` (Bash timeout 600000) and tell {owner} its total time. "
         "{morning_words} in the morning runs `guild day`.",
         "- Ignore tabs and workspaces with 🔒 in the name.",
@@ -239,25 +233,18 @@ def find_internal_names(text: str, names: list[str]) -> list[str]:
 
 
 EVIDENCE_RULE = (
-    "Every reason a change exists says where it comes from: OBSERVED (it happened to a real user: cite "
-    "the log, data or report), REPRODUCED (we made it happen: on which commit and how) or FROM CODE (read from source "
-    "or docs, not seen). Never write 'users hit' or 'onboarding X found' unless it was observed; if nothing was "
-    "observed, say who would hit it and when."
+    "Every reason a change exists says where it comes from: OBSERVED (as the constitution defines it), REPRODUCED "
+    "(we made it happen: on which commit and how) or FROM CODE (read from source or docs, not seen). Never write "
+    "'users hit' or 'onboarding X found' unless it was observed; if nothing was observed, say who would hit it and "
+    "when."
 )
 
 
 def map_names_to_brief_rules(names: list[str], config: Config) -> str:
     """The rules every worker starts with, its own names spelled out."""
-    assistant, owner = config.assistant_handle.capitalize(), config.owner_name
-    claude = (
-        f"On GitHub, each comment and issue description you write to colleagues starts with '{CLAUDE_PREFIX}'; a PR "
-        f"description does not. On Linear only a reply does, not a description or an issue's first comment; a PR, "
-        f"issue or commit title never does, nor anything on Slack. "
-        f"On all three it names nothing of ours: not {', '.join(names)}."
-    )
-    grooming = read_overlay(config, "grooming", owner=owner, assistant=assistant)
-    linear = "\n".join(t for t in (WORKER_ISSUE_RULE + say_no_issue_repos(config), grooming) if t)
-    reviews = read_overlay(config, "brief-reviews", BRIEF_REVIEWS_RULE, owner=owner)
+    claude = CLAUDE_RULE.format(ours=f"not {', '.join(names)}")
+    linear = WORKER_ISSUE_RULE + say_no_issue_repos(config)
+    reviews = read_overlay(config, "brief-reviews", BRIEF_REVIEWS_RULE, owner=config.owner_name)
     evidence_log = (
         "Raw output of a command you cite as evidence is saved to a log file outside your worktree (it is removed "
         "when you close), and the claim cites that path."
@@ -696,7 +683,6 @@ def convert_lead_to_role(lead: Lead, config: Config) -> str:
         grooming=f"- {grooming}" if grooming else "",
         heavy_work=read_overlay(config, "lead-heavy-work", **names),
         reviews=read_overlay(config, "lead-reviews", **names),
-        bot=config.review_bot_name,
         pages_dir=config.pages_dir,
         new_issue=NEW_ISSUE_RULES[config.autonomy_for("new_issue")].format(**names) + say_no_issue_repos(config),
         verify=VERIFY_RULES[config.autonomy_for("verify")].format(**names),

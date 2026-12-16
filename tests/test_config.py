@@ -59,7 +59,7 @@ def test_review_names_are_the_required_reviews_then_the_bot() -> None:
     assert map_toml_to_config({"grooming_states": ["Grooming"]}).grooming_states == ("grooming",)
 
 
-def test_worker_brief_rules_take_the_overlays_grooming_and_reviews_texts(tmp_path: Path) -> None:
+def test_worker_brief_rules_take_the_overlays_reviews_text_and_leave_grooming_to_leads(tmp_path: Path) -> None:
     from bridge.leads import map_names_to_brief_rules
 
     generic = map_names_to_brief_rules(["Alex", "Aide"], Config(owner_name="Sam", assistant_handle="aide"))
@@ -69,7 +69,7 @@ def test_worker_brief_rules_take_the_overlays_grooming_and_reviews_texts(tmp_pat
     (tmp_path / "brief-reviews.md").write_text("Two reviews before {owner}'s queue.\n")
     config = Config(owner_name="Sam", assistant_handle="aide", overlay_dir=str(tmp_path))
     house = map_names_to_brief_rules(["Alex", "Aide"], config)
-    assert "no issue, no PR.\nIn Grooming, ask Sam through Aide.\n" in house
+    assert "In Grooming" not in house and "no issue, no PR.\n" in house
     assert "\nTwo reviews before Sam's queue.\n" in house and "review-doc.md" not in house
 
 

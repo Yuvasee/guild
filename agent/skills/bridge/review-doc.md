@@ -1,15 +1,14 @@
 # The review doc
 
-One HTML page per code PR that lets the owner understand it on the first read. This file is the whole spec. Worker
-briefs, lead roles and overlays point here and repeat nothing.
+One HTML page per code PR that lets the owner understand it on the first read. This file is the whole spec; other
+texts point here.
 
 **When:** a code PR of 100 or more lines (docs, images, lockfiles and generated files left out), or of any size that
 adds a service, contract, queue or chart. Register it with `guild review doc <pr> <file.html>`, and again after each
 update. A smaller PR gets no doc: its PR description carries the first screen (below).
 
-**Reader:** the owner, tired, often on a phone. They read the first screen and What else could break. They open the rest
-only to check something. If the first screen does not tell him who the PR is for and what to do, the doc failed,
-however correct the rest is.
+**Reader:** the owner, tired, often on a phone. They read the first screen and What else could break, and open the
+rest only to check something. If the first screen does not tell them who the PR is for and what to do, the doc failed.
 
 ## The order
 
@@ -65,18 +64,15 @@ the screen or terminal shows.
 
 - Name what the screen shows, in quotes, exactly as labelled: a button, tab, icon or tooltip. Never a word of
   your own.
-- Walk it yourself before the doc goes to the owner: fresh login, from the start URL, as that person, with no
-  direct links or seeded shortcuts they would not have. Put the screenshots in the doc. A component test, an API
-  call or a deep link does not count.
+- Walk it yourself as that person, from the start URL, and put the screenshots in the doc.
 - A UI PR built from a designer's screens shows hers and ours side by side, at the same width and data, and lists
   every difference with who agreed to it.
 
 ## 4. Sandbox
 
 When the PR has a live sandbox, a visible line with its link (`pr-<n>.sandbox.<domain>`), the login role to use
-and the seeded data to click through. The Guild page builds the sandbox card from this link, the CI comment's
-logins and your How to test steps. Never paste a password into the doc. A PR with 100 or more changed UI lines needs
-a live sandbox. Open the link yourself before registering.
+and the seeded data to click through. Never a password. A PR with 100 or more changed UI lines needs a live sandbox;
+open the link yourself before registering.
 
 ## 5. Where to look
 
@@ -103,13 +99,12 @@ only what this PR needs, in this order.
 ## 7. Checks: folded
 
 `<h2>Checks</h2><details><summary>…</summary>…</details>`. The summary line is the verdict, and it names any
-failure, open finding or unverified part. When everything passed, one line is enough: The owner reads this block only
-when something failed. Inside, three parts:
+failure, open finding or unverified part. Inside, three parts:
 
 - **Tests:** what they cover, one line per group. What no test covers.
 - **Reviews:** each review that ran (Codex, Claude, others) with its counts. One line per finding that
   changed code or is still open: `fixed in <commit>` or `deferred: <reason>, <issue>`. Rejected ones in a plain
-  fold, one line each with the reason. Bridge keeps the PR out of the owner's queue until the required reviews are named.
+  fold, one line each with the reason. The required reviews must be named.
 - **Verified:** what ran live and what it showed, each with a mark. What was not verified, why, and who would
   notice and when. Then three lines: `blind reader: right in round <n>`, `fact check: passed`,
   `naming check: passed` with the renames made, or `naming check: <n> open:` and the names left as they are, each
@@ -141,16 +136,16 @@ Never write "users hit" unless it was observed. If nothing was observed, say who
 
 ## Before you register: two readers and the checker
 
-1. **Fact check.** A fresh subagent gets the doc and the diff. It marks each factual sentence FROM CODE or wrong.
-   Fix the wrong ones first. Agents often describe changes the code does not have.
+1. **Fact check.** A fresh subagent gets the doc and the diff and marks each factual sentence FROM CODE or wrong.
+   Fix the wrong ones first.
 2. **Naming check,** once per PR head that adds or renames names. A fresh subagent gets the diff and lists only the
    names that fail: the codebase already has a term for it, the name is not plain common English, or no new term
    is needed. Rename what fails.
 3. **Blind reader.** A fresh subagent gets the brief below and the doc's HTML. Nothing else: no diff, no PR, no
    chat. If answers 1–3 miss what you meant, rewrite the first screen and run one new reader. Not more than two
    rounds. If round two also misses, tell your lead: the PR may need splitting.
-4. **The checker.** `python3 ~/.claude/skills/bridge/review_doc_check.py <doc> --repo <checkout> --base <base>`.
-   `guild review doc` runs it too and refuses what it refuses.
+4. **The checker.** `python3 ~/.claude/skills/bridge/review_doc_check.py <doc> --repo <checkout> --base <base> --pr
+   <owner/repo#N>`. `guild review doc` runs it too and refuses what it refuses.
 
 ### Blind reader brief
 
@@ -185,12 +180,7 @@ Invented cases. Each "before" is what the owner did not understand.
 
 ### 1. The first screen (a report comparison tool)
 
-Before. The top opened with the mechanism, and the user story had a faceless actor. No line said who it was for.
-The owner: "I read it and I don't understand it." Three minutes later: "It's a tool for our support engineers,
-right?"
-
-> Our report builder groups orders by refund reason and decides whether to show each group. […] An engineer is
-> considering raising the minimum group size from three orders to four.
+Before: the top opened with the mechanism and never said who it was for.
 
 After:
 
@@ -211,16 +201,13 @@ were, why twice, and hidden from whom. Name every number you show.
 
 ### 2. A How to test step
 
-Before: "Open an order → the history link appears." The owner asked what the history link is. Nothing on the screen
-is called that.
+Before: "Open an order → the history link appears." Nothing on the screen is called that.
 
 After: "Open an order → the ↗ icon shows right of its title. Hover it → tooltip "View history"."
 
 ### 3. A Fields card
 
-Before: a card for each field of a local test file, such as `Message.role`, "What it is: Speaker. Why: The
-author identifies the speaker. The loader preserves it for the run." Nothing outside the PR reads this file, so
-the card tells the owner nothing they need. After: no Fields fold at all.
+Before: a card for each field of a local test file. Nothing outside the PR reads it, so: no Fields fold at all.
 
 After, for a real contract (`MeResponse.features`):
 

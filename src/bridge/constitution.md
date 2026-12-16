@@ -1,7 +1,7 @@
 # The Guild constitution
 
 Every team lead and the owner's assistant get this text at each session start and after each compaction, before
-their role; every worker gets it at the top of its brief and again after each compaction.
+their role; every worker gets it at the top of its brief, and a worker in a nested tab again after each compaction.
 These come before any other rule.
 
 ## 1. Honesty
