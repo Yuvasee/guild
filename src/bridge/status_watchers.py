@@ -182,6 +182,7 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
             else:
                 told[what] = int(at)
         summary = _summarize(shown)
+        alert_to = watcher.alert_to or config.watcher_alert_to
         until = cast(int, shown.get("known_until_at") or 0) if state == "failed" else 0
         expected = f"{KNOWN}{' '.join(summary.split())}"
         if known and known[1] <= now:
@@ -213,7 +214,7 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
         if until > now:
             conn.execute("INSERT OR REPLACE INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
                          (f"{spell}\n{expected}", until))  # fmt: skip
-        alert_key = f"alert {config.watcher_alert_to}"
+        alert_key = f"alert {alert_to}"
         # After the Mac sleeps, every watcher reads stale until its job's next run, and launchd does not run a missed
         # interval on wake: wait one of the watcher's own stale windows of the Mac awake (at least the grace).
         grace = max(STALE_GRACE_MS, int(cast(int, shown.get("stale_after_min") or 0)) * 60_000)
@@ -226,17 +227,17 @@ def alert_watchers(conn: sqlite3.Connection, config: Config, now: int) -> list[t
                 f"{name} watch: {state}: {summary} (since {_clock(since)}).{detail}{back_by}"
                 f"{_describe_mac_sleep(since, now)}"
             )
-            alerted = _send_once(conn, config, f"{spell}\n{alert_key}", config.watcher_alert_to, text, now)
+            alerted = _send_once(conn, config, f"{spell}\n{alert_key}", alert_to, text, now)
             if alerted:
                 told[alert_key] = now
             sent += alerted
         escalation_key = f"escalation {config.assistant_handle}"
         due = now - since >= config.watcher_escalate_after_min * 60_000
-        if escalation_key not in told and due and until <= now:
+        if escalation_key not in told and due and until <= now and alert_to != config.assistant_handle:
             who = (
-                f"{config.watcher_alert_to} was told at {_clock(told[alert_key])}."
+                f"{alert_to} was told at {_clock(told[alert_key])}."
                 if alert_key in told
-                else f"{config.watcher_alert_to} could not be reached."
+                else f"{alert_to} could not be reached."
             )
             text = (
                 f"{name} watch is still not ok after {(now - since) // 60_000} min: {state}: {summary} "

@@ -125,7 +125,8 @@ missing or unreadable) whose pop-over lists every watcher; a watcher gets its ow
 
 Set `watcher_alert_to = "<handle>"` and a watcher that leaves ok (failed, stale, missing or unreadable) is told to that
 session once, by bridge; still not ok after `watcher_escalate_after_min` (default 60), the assistant hears it once too,
-and everyone told hears when it is back to ok. Empty, the default, tells nobody. Times in these lines are UTC, written
+and everyone told hears when it is back to ok. Empty, the default, tells nobody. A `[[watchers]]` entry with `alert_to = "<handle>"`
+sends that watcher's alerts there instead; when that handle is the assistant, there is no separate escalation. Times in these lines are UTC, written
 "MM-DD HH:MMZ". bridge runs its checks in 30-second rounds; when gaps of over 2 minutes between rounds (the Mac asleep)
 add up to 2 minutes or more inside the not-ok span, a line ends "This Mac was asleep N of those M min.", so a host that
 reads unreachable from a sleeping Mac is not blamed for it.

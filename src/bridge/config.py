@@ -50,6 +50,8 @@ class Watcher:
     """A status JSON that a background job rewrites after every run; ~ is expanded when read."""
     name: str = ""
     """Shown while the file is missing or unreadable; otherwise the file names itself."""
+    alert_to: str = ""
+    """Who hears this watcher leave ok and come back, in place of watcher_alert_to."""
 
 
 @dataclass(frozen=True)
@@ -850,7 +852,7 @@ def map_table_to_watcher(table: dict[str, object]) -> Watcher:
     path = _str(table, "path", "")
     if not path or "\0" in path or "\n" in path:
         raise ValueError("each [[watchers]] needs a path")
-    return Watcher(path=path, name=_str(table, "name", ""))
+    return Watcher(path=path, name=_str(table, "name", ""), alert_to=_str(table, "alert_to", "").strip())
 
 
 def map_table_to_restricted_path(table: dict[str, object]) -> RestrictedPath:

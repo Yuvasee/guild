@@ -714,3 +714,14 @@ def test_unknown_states_are_listed_with_their_reasons_for_the_header_hover(tmp_p
     path.write_text(STUBS + script.group(1) + checks)
     done = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=20, check=False)
     assert done.returncode == 0, done.stderr
+
+
+def test_a_watcher_with_its_own_recipient_alerts_it_at_once_and_does_not_escalate_to_it_again(
+    conn: sqlite3.Connection, tmp_path: Path
+) -> None:
+    job = _job(tmp_path, "failed", NOW)
+    config = replace(job, watchers=(replace(job.watchers[0], alert_to="aide"),))
+    assert len(alert_watchers(conn, config, NOW)) == 1
+    stay_awake(NOW, NOW + 61 * MIN)
+    assert alert_watchers(conn, config, NOW + 61 * MIN) == []
+    assert [h for h, _ in _told(conn)] == ["aide"]
