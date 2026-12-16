@@ -867,7 +867,7 @@ def test_a_pr_an_open_ask_waits_on_is_marked_with_the_ask_and_keeps_its_place(tm
     also_last = waiting([url(30)], "approval", "in review queue")
     dropped = waiting([url(7)], "approval", "in review queue")
     drop_ask(conn, dropped, lead, "Superseded by the part in the other PR", 3)
-    waiting([url(8)], "colleague", "kai reviews it first")
+    waiting([], "colleague", f"kai reviews {url(8)} first")
 
     page = map_page_to_ranked_page({"needs": []}, map_db_to_reviews(conn, CONFIG, 4), [])
 

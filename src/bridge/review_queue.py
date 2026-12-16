@@ -188,9 +188,13 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
     poll = conn.execute("SELECT ok_at, error, error_at FROM review_poll WHERE id = 1").fetchone()
     rows = conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL ORDER BY updated_at DESC").fetchall()
     overlaps = map_rows_to_overlaps(rows, config)
-    from bridge.asks import map_asks_to_waited_prs  # asks loads pages, which the guard's modules must not
+    from bridge.asks import (
+        map_asks_to_reworked_prs,
+        map_asks_to_waited_prs,
+    )  # asks loads pages, which the guard's modules must not
 
     waited = map_asks_to_waited_prs(conn, config)
+    reworked = map_asks_to_reworked_prs(conn, config)
     return {
         "enabled": bool(config.review_org),
         "ok_at": poll["ok_at"] if poll else None,
@@ -218,7 +222,8 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "merge setting is alone); its lead merges it and is told once. Published: "
             "you pressed Publish, or a post is on record. In progress: drafts on GitHub, whose owners are "
             "asked once to mark them ready there when they are, and PRs not yet past their gates (CI, review bot, "
-            "missing reviews).",
+            "missing reviews), and PRs an open ask of the owner's names in its refs, until the ask waits on the "
+            "owner or is done.",
             *(
                 [
                     f"Backports (lead merges): PRs onto {', '.join(config.backport_bases)}. They never enter your "
@@ -258,7 +263,7 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
         "prs": sorted(
             (
                 {
-                    **map_row_to_review(conn, config, row, now, overlaps),
+                    **map_row_to_review(conn, config, row, now, overlaps, reworked),
                     "waiting_asks": waited.get(row["ref"].lower(), []),
                 }
                 for row in rows
@@ -512,6 +517,7 @@ def map_row_to_review(
     row: sqlite3.Row,
     now: int,
     overlaps: Mapping[tuple[str, str], object] | None = None,
+    reworked: Mapping[str, list[int]] | None = None,
 ) -> dict[str, object]:
     ref = str(row["ref"])
     his = [
@@ -561,6 +567,9 @@ def map_row_to_review(
     if group == WAITING_FOR_YOU and gate and not (resolve_threads and is_resolving_all_that_is_left(row)):
         group, group_why = DRAFTS, f"in progress: {gate}"
     holds = map_row_to_holds(config, row, gate) if group == DRAFTS else []
+    if group == WAITING_FOR_YOU and (asks := (reworked or {}).get(ref.lower())):
+        named = ", ".join(f"ask #{ask_id}" for ask_id in asks)
+        group, group_why, holds = DRAFTS, f"in progress: {named}", [named]
     issue_keys = _load_issue_keys_of_pr(conn, config, row, owner)
     project = find_project_of_issues(conn, issue_keys)
     rereview_since = find_rereview_since(conn, config, row)

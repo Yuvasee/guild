@@ -1335,6 +1335,24 @@ def map_asks_to_waited_prs(conn: sqlite3.Connection, config: Config) -> dict[str
     return waited
 
 
+def map_asks_to_reworked_prs(conn: sqlite3.Connection, config: Config) -> dict[str, list[int]]:
+    """Per open review PR ref in lower case, the asks being worked on that name it in their refs. Refs only: words that
+    name a PR mostly ask to merge or approve it, not to rework it."""
+    open_prs = [str(r[0]).lower() for r in conn.execute("SELECT ref FROM review_prs WHERE closed_at IS NULL")]
+    reworked: dict[str, list[int]] = {}
+    for row in conn.execute(
+        "SELECT id, refs, wait_on, wait_why FROM asks WHERE state IN ('open', 'in_progress') ORDER BY id"
+    ):
+        waits_on_owner = row["wait_on"] in ("owner", "approval") and not is_waiting_on_other_approver(
+            row["wait_on"], row["wait_why"] or "", config.owner_names
+        )
+        if waits_on_owner:
+            continue
+        for ref in sorted(find_named_prs(" ".join(json.loads(row["refs"])), open_prs, config.review_org)):
+            reworked.setdefault(ref, []).append(int(row["id"]))
+    return reworked
+
+
 def find_named_prs(text: str, open_prs: list[str], review_org: str) -> set[str]:
     """The PR refs, in lower case, that the text names: every URL, and a short ref only when it is an open review PR
     (see map_asks_to_waited_prs)."""

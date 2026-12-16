@@ -12,6 +12,7 @@ import pytest
 from conftest import BridgeEnv
 from test_status_watchers import STUBS
 
+from bridge.asks import Actor, add_ask, start_ask
 from bridge.attention import Project, store_projects
 from bridge.board import BODY_MAX_CHARS, SYSTEM_CONVERSATION
 from bridge.config import Config, map_table_to_autonomy
@@ -2312,6 +2313,22 @@ def ready_view(conn: Any, now: int = 200_000) -> tuple[dict[str, Any], list[Any]
         sent = tell_ready_to_merge(conn, CONFIG, now)
     prs = cast(list[dict[str, Any]], map_db_to_reviews(conn, CONFIG, now)["prs"])
     return prs[0], sent
+
+
+def test_a_ready_pr_named_in_the_refs_of_an_ask_in_progress_is_in_progress_until_the_ask_waits_on_the_owner(
+    tmp_path: Path,
+) -> None:
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        url = "https://github.com/Org/app/pull/7#discussion_r12"
+        ask = add_ask(conn, "alex", "alex", "Fix this", "chat", [url], 1000)
+        start_ask(conn, ask.id, Actor("alex", "conv-l", "lead"), 1100)
+
+    view, _ = ready_view(conn)
+    assert (view["group"], view["group_why"], view["holds"]) == ("drafts", "in progress: ask #1", ["ask #1"])
+    with transaction(conn):
+        conn.execute("UPDATE asks SET wait_on = 'owner', wait_why = 'your look'")
+    assert ready_view(conn)[0]["group"] == "waiting"
 
 
 def test_an_approved_green_pr_waits_for_owners_review_then_is_ready_and_its_owner_is_told_once(tmp_path: Path) -> None:
