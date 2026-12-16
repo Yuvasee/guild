@@ -4,13 +4,13 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from test_review_doc_check import make_top
+from test_review_doc_check import make_doc_with_extra
 from test_reviews import setup_pr
 
 from bridge.classifier import ModelAnswer
 from bridge.cli_guild import cmd_review_doc
 from bridge.config import Config
-from bridge.doc_screen import SCREENS, Ask, screen_doc, screen_doc_for_warnings
+from bridge.doc_screen import SCREENS, Ask, list_screened_sentences, screen_doc, screen_doc_for_warnings
 from bridge.review_doc_check import find_missing_how_to_test
 from bridge.review_worktree import read_registered_doc
 
@@ -19,7 +19,9 @@ PLAIN = "Members now see the button greyed out when they may not use it."
 LONG = (
     "The worker reads the share first and, when the run is sampled out, queues only the step that stores the summary."
 )
-DOC = make_top(f"<p>{HISTORY} {PLAIN}</p><ul><li>Short.</li></ul>", f"<p>{LONG}</p>")
+DOC = make_doc_with_extra(f"<p>{HISTORY} {PLAIN}</p><p>Short.</p><p>{LONG}</p>")
+FIXTURE_SENTENCES = set(list_screened_sentences(make_doc_with_extra("")))
+"""The sentences the fixture's own first screen adds; the tests below look at the ones they add."""
 CONFIG = Config(doc_screen=True, shadow_filter_key_file="~/key")
 
 
@@ -45,7 +47,9 @@ def test_a_sentence_over_a_screens_threshold_goes_back_quoted_with_the_reason() 
     assert error is None and [(flag.sentence, flag.reasons) for flag in flags] == [
         (HISTORY, ("tells how the PR evolved, not what it is",))
     ]
-    assert set(asked) == {HISTORY, PLAIN, LONG}, "labels under five words ('Short.') are not asked about"
+    assert set(asked) - FIXTURE_SENTENCES == {HISTORY, PLAIN, LONG}, (
+        "labels under five words ('Short.') are not asked about"
+    )
     assert asked[PLAIN] == ["history", "process"] and asked[LONG] == ["clauses", "history", "process"], (
         "the clause count is asked only of sentences of 20 words or more"
     )
@@ -87,9 +91,10 @@ def test_the_screen_is_off_unless_turned_on_with_a_key_file() -> None:
 
 
 def test_a_sentence_quoting_a_customer_is_never_sent() -> None:
-    quoted = make_top("<p>The customer said the export never finished for them.</p>")
+    quoted = make_doc_with_extra("<p>The customer said the export never finished for them.</p>")
     ask, asked = stub({})
-    assert screen_doc_for_warnings(quoted, CONFIG, ask) == [] and asked == {}
+    assert screen_doc_for_warnings(quoted, CONFIG, ask) == []
+    assert set(asked) == FIXTURE_SENTENCES, "only the fixture's own sentences were sent"
 
 
 def test_a_screen_over_its_deadline_did_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,7 +134,7 @@ def test_a_doc_longer_than_the_screen_reads_says_what_was_left_out(monkeypatch: 
     monkeypatch.setattr("bridge.doc_screen.MAX_SENTENCES", 2)
     ask, asked = stub({})
     assert screen_doc_for_warnings(DOC, CONFIG, ask) == [
-        "the plain-doc screen read the first 2 sentences only; 1 were not read"
+        f"the plain-doc screen read the first 2 sentences only; {len(FIXTURE_SENTENCES) + 1} were not read"
     ]
     assert len(asked) == 2
 

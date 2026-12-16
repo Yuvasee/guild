@@ -1,4 +1,4 @@
-"""A per-sentence screen of a review doc's visible top by a classifier: each sentence gets a few yes/no questions about
+"""A per-sentence screen of a review doc's first screen by a classifier: each sentence gets a few yes/no questions about
 what can be seen in it alone, and a sentence above the threshold goes back to the author, quoted, as a warning."""
 
 from collections.abc import Callable
@@ -9,7 +9,7 @@ from typing import cast
 
 from bridge.classifier import ModelAnswer, call_model, quotes_customer, scrub
 from bridge.config import Config
-from bridge.review_doc_check import count_words, list_top_sentences, read_visible_top
+from bridge.review_doc_check import count_words, read_doc_body, split_into_sentences
 
 CALL_TIMEOUT_S = 5.0
 DEADLINE_S = 30.0
@@ -134,8 +134,8 @@ def read_noul(answers: dict[str, object], key: str) -> float | None:
 
 def list_screened_sentences(page: bytes) -> list[str]:
     """A sentence that quotes a customer is left out: their words never leave this machine."""
-    top, _ = read_visible_top(page)
-    sentences = dict.fromkeys(list_top_sentences(top))
+    first_screen = read_doc_body(page.decode("utf-8", "replace")).intro
+    sentences = dict.fromkeys(sentence for paragraph in first_screen for sentence in split_into_sentences(paragraph))
     return [s for s in sentences if count_words(s) >= MIN_WORDS and not quotes_customer(s)]
 
 

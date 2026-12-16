@@ -357,20 +357,18 @@ class Config:
     doc_naming_check: bool = False
     """guild review doc refuses a review doc whose Checks section does not say 'naming check: passed'."""
     doc_origin_check: bool = False
-    """guild review doc refuses a review doc with no 'Where this came from' part right after the top lines."""
+    """No longer read: the first screen's Problem today replaces the 'Where this came from' part."""
     doc_screen: bool = False
     """Sends each visible sentence of a registered review doc to the classifier (shadow_filter_url) and prints the
     sentences it flags as warnings. Needs shadow_filter_key_file."""
-    # review_doc_check's DEFAULT_LIMITS, kept apart: importing it would cost every hook its HTML parser.
     doc_in_short_max_bullets: int = 5
+    """No longer read: review docs have no In short."""
     doc_bullet_max_words: int = 25
-    """For each In short bullet."""
+    """No longer read: review docs have no In short."""
     doc_sentence_max_words: int = 30
-    """For each sentence of a review doc's visible top: In short, User story if any and What changes and why, folds
-    left out."""
+    """No longer read: the checker limits the first screen's words, not each sentence."""
     doc_visible_max_words: int = 900
-    """For all a review doc shows before anything is opened, Fields left out: fold summaries count, fold bodies,
-    diagrams and code blocks do not."""
+    """No longer read: the checker limits the first screen's words, not all visible words."""
     auto_merge: str = "off"
     """off, dry-run (logs what it would merge) or on: bridge merges a queue PR by itself under the owner's standing
     rule (the owner published it or pressed Merge, a colleague approved, CI green, the review bot cleared the head, no

@@ -59,10 +59,11 @@ LONG_AGO = "2026-01-01T00:00:00+00:00"
 
 REVIEWS_CONFIG = Config(required_reviews=("Codex", "Claude"))
 
-COUNTS = '<meta name="pr-type" content="Docs only"><p>Lines changed: 0 production \u00b7 0 tests</p>'
 TOP = (
-    f"{COUNTS}<h2>In short</h2><h2>User story</h2><ol><li>a<li>b<li>c</ol><h2>Where to look</h2>"
-    "<h2>Checks</h2><h3>Verified</h3><p>First reader: passed.</p>"
+    "<p><b>For:</b> a.</p><p><b>Problem today:</b> b.</p><p><b>After:</b> c.</p><p><b>You decide:</b> d.</p>"
+    "<p><b>Size and risk:</b> Lines changed: 0 production \u00b7 0 tests.</p>"
+    "<h2>What else could break</h2><h2>Where to look</h2>"
+    "<h2>Checks</h2><h3>Verified</h3><p>blind reader: right in round 1.</p>"
 )
 
 
@@ -749,9 +750,9 @@ def test_the_owner_is_asked_for_a_doc_once_and_only_when_it_counts(tmp_path: Pat
     assert "guild review doc Org/app#7" in body and "does not sell" in body and "guild review sentence" in body
     assert 'name="pr-head"' in body and "~/.claude/skills/bridge/review-doc.md lays it out" in body
     assert (
-        "every Cost and Risk clear without guessing" in body
+        "five labelled lines" in body
         and "marked observed, reproduced or from-code" in body
-        and "no glossary or legend" in body
+        and "a folded Checks" in body
     )
     assert len(body) <= BODY_MAX_CHARS
 
@@ -820,7 +821,10 @@ def test_a_served_doc_gets_its_contents_bar_under_the_stale_line(
     served = map_doc_to_served(conn, "Org/app", 7)
     assert served is not None and source.read_bytes() == original
     assert served.index(b"PR at a1)</div>") < served.index(b'<nav id="bridge-doc-nav"') < served.index(b"<h2 id=")
-    assert b'<a href="#in-short">In short</a>' in served and b'<h3 id="reviews">Reviews</h3>' in served
+    assert (
+        b'<a href="#what-else-could-break">What else could break</a>' in served
+        and b'<h3 id="reviews">Reviews</h3>' in served
+    )
 
 
 @pytest.mark.parametrize(
@@ -957,7 +961,7 @@ def test_the_page_serves_registered_docs_only_and_sandboxed(
 
     with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/doc", timeout=5) as response:
         served = response.read()
-        zoomed = b"<p>First reader: passed.</p>" + convert_page_to_zoomable(b"")
+        zoomed = b"<p>blind reader: right in round 1.</p>" + convert_page_to_zoomable(b"")
         assert zoomed + b'<div data-bridge-added="times"' in served
         assert b'<style id="bridge-doc-view"' in served
         assert response.headers["Content-Security-Policy"] == "sandbox allow-scripts allow-downloads"

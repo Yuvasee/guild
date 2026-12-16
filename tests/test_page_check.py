@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess
 from test_leads import Team
-from test_review_doc_check import baseline
+from test_review_doc_check import body_problems
 
 from bridge.doc_nav import convert_doc_to_viewable, convert_page_to_themed, convert_served_page_to_styled
 from bridge.page_check import (
@@ -243,11 +243,11 @@ def test_a_post_that_sizes_in_days_is_sent_with_a_warning_and_a_review_doc_is_re
     assert told.returncode == 0 and "warning: it sizes work in time ('2 weeks for one person')" in told.stderr
     kloc = bridge_env.cli("post", "insight", "Export plan", "--body", "About 1.5 kLOC.", pid=team.a)
     assert kloc.returncode == 0 and "warning" not in kloc.stderr, kloc.stderr
-    assert [p for p in baseline("<p>It is 5 person-days.</p>") if "kLOC" in p] == [
+    assert [p for p in body_problems("<p>It is 5 person-days.</p>") if "kLOC" in p] == [
         "it sizes work in time ('5 person-days'); the team sizes work in kLOC, never in days or weeks of someone's "
         "time: say how many kLOC it adds or changes"
     ]
-    assert [p for p in baseline("<p>It adds 1.5 kLOC.</p>") if "kLOC" in p] == []
+    assert [p for p in body_problems("<p>It adds 1.5 kLOC.</p>") if "kLOC" in p] == []
 
 
 def test_page_check_lists_problems_per_page_and_says_when_it_could_not_render(

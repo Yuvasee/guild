@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from test_doc_screen import CONFIG as BASE_CONFIG
-from test_review_doc_check import make_top
+from test_review_doc_check import make_doc_with_extra
 from test_reviews import setup_pr
 
 from bridge import sandbox_card
@@ -81,6 +81,6 @@ def test_a_doc_whose_cited_sandbox_answers_is_registered(
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
     probe_stub(monkeypatch, {"https://pr-7.sandbox.example.test/"})
     doc = tmp_path / "doc.html"
-    doc.write_bytes(make_top('<p><a href="https://pr-7.sandbox.example.test/x">sandbox</a></p>', "<p>Plain.</p>"))
+    doc.write_bytes(make_doc_with_extra('<p><a href="https://pr-7.sandbox.example.test/x">sandbox</a></p>'))
     assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc)), setup_pr(tmp_path), CONFIG) == 0
     assert "document registered" in capsys.readouterr().out

@@ -231,16 +231,6 @@ def _no_claude_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _first_reader_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Registering a doc reads the first reader's recorded rounds; tests of other things have one clean round."""
-
-    def one_clean_round(doc: str) -> list[tuple[int, list[str], str, int | None]]:
-        return [(1, [], "right", 0)]
-
-    monkeypatch.setattr("bridge.review_worktree.read_reader_rounds", one_clean_round)
-
-
-@pytest.fixture(autouse=True)
 def _github_compare_offline(monkeypatch: pytest.MonkeyPatch) -> None:
     """Registering a doc compares its pr-head with the PR's head on GitHub; tests get no answer, so it passes."""
 
