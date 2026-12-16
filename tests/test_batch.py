@@ -9,6 +9,7 @@ import pytest
 
 from bridge.board import (
     DELIVERED_BODY_MAX_CHARS,
+    SYSTEM_CONVERSATION,
     USER_CONVERSATION,
     Party,
     Recipient,
@@ -23,6 +24,7 @@ from bridge.db import connect
 from bridge.feed import (
     BLOCKED_TAB,
     RELAYED_ANSWER,
+    SCHEDULER_TO_WORKER,
     TURN_CUT,
     deliver_typed,
     is_batch_ripe,
@@ -373,3 +375,23 @@ def test_one_tabs_failed_spawn_does_not_stop_the_others() -> None:
         spawn_typers([(1, ANA), (2, BEN)], hint=True)
 
     assert [c.args[0] for c in spawn.call_args_list] == [1, 2]
+
+
+def test_a_scheduler_daemons_mail_wakes_a_worker_only_with_its_post_type_from_bridge(conn: sqlite3.Connection) -> None:
+    conn.execute("INSERT INTO surfaces (surface, handle, updated_at) VALUES ('s-wren', 'wren', 0)")
+    conn.execute(
+        "INSERT INTO instances (instance_id, pid, proc_start_ms, conversation_id, surface, first_seen_at,"
+        " last_observed_at) VALUES ('4444@wren', 4444, 1, 'conv-wren', 's-wren', 0, 0)"
+    )
+    wren = Recipient("wren", "conv-wren", 4444, "idle", None, False)
+
+    def wakes(sender: Party, post_type: str | None) -> bool:
+        conn.execute("DELETE FROM message_recipients")
+        sent = send_message(conn, sender, [wren], "info", "tick", T)
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (post_type, sent.message_id))
+        return _has_wakeful_mail(conn, BATCHED, "conv-wren", "4444@wren", T + 5 * MIN)
+
+    daemon = Party(SYSTEM_CONVERSATION, "bridge")
+    assert wakes(daemon, SCHEDULER_TO_WORKER)
+    assert not wakes(daemon, None)
+    assert not wakes(WORKER, SCHEDULER_TO_WORKER)

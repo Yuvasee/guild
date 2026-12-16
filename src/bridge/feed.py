@@ -85,9 +85,10 @@ NEXT_TURN = "next-turn"
 """bridge's notice that asks nothing of its reader: its next hook gives it, and it never types into or wakes a tab."""
 TYPED_MESSAGE_SQL = f"""(m.post_type IS NOT '{NEXT_TURN}' AND (m.from_conversation = 'user'
                OR m.post_type IN ('blocked-tab', 'lead-to-worker', 'to-assistant', 'review-queue', 'turn-cut')
+               OR m.post_type = 'scheduler-to-worker' AND m.from_conversation = '{SYSTEM_CONVERSATION}'
                OR i.surface IN (SELECT surface FROM leads WHERE retired_at IS NULL)))"""
 """Messages m that reach i's tab at once, typed or by a rewake: the user's reach any session; a peer's only a team
-lead, that lead's worker or the assistant; bridge's own notice that asks nothing none."""
+lead, that lead's worker or the assistant; a scheduler daemon's, its worker; bridge's notice that asks nothing none."""
 TAB_NOT_FOUND = "Its tab was not found"
 AGTERM_SILENT = "agterm is not answering"
 SCREEN_UNREAD = "agterm shows its tab but does not return its screen"
@@ -95,6 +96,8 @@ BOX_PREVIEW_CHARS = 120
 RELAYED_ANSWER = "relayed-answer"
 WORKER_REPORT = "worker-report"
 LEAD_TO_WORKER = "lead-to-worker"
+SCHEDULER_TO_WORKER = "scheduler-to-worker"
+"""A scheduler daemon's mail to a worker, sent as bridge itself; `bridge send` never sets it."""
 TO_ASSISTANT = "to-assistant"
 TO_LEAD = "to-lead"
 DELIVERY_MARKS = frozenset({WORKER_REPORT, LEAD_TO_WORKER, TO_ASSISTANT, TO_LEAD, NEXT_TURN})
