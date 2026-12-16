@@ -53,6 +53,10 @@ def confirms() -> list[dict[str, object]]:
         ("git commit --allow-empty -m 'Re-run CI'", "R25"),
         ("cd /w && git commit -q --allow-empty -m x", "R25"),
         ("agtermctl session restart --target 3", "R33"),
+        ("xcrun simctl boot 'iPhone 16'", "R37"),
+        ("open -a Simulator", "R37"),
+        ("expo start --ios", "R37"),
+        ("cd app && npx expo start --port 8081", "R37"),
     ],
 )
 def test_a_pattern_rule_asks_for_a_confirm(command: str, rule: str) -> None:
@@ -70,6 +74,9 @@ def test_a_pattern_rule_asks_for_a_confirm(command: str, rule: str) -> None:
         "helm --kube-context acme-prod list",
         "git commit -m 'Allow empty names'",
         "agtermctl session list",
+        "xcrun simctl shutdown all",
+        "xcrun simctl list",
+        "open -a Safari",
         "rg 'helm upgrade' docs",
     ],
 )
@@ -201,7 +208,7 @@ def test_a_rule_in_code_speaks_before_the_list() -> None:
 
 
 def test_the_shipped_rules_load_and_a_bad_rule_is_refused(tmp_path: Path) -> None:
-    assert [r.id for r in load_command_rules()] == ["R24", "R25", "R33", "R36", "R1j", "R4j"]
+    assert [r.id for r in load_command_rules()] == ["R24", "R25", "R33", "R36", "R1j", "R4j", "R37"]
     bad = tmp_path / "rules.toml"
     bad.write_text('[[rule]]\nid = "X"\nmatch = ["git ?"]\naction = "confirm"\nsays = "s"\n')
     with pytest.raises(ValueError, match="patterns may only use"):
@@ -219,6 +226,7 @@ def test_the_shipped_rules_load_and_a_bad_rule_is_refused(tmp_path: Path) -> Non
         "agtermctl session restart --target 3",
         "BRIDGE_CONFIRM='R36: Kim asked for it in the planning thread today' true",
         "env | sort",
+        "open -a Simulator",
         "export -p",
         "cat < .env",
         "AWS_PROFILE=prod aws s3 rm s3://a && aws s3 rm s3://b",

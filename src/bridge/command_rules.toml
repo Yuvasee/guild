@@ -70,3 +70,9 @@ match = [
 context = "prod"
 action = "confirm"
 says = "Confirm each production or secret write through aws, and read its result before the next."
+
+[[rule]]
+id = "R37"
+match = ["xcrun simctl boot", "open -a simulator", "expo start", "npx expo start"]
+action = "confirm"
+says = "A simulator or dev server left running eats this Mac's memory: run one only for a short check, then shut it down (xcrun simctl shutdown all; stop the server)."
