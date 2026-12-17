@@ -25,6 +25,11 @@ def test_a_docs_reviews_section_names_the_reviews_that_ran_and_ends_at_the_next_
     assert map_html_to_reviews(b"<h2>Reviews</h2><p>none yet</p>", NAMES) == ()
     checks = b"<h2>Checks</h2><ul><li>Codex review: 0 open.</li></ul><h2>Where to look</h2><p>Claude</p>"
     assert map_html_to_reviews(checks, NAMES) == ("Codex",), "no Reviews heading: the Checks list names them"
+    absent = (
+        b"<h2>Checks</h2><ul><li>Codex review: not run.</li><li>Claude review missing.</li>"
+        b"<li>ReviewBot: 0 open</li></ul>"
+    )
+    assert map_html_to_reviews(absent, NAMES) == ("ReviewBot",), "a review listed as missing did not run"
     assert map_html_to_reviews(b"<h2>Checks</h2><h3>Reviews</h3><p>Claude</p>", NAMES) == ("Claude",)
 
 

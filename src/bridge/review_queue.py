@@ -246,7 +246,7 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "with fixes after your comments, then other PRs waiting for you by project priority, stacked parents "
             "first, smaller, older. PRs with your comments still open wait on their owner and get no number, and so "
             "do PRs ready to merge: their leads merge them.",
-            f"A PR of {REVIEW_LARGE_LOC} lines or more is ready for you once its doc has a Reviews section"
+            f"A PR of {REVIEW_LARGE_LOC} lines or more is ready for you once its doc has a Checks list"
             f"{convert_reviews_to_naming(config.required_reviews)}; until then it gets no number. Under that, the PR "
             "body lists them.",
             "A PR whose title or description says it only enables something (off by default, an opt-in flag, behind a "
@@ -297,7 +297,7 @@ def map_row_to_group(row: sqlite3.Row, config: Config) -> tuple[str, str]:
 
 
 def map_row_to_reviews_ran(row: sqlite3.Row) -> tuple[str, ...] | None:
-    """The reviews its Reviews section names: the doc's for a large PR, the body's under that. None: no section."""
+    """The reviews its Checks list names: the doc's for a large PR, the body's under that. None: no section."""
     if int(row["loc"]) >= REVIEW_LARGE_LOC:
         return map_text_to_reviews(row["doc_reviews"]) if row["doc_file"] else None
     return map_text_to_reviews(row["body_reviews"])
@@ -313,7 +313,7 @@ def convert_reviews_to_naming(required: tuple[str, ...]) -> str:
 
 
 def map_row_to_reviews_gap(row: sqlite3.Row, config: Config) -> str | None:
-    """Why a large PR is not ready for the owner: its doc must have a Reviews section naming each required review.
+    """Why a large PR is not ready for the owner: its doc must have a Checks list naming each required review.
     None when it is ready, or small: a small PR's list goes in its body, unchecked."""
     if int(row["loc"]) < REVIEW_LARGE_LOC:
         return None
@@ -321,7 +321,7 @@ def map_row_to_reviews_gap(row: sqlite3.Row, config: Config) -> str | None:
         return "no doc yet"
     ran = map_row_to_reviews_ran(row)
     if ran is None:
-        return "doc lacks Reviews section"
+        return "doc lists no reviews"
     missing = [name for name in config.required_reviews if name not in ran]
     return f"{' / '.join(missing)} review missing" if missing else None
 
@@ -368,7 +368,7 @@ def map_gate_to_hold(config: Config, gate: str) -> str:
         return f"{bot} review pending"
     if gate == f"{bot} has must-fix threads open":
         return f"{bot} must-fix open"
-    if gate in ("no doc yet", "doc lacks Reviews section"):
+    if gate in ("no doc yet", "doc lists no reviews"):
         return "review doc incomplete"
     if gate == USAGE_GAP:
         return "How-used section missing"

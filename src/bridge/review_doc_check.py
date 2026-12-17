@@ -588,6 +588,7 @@ class _SectionRuleReader(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.break_bullets = 0
         self.checks_items = 0
+        self._lists = 0
         self.checks_visible_items = 0
         self.checks_h3 = 0
         self.checks_folds = 0
@@ -617,8 +618,10 @@ class _SectionRuleReader(HTMLParser):
             self._fold_heading = []
         elif tag == "h3" and in_checks:
             self.checks_h3 += 1
+        elif tag in ("ul", "ol"):
+            self._lists += 1
         elif tag == "li" and in_checks:
-            self.checks_items += 1
+            self.checks_items += self._lists <= 1
             self.checks_visible_items += not self._details
         elif tag == "li" and not self._details and _CLOSE_BREAK_RE.match(self._section):
             self.break_bullets += 1
@@ -635,6 +638,8 @@ class _SectionRuleReader(HTMLParser):
             return
         if tag == "details":
             self._details = max(0, self._details - 1)
+        elif tag in ("ul", "ol"):
+            self._lists = max(0, self._lists - 1)
         elif tag == "h2" and self._heading is not None:
             self._section = " ".join("".join(self._heading).split())
             self.checks_seen |= bool(_OWN_CHECKS_RE.match(self._section))

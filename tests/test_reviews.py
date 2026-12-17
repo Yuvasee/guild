@@ -3772,7 +3772,7 @@ def test_must_fix_threads_open_keep_a_pr_out_of_the_owners_review_order(tmp_path
         ("ReviewBot has not reviewed the newest commit", "ReviewBot review pending"),
         ("ReviewBot has must-fix threads open", "ReviewBot must-fix open"),
         ("no doc yet", "review doc incomplete"),
-        ("doc lacks Reviews section", "review doc incomplete"),
+        ("doc lists no reviews", "review doc incomplete"),
         ("Alpha / Beta review missing", "Alpha / Beta review missing"),
         ("description lacks How this will be used", "How-used section missing"),
         ("no Related line for #8, #9", "Related line missing"),

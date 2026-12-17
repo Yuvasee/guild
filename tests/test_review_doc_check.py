@@ -967,3 +967,9 @@ def test_checks_is_one_visible_list_of_at_most_six_items_with_no_h3() -> None:
 def test_old_checks_lines_and_loose_tests_reviews_verified_sections_are_not_asked_for() -> None:
     old = "<h2>Tests</h2><p>ok</p><h2>Reviews</h2><p>ok</p>"
     assert problems(make_doc(last=old), files=FILES) == []
+
+
+def test_sub_bullets_in_checks_do_not_count_toward_the_six() -> None:
+    sub = "<ul><li>a</li><li>b</li><li>c</li></ul>"
+    html = f"<h2>Checks</h2><ul><li>One.{sub}</li><li>Two.</li><li>Three.</li><li>Four.</li></ul>"
+    assert problems(make_doc().replace(CHECKS.encode(), html.encode()), files=FILES) == []

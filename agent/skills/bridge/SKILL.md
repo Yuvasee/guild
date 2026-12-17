@@ -192,7 +192,7 @@ press Publish there. They comment on GitHub; bridge types the comments into the 
 - 100+ lines of code: write the review doc as [review-doc.md](review-doc.md) lays it out and register it with
   `guild review doc <pr> /path/file.html` (again after each update). On a host without guild, run
   `python3 ~/.claude/skills/bridge/review_doc_check.py <file.html> --base <base> --pr <owner/repo#N>` until it passes.
-  Its Reviews part must name every review the install requires, or the PR gets no number.
+  Its Checks list must name every review the install requires, or the PR gets no number.
 - A PR that only enables something (a flag off by default, one step of a plan) carries a `How this will be used`
   section near the top; bridge holds it back until it is there. One that only sounds like one says
   `Not an enabling PR: <reason>`.

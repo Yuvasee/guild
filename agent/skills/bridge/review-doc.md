@@ -96,7 +96,7 @@ link yourself before registering.
 
 ## 5. Checks
 
-A visible `h2` holding one short list of the key facts, at most 6 items and no `h3`: what passed, what ran live and
+A visible `h2` holding one short list of the key facts, at most 6 top-level items (sub-bullets are free) and no `h3`: what passed, what ran live and
 what it showed, and what is still missing. A failed or missing check is a visible item, never folded. Each item
 carries its evidence mark. No history and no narration of how a check was done. Name each review that ran
 (Codex, Claude, others) with its open findings, as `fixed in <commit>` or `deferred: <reason>, <issue>`.

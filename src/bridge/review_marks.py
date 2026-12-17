@@ -10,6 +10,8 @@ _MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _MD_LABEL_RE = re.compile(r"^\s*(?:\*\*|__)?reviews(?:\*\*|__)?\s*:?\s*(?:\*\*|__)?\s*$", re.I)
 _REVIEWS_TITLE_RE = re.compile(r"^\W*reviews\b", re.I)
 _CHECKS_TITLE_RE = re.compile(r"^\W*checks\b", re.I)
+_ITEM_END_RE = re.compile(rb"</li>|</p>|<br\s*/?>|</tr>", re.I)
+_NOT_RAN_RE = re.compile(r"\b(?:not (?:yet )?(?:run|ran|done)|never ran|did not run|missing|pending|still to)\b", re.I)
 _ENABLING_RE = re.compile(
     r"\b(?:off|disabled) by default\b|\bopt[- ]in (?:flag|value|setting|switch|option|toggle|chart)"
     r"|\bbehind a (?:feature[- ])?flag\b|\bfeature[- ]flag\b"
@@ -33,7 +35,12 @@ def map_html_to_reviews(page: bytes, names: tuple[str, ...]) -> tuple[str, ...] 
                 continue
             level = int(heading.group(1))
             end = next((h.start() for h in headings[index + 1 :] if int(h.group(1)) <= level), len(page))
-            return _find_names(_convert_html_to_text(page[heading.end() : end]), names)
+            section = page[heading.end() : end]
+            if title_re is _CHECKS_TITLE_RE:
+                items = (_convert_html_to_text(item) for item in _ITEM_END_RE.split(section))
+                section = " ".join(item for item in items if not _NOT_RAN_RE.search(item)).encode()
+                return _find_names(section.decode(), names)
+            return _find_names(_convert_html_to_text(section), names)
     return None
 
 
