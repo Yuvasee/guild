@@ -3121,6 +3121,7 @@ function queueApprovalWhy(pr) {
     : "";
   const check = pr.backport_check ? "; diff check: " + pr.backport_check.reason + (pr.backport_check.current ? "" : " (older head)") : "";
   const left = pr.approval_left === "waits on another PR" && pr.waits_on ? pr.waits_on
+    : pr.approval_left === "waiting for a reply in Slack" ? pr.slack_question
     : pr.approval_left === "colleague's comments open" ? "a colleague's comments are not processed: " + pr.colleague_block
     : QUEUE_APPROVAL_LEFT[pr.approval_left];
   return by + bot + (left || "a draft, its owner marks it ready first") + check;

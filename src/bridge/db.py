@@ -1100,6 +1100,13 @@ MIGRATIONS: tuple[str, ...] = (
     """
     CREATE INDEX closed_workers_conversation ON closed_workers (conversation_id);
     """,
+    # The owner's review post asked a colleague a question: who was asked, and who answered in the post's thread.
+    """
+    ALTER TABLE review_slack_posts ADD COLUMN asked_ids TEXT;
+    ALTER TABLE review_slack_posts ADD COLUMN answered_at INTEGER;
+    ALTER TABLE review_slack_posts ADD COLUMN thread_read_at INTEGER;
+    ALTER TABLE review_prs ADD COLUMN slack_question TEXT;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

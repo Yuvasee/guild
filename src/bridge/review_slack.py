@@ -42,6 +42,8 @@ CONNECTOR_RUN_MAX_MS = (SEARCH_ATTEMPTS * SEARCH_TIMEOUT_S + CONNECTOR_RETRY_S +
 CLOCK_SKEW_S = 60
 HTTP_TIMEOUT_S = 30
 READ_TOOL = "mcp__claude_ai_Slack__slack_search_public"
+READ_THREAD_TOOL = "mcp__claude_ai_Slack__slack_read_thread"
+THREAD_READS_MAX = 5
 NEVER_CALLED = "the read tool was never called"
 
 _PR_URL_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
@@ -50,6 +52,12 @@ _RESULT_HEAD_RE = re.compile(
     r"Permalink: \[link\]\((https://[^)\s]+)\)\nText:"
 )
 _CURSOR_RE = re.compile(r"cursor: `([^`]+)`")
+_AUTHOR_RE = re.compile(r"^From: [^\n]*\(ID: ([UW][A-Z0-9]+)\) ?$", re.M)
+_MENTION_RE = re.compile(r"<@([UW][A-Z0-9]{6,})(?:\|[^>]*)?>")
+_LINK_RE = re.compile(r"<(?:https?|mailto):[^>]*>")
+_THREAD_REPLY_RE = re.compile(
+    r"^--- Reply \d+ of \d+ ---\nFrom: [^\n]*\(([UW][A-Z0-9]+)\) ?\nTime: [^\n]*\nMessage TS: (\d+\.\d+)\n", re.M
+)
 
 Fetch = Callable[[str, dict[str, str]], dict[str, Any]]
 
@@ -63,6 +71,8 @@ class SeenPost:
     ts: str
     text: str
     link: str | None
+    author: str | None = None
+    """The author's Slack user id, from the result's own head."""
 
 
 @dataclass(frozen=True)
@@ -159,7 +169,10 @@ def read_history(
         ]
         for message in messages:
             ts = str(message["ts"])
-            posts.append(SeenPost(ts, str(message.get("text") or ""), map_ts_to_permalink(team_url, channel, ts)))
+            author = str(message["user"]) if message.get("user") else None
+            posts.append(
+                SeenPost(ts, str(message.get("text") or ""), map_ts_to_permalink(team_url, channel, ts), author)
+            )
             if newest is None or map_ts_to_key(ts) > map_ts_to_key(newest):
                 newest = ts
         if not body.get("has_more"):
@@ -198,11 +211,11 @@ def build_search_request(channel: str, state: ReadState, now: int) -> dict[str, 
     return request
 
 
-def build_search_command(request: dict[str, Any]) -> list[str]:
+def build_search_command(request: dict[str, Any], tool: str = READ_TOOL) -> list[str]:
     """One turn: the tool runs and its result is read from the events, and the model never reads what people wrote.
     Other tools stay unapproved under dontAsk, but a turn after the result could still try one."""
     prompt = (
-        f"Call {READ_TOOL} exactly once with exactly this JSON as its input, changing nothing, then stop:\n"
+        f"Call {tool} exactly once with exactly this JSON as its input, changing nothing, then stop:\n"
         + json.dumps(request, ensure_ascii=False)
     )
     return [
@@ -211,7 +224,7 @@ def build_search_command(request: dict[str, Any]) -> list[str]:
         "--setting-sources", "user",
         "--settings", '{"disableAllHooks":true}',
         "--tools", "",
-        "--allowedTools", READ_TOOL,
+        "--allowedTools", tool,
         "--permission-mode", "dontAsk",
         "--max-turns", "1",
         "--no-session-persistence",
@@ -220,12 +233,12 @@ def build_search_command(request: dict[str, Any]) -> list[str]:
     ]  # fmt: skip
 
 
-def map_events_to_search(stdout: str, channel: str, request: dict[str, Any], now: int) -> SearchPage:
+def map_events_to_answers(stdout: str, tool: str, request: dict[str, Any]) -> list[str]:
     """Only the read tool's own result counts, for the call made exactly as asked, never the model's text."""
     calls: set[object] = set()
     answers: list[str] = []
     for block in read_event_blocks(stdout):
-        if block.get("type") == "tool_use" and block.get("name") == READ_TOOL and block.get("input") == request:
+        if block.get("type") == "tool_use" and block.get("name") == tool and block.get("input") == request:
             calls.add(block.get("id"))
         elif block.get("type") == "tool_result" and block.get("tool_use_id") in calls:
             if block.get("is_error"):
@@ -233,6 +246,11 @@ def map_events_to_search(stdout: str, channel: str, request: dict[str, Any], now
             answers.append(_map_result_to_text(block.get("content")))
     if not answers:
         raise SlackError(NEVER_CALLED)
+    return answers
+
+
+def map_events_to_search(stdout: str, channel: str, request: dict[str, Any], now: int) -> SearchPage:
+    answers = map_events_to_answers(stdout, READ_TOOL, request)
     floor = int(request["after"])
     pages = [map_search_answer_to_page(answer, channel, floor, now) for answer in answers]
     return SearchPage([post for page in pages for post in page.posts], pages[-1].cursor)
@@ -265,8 +283,120 @@ def map_search_answer_to_page(answer: str, channel: str, floor_s: int, now: int)
         if not floor_s <= map_ts_to_key(ts)[0] <= now // 1000 + CLOCK_SKEW_S:
             continue
         expected = re.compile(rf"https://[\w-]+\.slack\.com/archives/{channel}/p{ts.replace('.', '')}(?:\?\S*)?")
-        posts.append(SeenPost(ts, chunk[head.end() :], link if expected.fullmatch(link) else None))
+        author = _AUTHOR_RE.search(chunk[: head.end()])
+        posts.append(
+            SeenPost(
+                ts, chunk[head.end() :], link if expected.fullmatch(link) else None, author.group(1) if author else None
+            )
+        )
     return SearchPage(posts, cursor.group(1) if cursor else None)
+
+
+def find_asked_ids(config: Config, post: SeenPost) -> list[str]:
+    """Slack ids of the colleagues the owner asked a question in their own review post: a mention of someone else and a
+    "?" in the words, links and the sending app's own line left out. Empty for any other post."""
+    if not config.review_owner_slack_id or post.author != config.review_owner_slack_id:
+        return []
+    words = "\n".join(line for line in post.text.splitlines() if "Sent using" not in line)
+    if "?" not in _LINK_RE.sub("", words):
+        return []
+    return list(dict.fromkeys(i for i in _MENTION_RE.findall(words) if i != config.review_owner_slack_id))
+
+
+def build_thread_request(channel: str, ts: str) -> dict[str, Any]:
+    return {"channel_id": channel, "message_ts": ts, "limit": 100}
+
+
+def map_thread_answer_to_repliers(answer: str, parent_ts: str) -> set[str]:
+    """Slack ids that replied in the thread. A reply's head sits on lines no message text can start, as text is quoted
+    line by line, and only a reply newer than the post counts."""
+    try:
+        raw: Any = json.loads(answer)
+    except ValueError as exc:
+        raise SlackError("the thread read tool's answer is not JSON") from exc
+    if not isinstance(raw, dict) or not isinstance(cast(dict[str, Any], raw).get("messages"), str):
+        raise SlackError("the thread read tool's answer has no messages")
+    messages = str(cast(dict[str, Any], raw)["messages"])
+    return {author for author, ts in _THREAD_REPLY_RE.findall(messages) if map_ts_to_key(ts) > map_ts_to_key(parent_ts)}
+
+
+def read_thread_with_connector(channel: str, ts: str) -> set[str]:
+    request = build_thread_request(channel, ts)
+    for attempt in range(SEARCH_ATTEMPTS):
+        if attempt:
+            time.sleep(CONNECTOR_RETRY_S)
+        try:
+            done = subprocess.run(
+                build_search_command(request, READ_THREAD_TOOL),
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                env=build_send_env(),
+                cwd=state_dir(),
+                stdin=subprocess.DEVNULL,
+                timeout=SEARCH_TIMEOUT_S,
+                check=False,
+            )
+            answers = map_events_to_answers(done.stdout, READ_THREAD_TOOL, request)
+            return map_thread_answer_to_repliers(answers[-1], ts)
+        except subprocess.TimeoutExpired:
+            raise SlackError("the thread read timed out") from None
+        except OSError as exc:
+            raise SlackError(f"claude did not start: {type(exc).__name__}") from None
+        except SlackError as exc:
+            if str(exc) != NEVER_CALLED or attempt == SEARCH_ATTEMPTS - 1:
+                raise
+    raise SlackError(NEVER_CALLED)
+
+
+def read_thread_with_token(fetch: Fetch, channel: str, ts: str) -> set[str]:
+    body = fetch("conversations.replies", {"channel": channel, "ts": ts, "limit": "200"})
+    messages: list[Any] = body.get("messages") or []
+    return {
+        str(cast(dict[str, Any], m)["user"])
+        for m in messages
+        if isinstance(m, dict)
+        and cast(dict[str, Any], m).get("user")
+        and map_ts_to_key(str(cast(dict[str, Any], m).get("ts") or "0")) > map_ts_to_key(ts)
+    }
+
+
+def read_open_questions(
+    conn: sqlite3.Connection, config: Config, read_thread: Callable[[str, str], set[str]], now: int
+) -> None:
+    """One thread read per post with an open question. A read that fails leaves its question open, to be read again on
+    the next pass; only a reply from someone asked closes one."""
+    open_questions = conn.execute(
+        """
+        SELECT s.repo, s.number, s.ts, s.asked_ids FROM review_slack_posts s
+        JOIN review_prs p ON lower(p.repo) = s.repo AND p.number = s.number
+        WHERE p.closed_at IS NULL AND s.asked_ids IS NOT NULL AND s.answered_at IS NULL
+        ORDER BY coalesce(s.thread_read_at, 0), s.ts DESC LIMIT ?
+        """,
+        (THREAD_READS_MAX,),
+    ).fetchall()
+    errors: list[str] = []
+    for question in open_questions:
+        # Marked before the read, so questions whose reads keep failing take turns with the rest.
+        conn.execute(
+            "UPDATE review_slack_posts SET thread_read_at = ? WHERE repo = ? AND number = ?",
+            (now, question["repo"], question["number"]),
+        )
+        try:
+            repliers = read_thread(config.review_channel_id, str(question["ts"]))
+        except SlackError as exc:
+            errors.append(str(exc))
+            continue
+        if repliers & set(json.loads(str(question["asked_ids"]))):
+            with transaction(conn):
+                conn.execute(
+                    "UPDATE review_slack_posts SET answered_at = ? WHERE repo = ? AND number = ? AND ts = ?",
+                    (now, question["repo"], question["number"], question["ts"]),
+                )
+                store_merge_blocks(conn, config)
+    if errors:
+        with transaction(conn):
+            record_read_outcome(conn, f"a thread read failed: {errors[0]}", now)
 
 
 def map_search_to_state(page: SearchPage, request: dict[str, Any], state: ReadState) -> ReadState:
@@ -289,6 +419,7 @@ def record_seen_posts(
 ) -> list[str]:
     """Kept per PR link, the earliest post first, whether or not the PR is in the queue yet: GitHub may list it after
     Slack does. Refs whose record changed."""
+    asked = False
     for post in posts:
         if post.ts in ignored:
             continue
@@ -300,17 +431,24 @@ def record_seen_posts(
                 earlier = map_ts_to_key(str(known["ts"])) < map_ts_to_key(post.ts)
                 if earlier or (known["ts"] == post.ts and (known["link"] or not post.link)):
                     continue
+            asked_ids = find_asked_ids(config, post)
+            asked = asked or bool(asked_ids)
             conn.execute(
                 """
-                INSERT INTO review_slack_posts (repo, number, ts, link, seen_at) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (repo, number) DO UPDATE SET ts = excluded.ts, link = excluded.link
+                INSERT INTO review_slack_posts (repo, number, ts, link, seen_at, asked_ids) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (repo, number) DO UPDATE SET
+                    ts = excluded.ts, link = excluded.link,
+                    asked_ids = CASE WHEN review_slack_posts.ts = excluded.ts
+                                     THEN coalesce(excluded.asked_ids, review_slack_posts.asked_ids)
+                                     ELSE excluded.asked_ids END,
+                    answered_at = CASE WHEN review_slack_posts.ts = excluded.ts THEN answered_at END
                 """,
-                (repo.lower(), int(number), post.ts, post.link, now),
+                (repo.lower(), int(number), post.ts, post.link, now, json.dumps(asked_ids) if asked_ids else None),
             )
-    return apply_seen_posts(conn, config, now)
+    return apply_seen_posts(conn, config, now, asked)
 
 
-def apply_seen_posts(conn: sqlite3.Connection, config: Config, now: int) -> list[str]:
+def apply_seen_posts(conn: sqlite3.Connection, config: Config, now: int, refresh_blocks: bool = False) -> list[str]:
     """Before any send is claimed, so a post seen in the channel is never posted again."""
     rows = conn.execute(
         """
@@ -320,7 +458,7 @@ def apply_seen_posts(conn: sqlite3.Connection, config: Config, now: int) -> list
         """
     ).fetchall()
     changed = [str(r["ref"]) for r in rows if record_seen_post(conn, str(r["ref"]), r["link"], now)]
-    if changed:
+    if changed or refresh_blocks:
         # The merge guard reads the stored path, which a post has just changed.
         store_merge_blocks(conn, config)
     return changed
@@ -402,6 +540,7 @@ def read_with_token(conn: sqlite3.Connection, config: Config, token: str, team_u
         record_seen_posts(conn, config, posts, now, config.review_ignored_posts)
         store_read_state(conn, state)
         record_read_outcome(conn, error, now)
+    read_open_questions(conn, config, lambda channel, ts: read_thread_with_token(fetch, channel, ts), now)
     return team_url
 
 
@@ -467,10 +606,11 @@ def run_connector_read(conn: sqlite3.Connection, config: Config, claim: int) -> 
             # A cursor that failed is not tried again; the search starts over from its own floor.
             store_read_state(conn, replace(current, search_cursor=None, finished_at=now))
             record_read_outcome(conn, error, now)
-            return
-        record_seen_posts(conn, config, page.posts, now, config.review_ignored_posts)
-        store_read_state(conn, replace(map_search_to_state(page, request, current), finished_at=now))
-        record_read_outcome(conn, None, now)
+        else:
+            record_seen_posts(conn, config, page.posts, now, config.review_ignored_posts)
+            store_read_state(conn, replace(map_search_to_state(page, request, current), finished_at=now))
+            record_read_outcome(conn, None, now)
+    read_open_questions(conn, config, read_thread_with_connector, now_ms())
 
 
 def spawn_connector_read(claim: int) -> None:

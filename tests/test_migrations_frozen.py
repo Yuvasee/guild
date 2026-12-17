@@ -122,6 +122,7 @@ APPLIED = (
     "d8565fb1166d191c",
     "8169557392b3c888",
     "3f9a2389f9b76208",
+    "0a798ac776297dc3",
 )
 """One hash per migration that has shipped, in order. A new migration is appended to MIGRATIONS and its hash here."""
 

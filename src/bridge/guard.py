@@ -176,6 +176,7 @@ HELD = "held"
 DRAFT = "a draft"
 OWNER_COMMENTS_OPEN = "comments open"
 COLLEAGUE_COMMENTS_OPEN = "colleague's comments open"
+SLACK_QUESTION_OPEN = "waiting for a reply in Slack"
 NOT_APPROVED = "not approved"
 NOT_OWNER_REVIEWED = "not reviewed by the owner"
 CI_RED = "CI red"
@@ -1235,6 +1236,8 @@ class MergeFacts:
     """Why a PR it merges after keeps it from merging: see find_dependency_wait."""
     colleague_block: str | None = None
     """A colleague's comments our side has not answered: see map_logins_to_colleague_block."""
+    slack_question: str | None = None
+    """The owner asked a colleague a question in the review post and no one has answered in its thread."""
     merge_setting: str = AUTONOMY_DEFAULTS["merge"]
     """The repo's autonomy merge setting: "alone" needs no owner's review."""
 
@@ -1252,6 +1255,7 @@ class MergeRefusal:
     """Why CI is red when GitHub itself refused to run it at the head, e.g. its billing."""
     waits_on: str | None = None
     colleague_block: str | None = None
+    slack_question: str | None = None
 
 
 def list_merge_waits(facts: MergeFacts) -> tuple[str, ...]:
@@ -1266,6 +1270,8 @@ def list_merge_waits(facts: MergeFacts) -> tuple[str, ...]:
         waits.append(OWNER_COMMENTS_OPEN)
     if facts.colleague_block:
         waits.append(COLLEAGUE_COMMENTS_OPEN)
+    if facts.slack_question:
+        waits.append(SLACK_QUESTION_OPEN)
     if facts.waits_on:
         waits.append(WAITS_ON_PR)
     if not facts.owner_reviewed and facts.merge_setting != "alone":
@@ -1335,6 +1341,7 @@ def map_row_to_merge_facts(
         owner_reviewed=is_owner_reviewed_row(row),
         waits_on=waits_on,
         colleague_block=map_row_to_colleague_block(row),
+        slack_question=row["slack_question"],
         merge_setting=config.autonomy_for("merge", str(row["repo"])),
     )
 
@@ -1557,6 +1564,7 @@ def find_merge_blocks(
                         ci_blocked_by=find_ci_blocked_by(row, cached_waits, head_oid),
                         waits_on=facts.waits_on,
                         colleague_block=facts.colleague_block,
+                        slack_question=facts.slack_question,
                     )
                     if cached_waits
                     else MergeRefusal(ref, (), row["merge_block"], str(exc))
@@ -1573,6 +1581,7 @@ def find_merge_blocks(
                 owner_reviewed=facts.owner_reviewed,
                 waits_on=facts.waits_on,
                 colleague_block=map_row_to_colleague_block(row, (threads, comments)),
+                slack_question=facts.slack_question,
                 merge_setting=facts.merge_setting,
             )
         waits = list_merge_waits(facts)
@@ -1597,6 +1606,7 @@ def find_merge_blocks(
                     ci_blocked_by=find_ci_blocked_by(row, waits, head_oid),
                     waits_on=facts.waits_on,
                     colleague_block=facts.colleague_block,
+                    slack_question=facts.slack_question,
                 )
             )
     return refusals
@@ -1705,6 +1715,7 @@ def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeF
         block,
         owner_reviewed=not is_waiting_for_owner_review(config, row, live.base),
         colleague_block=colleague,
+        slack_question=row["slack_question"],
     )
     waits = list(list_merge_waits(facts))
     if not live.bot_cleared:
@@ -1716,7 +1727,11 @@ def find_standing_rule_block(config: Config, row: sqlite3.Row, live: "LiveMergeF
     base = live.base or ""
     if base != live.default_branch and not is_backport_base(config.backport_bases, base):
         waits.append(f"its base {base or '(unknown)'} is not the default branch")
-    return MergeRefusal(ref, tuple(waits), block, colleague_block=colleague) if waits else None
+    return (
+        MergeRefusal(ref, tuple(waits), block, colleague_block=colleague, slack_question=row["slack_question"])
+        if waits
+        else None
+    )
 
 
 def find_ci_blocked_by(row: sqlite3.Row, waits: tuple[str, ...], head_oid: str | None) -> str | None:
@@ -1764,6 +1779,8 @@ def map_wait_to_reason(wait: str, refusal: MergeRefusal, owner: str) -> str:
             f"a colleague's comments are not processed: {refusal.colleague_block}; answer each on GitHub (a commit "
             "alone is no answer) or resolve its thread"
         )
+    if wait == SLACK_QUESTION_OPEN:
+        return f"{refusal.slack_question}; it can merge once they answer"
     if wait == NOT_OWNER_REVIEWED:
         return (
             f"it waits for {owner} to publish it or press Merge (or waive its approval); a colleague's or the bot's "

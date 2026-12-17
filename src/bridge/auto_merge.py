@@ -86,6 +86,8 @@ def map_row_to_own_auto_merge_block(config: Config, row: sqlite3.Row, with_sibli
         return f"{owner}'s comments are open ({row['merge_block']})"
     if colleague := map_row_to_colleague_block(row):
         return f"a colleague's comments are not processed: {colleague}"
+    if row["slack_question"]:
+        return str(row["slack_question"])
     if not json.loads(str(row["approved_by"] or "[]")):
         return f"no colleague's approval ({config.review_bot_name}'s or a waiver does not count)"
     if not row["bot_cleared"]:

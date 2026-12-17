@@ -194,15 +194,22 @@ def map_row_to_answered_threads(conn: sqlite3.Connection, row: sqlite3.Row, now:
 
 def store_merge_blocks(conn: sqlite3.Connection, config: Config) -> None:
     end_reviewed_holds(conn)
+    slack_questions = map_slack_posts_to_question_waits(conn, config)
     for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
         # The owner's comments reopen the telling, so once they are settled the lead hears it is ready again.
         conn.execute(
             """
-            UPDATE review_prs SET merge_block = ?1,
-                                  merge_told_at = CASE WHEN ?1 IS NULL AND ?2 IS NULL THEN merge_told_at END
+            UPDATE review_prs SET merge_block = ?1, slack_question = ?4,
+                                  merge_told_at = CASE WHEN ?1 IS NULL AND ?2 IS NULL AND ?4 IS NULL
+                                                       THEN merge_told_at END
             WHERE ref = ?3
             """,
-            (map_row_to_merge_block(conn, row), map_row_to_colleague_block(row), row["ref"]),
+            (
+                map_row_to_merge_block(conn, row),
+                map_row_to_colleague_block(row),
+                row["ref"],
+                slack_questions.get(str(row["ref"])),
+            ),
         )
     # Every block is current before any is read: a PR waits on its siblings' blocks.
     for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall():
@@ -213,6 +220,23 @@ def store_merge_blocks(conn: sqlite3.Connection, config: Config) -> None:
         )
     # The shell hook reaches the guard only while its flag is up.
     sync_claims_flag(conn)
+
+
+def map_slack_posts_to_question_waits(conn: sqlite3.Connection, config: Config) -> dict[str, str]:
+    """By PR ref, the wait for each colleague the owner's review post asked, until one of them replies in its thread."""
+    names = {slack_id: name for name, slack_id in config.review_mention_people}
+    waits: dict[str, str] = {}
+    for row in conn.execute(
+        """
+        SELECT p.ref, s.asked_ids FROM review_prs p
+        JOIN review_slack_posts s ON s.repo = lower(p.repo) AND s.number = p.number
+        WHERE p.closed_at IS NULL AND s.asked_ids IS NOT NULL AND s.answered_at IS NULL
+        """
+    ):
+        asked_ids: list[str] = json.loads(str(row["asked_ids"]))
+        asked = [names.get(slack_id, slack_id) for slack_id in asked_ids]
+        waits[str(row["ref"])] = f"waiting for {' or '.join(asked)}'s reply to the question in Slack"
+    return waits
 
 
 def end_reviewed_holds(conn: sqlite3.Connection) -> None:
@@ -297,6 +321,8 @@ def map_row_to_own_merge_ok_needs(row: sqlite3.Row, with_siblings: bool = True) 
         return "GitHub would refuse it: branch protection wants an approval it does not have yet"
     if block := map_row_to_colleague_block(row):
         return f"a colleague's comments are not processed: {block}"
+    if row["slack_question"]:
+        return str(row["slack_question"])
     if row["held_at"] is not None:
         return (
             f"{HELD_FOR_REVIEW} ({row['held_why']}): no merge until you comment or review on GitHub, publish it after "

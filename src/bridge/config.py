@@ -205,6 +205,9 @@ class Config:
     review_post_dry_run: bool = True
     """Writes the Slack post to a log instead of sending it."""
     review_channel_id: str = ""
+    review_owner_slack_id: str = ""
+    """The owner's Slack user id: their review post that asks a mentioned colleague a question holds the merge. Empty:
+    no post is known as theirs, so none holds."""
     review_mention_people: tuple[tuple[str, str], ...] = ()
     """(name, Slack user id) of colleagues the owner may mention in a review post, in the order the form shows them."""
     review_checkouts_dir: str = ""
@@ -443,7 +446,7 @@ def claude_projects_dir() -> Path:
     return Path(os.environ.get("BRIDGE_CLAUDE_PROJECTS_DIR") or Path.home() / ".claude/projects")
 
 
-PEOPLE_KEYS = ("owner_name", "user_alias", "review_author", "review_mention_people")
+PEOPLE_KEYS = ("owner_name", "user_alias", "review_author", "review_owner_slack_id", "review_mention_people")
 PEOPLE_FILE = "people.toml"
 
 
@@ -549,6 +552,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         worker_denied_mcp_servers=_str_list(raw, "worker_denied_mcp_servers", defaults.worker_denied_mcp_servers),
         worker_denied_tools=_str_list(raw, "worker_denied_tools", defaults.worker_denied_tools),
         review_channel_id=_str(raw, "review_channel_id", defaults.review_channel_id),
+        review_owner_slack_id=_str(raw, "review_owner_slack_id", defaults.review_owner_slack_id),
         review_mention_people=map_table_to_mention_people(_str_table(raw, "review_mention_people")),
         review_checkouts_dir=_str(raw, "review_checkouts_dir", defaults.review_checkouts_dir),
         review_worktrees_dir=_str(raw, "review_worktrees_dir", defaults.review_worktrees_dir),
