@@ -39,7 +39,7 @@ FIRST_SCREEN = (
     ' <span class="mark from-code">from code</span></p>'
     "<p><b>After:</b> The refund page shows a reason next to each order.</p>"
     "<table><tr><th>Order</th><th>Reason</th></tr><tr><td>1001</td><td>arrived damaged</td></tr></table>"
-    "<p><b>You decide:</b> Nothing to decide. Check that only support leads see the reason.</p>"
+    "<p><b>You decide:</b> Check that only support leads see the reason.</p>"
     "<p><b>Size and risk:</b> Lines changed: 940 production \u00b7 1,430 tests. The refund API stays as it is.</p>"
 )
 NO_AFTER = FIRST_SCREEN.replace("<b>After:</b>", "<b>Then:</b>")
@@ -909,7 +909,7 @@ def test_an_in_short_or_user_story_section_after_the_first_screen_is_refused() -
     for title in ("In short", "User story"):
         mixed = make_doc(last=f"<h2>{title}</h2><p>Old summary.</p>")
         assert [p for p in problems(mixed, files=FILES) if "replaced by the first screen" in p] == [
-            f"'{title}' is replaced by the first screen: For, Problem today, After, You decide, Size and risk"
+            f"'{title}' is replaced by the first screen: For, Problem today, After, Size and risk"
         ]
 
 
@@ -918,3 +918,71 @@ def test_open_naming_findings_reported_by_count_pass_the_naming_check() -> None:
         b"blind reader: right in round 1.", b"blind reader: right in round 1. naming check: 2 open: run_id, ctx"
     )
     assert not [p for p in find_doc_problems(page, False, "Sam", FILES, naming_check=True) if "naming check" in p]
+
+
+def test_you_decide_is_optional_and_sits_between_after_and_size_and_risk() -> None:
+    without = FIRST_SCREEN.replace("<p><b>You decide:</b> Check that only support leads see the reason.</p>", "")
+    assert problems(make_doc(first_screen=without), files=FILES) == []
+    decide = "<p><b>You decide:</b> Check that only support leads see the reason.</p>"
+    before_after = without.replace("<p><b>After:</b>", decide + "<p><b>After:</b>")
+    (refused,) = problems(make_doc(first_screen=before_after), files=FILES)
+    assert "out of order" in refused and "between After: and Size and risk:" in refused
+    after_size = without + decide
+    assert len(problems(make_doc(first_screen=after_size), files=FILES)) == 1
+
+
+def test_a_line_or_section_that_opens_with_nothing_to_decide_or_none_is_refused() -> None:
+    filler = FIRST_SCREEN.replace("Check that only", "Nothing to decide. Check that only")
+    (refused,) = problems(make_doc(first_screen=filler), files=FILES)
+    assert "is filler" in refused and "You decide: Nothing to decide" in refused
+    for text in ("None", "N/A.", "Nothing here", "No changes", "Not applicable: x", "none - nothing"):
+        (refused,) = problems(make_doc(last=f"<h2>Sandbox</h2><p>{text}</p>"), files=FILES)
+        assert refused.startswith("the section 'Sandbox' says")
+    for fine in (
+        "None of the callers read it.",
+        "No changes to the export format are needed here.",
+        "Nothing else reads it.",
+    ):
+        assert problems(make_doc(last=f"<h2>Sandbox</h2><p>{fine}</p>"), files=FILES) == []
+
+
+def test_what_else_could_break_shows_at_most_three_bullets_outside_a_fold() -> None:
+    bullets = "".join(f"<li>Support lead {n} sees the reason.</li>" for n in range(3))
+    three = make_doc().replace(
+        b"<p>Nothing else reads the reason.</p>",
+        f"<ul>{bullets}</ul><details><summary>Callers</summary><ul>{bullets}</ul></details>".encode(),
+    )
+    assert problems(three, files=FILES) == []
+    four = make_doc().replace(b"<p>Nothing else reads the reason.</p>", f"<ul>{bullets}<li>Four.</li></ul>".encode())
+    (refused,) = problems(four, files=FILES)
+    assert refused.startswith("What else could break has 4 visible bullets, over 3")
+
+
+def test_how_to_test_has_no_code_block_and_no_shell_command() -> None:
+    steps = "<h2>How to test</h2><ol><li>Open <code>/orders/1001</code> \u2192 the page shows a reason.</li></ol>"
+    assert problems(make_doc(last=steps), files=FILES) == []
+    block = "<h2>How to test</h2><ol><li>Run it:<pre>echo hi</pre></li></ol>"
+    (refused,) = problems(make_doc(last=block), files=FILES)
+    assert refused.startswith("How to test has a code block")
+    for command in ("curl -s $HOST/health", "uv run pytest", "./run.sh", "git push", "$ kubectl get pods"):
+        (refused,) = problems(make_doc(last=f"<h2>How to test</h2><p><code>{command}</code></p>"), files=FILES)
+        assert refused.startswith("How to test has the command")
+    elsewhere = "<h2>Checks notes</h2><p><code>curl -s $HOST/health</code></p><pre>x</pre>"
+    assert problems(make_doc(last=elsewhere), files=FILES) == []
+
+
+def test_a_password_or_the_sandbox_logins_marker_in_the_html_is_refused() -> None:
+    marker = "<!-- sandbox-logins -->admin@example.test<!-- /sandbox-logins -->"
+    for leak in (marker, "<p>Login: admin, Password: hunter2</p>", "<p>password=abc123</p>"):
+        (refused,) = problems(make_doc(last=leak), files=FILES)
+        assert refused.startswith("the HTML has a password or the sandbox-logins marker")
+    placeholders = (
+        "<p>Set <code>?password=</code>, or password=&lt;value&gt;, or password=\u2026 or the password field.</p>"
+    )
+    assert problems(make_doc(last=placeholders), files=FILES) == []
+
+
+def test_a_visible_how_it_works_before_what_else_could_break_passes() -> None:
+    diagram = "<h2>How it works</h2><p>Before and after.</p><svg><text style='font-size:14px'>a</text></svg>"
+    page = make_doc().replace(b"<h2>What else could break", diagram.encode() + b"<h2>What else could break")
+    assert problems(page, files=FILES) == []

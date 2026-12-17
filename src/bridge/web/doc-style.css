@@ -71,6 +71,10 @@ table{font-size:.92em!important}
 :is(td,th) table{font-size:1em!important}
 :is(td,th){font-size:inherit!important}
 :where(p,li,dd,blockquote){max-width:75ch}
+/* Room between list items, and a coloured, bold marker on each top-level bullet. */
+:where(li+li){margin-top:.5em}
+:where(ul:not(li ul,li ol,nav *,[data-ds-skip] *),ol:not(li ul,li ol,nav *,[data-ds-skip] *))>li::marker{
+color:var(--ds-s1);font-weight:700}
 
 /* Reading width: text in a ~75ch column inside a centred container of at most 1100px; a page that gives its body a
    width of its own keeps it. A wider table or diagram grows to the window's edges (the script), and it and code scroll

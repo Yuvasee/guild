@@ -35,7 +35,8 @@ _LOOSE_CHECK_RE = re.compile(r"^[\W\d]*(?:tests|reviews|verified)\b", re.I)
 _SUMMARY_ID_RE = re.compile(r"^\W*[A-Z]{1,2}\d{1,3}(?:[.:)]|\s+[-\u2013\u2014])\s")
 _CLOSE_BREAK = "What else could break"
 _CLOSE_BREAK_RE = re.compile(r"^[\W\d]*what else could break\b", re.I)
-FIRST_SCREEN_LABELS = ("For:", "Problem today:", "After:", "You decide:", "Size and risk:")
+FIRST_SCREEN_LABELS = ("For:", "Problem today:", "After:", "Size and risk:")
+DECIDE_LABEL = "You decide:"
 FIRST_SCREEN_MAX_WORDS = 170
 _LINES_CHANGED = "Lines changed: <n> production \u00b7 <n> tests"
 _LINES_CHANGED_RE = re.compile(r"Lines changed: \d[\d,]* production \u00b7 \d[\d,]* tests")
@@ -511,11 +512,13 @@ def read_doc_body(page: str) -> DocBody:
 
 
 def find_first_screen_problems(body: DocBody) -> list[str]:
-    """Before the first h2, paragraphs that start with the five labels in order, in at most 170 words."""
+    """Before the first h2, paragraphs that start with the four labels in order, in at most 170 words. A You decide
+    paragraph is optional: after After, before Size and risk."""
     positions = {
         label: next((index for index, paragraph in enumerate(body.intro) if paragraph.startswith(label)), None)
-        for label in FIRST_SCREEN_LABELS
+        for label in (*FIRST_SCREEN_LABELS, DECIDE_LABEL)
     }
+    decide = positions.pop(DECIDE_LABEL)
     missing = [label for label, index in positions.items() if index is None]
     if missing:
         return [
@@ -523,8 +526,12 @@ def find_first_screen_problems(body: DocBody) -> list[str]:
             f"{', '.join(missing)}; it has one each of {', '.join(FIRST_SCREEN_LABELS)} in that order"
         ]
     found = [index for index in positions.values() if index is not None]
-    if found != sorted(found):
-        return [f"the first screen has its labels out of order; the order is {', '.join(FIRST_SCREEN_LABELS)}"]
+    after, size = positions["After:"], positions["Size and risk:"]
+    if found != sorted(found) or (decide is not None and not (after < decide < size)):  # type: ignore[operator]
+        return [
+            f"the first screen has its labels out of order; the order is {', '.join(FIRST_SCREEN_LABELS)}, with "
+            f"{DECIDE_LABEL} only when there is a question, between After: and Size and risk:"
+        ]
     words = sum(count_words(paragraph) for paragraph in body.intro)
     if words > FIRST_SCREEN_MAX_WORDS:
         return [
@@ -534,12 +541,142 @@ def find_first_screen_problems(body: DocBody) -> list[str]:
     return []
 
 
+_FILLER_RE = re.compile(
+    r"^\W*(?:nothing to decide\b"
+    r"|(?:none|n/a|nothing here|no changes|not applicable)\b(?=\s*(?:[.:;,!\u2014\u2013-]|$)))",
+    re.I,
+)
+_FILLER_LABEL_RE = re.compile(
+    "^(?:" + "|".join(re.escape(label) for label in (*FIRST_SCREEN_LABELS, DECIDE_LABEL)) + r")\s*"
+)
+
+
+def find_filler_problems(body: DocBody) -> list[str]:
+    """A first-screen paragraph or an h2 section that opens with 'Nothing to decide', 'None' and the like says
+    nothing: the label or section is left out, or the line says what to check."""
+    problems: list[str] = []
+    for paragraph in body.intro:
+        label = _FILLER_LABEL_RE.match(paragraph)
+        if label and _FILLER_RE.match(paragraph[label.end() :]):
+            problems.append(
+                f"the first screen line '{_shorten(paragraph)}' is filler; leave the line out, or for You decide: "
+                "write only the thing to check or the question"
+            )
+    for name, text in body.sections.items():
+        if _FILLER_RE.match(text):
+            problems.append(f"the section '{name}' says '{_shorten(text)}'; a section with nothing to say is left out")
+    return problems
+
+
+_SHELL_COMMAND_RE = re.compile(
+    r"^\s*(?:\$\s*)?(?:\./|(?:curl|python3?|uv|pip|npm|npx|pnpm|yarn|node|pytest|bash|sh|make|docker|kubectl|helm|gh|git"
+    r"|psql|aws|ssh|bridge|guild)(?:\s|$))"
+)
+_PASSWORD_RE = re.compile(r"password\s*[:=]\s*(?!&lt;|<|\u2026|\.\.\.|\$|\{)[\w!@#%^*+-]", re.I)
+_LOGINS_MARKER = "sandbox-logins"
+MAX_VISIBLE_BREAK_BULLETS = 3
+_HOW_TO_TEST_HEAD_RE = re.compile(r"^[\W\d]*how to test\b", re.I)
+
+
+class _SectionRuleReader(HTMLParser):
+    """Visible bullets in What else could break, and pre blocks and shell-command code in How to test."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.break_bullets = 0
+        self.test_pre = 0
+        self.test_commands: list[str] = []
+        self._section = ""
+        self._details = 0
+        self._heading: list[str] | None = None
+        self._code: list[str] | None = None
+        self._unread = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _HIDDEN_TAGS:
+            self._unread += 1
+        if self._unread:
+            return
+        if tag == "details":
+            self._details += 1
+        elif tag == "h2" and not self._details:
+            self._heading = []
+        elif tag == "li" and not self._details and _CLOSE_BREAK_RE.match(self._section):
+            self.break_bullets += 1
+        elif tag == "pre" and _HOW_TO_TEST_HEAD_RE.match(self._section):
+            self.test_pre += 1
+        elif tag == "code" and _HOW_TO_TEST_HEAD_RE.match(self._section):
+            self._code = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _HIDDEN_TAGS:
+            self._unread = max(0, self._unread - 1)
+            return
+        if self._unread:
+            return
+        if tag == "details":
+            self._details = max(0, self._details - 1)
+        elif tag == "h2" and self._heading is not None:
+            self._section = " ".join("".join(self._heading).split())
+            self._heading = None
+        elif tag == "code" and self._code is not None:
+            text = " ".join("".join(self._code).split())
+            if _SHELL_COMMAND_RE.match(text):
+                self.test_commands.append(text)
+            self._code = None
+
+    def handle_data(self, data: str) -> None:
+        if self._unread:
+            return
+        if self._heading is not None:
+            self._heading.append(data)
+        if self._code is not None:
+            self._code.append(data)
+
+
+def find_section_rule_problems(page: str) -> list[str]:
+    reader = _SectionRuleReader()
+    try:
+        reader.feed(page)
+        reader.close()
+    except (AssertionError, ValueError):
+        pass
+    problems: list[str] = []
+    if reader.break_bullets > MAX_VISIBLE_BREAK_BULLETS:
+        problems.append(
+            f"{_CLOSE_BREAK} has {reader.break_bullets} visible bullets, over {MAX_VISIBLE_BREAK_BULLETS}; keep the "
+            "three that a user would notice, each one short, and move callers, readers, versions and Reuse into one "
+            "fold under it"
+        )
+    if reader.test_pre:
+        problems.append(
+            "How to test has a code block; it holds only what a person does and sees in the product UI: move "
+            "commands to Checks, Verified"
+        )
+    for command in reader.test_commands[:3]:
+        problems.append(
+            f"How to test has the command '{_shorten(command, 6)}'; it holds only what a person does and sees in the "
+            "product UI: move commands to Checks, Verified"
+        )
+    return problems
+
+
+def find_password_problems(page: str) -> list[str]:
+    """The sandbox card on the dashboard holds the logins; a doc names the card and never a password."""
+    if _LOGINS_MARKER in page or _PASSWORD_RE.search(page):
+        return [
+            "the HTML has a password or the sandbox-logins marker; link the dashboard's sandbox card "
+            "(/reviews/<owner>/<repo>/<n>/sandbox) and remove the login"
+        ]
+    return []
+
+
 def find_top_problems(body: DocBody) -> list[str]:
     """The line counts sit in the first screen's Size and risk paragraph; a verdict strip has no place there."""
     problems: list[str] = []
     if body.has_verdict_strip:
         problems.append(
-            'it has a verdict strip (<dl class="verdict">); remove it: the first screen is the five labelled paragraphs'
+            'it has a verdict strip (<dl class="verdict">); remove it: the first screen is the labelled paragraphs'
         )
     if not any(_LINES_CHANGED_RE.search(paragraph) for paragraph in body.intro):
         problems.append(
@@ -561,9 +698,7 @@ def find_section_problems(headings: list[str]) -> list[str]:
                 f"'{text}' is an h2; Tests, Reviews and Verified are h3s inside the folded '{CHECKS}' section"
             )
         if _REPLACED_SECTION_RE.match(text):
-            problems.append(
-                f"'{text}' is replaced by the first screen: For, Problem today, After, You decide, Size and risk"
-            )
+            problems.append(f"'{text}' is replaced by the first screen: For, Problem today, After, Size and risk")
     if not any(_CLOSE_BREAK_RE.match(text) for text in headings):
         problems.append(f"it has no '{_CLOSE_BREAK}' h2: each other caller, reader or version the change touches")
     if not any(_WHERE_TO_LOOK_RE.match(text) for text in headings):
@@ -1445,6 +1580,9 @@ def find_doc_problems(
     body = read_doc_body(text)
     problems.extend(find_first_screen_problems(body))
     problems.extend(find_top_problems(body))
+    problems.extend(find_filler_problems(body))
+    problems.extend(find_section_rule_problems(text))
+    problems.extend(find_password_problems(text))
     problems.extend(find_section_problems(headings))
     if naming_check:
         problems.extend(find_naming_check_problems(body))

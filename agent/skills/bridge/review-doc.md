@@ -7,28 +7,30 @@ texts point here.
 adds a service, contract, queue or chart. Register it with `guild review doc <pr> <file.html>`, and again after each
 update. A smaller PR gets no doc: its PR description carries the first screen (below).
 
-**Reader:** the owner, tired, often on a phone. They read the first screen and What else could break, and open the
-rest only to check something. If the first screen does not tell them who the PR is for and what to do, the doc failed.
+**Reader:** the owner, tired, often on a phone. They read the first screen, How it works and What else could break,
+and open the rest only to check something. If the first screen does not tell them who the PR is for and what to do, the doc failed.
 
 ## The order
 
 | # | Section (`h2`) | Shown | Holds |
 |---|---|---|---|
-| 1 | First screen, no heading | visible | Five labelled lines, at most 170 words (a small table not counted) |
-| 2 | What else could break | visible | Each other caller, reader or version touched, with what happens |
-| 3 | How to test | visible | The human path, as numbered steps with screen labels |
-| 4 | Sandbox | visible | Link, which login, what data is seeded |
-| 5 | Where to look | visible | Files in reading order, one row each |
-| 6 | Fields, How it works, … | folded | Only the parts this PR needs (list below) |
-| 7 | Checks | folded | Tests, Reviews, Verified, with evidence marks |
+| 1 | First screen, no heading | visible | Four labelled lines, and a fifth only for a real question, at most 170 words (a small table not counted) |
+| 2 | How it works | visible | Only when a diagram shows the change: before and after |
+| 3 | What else could break | visible | At most 3 bullets: who notices what. The rest in one fold |
+| 4 | How to test | visible | What a person does and sees in the product UI, numbered |
+| 5 | Sandbox | visible | Link, what to do, what you should see |
+| 6 | Where to look | visible | Files in reading order, one row each |
+| 7 | Fields, Root cause, Rollout, … | folded | Only the parts this PR needs (list below) |
+| 8 | Checks | folded | Tests, Reviews, Verified, with evidence marks |
 
-Leave out a section that does not apply: no "Nothing here" stubs. How to test and Sandbox apply when the repo has
-a PR sandbox or the change can be clicked or run by hand. A command-line tool gets How to test with the command and
-its real output, and no Sandbox.
+Leave out a section or a label that has nothing to say. Never write "Nothing to decide", "None", "N/A", "Nothing
+here", "No changes" or the like: the checker refuses a line or section that opens with them. The doc is for a person:
+every line carries something.
 
 ## 1. The first screen
 
-Five lines under the title, before any `h2`. Each starts with its bold label.
+Four lines under the title, before any `h2`, and a fifth only when it has something to say. Each starts with its
+bold label.
 
 - **For:** who uses the result, by name or role, and when. Name the people if you know them ("Dana and Lee, our
   support engineers"). If no person uses it directly, say so: "No one directly. Internal part of the export job,
@@ -36,10 +38,11 @@ Five lines under the title, before any `h2`. Each starts with its bold label.
 - **Problem today:** one concrete case of what goes wrong or is missing, with its evidence mark.
 - **After:** what they do and see after this PR. Use labels from the screen, a command and its real output, or a
   number. Not a description of the code.
-- **You decide:** the question, each answer as what would happen, then your pick and why. If nothing needs
-  deciding, say what to check and who can best judge it: "Nothing to decide. Check that it only runs locally. Dana
-  can best judge the metrics." A product call (what a user sees or does) is never decided by an agent: quote the
-  owner or give the id of their answer.
+- **You decide:** only when there is a real question or a specific thing to check. It comes after After. Write the
+  question, each answer as what would happen, then your pick and why, or the one thing to check and who can best
+  judge it: "You decide: check that it only runs locally. Dana can best judge the metrics." A product call (what a
+  user sees or does) is never decided by an agent: quote the owner or give the id of their answer. With nothing to
+  ask, leave the line out.
 - **Size and risk:** `Lines changed: <n> production · <n> tests`, then one line on what could break. Count lines
   added plus removed, as `git diff --numstat` gives them. Tests are files under `test`, `tests`, `__tests__`,
   `e2e`, `__snapshots__` or named as tests. Generated and vendored files, added or deleted, are left out.
@@ -48,39 +51,51 @@ Five lines under the title, before any `h2`. Each starts with its bold label.
 If you cannot fill **For** or **After** in one plain sentence, the PR probably does two things or is too big. Tell
 your lead before writing more doc.
 
-A UI PR puts one screenshot of the changed screen right under the five lines: today and after, when both exist.
+A UI PR puts one screenshot of the changed screen right under the first-screen lines: today and after, when both exist.
 
-## 2. What else could break
+## 2. How it works
 
-The reviewer's hardest question, so it stays visible. One bullet per other caller, reader, job or version the change
-touches: what happens to it and how it is handled, with a mark. Cover both sides of a contract: who writes it and who
-reads it, including installs still on an older version. A PR that adds a model, helper or concept has one line
-`Reuse:` naming the closest existing one, and whether it was reused or why not.
+When a diagram shows the change, it is a visible section right after the first screen. Show before and after, side
+by side or one above the other. Text in the diagram is 14 px or larger. The prose detail stays in one fold under
+it. A change with no diagram gets no How it works.
 
-## 3. How to test: the human path
+## 3. What else could break
 
-Numbered steps a person follows by hand. Start from a URL or a command. Each step says what to do, then `→` what
-the screen or terminal shows.
+The reviewer's hardest question, so it stays visible. At most 3 visible bullets. Each is one short sentence: who
+notices what, in user-visible terms. No service lists in the visible part. Other callers, readers, jobs and
+versions, with how each is handled and a mark, go in one fold under the bullets. Cover both sides of a contract:
+who writes it and who reads it, including installs still on an older version. A PR that adds a model, helper or
+concept has one line `Reuse:` naming the closest existing one, and whether it was reused or why not. It sits in the
+fold.
+
+## 4. How to test: the human path
+
+Only what a person does and sees in the product UI. Numbered steps from the start URL. Each step says what to do,
+then `→` what the screen shows.
 
 - Name what the screen shows, in quotes, exactly as labelled: a button, tab, icon or tooltip. Never a word of
   your own.
+- No commands, scripts or code blocks. You run technical checks yourself and report them under Checks, Verified.
+- A change with nothing to click has no How to test.
 - Walk it yourself as that person, from the start URL, and put the screenshots in the doc.
 - A UI PR built from a designer's screens shows hers and ours side by side, at the same width and data, and lists
   every difference with who agreed to it.
 
-## 4. Sandbox
+## 5. Sandbox
 
-When the PR has a live sandbox, a visible line with its link (`pr-<n>.sandbox.<domain>`), the login role to use
-and the seeded data to click through. Never a password. A PR with 100 or more changed UI lines needs a live sandbox;
-open the link yourself before registering.
+Left out when the sandbox cannot be used. Otherwise a visible line with its link (`pr-<n>.sandbox.<domain>`), what
+to do there and what you should see. For the logins, link the dashboard's sandbox card: the page path
+`/reviews/<owner>/<repo>/<n>/sandbox` on the bridge dashboard. Never a user name with a password, never a password
+in the HTML: the checker refuses it. A PR with 100 or more changed UI lines needs a live sandbox; open the link
+yourself before registering.
 
-## 5. Where to look
+## 6. Where to look
 
 The files in reading order. One row per file: its full path from the repo root as the row's first `<code>`, then
 what to check there. The local worktree path goes in a paragraph above the rows, not in a row. Past the main files,
 the rest may go in one plain fold.
 
-## 6. Details: folded, only when needed
+## 7. Details: folded, only when needed
 
 Each is its own `h2` whose body is one `<details>`. The summary line starts with the point and stands alone. Use
 only what this PR needs, in this order.
@@ -89,14 +104,14 @@ only what this PR needs, in this order.
   record, a config key. One card per model, one chip per changed field: what it is, who writes it, who reads it,
   limits, a realistic invented example. Flag a field nobody reads. A test fixture, an in-memory class or a local
   file format gets no Fields. Its fold is open by default (`<details open>`).
-- **How it works:** the mechanism, one diagram if it helps.
 - **Root cause:** for a bug fix. The symptom, the cause, and the before reproduced on unpatched code.
-- **Rollout:** for infra, an enabling flag or a migration. Order, rollback, what to watch.
+- **Rollout:** only for infra, an enabling flag or a migration. Order, rollback, what to watch. An ordinary PR
+  (sandbox, then merge) has none.
 - **How this will be used:** for a PR that only enables something (off by default, an opt-in value, one step of
   a plan). The plan's steps marked built or not built, what switches it on, who decides, what happens if never.
 - **Decisions:** technical choices you made, marked `decided` and `technical`, each with the option you dropped.
 
-## 7. Checks: folded
+## 8. Checks: folded
 
 `<h2>Checks</h2><details><summary>…</summary>…</details>`. The summary line is the verdict, and it names any
 failure, open finding or unverified part. Inside, three parts:
@@ -164,7 +179,7 @@ explained in the text or replaced; that needs no new round.
 
 ## The PR description
 
-The description opens with the same five lines, in Markdown, for a colleague with no context. GitHub strips
+The description opens with the same first-screen lines, in Markdown, for a colleague with no context. GitHub strips
 `<abbr>`: define a term as `<ins title="one line">term</ins>`. An enabling PR keeps a visible `How this will be
 used` section right after them: the merge check looks for it. Everything else goes below, folded in `<details>`.
 
@@ -191,8 +206,6 @@ After:
 > **After:** One local command takes two settings files, A and B. It builds reports from the same invented orders
 > with A, B, A, B. The repeat shows how much results vary by chance. It prints one table with a column per run:
 > group found yes yes yes yes, group shown yes no yes no. Setting B finds the group but hides it.
-> **You decide:** Nothing to decide. Check that it runs only on a laptop and touches no customer data. Dana can
-> best judge the numbers.
 > **Size and risk:** Lines changed: 771 production · 486 tests. All new local test tools. Customer reports and
 > default settings stay the same.
 
