@@ -11,7 +11,12 @@ _MD_LABEL_RE = re.compile(r"^\s*(?:\*\*|__)?reviews(?:\*\*|__)?\s*:?\s*(?:\*\*|_
 _REVIEWS_TITLE_RE = re.compile(r"^\W*reviews\b", re.I)
 _CHECKS_TITLE_RE = re.compile(r"^\W*checks\b", re.I)
 _ITEM_END_RE = re.compile(rb"</li>|</p>|<br\s*/?>|</tr>", re.I)
-_NOT_RAN_RE = re.compile(r"\b(?:not (?:yet )?(?:run|ran|done)|never ran|did not run|missing|pending|still to)\b", re.I)
+# "Not run again on later commits" still means it ran; "a missing severity" is a finding, not a missing review.
+_NOT_RAN_RE = re.compile(
+    r"\b(?:not (?:yet )?(?:run|ran|done)\b(?! again)|never ran\b|did not run\b"
+    r"|(?:reviews?|runs?) (?:is |are |was )?(?:missing|pending)\b|still to run\b)",
+    re.I,
+)
 _ENABLING_RE = re.compile(
     r"\b(?:off|disabled) by default\b|\bopt[- ]in (?:flag|value|setting|switch|option|toggle|chart)"
     r"|\bbehind a (?:feature[- ])?flag\b|\bfeature[- ]flag\b"

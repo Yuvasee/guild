@@ -30,6 +30,11 @@ def test_a_docs_reviews_section_names_the_reviews_that_ran_and_ends_at_the_next_
         b"<li>ReviewBot: 0 open</li></ul>"
     )
     assert map_html_to_reviews(absent, NAMES) == ("ReviewBot",), "a review listed as missing did not run"
+    ran = (
+        b"<h2>Checks</h2><ul><li>Codex, on an earlier head: 6 important, a missing severity fixed. Not run again on "
+        b"later commits.</li><li>Claude: 2 nits; one fix pending a follow-up.</li></ul>"
+    )
+    assert map_html_to_reviews(ran, NAMES) == ("Codex", "Claude"), "not rerun, or a finding's words, still ran"
     assert map_html_to_reviews(b"<h2>Checks</h2><h3>Reviews</h3><p>Claude</p>", NAMES) == ("Claude",)
 
 
