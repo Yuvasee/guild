@@ -303,6 +303,15 @@ def find_asked_ids(config: Config, post: SeenPost) -> list[str]:
     return list(dict.fromkeys(i for i in _MENTION_RE.findall(words) if i != config.review_owner_slack_id))
 
 
+def record_sent_post(conn: sqlite3.Connection, config: Config, text: str, link: str, now: int) -> None:
+    """A post bridge sent as the owner, known by its link's ts, so its question holds before the channel is read."""
+    found = re.search(r"/archives/[A-Z0-9]+/p(\d{10})(\d+)", link)
+    if found is None:
+        return
+    post = SeenPost(f"{found.group(1)}.{found.group(2)}", text, link, config.review_owner_slack_id or None)
+    record_seen_posts(conn, config, [post], now)
+
+
 def build_thread_request(channel: str, ts: str) -> dict[str, Any]:
     return {"channel_id": channel, "message_ts": ts, "limit": 100}
 

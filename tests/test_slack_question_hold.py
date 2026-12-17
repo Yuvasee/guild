@@ -5,12 +5,13 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from test_reviews import CONFIG, setup_reviewed_pr
+from test_reviews import CONFIG, REF, setup_reviewed_pr
 
 from bridge.auto_merge import map_row_to_auto_merge_block
 from bridge.db import transaction
 from bridge.guard import SLACK_QUESTION_OPEN, find_merge_blocks, map_command_to_targets, map_merge_blocks_to_lines
 from bridge.review_merge import store_merge_blocks
+from bridge.review_post import run_review_post
 from bridge.review_queue import map_db_to_reviews
 from bridge.review_slack import (
     CONNECTOR,
@@ -211,3 +212,26 @@ def test_questions_whose_reads_fail_take_turns_with_the_rest(tmp_path: Path) -> 
         for now in (NOW, NOW + 1):
             read_open_questions(conn, CONFIG_Q, failing, now)
     assert len(set(asked)) == 2
+
+
+def test_a_question_in_a_post_bridge_sent_holds_before_any_channel_read(tmp_path: Path) -> None:
+    from test_review_post import add_sentence
+    from test_reviews import add_session
+
+    from bridge.review_post import POSTED, SendOutcome, advance_posts, record_publish
+
+    conn = setup_reviewed_pr(tmp_path, approved_by=("mira",))
+    add_sentence(conn)
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        record_publish(conn, CONFIG_Q, REF, "sam", 1000, False, (MIRA,), "could you check this?")
+        assert advance_posts(conn, CONFIG_Q, 1000)[0] == [REF]
+    link = "https://acme.slack.com/archives/C1/p1793622222000222"
+    live = replace(CONFIG_Q, review_post_dry_run=False)
+    with mock.patch("bridge.review_post.send_to_slack", return_value=SendOutcome(POSTED, link, None)):
+        run_review_post(conn, live, REF)
+    held = view(conn)
+    assert held["merge_path"] is None
+    assert held["slack_question"] == "waiting for Mira's reply to the question in Slack"
+    read(conn, {MIRA})
+    assert view(conn)["merge_path"] == "ready"

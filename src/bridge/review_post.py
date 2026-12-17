@@ -910,6 +910,11 @@ def run_review_post(conn: sqlite3.Connection, config: Config, ref: str, claim: i
             """,
             (outcome.state, outcome.link, outcome.detail, now_ms(), ref, SENDING, own_claim),
         )
+        if outcome.state == POSTED and outcome.link:
+            # The owner's own post: its question holds the merge now, not at the next channel read.
+            from bridge.review_slack import record_sent_post
+
+            record_sent_post(conn, config, text, outcome.link, now_ms())
     return outcome
 
 
