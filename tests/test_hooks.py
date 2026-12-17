@@ -14,7 +14,7 @@ from unittest.mock import Mock
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess, wait_for
 
-from bridge import db, gbridge, hooks
+from bridge import db, gbridge, hooks, sandbox_card
 from bridge.config import Config, load_config
 from bridge.hooks import handle_hook
 from bridge.procinfo import process_age_us, process_start_ms
@@ -524,6 +524,20 @@ def _hide_sandbox_logins(payload: dict[str, object], output: str) -> str:
 
 def _read_updated_output(reply: str) -> dict[str, object]:
     return json.loads(reply)["hookSpecificOutput"]["updatedToolOutput"]
+
+
+def test_a_sandbox_card_read_with_curl_has_its_logins_hidden() -> None:
+    login = sandbox_card.Login("Admin", "admin@example.test", "hunter2-invented")
+    app, chat = "https://app.example.test", "https://chat.example.test"
+    details = sandbox_card.SandboxDetails(app, chat, "ns", "img", (login,))
+    card = sandbox_card.SandboxCard("Org/app", 7, "T", details, None, None)
+    page = sandbox_card.render_card(card, None)
+    assert "hunter2-invented" in page
+
+    updated = _read_updated_output(_hide_sandbox_logins(_bash_payload(page), ""))
+
+    assert "hunter2-invented" not in str(updated) and "admin@example.test" not in str(updated)
+    assert "https://app.example.test" in str(updated["stdout"])
 
 
 def test_a_sandbox_logins_block_is_hidden_from_a_bash_result() -> None:

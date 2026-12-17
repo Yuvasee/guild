@@ -233,19 +233,21 @@ def render_card(card: SandboxCard, doc_url: str | None) -> str:
     repo, number, title, details, problem = card.repo, card.number, card.title, card.details, card.problem
     share_url = escape(f"/share?page=/reviews/{repo}/{number}/sandbox", quote=True)
     rows: list[tuple[str, str]] = []
+    login_rows: list[tuple[str, str]] = []
+    after: list[tuple[str, str]] = []
     if details is None:
         rows.append(("Sandbox", escape(problem or "no sandbox details")))
     else:
         rows += [("Sandbox", _link(details.app)), ("Chat", _link(details.chat))]
         for login in details.logins:
-            rows.append(
+            login_rows.append(
                 (
                     escape(login.role),
                     f"<code>{escape(login.user)}</code>{_copy_button(login.user)} / "
                     f"<code>{escape(login.password)}</code>{_copy_button(login.password)}",
                 )
             )
-        rows += [
+        after += [
             ("Namespace", f"<code>{escape(details.namespace)}</code>"),
             ("Image", f"<code>{escape(details.image)}</code>"),
         ]
@@ -257,8 +259,15 @@ def render_card(card: SandboxCard, doc_url: str | None) -> str:
         if doc_url
         else '<span class="note">no review doc yet</span>'
     )
-    rows.append(("PR · review doc", f"{github} · {doc}"))
-    table = "".join(f"<tr><td>{label}</td><td>{value}</td></tr>" for label, value in rows)
+    after.append(("PR · review doc", f"{github} · {doc}"))
+
+    def render_rows(part: list[tuple[str, str]]) -> str:
+        return "".join(f"<tr><td>{label}</td><td>{value}</td></tr>" for label, value in part)
+
+    # The same markers as the PR comment's, so an agent that reads the card with curl gets the logins hidden by the
+    # shell hook, as it does for the comment.
+    logins = f"<!-- sandbox-logins -->{render_rows(login_rows)}<!-- /sandbox-logins -->" if login_rows else ""
+    table = render_rows(rows) + logins + render_rows(after)
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>sandbox</title>'
         f"<style>{CARD_STYLE}</style></head><body>"
