@@ -973,12 +973,14 @@ def test_how_to_test_has_no_code_block_and_no_shell_command() -> None:
 
 def test_a_password_or_the_sandbox_logins_marker_in_the_html_is_refused() -> None:
     marker = "<!-- sandbox-logins -->admin@example.test<!-- /sandbox-logins -->"
-    for leak in (marker, "<p>Login: admin, Password: hunter2</p>", "<p>password=abc123</p>"):
+    tagged = ("<p><b>Password:</b> hunter2</p>", "<p>Password: <code>hunter2</code></p>")
+    for leak in (marker, "<p>Login: admin, Password: hunter2</p>", "<p>password=abc123</p>", *tagged):
         (refused,) = problems(make_doc(last=leak), files=FILES)
         assert refused.startswith("the HTML has a password or the sandbox-logins marker")
     placeholders = (
         "<p>Set <code>?password=</code>, or password=&lt;value&gt;, or password=\u2026 or the password field.</p>"
     )
+    placeholders += "<p>Never a password: the card has it.</p>"
     assert problems(make_doc(last=placeholders), files=FILES) == []
 
 

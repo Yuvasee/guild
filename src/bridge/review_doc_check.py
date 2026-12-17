@@ -572,7 +572,10 @@ _SHELL_COMMAND_RE = re.compile(
     r"^\s*(?:\$\s*)?(?:\./|(?:curl|python3?|uv|pip|npm|npx|pnpm|yarn|node|pytest|bash|sh|make|docker|kubectl|helm|gh|git"
     r"|psql|aws|ssh|bridge|guild)(?:\s|$))"
 )
-_PASSWORD_RE = re.compile(r"password\s*[:=]\s*(?!&lt;|<|\u2026|\.\.\.|\$|\{)[\w!@#%^*+-]", re.I)
+_PASSWORD_RE = re.compile(
+    r"(?<!\ba )(?<!\bthe )(?<!\bno )(?<!\bany )password\s*[:=]\s*(?!&lt;|<|\u2026|\.\.\.|\$|\{)[\w!@#%^*+\"'-]", re.I
+)
+_TAG_RE = re.compile(r"<[^>]*>")
 _LOGINS_MARKER = "sandbox-logins"
 MAX_VISIBLE_BREAK_BULLETS = 3
 _HOW_TO_TEST_HEAD_RE = re.compile(r"^[\W\d]*how to test\b", re.I)
@@ -663,7 +666,7 @@ def find_section_rule_problems(page: str) -> list[str]:
 
 def find_password_problems(page: str) -> list[str]:
     """The sandbox card on the dashboard holds the logins; a doc names the card and never a password."""
-    if _LOGINS_MARKER in page or _PASSWORD_RE.search(page):
+    if _LOGINS_MARKER in page or _PASSWORD_RE.search(_TAG_RE.sub("", page)):
         return [
             "the HTML has a password or the sandbox-logins marker; link the dashboard's sandbox card "
             "(/reviews/<owner>/<repo>/<n>/sandbox) and remove the login"
