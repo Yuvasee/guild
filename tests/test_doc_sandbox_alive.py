@@ -84,3 +84,16 @@ def test_a_doc_whose_cited_sandbox_answers_is_registered(
     doc.write_bytes(make_doc_with_extra('<p><a href="https://pr-7.sandbox.example.test/x">sandbox</a></p>'))
     assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc)), setup_pr(tmp_path), CONFIG) == 0
     assert "document registered" in capsys.readouterr().out
+
+
+def test_registering_a_large_pr_doc_that_names_no_review_warns_it_stays_out_of_the_queue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    conn.execute("UPDATE review_prs SET loc = 5000")
+    doc = tmp_path / "doc.html"
+    doc.write_bytes(make_doc_with_extra(""))
+    config = replace(CONFIG, required_reviews=("Codex", "Gemini"))
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc)), conn, config) == 0
+    assert "stays out of" in (err := capsys.readouterr().err) and "Gemini review missing" in err

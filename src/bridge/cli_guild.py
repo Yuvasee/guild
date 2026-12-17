@@ -182,7 +182,7 @@ from bridge.review_post import (
     record_unhold,
     reopen_unsent_post,
 )
-from bridge.review_queue import map_db_to_reviews
+from bridge.review_queue import map_db_to_reviews, map_row_to_reviews_gap
 from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc, warn_lost_fixes
 from bridge.sandbox_card import find_dead_sandbox_claims
 from bridge.start_context import CONSTITUTION_PATH
@@ -1793,6 +1793,13 @@ def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: C
     if config.has_sandbox(ref.removeprefix("pr:").rsplit("#", 1)[0]):
         for warning in find_missing_how_to_test(page.decode("utf-8", "replace")):
             print(f"warning: {warning}", file=sys.stderr)
+    row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (ref,)).fetchone()
+    if row is not None and config.required_reviews and (gap := map_row_to_reviews_gap(row, config)):
+        print(
+            f"warning: {ref} stays out of {config.owner_name}'s queue: {gap}; name each review that ran in the "
+            "Checks list and register again",
+            file=sys.stderr,
+        )
     rendered, skipped = check_review_doc(page)
     for warning in rendered:
         print(f"warning: {warning}", file=sys.stderr)
