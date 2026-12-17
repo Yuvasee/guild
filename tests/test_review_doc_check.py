@@ -238,6 +238,21 @@ def test_registration_and_the_lone_script_ask_for_the_naming_check_line_where_th
     assert done.returncode == 1 and "naming check: passed" in done.stdout
 
 
+def test_a_pr_on_the_format_trial_list_registers_without_the_format_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    source = tmp_path / "doc.html"
+    source.write_bytes(b"<html><body><p>For: support engineers.</p><h2>Checks</h2></body></html>")
+    with pytest.raises(DocError, match="first screen"), transaction(conn):
+        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
+    trial_config = dataclasses.replace(REVIEWS_CONFIG, doc_format_trial_prs=(REF.removeprefix("pr:").upper(),))
+    with transaction(conn):
+        register_doc(conn, trial_config, REF, source, NOW)
+    assert map_toml_to_config({"doc_format_trial_prs": ["Org/app#7"]}).doc_format_trial_prs == ("Org/app#7",)
+
+
 FIELD = (
     '<details class="field" data-status="{}"><summary><span class="field-name">refund_reason</span></summary>'
     "<dl><dt>What it is</dt><dd>Why the order was refunded.</dd><dt>Who writes, who reads</dt><dd>form, report</dd>"

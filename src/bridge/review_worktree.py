@@ -1090,12 +1090,11 @@ def register_doc(
     page = text.encode("utf-8", "surrogateescape")
     commit = read_doc_head(page) or str(row["head_oid"])
     files = list_files_at(Path(str(row["wt_path"])), commit) if row["wt_path"] else None
-    problems = find_doc_problems(
-        page,
-        has_owner_reviewed(row),
-        config.owner_name,
-        files,
-        config.doc_naming_check,
+    trial = ref.removeprefix("pr:").lower() in {pr.lower() for pr in config.doc_format_trial_prs}
+    problems = (
+        []
+        if trial
+        else find_doc_problems(page, has_owner_reviewed(row), config.owner_name, files, config.doc_naming_check)
     )
     wt = Path(str(row["wt_path"])) if row["wt_path"] else None
     images = list_doc_images(text, source.parent)
