@@ -113,6 +113,7 @@ EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 _PUSH_RE = re.compile(r"\bpush\b")
 PR_CREATE_RE = re.compile(r"\bpr\b.*\b(?:create|new)\b", re.S)
+_PR_BASE_RE = re.compile(r"(?:^|\s)(?:--base|-B)(?:=|\s+)([^\s;|&)]+)")
 
 
 class GuardDeadline(Exception):
@@ -764,7 +765,8 @@ def read_guard_checkouts(
                     entry["workflow_lint"] = lint
             # As may_need_guard reads it: the shell runs gh pr cr""eate as gh pr create.
             plain = _QUOTING_RE.sub("", command.replace("\\\n", ""))
-            if PR_CREATE_RE.search(plain) and (changed := read_changed_files(directory)) is not None:
+            changed = read_changed_files(directory, read_pr_base(plain)) if PR_CREATE_RE.search(plain) else None
+            if changed is not None:
                 entry["changed_files"] = changed
             found.append(entry)
     return found
@@ -926,10 +928,17 @@ def save_flag_file(home: Path, file_name: str, on: object) -> None:
         (home / file_name).unlink(missing_ok=True)
 
 
-def read_changed_files(directory: str) -> list[str] | None:
-    """The files a PR from this checkout would change since the default branch: its commits, and the index and
-    working tree for a commit earlier in the same command; a revert left uncommitted hides no committed file."""
-    for ref in ("origin/HEAD", "origin/main", "origin/master"):
+def read_pr_base(command: str) -> str:
+    """The --base a gh pr create names, or "" for the default branch."""
+    found = _PR_BASE_RE.findall(command)
+    return found[-1] if found else ""
+
+
+def read_changed_files(directory: str, base: str = "") -> list[str] | None:
+    """The files a PR from this checkout would change since its base (the default branch when empty): its commits,
+    and the index and working tree for a commit earlier in the same command; a revert left uncommitted hides no
+    committed file."""
+    for ref in (f"origin/{base}",) if base else ("origin/HEAD", "origin/main", "origin/master"):
         found: set[str] = set()
         for span in (["--merge-base", ref], ["--cached", "--merge-base", ref], [f"{ref}...HEAD"]):
             done = run_local_git(directory, "diff", "--name-only", "-z", "--no-renames", "--no-relative", *span, "--")

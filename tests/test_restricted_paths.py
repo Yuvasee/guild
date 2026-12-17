@@ -16,7 +16,7 @@ from test_reviews import REF, add_session, make_pr
 from bridge import gbridge
 from bridge.config import RestrictedPath, map_toml_to_config
 from bridge.db import connect, transaction
-from bridge.gbridge import PR_CREATE_RE, read_changed_files
+from bridge.gbridge import PR_CREATE_RE, read_changed_files, read_pr_base
 from bridge.gitinfo import RepoFacts
 from bridge.guard import HostCheckout, HostRepoReader, RepoReader, Target, find_merge_blocks, make_host_repo_reader
 from bridge.hooks import handle_pre_tool_use
@@ -508,3 +508,12 @@ def test_gbridge_reports_the_files_a_pr_from_a_checkout_would_change(
     reported = {"repo_root": "/r", "branch": "dev/x", "dir": "/r", "real_root": "/r", "changed_files": ["a.py", 3]}
     [parsed] = map_json_to_host_checkouts([reported], None, "/r")
     assert parsed.changed_files == ("a.py",)
+
+
+def test_gbridge_counts_a_pr_onto_another_base_from_that_base(checkout: Path) -> None:
+    subprocess.run(["git", "-C", str(checkout), "update-ref", "refs/remotes/origin/release/1.x", "HEAD"], check=True)
+    assert read_changed_files(str(checkout), "release/1.x") == []
+    assert read_changed_files(str(checkout)) == ["services/pricing/round.py"], "the default branch without --base"
+    assert read_pr_base("gh pr create --base release/1.x -t x") == "release/1.x"
+    assert read_pr_base("gh pr create -B=release/1.x --title y") == "release/1.x"
+    assert read_pr_base("gh pr create -t x") == ""
