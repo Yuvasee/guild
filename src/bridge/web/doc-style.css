@@ -269,9 +269,10 @@ letter-spacing:.03em;text-transform:uppercase;background:var(--ds-fst,var(--ds-g
 :where(.field){border-radius:12px;min-width:0;background:color-mix(in srgb,var(--ds-fst,var(--ds-grey)) 18%,transparent)}
 :where(.field[open]){grid-column:1/-1;background:color-mix(in srgb,var(--ds-fst,var(--ds-grey)) 8%,transparent)}
 :where(.field>summary)::before{display:none}
-:where(.field>summary){display:flex;flex-direction:column;gap:3px;padding:9px 12px 10px 14px;border-radius:12px}
+:where(.field>summary){display:block;padding:9px 12px 10px 14px;border-radius:12px}
+/* A summary written as plain text with <code> names flows inline; the built parts each take a line. */
+:where(.field-name,.field-gist){display:block;margin-top:3px}
 :where(.field[open]>summary){background:color-mix(in srgb,var(--ds-fst,var(--ds-grey)) 26%,transparent)}
-:where(.field-mark){align-self:flex-start}
 :where(.field-name){font:700 15px/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-width:0}
 :where(.field-gist){font:15px/1.35 var(--ds-sans);color:var(--ds-muted)}
 :where(.field>dl,.field-body){padding:4px 16px 14px;margin:0}
