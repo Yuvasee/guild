@@ -358,8 +358,6 @@ class Config:
     """The verification lead: it verifies every claim while its tab is live and it is neither the ask's owner, its
     claimer nor the claimer's lead (otherwise, or when empty, another live lead with the fewest open verifications), and
     gets each night's new dreams to find candidate rules in (empty: nobody)."""
-    doc_naming_check: bool = False
-    """guild review doc refuses a review doc whose Checks section does not say 'naming check: passed'."""
     doc_format_trial_prs: tuple[str, ...] = ()
     """PRs (owner/repo#N) whose review doc is a trial of a new format with the owner: guild review doc skips the
     format rules for them and keeps the rest (stale head, changed lines, other PR numbers)."""
@@ -625,7 +623,6 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         ask_autoclose_decision=_str(raw, "ask_autoclose_decision", defaults.ask_autoclose_decision),
         verifier_lead=_str(raw, "verifier_lead", defaults.verifier_lead).strip().lower(),
         doc_screen=_bool(raw, "doc_screen", defaults.doc_screen),
-        doc_naming_check=_bool(raw, "doc_naming_check", defaults.doc_naming_check),
         doc_format_trial_prs=_str_list(raw, "doc_format_trial_prs", defaults.doc_format_trial_prs),
         auto_merge=_choice(raw, "auto_merge", defaults.auto_merge, AUTO_MERGE_MODES),
         auto_merge_decision=_str(raw, "auto_merge_decision", defaults.auto_merge_decision),

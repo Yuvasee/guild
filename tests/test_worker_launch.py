@@ -230,7 +230,7 @@ def test_guild_worker_starts_claude_without_chrome_and_its_brief_carries_the_wor
         "start then). Push when a piece of work is complete, not after every small fix.\n" in brief
     )
     assert BROWSER_RULE not in brief, "the launch flags keep the browser off"
-    assert "a part headed Reviews" in brief
+    assert "visible Checks list" in brief
     assert "Sizes are in kLOC" in brief
 
 

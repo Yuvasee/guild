@@ -14,14 +14,17 @@ and open the rest only to check something. If the first screen does not tell the
 
 | # | Section (`h2`) | Shown | Holds |
 |---|---|---|---|
-| 1 | First screen, no heading | visible | Four labelled lines, and a fifth only for a real question, at most 170 words (a small table not counted) |
-| 2 | How it works | visible | Only when a diagram shows the change: before and after |
+| 1 | First screen, no heading | visible | Four labelled lines, a fifth only for a real question, at most 170 words (a small table not counted). For a UI change, the before and after screenshots right under it |
+| 2 | How it works | visible | Right after the first screen, when a diagram shows the change: before and after, then a few short lines |
 | 3 | What else could break | visible | At most 3 bullets: who notices what. The rest in one fold |
-| 4 | How to test | visible | What a person does and sees in the product UI, numbered |
-| 5 | Sandbox | visible | Link, what to do, what you should see |
-| 6 | Where to look | visible | Files in reading order, one row each |
-| 7 | Fields, Root cause, Rollout, … | folded | Only the parts this PR needs (list below) |
-| 8 | Checks | folded | Tests, Reviews, Verified, with evidence marks |
+| 4 | How to test | visible | What a person does and sees in the product UI, numbered, each step with `→` what you see |
+| 4a | Sandbox | visible | Only when it can be used: link, what to do, what you should see |
+| 5 | Checks | visible | One short list, at most 6 items: what passed, what ran live, what is still missing |
+| 6 | Where to look | folded | Files in reading order, one row each |
+| 7 | Fields | folded, last | Only when a contract changes |
+
+Rollout only for infra, an enabling flag or a migration. Decisions only for an open
+technical choice; a settled choice gets no section.
 
 Leave out a section or a label that has nothing to say. Never write "Nothing to decide", "None", "N/A", "Nothing
 here", "No changes" or the like: the checker refuses a line or section that opens with them. The doc is for a person:
@@ -51,13 +54,15 @@ bold label.
 If you cannot fill **For** or **After** in one plain sentence, the PR probably does two things or is too big. Tell
 your lead before writing more doc.
 
-A UI PR puts one screenshot of the changed screen right under the first-screen lines: today and after, when both exist.
+Any PR whose result shows in the UI carries two screenshots right under the first screen, visible: how the screen
+looked before and how it looks after. Show a result in the UI with screenshots, not with words. The checker refuses a
+UI change with fewer than two visible screenshots.
 
 ## 2. How it works
 
-When a diagram shows the change, it is a visible section right after the first screen. Show before and after, side
-by side or one above the other. Text in the diagram is 14 px or larger. The prose detail stays in one fold under
-it. A change with no diagram gets no How it works.
+When a diagram shows the change, it is a visible section, the first `h2`, right after the first screen. Show before
+and after, side by side or one above the other. Text in the diagram is 14 px or larger. Under it at most a few short
+lines; longer detail stays in one fold. A change with no diagram gets no How it works.
 
 ## 3. What else could break
 
@@ -75,55 +80,47 @@ then `→` what the screen shows.
 
 - Name what the screen shows, in quotes, exactly as labelled: a button, tab, icon or tooltip. Never a word of
   your own.
-- No commands, scripts or code blocks. You run technical checks yourself and report them under Checks, Verified.
+- No commands, scripts or code blocks. You run technical checks yourself and report them under Checks.
 - A change with nothing to click has no How to test.
 - Walk it yourself as that person, from the start URL, and put the screenshots in the doc.
 - A UI PR built from a designer's screens shows hers and ours side by side, at the same width and data, and lists
   every difference with who agreed to it.
 
-## 5. Sandbox
+## Sandbox
 
 Left out when the sandbox cannot be used. Otherwise a visible line with its link (`pr-<n>.sandbox.<domain>`), what
-to do there and what you should see. For the logins, link the dashboard's sandbox card: the page path
-`/reviews/<owner>/<repo>/<n>/sandbox` on the bridge dashboard. Never a user name with a password, never a password
-in the HTML: the checker refuses it. A PR with 100 or more changed UI lines needs a live sandbox; open the link
-yourself before registering.
+to do there and what you should see, after How to test. For the logins, link the dashboard's sandbox card: the page
+path `/reviews/<owner>/<repo>/<n>/sandbox` on the bridge dashboard. Never a user name with a password, never a
+password in the HTML: the checker refuses it. A PR with 100 or more changed UI lines needs a live sandbox; open the
+link yourself before registering.
+
+## 5. Checks
+
+A visible `h2` holding one short list of the key facts, at most 6 items and no `h3`: what passed, what ran live and
+what it showed, and what is still missing. A failed or missing check is a visible item, never folded. Each item
+carries its evidence mark. No history and no narration of how a check was done. Name each review that ran
+(Codex, Claude, others) with its open findings, as `fixed in <commit>` or `deferred: <reason>, <issue>`.
 
 ## 6. Where to look
 
-The files in reading order. One row per file: its full path from the repo root as the row's first `<code>`, then
-what to check there. The local worktree path goes in a paragraph above the rows, not in a row. Past the main files,
-the rest may go in one plain fold.
+A fold whose summary line says what is inside. In it the worktree path in a paragraph, then one row per file: its
+full path from the repo root as the row's first `<code>`, then what to check there. Past the main files, the rest
+may go in a second fold.
 
 ## 7. Details: folded, only when needed
 
 Each is its own `h2` whose body is one `<details>`. The summary line starts with the point and stands alone. Use
-only what this PR needs, in this order.
+only what this PR needs, last in the doc, in this order.
 
 - **Fields:** only when the PR changes a contract that something outside the PR reads: an API, an event, a stored
   record, a config key. One card per model, one chip per changed field: what it is, who writes it, who reads it,
   limits, a realistic invented example. Flag a field nobody reads. A test fixture, an in-memory class or a local
   file format gets no Fields. Its fold is open by default (`<details open>`).
 - **Root cause:** for a bug fix. The symptom, the cause, and the before reproduced on unpatched code.
-- **Rollout:** only for infra, an enabling flag or a migration. Order, rollback, what to watch. An ordinary PR
-  (sandbox, then merge) has none.
+- **Rollout:** only for infra, an enabling flag or a migration. Order, rollback, what to watch.
 - **How this will be used:** for a PR that only enables something (off by default, an opt-in value, one step of
   a plan). The plan's steps marked built or not built, what switches it on, who decides, what happens if never.
-- **Decisions:** technical choices you made, marked `decided` and `technical`, each with the option you dropped.
-
-## 8. Checks: folded
-
-`<h2>Checks</h2><details><summary>…</summary>…</details>`. The summary line is the verdict, and it names any
-failure, open finding or unverified part. Inside, three parts:
-
-- **Tests:** what they cover, one line per group. What no test covers.
-- **Reviews:** each review that ran (Codex, Claude, others) with its counts. One line per finding that
-  changed code or is still open: `fixed in <commit>` or `deferred: <reason>, <issue>`. Rejected ones in a plain
-  fold, one line each with the reason. The required reviews must be named.
-- **Verified:** what ran live and what it showed, each with a mark. What was not verified, why, and who would
-  notice and when. Then three lines: `blind reader: right in round <n>`, `fact check: passed`,
-  `naming check: passed` with the renames made, or `naming check: <n> open:` and the names left as they are, each
-  with why.
+- **Decisions:** only an open technical choice, marked `technical`, with the options.
 
 ### Evidence marks
 
@@ -149,33 +146,12 @@ Never write "users hit" unless it was observed. If nothing was observed, say who
 - **Informs, does not sell.** No "robust" or "seamless". Numbers with units. Sizes in kLOC, never days.
 - **Folding is for length, never for hiding.** A risk, an open decision or a failed check shows in a visible line.
 
-## Before you register: two readers and the checker
+## Before you register: the fact check and the checker
 
 1. **Fact check.** A fresh subagent gets the doc and the diff and marks each factual sentence FROM CODE or wrong.
    Fix the wrong ones first.
-2. **Naming check,** once per PR head that adds or renames names. A fresh subagent gets the diff and lists only the
-   names that fail: the codebase already has a term for it, the name is not plain common English, or no new term
-   is needed. Rename what fails.
-3. **Blind reader.** A fresh subagent gets the brief below and the doc's HTML. Nothing else: no diff, no PR, no
-   chat. If answers 1–3 miss what you meant, rewrite the first screen and run one new reader. Not more than two
-   rounds. If round two also misses, tell your lead: the PR may need splitting.
-4. **The checker.** `python3 ~/.claude/skills/bridge/review_doc_check.py <doc> --repo <checkout> --base <base> --pr
+2. **The checker.** `python3 ~/.claude/skills/bridge/review_doc_check.py <doc> --repo <checkout> --base <base> --pr
    <owner/repo#N>`. `guild review doc` runs it too and refuses what it refuses.
-
-### Blind reader brief
-
-Give this text, then the doc, to a fresh subagent:
-
-> You are the engineering lead. You know the product, the team by first name, our stack and our services. You have not seen this code, this PR or any chat about it. You are tired and
-> read on a phone. Read only the first screen and What else could break, then answer in four short lines:
-> 1. Who is this PR for, and when do they use it?
-> 2. What changes for them?
-> 3. What am I asked to decide or check?
-> 4. Which words did you not understand?
-> Answer from the text only. Do not guess what the author meant.
-
-The author compares answers 1–3 with what they meant: a wrong or vague answer means a new round. Each word in 4 gets
-explained in the text or replaced; that needs no new round.
 
 ## The PR description
 
@@ -209,8 +185,8 @@ After:
 > **Size and risk:** Lines changed: 771 production · 486 tests. All new local test tools. Customer reports and
 > default settings stay the same.
 
-A first draft of this After said only "Found 1 1 1 1, Shown 1 0 1 0". The blind reader asked what the columns
-were, why twice, and hidden from whom. Name every number you show.
+A first draft of this After said only "Found 1 1 1 1, Shown 1 0 1 0". Nobody could tell what the columns were, why
+twice, or hidden from whom. Name every number you show.
 
 ### 2. A How to test step
 

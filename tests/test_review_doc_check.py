@@ -32,7 +32,6 @@ WHERE = """
 """
 
 
-PASSED = "<p>blind reader: right in round 1.</p>"
 FIRST_SCREEN = (
     "<p><b>For:</b> Support leads, when they review a refund request.</p>"
     "<p><b>Problem today:</b> They cannot see why an order was refunded."
@@ -46,8 +45,8 @@ NO_AFTER = FIRST_SCREEN.replace("<b>After:</b>", "<b>Then:</b>")
 OLD_STRIP = '<dl class="verdict"><dt>Type</dt><dd>New feature</dd></dl>'
 CLOSE = "<h2>What else could break</h2><p>Nothing else reads the reason.</p>"
 CHECKS = (
-    "<h2>Checks</h2><details><summary>All pass, 2 reviews, 0 open</summary>"
-    f"<h3>Tests</h3><h3>Reviews</h3><p>Codex, Claude</p><h3>Verified and not verified</h3>{PASSED}</details>"
+    "<h2>Checks</h2><ul><li>The retry tests pass in CI.</li><li>Codex and Claude reviews: 0 open.</li>"
+    "<li>Not run live: the export job.</li></ul>"
 )
 
 
@@ -99,7 +98,7 @@ def test_where_to_look_names_each_file_once_by_its_path_from_the_repo_root() -> 
 
 def test_markup_a_browser_shows_is_read_as_it_shows_it(monkeypatch: pytest.MonkeyPatch) -> None:
     first = FIRST_SCREEN.encode()
-    rest = f"<h2>Where to look</h2><h2>Checks</h2><h3>Verified</h3>{PASSED}".encode()
+    rest = b"<h2>Where to look</h2><h2>Checks</h2><ul><li>Passes.</li></ul>"
     open_heading = first + b"<h2>Notes<h2>What else could break</h2>" + rest
     assert problems(open_heading) == [], "a heading left open ends at the next one"
     since = first + b"<h2>What else could break</h2>" + rest + b"<h2>Changes since the last review"
@@ -201,43 +200,6 @@ def test_a_refused_doc_lists_every_problem_names_the_spec_and_is_not_stored(
     assert read_registered_doc(conn, "Org/app", 7) == make_doc(last=SINCE), "after the owner's review, and last"
 
 
-NAMING_PASSED = "<p>Naming check: passed; renamed <code>walk</code> to <code>read_all_rows</code>.</p>"
-
-
-def test_where_the_install_asks_a_doc_without_the_naming_check_line_under_checks_is_refused() -> None:
-    def naming(page: bytes) -> list[str]:
-        return find_doc_problems(page, False, "Sam", None, naming_check=True)
-
-    assert problems(make_doc()) == [], "off by default"
-    (refused,) = naming(make_doc())
-    assert refused.startswith("Checks does not say 'naming check: passed'")
-    assert naming(make_doc(last=NAMING_PASSED)) == [], "anywhere in Checks, folds included"
-    assert len(naming(make_doc(where=NAMING_PASSED + WHERE))) == 1, "What else could break is not Checks"
-    assert map_toml_to_config({"doc_naming_check": True}).doc_naming_check
-
-
-def test_registration_and_the_lone_script_ask_for_the_naming_check_line_where_the_install_does(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
-    conn = setup_pr(tmp_path)
-    source = tmp_path / "doc.html"
-    naming_config = dataclasses.replace(REVIEWS_CONFIG, doc_naming_check=True)
-    source.write_bytes(make_doc())
-    with pytest.raises(DocError, match="naming check: passed"), transaction(conn):
-        register_doc(conn, naming_config, REF, source, NOW)
-    with transaction(conn):
-        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
-    source.write_bytes(make_doc(last=NAMING_PASSED))
-    with transaction(conn):
-        register_doc(conn, naming_config, REF, source, NOW)
-    config_file = tmp_path / "config.toml"
-    config_file.write_text("doc_naming_check = true\n")
-    monkeypatch.setenv("BRIDGE_CONFIG", str(config_file))
-    done = run_standalone(tmp_path, make_doc(), "--pr", "7")
-    assert done.returncode == 1 and "naming check: passed" in done.stdout
-
-
 def test_a_pr_on_the_format_trial_list_registers_without_the_format_rules(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -269,7 +231,7 @@ def test_fields_written_as_cards_with_a_status_each_pass() -> None:
     assert problems(make_doc(last=CARDS.format(fields)), files=FILES) == []
     readers = "<h2>Fields</h2><table><tr><th>Reader</th><th>Reads</th></tr></table>" + CARDS.format(FIELD.format("new"))
     assert problems(make_doc(last=readers), files=FILES) == [], "a table that lists no fields may stay"
-    later = "<h2>How it works</h2><table><tr><th>Field</th><th>Meaning</th></tr></table>"
+    later = "<h2>Notes</h2><table><tr><th>Field</th><th>Meaning</th></tr></table>"
     assert problems(make_doc(last=later), files=FILES) == [], "only Fields is held to cards"
 
 
@@ -354,18 +316,6 @@ def test_a_doc_with_the_old_verdict_strip_is_told_to_remove_it() -> None:
     assert folded.startswith("it has a verdict strip"), "anywhere in the doc"
 
 
-def test_tests_reviews_and_verified_sit_folded_under_checks() -> None:
-    loose = make_doc().replace(CHECKS.encode(), f"<h2>Tests</h2><h2>Reviews</h2><h2>Verified</h2>{PASSED}".encode())
-    found = problems(loose)
-    assert found[:4] == [
-        "'Tests' is an h2; Tests, Reviews and Verified are h3s inside the folded 'Checks' section",
-        "'Reviews' is an h2; Tests, Reviews and Verified are h3s inside the folded 'Checks' section",
-        "'Verified' is an h2; Tests, Reviews and Verified are h3s inside the folded 'Checks' section",
-        "it has no 'Checks' h2: Tests, Reviews and Verified sit in one fold under it, its summary line the verdict",
-    ]
-    assert len(found) == 5 and found[4].startswith("Checks does not say 'blind reader"), "no Checks, no Verified part"
-
-
 def test_a_folds_summary_starts_with_the_point_not_an_id() -> None:
     fold = "<details class='item'><summary>{}</summary><p>body</p></details>"
     ids = "".join(fold.format(f"D{n}. Metrics capped at 12") for n in range(1, 6))
@@ -377,10 +327,6 @@ def test_a_folds_summary_starts_with_the_point_not_an_id() -> None:
 
 
 def test_markup_that_hides_or_breaks_a_part_is_read_as_a_browser_shows_it() -> None:
-    page = make_doc()
-    only_tests = page.replace(b"<h3>Verified and not verified</h3>" + PASSED.encode(), b"<h3>Verified</h3><p>x</p>")
-    only_tests = only_tests.replace(b"<h3>Tests</h3>", b"<h3>Tests</h3>" + PASSED.encode())
-    assert problems(only_tests)[0].startswith("Checks does not say 'blind reader"), "only its Verified part says it"
     fold = "<details class='item'><summary>{}</summary><p>body</p></details>"
     for refused in ("D3 — Metrics capped", "D100. Metrics capped"):
         assert problems(make_doc(where=fold.format(refused) + WHERE))[0].startswith("1 fold summaries start"), refused
@@ -441,8 +387,8 @@ def test_the_checks_run_as_a_lone_script_find_what_registration_finds(
     done = run_standalone(tmp_path, make_doc(), "--repo", str(repo))
     assert (done.returncode, done.stdout.strip()) == (
         0,
-        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change and the naming check "
-        "line (no guild config file here); other PR numbers (pass --pr)",
+        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change (no guild config file "
+        "here); other PR numbers (pass --pr)",
     ), "a pass names each check it could not run"
     config = tmp_path / "config.toml"
     config.write_text("")
@@ -472,8 +418,8 @@ def test_the_lone_script_without_tomllib_or_with_a_bad_ui_setting_names_the_ui_c
 
     assert (done.returncode, done.stdout.strip()) == (
         0,
-        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change and the naming check "
-        "line (reading guild's config needs Python 3.11 or newer)",
+        "passes the checks it ran; not run: the screenshot and sandbox checks of a UI change (reading guild's config "
+        "needs Python 3.11 or newer)",
     ), "a python3 older than 3.11 still runs every other check"
     for bad in ('review_ui_paths = "src/app/run.py"', 'review_generated_files = [""]', "review_ui_paths = ["):
         config.write_text(bad + "\n")
@@ -500,7 +446,8 @@ def test_the_lone_script_refuses_a_ui_change_without_a_screenshot_as_registratio
 
     assert done.returncode == 1
     assert "changes UI code (src/app/run.py) but the doc has no screenshot" in done.stdout
-    (tmp_path / "shot.png").write_bytes(b"\x89PNG-bytes")
+    for name in SHOTS:
+        (tmp_path / name).write_bytes(b"\x89PNG-bytes")
     done = run_standalone(tmp_path, page.replace(b"</body>", SHOT.encode() + b"</body>"), *args)
     assert (done.returncode, done.stdout.strip()) == (0, "passes the checks guild review doc runs")
 
@@ -555,31 +502,39 @@ def test_a_product_decisions_line_without_the_owners_words_is_refused_unless_it_
 
 
 UI = ("web/**", "admin/src/**")
-SHOT = '<p><img src="shot.png" alt="the new button"></p>'
+SHOT = '<p><img src="before.png" alt="the screen today"><img src="after.png" alt="the new button"></p>'
+SHOTS = ["before.png", "after.png"]
+ONE_SHOT = '<p><img src="before.png" alt="the screen today"></p>'
 
 
-def test_a_pr_that_changes_ui_code_needs_a_raster_screenshot_that_exists_beside_the_doc() -> None:
+def test_a_pr_that_changes_ui_code_needs_a_before_and_an_after_raster_screenshot_beside_the_doc() -> None:
     page = make_doc().decode()
     find = review_doc_check.find_screenshot_problems
+    web = ["web/app/Button.tsx"]
     (refused,) = find(page, ["web/app/Button.tsx", "web/a.css"], UI, [])
     assert refused.startswith("the PR changes UI code (web/app/Button.tsx and 1 more) but the doc has no screenshot")
-    assert "Playwright in a hidden window" in refused and "an svg, a data: image or a missing file" in refused
-    assert find(page.replace("</body>", f"{SHOT}</body>"), ["web/app/Button.tsx"], UI, ["shot.png"]) == []
+    assert "before and after" in refused and "Playwright in a hidden window" in refused
+    assert "an svg, a data: image or a missing file" in refused
+    (one,) = find(page.replace("</body>", f"{ONE_SHOT}</body>"), web, UI, SHOTS)
+    assert "has 1 visible screenshot(s): it needs two" in one and "before and after" in one
+    assert find(page.replace("</body>", f"{SHOT}</body>"), web, UI, SHOTS) == []
 
 
-def test_a_screenshot_inside_a_closed_fold_does_not_count_but_one_outside_or_in_an_open_fold_does() -> None:
+def test_screenshots_inside_a_closed_fold_do_not_count_but_those_outside_or_in_an_open_fold_do() -> None:
     page = make_doc().decode()
     find = review_doc_check.find_screenshot_problems
     web = ["web/app/Button.tsx"]
     folded = page.replace("</body>", f"<details><summary>Screens</summary>{SHOT}</details></body>")
-    (refused,) = find(folded, web, UI, ["shot.png"])
-    assert "screenshots are all inside a closed <details>" in refused
+    (refused,) = find(folded, web, UI, SHOTS)
+    assert "has 0 visible screenshot(s)" in refused
     nested = page.replace("</body>", f"<details open><details><summary>s</summary>{SHOT}</details></details></body>")
-    assert len(find(nested, web, UI, ["shot.png"])) == 1
-    both = folded.replace("</body>", '<img src="other.png"></body>')
-    assert find(both, web, UI, ["shot.png", "other.png"]) == []
+    assert len(find(nested, web, UI, SHOTS)) == 1
+    one_out = folded.replace("</body>", '<img src="before.png"></body>')
+    assert "has 1 visible screenshot(s)" in find(one_out, web, UI, SHOTS)[0]
+    both = folded.replace("</body>", f'{ONE_SHOT}<img src="other.png"></body>')
+    assert find(both, web, UI, [*SHOTS, "other.png"]) == []
     opened = page.replace("</body>", f"<details open><summary>Screens</summary>{SHOT}</details></body>")
-    assert find(opened, web, UI, ["shot.png"]) == []
+    assert find(opened, web, UI, SHOTS) == []
 
 
 def test_changes_outside_the_ui_paths_and_tests_need_no_screenshot() -> None:
@@ -599,7 +554,7 @@ def test_changed_files_that_cannot_be_read_are_reported_when_ui_paths_are_set() 
     page = make_doc().decode()
     unreadable: list[list[str] | None] = [None, []]
     for changed in unreadable:
-        (refused,) = review_doc_check.find_screenshot_problems(page, changed, UI, ["shot.png"])
+        (refused,) = review_doc_check.find_screenshot_problems(page, changed, UI, SHOTS)
         assert "changed files cannot be read" in refused
 
 
@@ -722,13 +677,18 @@ def test_registration_refuses_a_doc_without_a_screenshot_when_the_pr_changes_ui(
     with pytest.raises(DocError, match=r"changes UI code \(src/app/run.py\)"), transaction(conn):
         register_doc(conn, config, REF, source, NOW)
     for bad in ("shot.svg", "shot.gif", "missing.png"):
-        source.write_bytes(make_doc().replace(b"</body>", SHOT.replace("shot.png", bad).encode() + b"</body>"))
+        bad_shots = SHOT.replace("before.png", bad).replace("after.png", bad)
+        source.write_bytes(make_doc().replace(b"</body>", bad_shots.encode() + b"</body>"))
         (tmp_path / "shot.svg").write_text("<svg/>")
         (tmp_path / "shot.gif").write_bytes(b"GIF89a")
         with pytest.raises(DocError, match="has no screenshot"), transaction(conn):
             register_doc(conn, config, REF, source, NOW)
+    source.write_bytes(make_doc().replace(b"</body>", ONE_SHOT.encode() + b"</body>"))
+    (tmp_path / "before.png").write_bytes(b"\x89PNG-bytes")
+    with pytest.raises(DocError, match="has 1 visible screenshot"), transaction(conn):
+        register_doc(conn, config, REF, source, NOW)
     source.write_bytes(make_doc().replace(b"</body>", SHOT.encode() + b"</body>"))
-    (tmp_path / "shot.png").write_bytes(b"\x89PNG-bytes")
+    (tmp_path / "after.png").write_bytes(b"\x89PNG-bytes")
     with transaction(conn):
         register_doc(conn, config, REF, source, NOW)
     with transaction(conn):
@@ -756,7 +716,8 @@ def test_a_pr_with_no_review_worktree_is_checked_from_the_paths_the_queue_holds(
     with pytest.raises(DocError, match="has no screenshot"):
         register_with_files('["src/app/run.py"]')
     source.write_bytes(make_doc().replace(b"</body>", SHOT.encode() + b"</body>"))
-    (tmp_path / "shot.png").write_bytes(b"\x89PNG-bytes")
+    for name in SHOTS:
+        (tmp_path / name).write_bytes(b"\x89PNG-bytes")
     (unchecked,) = register_with_files('["src/app/run.py"]')
     assert "line counts cannot be read" in unchecked
 
@@ -899,25 +860,12 @@ def test_the_first_screen_has_the_five_labels_in_order_in_few_words_and_the_line
     assert no_counts.startswith("its first screen has no 'Lines changed: <n> production \u00b7 <n> tests'")
 
 
-def test_the_verified_part_says_blind_reader_right_in_round_n() -> None:
-    assert problems(make_doc()) == []
-    (refused,) = problems(make_doc().replace(PASSED.encode(), b"<p>A reader read it.</p>"))
-    assert refused.startswith("Checks does not say 'blind reader: right in round <n>'")
-
-
 def test_an_in_short_or_user_story_section_after_the_first_screen_is_refused() -> None:
     for title in ("In short", "User story"):
         mixed = make_doc(last=f"<h2>{title}</h2><p>Old summary.</p>")
         assert [p for p in problems(mixed, files=FILES) if "replaced by the first screen" in p] == [
             f"'{title}' is replaced by the first screen: For, Problem today, After, Size and risk"
         ]
-
-
-def test_open_naming_findings_reported_by_count_pass_the_naming_check() -> None:
-    page = make_doc().replace(
-        b"blind reader: right in round 1.", b"blind reader: right in round 1. naming check: 2 open: run_id, ctx"
-    )
-    assert not [p for p in find_doc_problems(page, False, "Sam", FILES, naming_check=True) if "naming check" in p]
 
 
 def test_you_decide_is_optional_and_sits_between_after_and_size_and_risk() -> None:
@@ -988,3 +936,34 @@ def test_a_visible_how_it_works_before_what_else_could_break_passes() -> None:
     diagram = "<h2>How it works</h2><p>Before and after.</p><svg><text style='font-size:14px'>a</text></svg>"
     page = make_doc().replace(b"<h2>What else could break", diagram.encode() + b"<h2>What else could break")
     assert problems(page, files=FILES) == []
+
+
+def test_how_it_works_comes_right_after_the_first_screen() -> None:
+    late = make_doc().replace(b"<h2>Where to look", b"<h2>How it works</h2><p>Before and after.</p><h2>Where to look")
+    (refused,) = problems(late, files=FILES)
+    assert refused.startswith("'How it works' is not the first h2; it comes right after the first screen")
+
+
+def test_checks_is_one_visible_list_of_at_most_six_items_with_no_h3() -> None:
+    def with_checks(html: str) -> list[str]:
+        return problems(make_doc().replace(CHECKS.encode(), html.encode()), files=FILES)
+
+    items = "".join(f"<li>Fact {n}.</li>" for n in range(6))
+    assert with_checks(f"<h2>Checks</h2><ul>{items}</ul>") == []
+    (long,) = with_checks(f"<h2>Checks</h2><ul>{items}<li>Seventh.</li></ul>")
+    assert long.startswith("Checks has 7 list items, over 6")
+    (folded,) = with_checks("<h2>Checks</h2><details><summary>All pass</summary><ul><li>One.</li></ul></details>")
+    assert folded.startswith("Checks is inside a <details> fold")
+    (in_fold,) = with_checks("<details><summary>More</summary><h2>Checks</h2><ul><li>One.</li></ul></details>")
+    assert in_fold.startswith("Checks is inside a <details> fold")
+    (parts,) = with_checks("<h2>Checks</h2><h3>Tests</h3><ul><li>One.</li></ul>")
+    assert parts.startswith("Checks has 1 h3 part(s)")
+    (bare,) = with_checks("<h2>Checks</h2><p>All pass.</p>")
+    assert bare.startswith("Checks has no visible list")
+    (missing,) = with_checks("")
+    assert missing.startswith("it has no 'Checks' h2")
+
+
+def test_old_checks_lines_and_loose_tests_reviews_verified_sections_are_not_asked_for() -> None:
+    old = "<h2>Tests</h2><p>ok</p><h2>Reviews</h2><p>ok</p>"
+    assert problems(make_doc(last=old), files=FILES) == []

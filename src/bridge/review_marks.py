@@ -9,6 +9,7 @@ _TAG_RE = re.compile(rb"<[^>]+>")
 _MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 _MD_LABEL_RE = re.compile(r"^\s*(?:\*\*|__)?reviews(?:\*\*|__)?\s*:?\s*(?:\*\*|__)?\s*$", re.I)
 _REVIEWS_TITLE_RE = re.compile(r"^\W*reviews\b", re.I)
+_CHECKS_TITLE_RE = re.compile(r"^\W*checks\b", re.I)
 _ENABLING_RE = re.compile(
     r"\b(?:off|disabled) by default\b|\bopt[- ]in (?:flag|value|setting|switch|option|toggle|chart)"
     r"|\bbehind a (?:feature[- ])?flag\b|\bfeature[- ]flag\b"
@@ -22,16 +23,17 @@ _NOT_ENABLING_RE = re.compile(r"^\s*(?:\*\*|__)?not an enabling pr:(?:\*\*|__)?\
 
 
 def map_html_to_reviews(page: bytes, names: tuple[str, ...]) -> tuple[str, ...] | None:
-    """Which of the names a doc's Reviews section holds; None when it has no heading that starts with Reviews.
-    Comments and scripts are not the doc's visible text."""
+    """Which of the names a doc's Reviews section holds, else its Checks section, which lists the reviews that ran;
+    None when it has neither heading. Comments and scripts are not the doc's visible text."""
     page = _HTML_HIDDEN_RE.sub(b" ", page)
     headings = list(_HTML_HEADING_RE.finditer(page))
-    for index, heading in enumerate(headings):
-        if not _REVIEWS_TITLE_RE.match(_convert_html_to_text(heading.group(2))):
-            continue
-        level = int(heading.group(1))
-        end = next((h.start() for h in headings[index + 1 :] if int(h.group(1)) <= level), len(page))
-        return _find_names(_convert_html_to_text(page[heading.end() : end]), names)
+    for title_re in (_REVIEWS_TITLE_RE, _CHECKS_TITLE_RE):
+        for index, heading in enumerate(headings):
+            if not title_re.match(_convert_html_to_text(heading.group(2))):
+                continue
+            level = int(heading.group(1))
+            end = next((h.start() for h in headings[index + 1 :] if int(h.group(1)) <= level), len(page))
+            return _find_names(_convert_html_to_text(page[heading.end() : end]), names)
     return None
 
 

@@ -20,7 +20,6 @@ _CHANGES_SINCE_RE = re.compile(r"\bsince (?:the |your |my )?(?:last |previous )?
 _WHERE_TO_LOOK_RE = re.compile(r"^\W*where to look\b", re.I)
 _NOT_FROM_ROOT_RE = re.compile(r"^(?:/|~|…)|(?:^|/)\.{1,3}(?:/|$)")
 _LINE_SUFFIX_RE = re.compile(r":\d[\d,\s\u2013-]*$")
-_VERIFIED_PART_RE = re.compile(r"^[\W\d]*verified\b", re.I)
 _FIELDS_RE = re.compile(r"^[\W\d]*fields\b", re.I)
 _FIELD_COLUMN_RE = re.compile(r"^\W*fields?\b", re.I)
 _FIELD_PARTS = {
@@ -31,7 +30,6 @@ _FIELD_PARTS = {
 }
 CHECKS = "Checks"
 _OWN_CHECKS_RE = re.compile(r"^[\W\d]*checks\b", re.I)
-_LOOSE_CHECK_RE = re.compile(r"^[\W\d]*(?:tests|reviews|verified)\b", re.I)
 _SUMMARY_ID_RE = re.compile(r"^\W*[A-Z]{1,2}\d{1,3}(?:[.:)]|\s+[-\u2013\u2014])\s")
 _CLOSE_BREAK = "What else could break"
 _CLOSE_BREAK_RE = re.compile(r"^[\W\d]*what else could break\b", re.I)
@@ -61,8 +59,6 @@ _INLINE_TAGS = frozenset(
         "u",
     }
 )
-_BLIND_READER_PASSED_RE = re.compile(r"\bblind reader:\s*right in round \d+\b", re.I)
-_NAMING_CHECK_PASSED_RE = re.compile(r"\bnaming check:\s*(?:passed\b|\d+ open\b)", re.I)
 _HIDDEN_TAGS = frozenset({"script", "style", "template", "textarea"})
 _ROW_TAGS = ("li", "tr")
 _UNREAD_TAGS = _HIDDEN_TAGS | {"svg", "pre"}
@@ -578,15 +574,26 @@ _PASSWORD_RE = re.compile(
 _TAG_RE = re.compile(r"<[^>]*>")
 _LOGINS_MARKER = "sandbox-logins"
 MAX_VISIBLE_BREAK_BULLETS = 3
+MAX_CHECKS_ITEMS = 6
 _HOW_TO_TEST_HEAD_RE = re.compile(r"^[\W\d]*how to test\b", re.I)
+_HOW_IT_WORKS = "How it works"
+_HOW_IT_WORKS_RE = re.compile(r"^[\W\d]*how it works\b", re.I)
 
 
 class _SectionRuleReader(HTMLParser):
-    """Visible bullets in What else could break, and pre blocks and shell-command code in How to test."""
+    """Visible bullets in What else could break, pre blocks and shell-command code in How to test, and the list items,
+    h3s and folds in Checks."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.break_bullets = 0
+        self.checks_items = 0
+        self.checks_visible_items = 0
+        self.checks_h3 = 0
+        self.checks_folds = 0
+        self.checks_in_fold = False
+        self.checks_seen = False
+        self._fold_heading: list[str] | None = None
         self.test_pre = 0
         self.test_commands: list[str] = []
         self._section = ""
@@ -600,10 +607,19 @@ class _SectionRuleReader(HTMLParser):
             self._unread += 1
         if self._unread:
             return
+        in_checks = bool(_OWN_CHECKS_RE.match(self._section))
         if tag == "details":
             self._details += 1
+            self.checks_folds += in_checks and not self.checks_visible_items
         elif tag == "h2" and not self._details:
             self._heading = []
+        elif tag == "h2":
+            self._fold_heading = []
+        elif tag == "h3" and in_checks:
+            self.checks_h3 += 1
+        elif tag == "li" and in_checks:
+            self.checks_items += 1
+            self.checks_visible_items += not self._details
         elif tag == "li" and not self._details and _CLOSE_BREAK_RE.match(self._section):
             self.break_bullets += 1
         elif tag == "pre" and _HOW_TO_TEST_HEAD_RE.match(self._section):
@@ -621,7 +637,11 @@ class _SectionRuleReader(HTMLParser):
             self._details = max(0, self._details - 1)
         elif tag == "h2" and self._heading is not None:
             self._section = " ".join("".join(self._heading).split())
+            self.checks_seen |= bool(_OWN_CHECKS_RE.match(self._section))
             self._heading = None
+        elif tag == "h2" and self._fold_heading is not None:
+            self.checks_in_fold |= bool(_OWN_CHECKS_RE.match(" ".join("".join(self._fold_heading).split())))
+            self._fold_heading = None
         elif tag == "code" and self._code is not None:
             text = " ".join("".join(self._code).split())
             if _SHELL_COMMAND_RE.match(text):
@@ -633,6 +653,8 @@ class _SectionRuleReader(HTMLParser):
             return
         if self._heading is not None:
             self._heading.append(data)
+        if self._fold_heading is not None:
+            self._fold_heading.append(data)
         if self._code is not None:
             self._code.append(data)
 
@@ -654,12 +676,25 @@ def find_section_rule_problems(page: str) -> list[str]:
     if reader.test_pre:
         problems.append(
             "How to test has a code block; it holds only what a person does and sees in the product UI: move "
-            "commands to Checks, Verified"
+            "commands to Checks"
         )
     for command in reader.test_commands[:3]:
         problems.append(
             f"How to test has the command '{_shorten(command, 6)}'; it holds only what a person does and sees in the "
-            "product UI: move commands to Checks, Verified"
+            "product UI: move commands to Checks"
+        )
+    if reader.checks_in_fold or reader.checks_folds:
+        problems.append(f"{CHECKS} is inside a <details> fold; make it a visible h2 with one short list")
+    elif reader.checks_seen and not reader.checks_visible_items:
+        problems.append(f"{CHECKS} has no visible list; one short list of what passed, ran live and is missing")
+    if reader.checks_h3:
+        problems.append(
+            f"{CHECKS} has {reader.checks_h3} h3 part(s); it is one list, with no Tests, Reviews or Verified parts"
+        )
+    if reader.checks_items > MAX_CHECKS_ITEMS:
+        problems.append(
+            f"{CHECKS} has {reader.checks_items} list items, over {MAX_CHECKS_ITEMS}; keep the key facts: what "
+            "passed, what ran live, what is still missing"
         )
     return problems
 
@@ -692,38 +727,25 @@ _REPLACED_SECTION_RE = re.compile(r"\s*(?:in short|user story)\b", re.IGNORECASE
 
 
 def find_section_problems(headings: list[str]) -> list[str]:
-    """Every doc has What else could break, Where to look and Checks; Tests, Reviews and Verified sit folded under
-    Checks."""
+    """Every doc has What else could break, Where to look and Checks; a How it works comes first, right after the first
+    screen."""
     problems: list[str] = []
     for text in headings:
-        if _LOOSE_CHECK_RE.match(text):
-            problems.append(
-                f"'{text}' is an h2; Tests, Reviews and Verified are h3s inside the folded '{CHECKS}' section"
-            )
         if _REPLACED_SECTION_RE.match(text):
             problems.append(f"'{text}' is replaced by the first screen: For, Problem today, After, Size and risk")
+    how = next((i for i, text in enumerate(headings) if _HOW_IT_WORKS_RE.match(text)), None)
+    if how:
+        problems.append(
+            f"'{_HOW_IT_WORKS}' is not the first h2; it comes right after the first screen, before "
+            f"'{headings[0]}', with the before and after diagram"
+        )
     if not any(_CLOSE_BREAK_RE.match(text) for text in headings):
         problems.append(f"it has no '{_CLOSE_BREAK}' h2: each other caller, reader or version the change touches")
     if not any(_WHERE_TO_LOOK_RE.match(text) for text in headings):
         problems.append("it has no 'Where to look' h2: the files in reading order, each with what to check there")
     if not any(_OWN_CHECKS_RE.match(text) for text in headings):
-        problems.append(
-            f"it has no '{CHECKS}' h2: Tests, Reviews and Verified sit in one fold under it, its summary line the "
-            "verdict"
-        )
+        problems.append(f"it has no '{CHECKS}' h2: one short visible list of what passed, ran live and is missing")
     return problems
-
-
-def find_naming_check_problems(body: DocBody) -> list[str]:
-    checks = next((text for name, text in body.sections.items() if _OWN_CHECKS_RE.match(name)), "")
-    if _NAMING_CHECK_PASSED_RE.search(checks):
-        return []
-    return [
-        f"{CHECKS} does not say 'naming check: passed': once per PR head that adds or renames names, a fresh "
-        "subagent gets the diff and the names already decided, and lists only the other names that fail: an existing "
-        "term in the codebase, not plain common English, or a new term not needed; rename what fails, then say it "
-        f"under {CHECKS} with the renames made"
-    ]
 
 
 def find_layer_problems(body: DocBody) -> list[str]:
@@ -734,78 +756,6 @@ def find_layer_problems(body: DocBody) -> list[str]:
         f"{len(ids)} fold summaries start with an id ({', '.join(ids[:4])}{', …' if len(ids) > 4 else ''}); start "
         "each with its point, the id after it if kept"
     ]
-
-
-class _VerifiedReader(HTMLParser):
-    """The text of the Verified part under Checks, folds included and marks left out."""
-
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.verified: list[str] = []
-        self._in_checks = False
-        self._in_verified = False
-        self._heading: list[str] | None = None
-        self._part: list[str] | None = None
-        self._unread = 0
-        self._marks = 0
-        self._span_marks: list[bool] = []
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in _UNREAD_TAGS:
-            self._unread += 1
-        elif self._unread:
-            return
-        elif tag == "h2":
-            self._heading = []
-        elif tag == "h3" and self._in_checks:
-            self._part = []
-        elif tag == "span":
-            is_mark = "mark" in (dict(attrs).get("class") or "").split()
-            self._span_marks.append(is_mark)
-            self._marks += is_mark
-        elif tag not in _INLINE_TAGS:
-            self._space()
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in _UNREAD_TAGS:
-            self._unread = max(0, self._unread - 1)
-        elif self._unread:
-            return
-        elif tag == "h2" and self._heading is not None:
-            self._in_checks = bool(_OWN_CHECKS_RE.match(" ".join("".join(self._heading).split())))
-            self._in_verified = False
-            self._heading = None
-        elif tag == "h3" and self._part is not None:
-            self._in_verified = bool(_VERIFIED_PART_RE.match(" ".join("".join(self._part).split())))
-            self._part = None
-        elif tag == "span":
-            if self._span_marks:
-                self._marks -= self._span_marks.pop()
-        elif tag not in _INLINE_TAGS:
-            self._space()
-
-    def handle_data(self, data: str) -> None:
-        if self._unread:
-            return
-        if self._heading is not None:
-            self._heading.append(data)
-        elif self._part is not None:
-            self._part.append(data)
-        elif self._in_verified and not self._marks:
-            self.verified.append(data)
-
-    def _space(self) -> None:
-        self.handle_data(" ")
-
-
-def read_verified_part(page: str) -> str:
-    reader = _VerifiedReader()
-    try:
-        reader.feed(page)
-        reader.close()
-    except (AssertionError, ValueError):
-        pass
-    return " ".join("".join(reader.verified).split())
 
 
 def split_into_sentences(block: str) -> list[str]:
@@ -1273,11 +1223,15 @@ def find_sandbox_problems(
     return []
 
 
+MIN_VISIBLE_SCREENSHOTS = 2
+
+
 def find_screenshot_problems(
     page: str, changed: list[str] | None, ui_paths: tuple[str, ...], shots: list[str]
 ) -> list[str]:
     """A PR that changes UI code (a file under a configured glob that is not a test) ships a doc with a screenshot: a
-    raster image (`shots`, the doc's png/jpg/jpeg/webp files that exist beside it). `changed` is the PR's changed
+    raster image (`shots`, the doc's png/jpg/jpeg/webp files that exist beside it), at least two of them visible: the
+    screen before and after. `changed` is the PR's changed
     files; None or empty when they cannot be read."""
     if not ui_paths:
         return []
@@ -1292,17 +1246,19 @@ def find_screenshot_problems(
     ]
     if not ui:
         return []
-    if shots and not set(shots) & read_visible_image_names(page):
-        return [
-            f"the PR changes UI code ({ui[0]}{f' and {len(ui) - 1} more' if len(ui) > 1 else ''}) and the doc's "
-            "screenshots are all inside a closed <details>: put at least one outside any fold, visible on opening"
-        ]
-    if shots:
+    changes = f"the PR changes UI code ({ui[0]}{f' and {len(ui) - 1} more' if len(ui) > 1 else ''})"
+    visible = set(shots) & read_visible_image_names(page)
+    if len(visible) >= MIN_VISIBLE_SCREENSHOTS:
         return []
+    if shots:
+        return [
+            f"{changes} and the doc has {len(visible)} visible screenshot(s): it needs two outside any closed "
+            "<details>, how the screen looked before and after, right under the first screen"
+        ]
     return [
-        f"the PR changes UI code ({ui[0]}{f' and {len(ui) - 1} more' if len(ui) > 1 else ''}) but the doc has no "
-        "screenshot: take them of the changed screens, today and after, on the sandbox or locally with Playwright in "
-        "a hidden window, save them as png, jpg or webp files beside the doc and show them with "
+        f"{changes} but the doc has no screenshot: it needs two, how the screen looked before and after, right under "
+        "the first screen. Take them of the changed screens on the sandbox or locally with Playwright in a hidden "
+        "window, save them as png, jpg or webp files beside the doc and show them with "
         '<img src="name.png"> (an svg, a data: image or a missing file does not count)'
     ]
 
@@ -1359,16 +1315,6 @@ def find_small_svg_text_problems(page: str) -> list[str]:
     return [
         f"SVG text is under {MIN_SVG_TEXT_PX}px: {where}; set it to {MIN_SVG_TEXT_PX}px or more and widen the diagram"
         for where in small
-    ]
-
-
-def find_first_reader_problems(verified: str) -> list[str]:
-    if _BLIND_READER_PASSED_RE.search(verified):
-        return []
-    return [
-        f"{CHECKS} does not say 'blind reader: right in round <n>' in its Verified part: before registering, a fresh "
-        "reader gets only the doc and answers who it is for, what changes for them and what it asks the owner to "
-        "decide or check; wrong or vague means rewrite the first screen and run one new reader"
     ]
 
 
@@ -1565,7 +1511,6 @@ def find_doc_problems(
     owner_reviewed: bool,
     owner: str,
     files: frozenset[str] | None,
-    naming_check: bool = False,
 ) -> list[str]:
     """What breaks the spec's first screen, sections and Where to look rules, one plain line each. `files` holds every
     file and directory of the commit the doc describes; None when that commit cannot be read, so paths are not looked
@@ -1587,9 +1532,6 @@ def find_doc_problems(
     problems.extend(find_section_rule_problems(text))
     problems.extend(find_password_problems(text))
     problems.extend(find_section_problems(headings))
-    if naming_check:
-        problems.extend(find_naming_check_problems(body))
-    problems.extend(find_first_reader_problems(read_verified_part(text)))
     problems.extend(find_fields_problems(text))
     problems.extend(find_small_svg_text_problems(text))
     blocks = read_blocks(text)
@@ -1858,14 +1800,7 @@ def main(argv: list[str] | None = None) -> int:
     commit = read_doc_head(page) or "HEAD"
     files = list_files_at(args.repo, commit)
     install_config = read_install_config()
-    naming_check = isinstance(install_config, dict) and install_config.get("doc_naming_check") is True
-    problems = find_doc_problems(
-        page,
-        args.owner_reviewed,
-        "the owner",
-        files,
-        naming_check,
-    )
+    problems = find_doc_problems(page, args.owner_reviewed, "the owner", files)
     if args.pr is not None:
         own_repo, _, own_number = args.pr.rpartition("#")
         if not own_number.isdigit():
@@ -1874,10 +1809,7 @@ def main(argv: list[str] | None = None) -> int:
     not_run: list[str] = []
     ui_settings = read_install_ui_settings(install_config)
     if isinstance(ui_settings, str):
-        not_run_text = "the screenshot and sandbox checks of a UI change"
-        if isinstance(install_config, str):
-            not_run_text += " and the naming check line"
-        not_run.append(f"{not_run_text} ({ui_settings})")
+        not_run.append(f"the screenshot and sandbox checks of a UI change ({ui_settings})")
         problems.extend(find_data_image_problems(page.decode("utf-8", "surrogateescape")))
     else:
         text = page.decode("utf-8", "surrogateescape")

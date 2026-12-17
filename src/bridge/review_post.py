@@ -407,8 +407,7 @@ def fit_title(text: str, title: str) -> str:
 
 
 DOC_REVIEWS_RULE = (
-    "Give the doc's Checks section a part headed Reviews: each review that ran, its findings one per line, each "
-    "outcome (`bridge` skill)."
+    "Name each review that ran in the doc's Checks list, with its open findings, each outcome (`bridge` skill)."
 )
 """The generic text of the doc-reviews overlay slot, the reviews this install wants before the owner's queue."""
 DOC_UPDATE_EVERY_MS = 15 * 60_000
@@ -456,7 +455,7 @@ def ask_for_doc_updates(conn: sqlite3.Connection, config: Config, now: int) -> l
             f"{row['url']} ({row['title']}) moved to {str(row['head_oid'])[:DOC_SHA_CHARS]}, and "
             f"{config.owner_name}'s review doc is at {at[:DOC_SHA_CHARS] or 'an unknown commit'}. Update it for what "
             f"changed, as {REVIEW_DOC_SPEC} lays out; {config.owner_name} has not reviewed it yet, so no Changes since "
-            f"the last review section. {DOC_HEAD_RULE} Keep its Reviews section current. Then register it again, which "
+            f"the last review section. {DOC_HEAD_RULE} Keep its Checks list current. Then register it again, which "
             f"checks the section order and Where to look: guild review doc {name} /path/file.html."
         )
         told.append(tell_owner(conn, owner, text, now))
@@ -662,9 +661,10 @@ def ask_for_docs(conn: sqlite3.Connection, config: Config, now: int) -> list[tup
         name = f"{row['repo']}#{row['number']}"
         text = (
             f"{row['url']} ({TITLE_SLOT}) is large, so {config.owner_name}'s review needs a document. Write a local "
-            f"HTML file exactly as {REVIEW_DOC_SPEC} lays it out: essence visible, details folded; it opens with five "
-            "labelled lines (For, Problem today, After, You decide, Size and risk) for a reader who never saw this "
-            "code, then What else could break, Where to look and a folded Checks; a concrete scenario per change, "
+            f"HTML file exactly as {REVIEW_DOC_SPEC} lays it out: essence visible, details folded; it opens with four "
+            "labelled lines (For, Problem today, After, Size and risk; You decide only for a real question) for a "
+            "reader who never saw this code, then How it works, What else could break, How to test, Checks and a "
+            "folded Where to look; a concrete scenario per change, "
             "every internal name a click term; each reason marked observed, reproduced or from-code. It informs, it "
             "does not sell. "
             f"{read_overlay(config, 'doc-reviews', DOC_REVIEWS_RULE)} "

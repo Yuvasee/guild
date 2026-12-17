@@ -63,7 +63,7 @@ TOP = (
     "<p><b>For:</b> a.</p><p><b>Problem today:</b> b.</p><p><b>After:</b> c.</p><p><b>You decide:</b> d.</p>"
     "<p><b>Size and risk:</b> Lines changed: 0 production \u00b7 0 tests.</p>"
     "<h2>What else could break</h2><h2>Where to look</h2>"
-    "<h2>Checks</h2><h3>Verified</h3><p>blind reader: right in round 1.</p>"
+    "<h2>Checks</h2><ul><li>All pass.</li></ul>"
 )
 
 
@@ -750,9 +750,9 @@ def test_the_owner_is_asked_for_a_doc_once_and_only_when_it_counts(tmp_path: Pat
     assert "guild review doc Org/app#7" in body and "does not sell" in body and "guild review sentence" in body
     assert 'name="pr-head"' in body and "~/.claude/skills/bridge/review-doc.md lays it out" in body
     assert (
-        "five labelled lines" in body
+        "four labelled lines" in body
         and "marked observed, reproduced or from-code" in body
-        and "a folded Checks" in body
+        and "a folded Where to look" in body
     )
     assert len(body) <= BODY_MAX_CHARS
 
@@ -814,7 +814,8 @@ def test_a_served_doc_gets_its_contents_bar_under_the_stale_line(
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
     conn = setup_pr(tmp_path, **large())
     source = tmp_path / "doc.html"
-    original = f'<html><head><meta name="pr-head" content="c0ffee123"></head><body>{TOP}<h3>Reviews</h3>'.encode()
+    notes = "<h2>Notes</h2><h3>Reviews</h3>"
+    original = f'<html><head><meta name="pr-head" content="c0ffee123"></head><body>{TOP}{notes}'.encode()
     source.write_bytes(original)
     with transaction(conn):
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
@@ -961,7 +962,7 @@ def test_the_page_serves_registered_docs_only_and_sandboxed(
 
     with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/doc", timeout=5) as response:
         served = response.read()
-        zoomed = b"<p>blind reader: right in round 1.</p>" + convert_page_to_zoomable(b"")
+        zoomed = b"<ul><li>All pass.</li></ul>" + convert_page_to_zoomable(b"")
         assert zoomed + b'<div data-bridge-added="times"' in served
         assert b'<style id="bridge-doc-view"' in served
         assert response.headers["Content-Security-Policy"] == "sandbox allow-scripts allow-downloads"
@@ -1167,16 +1168,17 @@ def test_a_large_pr_is_ready_for_the_owner_only_once_its_doc_names_codex_and_cla
     pr, ranking = view()
     assert pr["reviews_gap"] == "no doc yet" and REF not in ranking
     for html, gap, ran in (
-        (f"{TOP}<p>codex, Claude</p>", "doc lacks Reviews section", []),
-        (f"{TOP}<h3>Reviews</h3><p>ReviewBot: none</p>", "Codex / Claude review missing", ["ReviewBot"]),
-        (f"{TOP}<h3>Reviews</h3><p>Codex: 2 fixed in abc</p>", "Claude review missing", ["Codex"]),
+        (TOP.replace("All pass.", "ReviewBot: none"), "Codex / Claude review missing", ["ReviewBot"]),
+        (TOP.replace("All pass.", "Codex: 2 fixed in abc"), "Claude review missing", ["Codex"]),
     ):
         source.write_text(html)
         with transaction(conn):
             register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
         pr, ranking = view()
         assert (pr["reviews_gap"], pr["reviews_ran"]) == (gap, ran) and REF not in ranking
-    source.write_text(f"{TOP}<h3>Reviews</h3><ul><li>Codex: fixed in abc.</li><li>Claude: deferred, PROJ-1</li></ul>")
+    source.write_text(
+        TOP.replace("<li>All pass.</li>", "<li>Codex: fixed in abc.</li><li>Claude: deferred, PROJ-1</li>")
+    )
     with transaction(conn):
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
     pr, ranking = view()
@@ -1196,7 +1198,7 @@ def test_a_doc_registered_before_reviews_were_read_gets_them_once(
     monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
     conn = setup_pr(tmp_path, **large())
     source = tmp_path / "doc.html"
-    source.write_text(f"{TOP}<h3>Reviews</h3><p>Codex, Claude</p>")
+    source.write_text(TOP.replace("All pass.", "Codex and Claude reviews: 0 open."))
     with transaction(conn):
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
         conn.execute("UPDATE review_prs SET doc_reviews = NULL")
@@ -1211,7 +1213,7 @@ def test_a_long_title_keeps_the_doc_request_under_the_message_limit(tmp_path: Pa
         add_session(conn, "c1", "worker", branch="dev/x")
         assert len(ask_for_docs(conn, config, NOW)) == 1
     body = conn.execute("SELECT body FROM messages").fetchone()[0]
-    assert "a part headed Reviews" in body and len(body) <= BODY_MAX_CHARS
+    assert "Name each review that ran" in body and len(body) <= BODY_MAX_CHARS
 
 
 def test_a_long_repo_and_title_still_fit_the_doc_request(tmp_path: Path) -> None:
