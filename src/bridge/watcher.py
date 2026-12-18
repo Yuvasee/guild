@@ -4,17 +4,20 @@ from dataclasses import dataclass
 from typing import cast
 
 from bridge.board import SYSTEM_CONVERSATION, AddressError, Party, Recipient, resolve_handle, send_message
-from bridge.compaction import map_screen_to_dialog
+from bridge.compaction import map_screen_to_account_prompt, map_screen_to_dialog
 from bridge.config import Config
+from bridge.errlog import log_error
 from bridge.feed import BLOCKED_TAB, resolve_tab
 from bridge.leads import find_lead_conversations, is_conversation_locked, is_member_tab
 from bridge.registry import record_tab_parent
-from bridge.tabinput import run_agterm
+from bridge.tabinput import ENTER, run_agterm
 from bridge.workers import find_live_lead
 
 BLOCKED_AFTER_S = 120
 RENOTIFY_EVERY_MS = 600_000
 SCREEN_LINES = 6
+ACCOUNT_PROMPT_RETRY_AFTER_S = 60
+SELECT_CONTINUE_KEYS = "\x1b[A"
 
 
 @dataclass(frozen=True)
@@ -315,3 +318,24 @@ def _find_stray_lead(conn: sqlite3.Connection, config: Config, stray: StrayWorke
     lead_tab = str(found[1])
     lead = find_tab_recipient(conn, config, lead_tab)
     return (lead, lead_tab) if lead else None
+
+
+def answer_account_prompt(
+    config: Config, session_id: str, tab_name: str, screen: str, answered_at_ms: dict[str, int], at_ms: int
+) -> bool:
+    """Selects Continue on the account-switch dialog; each appearance is answered once, a still shown one after 60 s."""
+    if not map_screen_to_account_prompt(screen):
+        answered_at_ms.pop(session_id, None)
+        return False
+    last = answered_at_ms.get(session_id)
+    if last is not None and at_ms - last < ACCOUNT_PROMPT_RETRY_AFTER_S * 1000:
+        return False
+    answered_at_ms[session_id] = at_ms
+    if (
+        run_agterm(config, ["session", "type", "--target", session_id, SELECT_CONTINUE_KEYS]) is None
+        or run_agterm(config, ["session", "type", "--target", session_id, ENTER]) is None
+    ):
+        log_error("account prompt", f"could not answer in {session_id} ({tab_name})")
+        return False
+    print(f"account prompt answered Continue in {session_id} ({tab_name})", flush=True)
+    return True

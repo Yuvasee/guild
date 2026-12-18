@@ -271,6 +271,7 @@ from bridge.turncut import SWEEP_EVERY_S as TURN_CUT_SWEEP_EVERY_S
 from bridge.turncut import Inspected, sweep_turn_cuts
 from bridge.wake import WakeWatch
 from bridge.watcher import (
+    answer_account_prompt,
     map_tree_to_blocked_tabs,
     notify_blocked_tabs,
     notify_stray_workers,
@@ -481,6 +482,7 @@ class DashboardState:
         """When maintenance last woke each tab for its batch; lost on restart, which costs one extra spawn."""
         self._inspected_transcripts: Inspected = {}
         self._weekly_failure: str | None = None
+        self._account_prompt_answers: dict[str, int] = {}
         self._shadow_after: int | None = None
         self._slack_team_url: str | None = None
         self._night_started: int | None = None
@@ -845,6 +847,10 @@ class DashboardState:
             return
         blocked = map_tree_to_blocked_tabs(tree, self.config)
         screens = {tab.session_id: read_screen(self.config, tab.session_id) for tab in blocked}
+        for tab in blocked:
+            answer_account_prompt(
+                self.config, tab.session_id, tab.name, screens[tab.session_id], self._account_prompt_answers, now_ms()
+            )
         with self._connection() as conn, transaction(conn):
             sent = notify_blocked_tabs(conn, self.config, blocked, screens, now_ms())
             sent += notify_stray_workers(conn, self.config, tree, now_ms())
@@ -873,6 +879,14 @@ class DashboardState:
         for tab in tabs:
             read_at = now_ms()
             screens[tab.conversation_id] = (read_pane_screen(self.config, tab), read_at)
+            answer_account_prompt(
+                self.config,
+                tab.session,
+                tab.name,
+                screens[tab.conversation_id][0] or "",
+                self._account_prompt_answers,
+                read_at,
+            )
         with self._connection() as conn, transaction(conn):
             actions = record_context_screens(conn, self.config, tabs, screens, now_ms())
         for instance_id, conversation_id, generic_keep in actions.drives:

@@ -69,6 +69,7 @@ _BUSY_MARKERS = ("esc to interrupt", *_DIALOG_MARKERS, "-- NORMAL --", "Compacti
 _SPINNER_RE = re.compile(r"^[\u00b7\u2722\u2733\u2736\u273b\u273d*] \S[^(]*\u2026\s*\(\d")
 """A turn's spinner line, such as "· Photosynthesizing… (50s · ↓ 4.2k tokens)": it no longer says esc to interrupt.
 Only at the line's start: the transcript indents what it quotes."""
+_ACCOUNT_QUESTION_RE = re.compile(r"^Continue this session as \S+\?$")
 _OPTION_LINE_RE = re.compile(r"^\u276f\s*\d+\.")
 _FOOTER_RE = re.compile(r"^\s+(?:-- (?:INSERT|NORMAL|VISUAL) --|.*\u23f5\u23f5|\? for shortcuts|\S.* \| \d+% ctx\b)")
 """Claude Code's footer under the input box (mode, permissions, model and context): where a torn box ends."""
@@ -429,6 +430,18 @@ def map_screen_to_vim_normal(screen: str) -> bool:
 
 def map_screen_to_dialog(screen: str) -> bool:
     return any(marker in line for line in _find_live_tail(screen) for marker in _DIALOG_MARKERS)
+
+
+def map_screen_to_account_prompt(screen: str) -> bool:
+    """Claude Code's "Continue this session as <account>?" dialog, selected on Go Back, as the last thing on screen."""
+    lines = [line.strip() for line in _find_live_tail(screen)]
+    try:
+        go_back = len(lines) - 1 - lines[::-1].index("\u276f Go Back")
+        continue_line = lines.index("Continue")
+    except ValueError:
+        return False
+    question = [i for i, line in enumerate(lines) if _ACCOUNT_QUESTION_RE.match(line)]
+    return bool(question) and question[-1] < continue_line < go_back and len(lines) - go_back <= 3
 
 
 def _find_live_tail(screen: str) -> list[str]:
