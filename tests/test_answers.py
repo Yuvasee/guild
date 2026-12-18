@@ -664,3 +664,26 @@ def test_a_workers_card_numbers_without_origin_are_warned_and_named_to_its_lead(
     with bridge_env.connect() as db:
         body = str(db.execute("SELECT body FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0])
     assert body.endswith("numbers without origin: 3, 0.2 kLOC")
+
+
+def test_a_result_for_an_ask_its_owner_has_not_claimed_done_warns_and_tells_the_owner(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    pids = start(bridge_env, spawn_process, agterm_tabs=False)
+    with bridge_env.connect() as db:
+        db.execute(
+            "INSERT INTO asks (owner, recorded_by, words, source, state, created_at, updated_at) "
+            "VALUES ('b', 'a', 'Compare the self-signup options', 'tab', 'in_progress', 1, 1)"
+        )
+    posted = bridge_env.cli("post", "done", "Self-signup write-up", "--ask", "1", "--no-link", pid=pids["a"])
+    assert posted.returncode == 0, posted.stderr
+    assert "ask #1 is in_progress: b has not claimed it done" in posted.stderr
+    with bridge_env.connect() as db:
+        told = db.execute("SELECT body FROM messages WHERE from_handle = 'bridge' AND body LIKE '%ask #1%'")
+        [(body,)] = told.fetchall()
+    assert "guild ask done 1 --claim" in body
+
+    with bridge_env.connect() as db:
+        db.execute("UPDATE asks SET state = 'done_claimed' WHERE id = 1")
+    again = bridge_env.cli("post", "done", "Self-signup write-up v2", "--ask", "1", "--no-link", pid=pids["a"])
+    assert again.returncode == 0 and "not claimed" not in again.stderr
