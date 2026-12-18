@@ -685,5 +685,24 @@ def test_a_result_for_an_ask_its_owner_has_not_claimed_done_warns_and_tells_the_
 
     with bridge_env.connect() as db:
         db.execute("UPDATE asks SET state = 'done_claimed' WHERE id = 1")
+    assert "told b to claim it" in posted.stdout
+
+    with bridge_env.connect() as db:
+        db.execute(
+            "INSERT INTO asks (owner, recorded_by, words, source, state, created_at, updated_at) "
+            "VALUES ('a', 'a', 'Trim the export log', 'tab', 'open', 1, 1)"
+        )
+    own = bridge_env.cli("post", "done", "Export log trimmed", "--ask", "2", "--no-link", pid=pids["a"])
+    assert own.returncode == 0 and "a has not claimed it done" in own.stderr and "told" not in own.stdout
+
+    with bridge_env.connect() as db:
+        db.execute("UPDATE asks SET state = 'done_claimed' WHERE id = 1")
     again = bridge_env.cli("post", "done", "Self-signup write-up v2", "--ask", "1", "--no-link", pid=pids["a"])
     assert again.returncode == 0 and "not claimed" not in again.stderr
+    with bridge_env.connect() as db:
+        assert (
+            db.execute("SELECT count(*) FROM messages WHERE from_handle = 'bridge' AND body LIKE '%claim%'").fetchone()[
+                0
+            ]
+            == 1
+        )

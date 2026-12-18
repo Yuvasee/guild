@@ -455,17 +455,12 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     is_assistant_answer = config.answers_to_you and args.kind in ANSWER_KINDS and me.handle == config.assistant_handle
     if is_assistant_answer and args.ask is None and corrects_id is None and not args.fyi:
         raise UsageError(ASSISTANT_ANSWER_REFUSAL)
-    unclaimed_owner = None
+    unclaimed_owner = unclaimed_state = None
     if args.ask is not None and args.kind == "done":
         claimed = conn.execute("SELECT owner, state FROM asks WHERE id = ?", (int(args.ask),)).fetchone()
         if claimed is not None and claimed["state"] in ("open", "in_progress"):
             unclaimed_owner = str(claimed["owner"])
-            print(
-                f"warning: ask #{args.ask} is {claimed['state']}: {unclaimed_owner} has not claimed it done, so it "
-                "is not verified yet"
-                + ("" if unclaimed_owner == me.handle else f"; {unclaimed_owner} is told to claim it"),
-                file=sys.stderr,
-            )
+            unclaimed_state = str(claimed["state"])
     if corrects_id is None and _CORRECTION_TITLE_RE.match(str(args.title)):
         print("warning: the title reads as a correction; add --corrects A#N so the dashboard shows it", file=sys.stderr)
     body = sys.stdin.read() if args.body == "-" else str(args.body)
@@ -502,6 +497,12 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         *([f"corrects {convert_item_id_to_answer_ref(corrects_id)}"] if corrects_id is not None else []),
         *(["fyi"] if args.fyi else []),
     ]
+    if unclaimed_owner:
+        print(
+            f"warning: ask #{args.ask} is {unclaimed_state}: {unclaimed_owner} has not claimed it done, so it is not "
+            "verified yet",
+            file=sys.stderr,
+        )
     if to := find_post_route(conn, config, me, str(args.kind), args.ask, bool(args.pin)):
         fields = [
             *(f"Answer {n}: {option}" for n, option in enumerate(args.option, 1)),
@@ -531,12 +532,13 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     pin = (f"; pinned as #{pinned.id}" if pinned else "; its link was already pinned") if args.pin else ""
     print(f"post #{item_id} ({args.kind}{marks}) is in the user's feed{waits}{pin}")
     if unclaimed_owner and unclaimed_owner != me.handle:
-        send_from_bridge(
+        told = send_from_bridge(
             conn, config, unclaimed_owner,
             f"{me.handle} posted the result of ask #{args.ask} to the user, but you have not claimed it done, so it "
             f"is not verified. Run `guild ask done {args.ask} --claim '<what was done, with evidence>'`.",
             at,
         )  # fmt: skip
+        print(f"told {unclaimed_owner} to claim it" if told else f"could not tell {unclaimed_owner} to claim it")
     return 0
 
 
