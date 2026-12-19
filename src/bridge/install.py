@@ -66,6 +66,10 @@ _PIPE_GLOBS = (
     "*pre-commit*", "*pytest*", "*ruff*", "*mypy*", "*pyright*", "*git*commit*", "*npm*", "*pnpm*", "*yarn*",
     "*go*test*", "*cargo*", "*jest*", "*vitest*", "*eslint*", "*tsc*", "*tox*", "*nox*", "*make*",
 )  # fmt: skip
+# A pipe and a later $?, or a script run, for the exit-status notes; a host's gate has only the first, as the script's
+# file is on the Mac's side only.
+_STATUS_READ_GLOBS = ("*'|'*'$'[?]*", "*'|'*'${?}'*")
+_SCRIPT_RUN_GLOBS = ("*.sh*",)
 _AGENT_TYPING_GLOBS = '*agtermctl*session*type*|*sandbox-logins*|*"Warning: truncated output"*'
 """A command typing into a tab: PostToolUse records its text for the stats page. A result holding the sandbox logins
 markers, or a Codex result cut too long to check for them: the hook hides them, so a pending hint must not skip it."""
@@ -81,7 +85,8 @@ _CLI_LOGIN_GLOBS = (
 _PYTHON_GLOBS = (
     *_LABEL_GLOBS, *_PR_ISSUE_GLOBS, *_PR_ANSWER_GLOBS, *_GH_QUOTA_GLOBS, *_KILL_GLOBS, *_AGTERM_GLOBS, *_CLUSTER_GLOBS,
     *_CODEX_EXEC_GLOBS, *_LOGIN_PROBE_GLOBS, *_ADMIN_GLOBS, *_RUN_WATCH_GLOBS, *_CARD_ANSWER_GLOBS, *_PIPE_GLOBS,
-    *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_CLI_LOGIN_GLOBS, *list_command_rule_globs(),
+    *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_CLI_LOGIN_GLOBS, *_STATUS_READ_GLOBS, *_SCRIPT_RUN_GLOBS,
+    *list_command_rule_globs(),
 )  # fmt: skip
 # A publish to claude.ai, matched by the tool's own field so a command that names the tool does not start Python; not a
 # host glob, since gbridge sends every Artifact call to the Mac.
@@ -221,12 +226,17 @@ def list_guard_globs(secret_dirs: tuple[str, ...] = ()) -> list[str]:
     login, probe AWS permissions, use admin rights on GitHub, watch a run, meet a rule of command_rules.toml or name
     a secret directory."""
     # The host's gate matches a literal pipe, so a checker run without one is not sent to the Mac.
-    plain = [g for g in _PYTHON_GLOBS if g not in (*_PIPE_GLOBS, *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_CLI_LOGIN_GLOBS)]
+    skipped = (
+        *_PIPE_GLOBS, *_HEAVY_GLOBS, *_CODEX_READ_GLOBS, *_CLI_LOGIN_GLOBS, *_STATUS_READ_GLOBS, *_SCRIPT_RUN_GLOBS,
+    )  # fmt: skip
+    plain = [g for g in _PYTHON_GLOBS if g not in skipped]
     return [
         *(convert_trigger_to_glob(t) for t in DEFAULT_TRIGGERS),
         f"*{ROBOT}*",
         *plain,
         *(f"{g}|*" for g in _PIPE_GLOBS),
+        "*|*$[?]*",
+        "*|*${?}*",
         *list_secret_dir_globs(secret_dirs),
     ]
 

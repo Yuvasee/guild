@@ -4,6 +4,7 @@ import os
 import re
 import shlex
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
@@ -1557,7 +1558,7 @@ _FILTERS = frozenset({"grep", "egrep", "rg", "tail", "head", "sed", "awk", "cut"
 def find_hidden_exit_code_note(command: str) -> str | None:
     """A test, lint, pre-commit or commit run piped into a filter reports the filter's exit code: a failed check reads
     as passed. Not refused, since the output is often all that is wanted; the note says how to keep the real code."""
-    if _KEEPS_EXIT_CODE_RE.search(command) and not re.search(r"set\s+\+o\s+pipefail", command):
+    if _keeps_pipe_status(command):
         return None
     segments = segment_command(command)
     for index in range(1, len(segments)):
@@ -1580,6 +1581,97 @@ def find_hidden_exit_code_note(command: str) -> str | None:
                 f"failed {checker} reads as passed. Add 'set -o pipefail; ' at the start, or check "
                 "${PIPESTATUS[0]} (bash) / ${pipestatus[1]} (zsh), before calling it passed."
             )
+    return None
+
+
+_CAPTURE_FILTERS = frozenset({"tee", "tail", "head"})
+_STATUS_READ_RE = re.compile(r"\$\?|\$\{\?\}")
+_SHELL_PROGRAMS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
+_SCRIPT_READ_LIMIT = 64_000
+
+
+def _keeps_pipe_status(text: str) -> bool:
+    return bool(_KEEPS_EXIT_CODE_RE.search(text)) and not re.search(r"set\s+\+o\s+pipefail", text)
+
+
+def _find_capture_pipe_ends(segments: list[tuple[list[str], str]]) -> list[int]:
+    """The index of each segment that ends a pipeline in tee, tail or head, whose status the shell reports."""
+    return [
+        index
+        for index, (tokens, joined_by) in enumerate(segments)
+        if joined_by in ("|", "|&")
+        and _program_of(tokens) in _CAPTURE_FILTERS
+        and not (index + 1 < len(segments) and segments[index + 1][1] in ("|", "|&"))
+    ]
+
+
+def _has_captured_pipe(script: str) -> bool:
+    """Whether the script pipes a command's output with its errors (2>&1 or |&) into tee, tail or head: a capture of
+    the command's result. A pipe of plain data into awk or grep is not."""
+    redirections: list[list[str]] = []
+    segments = segment_command(script, redirections=redirections)
+    return any(
+        joined_by in ("|", "|&")
+        and _program_of(tokens) in _CAPTURE_FILTERS
+        and (joined_by == "|&" or "2>&1" in redirections[index - 1])
+        for index, (tokens, joined_by) in enumerate(segments)
+        if index
+    )
+
+
+def find_lost_status_read_note(command: str) -> str | None:
+    """A pipeline ending in tee, tail or head, then a read of $? right after it: the filter's status."""
+    if _keeps_pipe_status(command):
+        return None
+    prefixes: list[list[str]] = []
+    segments = segment_command(command, prefixes=prefixes)
+    ends = _find_capture_pipe_ends(segments)
+    if not ends:
+        return None
+    for end in ends:
+        after = end + 1
+        while after < len(segments) and not segments[after][0] and not prefixes[after]:
+            after += 1
+        if after < len(segments) and any(
+            _STATUS_READ_RE.search(word) for word in [*segments[after][0], *prefixes[after]]
+        ):
+            return (
+                "bridge: $? here is the last pipe stage's status (tee, tail, head...), not the command's: a failure "
+                "reads as 0. Add 'set -o pipefail; ' at the start, or read ${PIPESTATUS[0]} (bash) / "
+                "${pipestatus[1]} (zsh)."
+            )
+    return None
+
+
+def _find_script_path(tokens: list[str]) -> str | None:
+    words = _drop_command_prefix(tokens)
+    if not words:
+        return None
+    if os.path.basename(words[0]) in _SHELL_PROGRAMS:
+        return next((w for w in words[1:] if not w.startswith("-")), None)
+    return words[0] if words[0].endswith(".sh") and "/" in words[0] else None
+
+
+def find_lost_status_script_note(command: str, cwd: str | None) -> str | None:
+    """A shell script the command runs that pipes into a filter and never keeps the pipe's status."""
+    for tokens, _ in segment_command(command):
+        path = _find_script_path(tokens)
+        if not path or not path.endswith(".sh"):
+            continue
+        script = os.path.join(cwd or "", os.path.expanduser(path))
+        try:
+            if not stat.S_ISREG(os.stat(script).st_mode):
+                continue
+            with open(script, encoding="utf-8", errors="replace") as handle:
+                text = handle.read(_SCRIPT_READ_LIMIT)
+        except OSError:
+            continue
+        if _keeps_pipe_status(text) or not _has_captured_pipe(text):
+            continue
+        return (
+            f"bridge: {os.path.basename(path)} pipes a command into tee, tail or similar without 'set -o pipefail': "
+            "a failing command there reads as success. Put 'set -o pipefail' at the top of the script."
+        )
     return None
 
 
@@ -1631,10 +1723,18 @@ def handle_pre_tool_use(
     if decision or not bash or not isinstance(command, str):
         return decision
     session = _str(payload, "session_id")
-    notes = {"pipe": find_hidden_exit_code_note(command)}
+    cwd = _str(payload, "cwd")
+    lost_status_note = find_lost_status_read_note(command) or (
+        find_lost_status_script_note(command, cwd) if host_checkout is None else None
+    )
+    notes = {"pipe": None if lost_status_note else find_hidden_exit_code_note(command)}
     if host_checkout is None and config.heavy_job_load_per_core and (job := find_heavy_job(command)):
         notes["load"] = find_load_note(conn, config, job, session)
-    text = "\n".join(n for hint, n in notes.items() if n and _take_first_hint(conn, hint, session))
+    text = "\n".join(
+        n
+        for n in [lost_status_note, *(n for hint, n in notes.items() if n and _take_first_hint(conn, hint, session))]
+        if n
+    )
     return _note(text) if text else ""
 
 
