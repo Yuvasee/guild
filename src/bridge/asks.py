@@ -1302,7 +1302,16 @@ def find_asks_without_card(conn: sqlite3.Connection, config: Config, now: int) -
         open_cards.add(int(card["id"]))
     # A wait reason naming Q#N of such a card stands for it, as `--card Q#N` would.
     named = {ask.id for ask in asks if open_cards & {int(n) for n in _WAIT_CARD.findall(ask.wait_why or "")}}
-    return [ask for ask in asks if ask.id not in carded | named]
+    # A reminder with nothing to decide goes to Answers as an --fyi post, which the owner accepted in place of a card.
+    told_at: dict[int, int] = {}
+    for post in conn.execute(
+        "SELECT created_at, text, body, ask_id FROM user_items WHERE fyi = 1 AND created_at > ?",
+        (now - STALE_QUESTION_MS,),
+    ):
+        for ask_id in {*map(int, _CARD_ASK.findall(f"{post['text']}\n{post['body'] or ''}")), post["ask_id"]} - {None}:
+            told_at[ask_id] = max(told_at.get(ask_id, 0), int(post["created_at"]))
+    reminded = {ask.id for ask in asks if told_at.get(ask.id, -1) >= (ask.wait_at or 0)}
+    return [ask for ask in asks if ask.id not in carded | named | reminded]
 
 
 def is_waiting_on_other_approver(wait_on: str, wait_why: str, owner_names: list[str]) -> bool:
@@ -1398,7 +1407,8 @@ def send_card_notices(conn: sqlite3.Connection, config: Config, now: int) -> lis
     owner = config.owner_name
     lines = [
         f"Asks waiting on {owner} with no open card on {owner}'s feed: post one (`bridge post decision` or "
-        f'`blocked`) whose title or body names "ask #N", or have its lead post it:'
+        f'`blocked`) whose title or body names "ask #N", or have its lead post it. One with nothing to decide, such as '
+        f'a review reminder, goes to Answers instead: `bridge post insight … --fyi` naming "ask #N":'
     ]
     for a in asks:
         # The why is the waiting session's words: left out when its tab is locked or not known.

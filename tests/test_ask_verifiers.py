@@ -615,6 +615,21 @@ def test_a_card_tied_by_ask_or_by_link_counts_and_a_queued_pr_review_needs_none(
         link_card_to_ask(team, plain, resolved)
 
 
+def test_an_fyi_reminder_in_answers_covers_an_ask_with_nothing_to_decide(team: sqlite3.Connection) -> None:
+    reminded = add_ask(team, "alex", "aide", "Review the cleanup PRs", "tab", [], 0).id
+    owner_wait(team, reminded, HOUR, "approval", "Theo said he would look")
+    stale = add_ask(team, "alex", "aide", "Review the type fixes", "tab", [], 0).id
+    add_post(team, Party("conv-aide", "aide"), "insight", f"Waiting on review: ask #{stale}", "", [], [], 1, fyi=True)
+    owner_wait(team, stale, HOUR, "approval", "Theo said he would look")
+    add_post(
+        team, Party("conv-aide", "aide"), "insight", f"Waiting on review: ask #{reminded}", "", [], [], HOUR, fyi=True
+    )
+
+    sent = send_card_notices(team, CONFIG, HOUR + 15 * 60_000)
+    flagged = [line.split(" ")[0] for line in bodies_to(team, sent, "aide")[0].splitlines()[1:]]
+    assert flagged == [f"#{stale}"], "an fyi post since the wait began covers it; one from before the wait does not"
+
+
 def test_a_ref_added_to_a_waiting_ask_feeds_the_review_queue_rule_and_keeps_the_wait(team: sqlite3.Connection) -> None:
     queue_pr(team, "Acme/Web", 12)
     ask_id = add_ask(team, "alex", "aide", "Ship the fix", "tab", ["https://linear.app/acme/issue/ACME-4"], 0).id
