@@ -26,7 +26,7 @@ from bridge.leads import REVIEW_DOC_SPEC, find_internal_names, find_lead_of, lis
 from bridge.review_merge import store_merge_blocks
 from bridge.review_notices import tell_owner
 from bridge.review_owner import Owner, find_last_pusher, find_owner, map_lead_to_owner
-from bridge.review_queue import COMMENT_MAX_CHARS
+from bridge.review_queue import COMMENT_MAX_CHARS, DO_NOT_MERGE_RE
 from bridge.review_worktree import (
     DOC_SHA_CHARS,
     is_worth_preparing,
@@ -631,7 +631,7 @@ def ask_to_mark_drafts_ready(conn: sqlite3.Connection, config: Config, now: int)
     for row in conn.execute(
         "SELECT * FROM review_prs WHERE closed_at IS NULL AND draft AND reviewed_at IS NULL AND draft_asked_at IS NULL"
     ).fetchall():
-        if is_backport_base(config.backport_bases, str(row["base"])):
+        if is_backport_base(config.backport_bases, str(row["base"])) or DO_NOT_MERGE_RE.search(str(row["title"])):
             continue
         owner = _find_owning_lead(conn, config, row)
         if owner is None:

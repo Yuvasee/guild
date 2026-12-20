@@ -86,6 +86,8 @@ DRAFTS = "drafts"
 BACKPORTS = "backports"
 _GROUP_ORDER = (WAITING_FOR_YOU, READY, BACKPORTS, PUBLISHED, DRAFTS)
 CI_RED_STATES = ("FAILURE", "ERROR")
+# "(do not merge)" with no condition after it; "do not merge without OK" or "before staging" still wants a review.
+DO_NOT_MERGE_RE = re.compile(r"\bdo[\s-]+not[\s-]+merge\b(?!\s+(?:without|before|until|till|after|unless)\b)", re.I)
 _PERMALINK_TS_RE = re.compile(r"/archives/\w+/p(\d{10})(\d{6})(?:\D|$)")
 _APPROVAL_LEFT = {
     NOT_OWNER_REVIEWED: "ready: publish or press Merge",
@@ -291,6 +293,8 @@ def map_row_to_group(row: sqlite3.Row, config: Config) -> tuple[str, str]:
         return PUBLISHED, "you pressed Publish"
     if row["post_state"] == "external":
         return PUBLISHED, "a post is on record"
+    if DO_NOT_MERGE_RE.search(str(row["title"])):
+        return DRAFTS, "its title says do not merge; it joins Open once that is gone from the title"
     if row["held_at"] is not None and not row["draft"]:
         return WAITING_FOR_YOU, "its lead holds it for your own review"
     if row["draft"]:

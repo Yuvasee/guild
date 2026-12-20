@@ -308,6 +308,22 @@ def test_a_draft_never_waits_for_the_owner_even_with_an_old_ready_mark_and_joins
     assert group_of(conn) == ("waiting", True)
 
 
+def test_a_pr_titled_do_not_merge_stays_out_of_open_and_is_never_asked_to_be_marked_ready(tmp_path: Path) -> None:
+    """A demo PR titled "(demo only, do not merge)" was marked ready and reached the owner's Open queue."""
+    from bridge.review_post import ask_to_mark_drafts_ready
+
+    conn = setup_pr(tmp_path, draft=True)
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(draft=True, title="Signup POC (demo only, do not merge)")], 1000)
+        add_session(conn, "c1", "worker", branch="dev/x")
+        assert ask_to_mark_drafts_ready(conn, CONFIG, 1000) == []
+        store_open_prs(conn, [make_pr(draft=False, title="Signup POC (demo only, do not merge)")], 1100)
+    assert group_of(conn) == ("drafts", False)
+    with transaction(conn):
+        store_open_prs(conn, [make_pr(draft=False, title="Retention bump (do not merge without OK)")], 1200)
+    assert group_of(conn) == ("waiting", True), "a condition after it still wants the owner's review"
+
+
 def test_each_draft_spell_asks_its_owner_once_to_mark_it_ready_on_github(tmp_path: Path) -> None:
     from bridge.review_post import ask_to_mark_drafts_ready
 
