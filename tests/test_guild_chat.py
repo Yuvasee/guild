@@ -263,12 +263,14 @@ def test_answer_relay_is_for_the_assistant_only(bridge_env: BridgeEnv, spawn_pro
     refused = team.guild("answer", "1", "yes", pid=team.b)
     assert bridge_env.cli("handle", "aide", pid=team.b).returncode == 0
 
+    withdrawal = team.guild("answer", "1", "Withdrawn by aide: already merged", pid=team.b)
     done = team.guild("answer", "1", "yes, ship", pid=team.b)
     delivered = team.prompt(team.a, "conv-a", "next")
     with bridge_env.connect() as conn:
         by = conn.execute("SELECT answered_by, answer FROM user_items").fetchone()
 
     assert refused.returncode == 2
+    assert withdrawal.returncode == 2 and "bridge post resolve 1" in withdrawal.stderr
     assert done.returncode == 0, done.stderr
     assert "Peer messages" in delivered
     assert "aide, relaying" in delivered

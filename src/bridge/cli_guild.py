@@ -1700,10 +1700,19 @@ def _await_reopened(conn: sqlite3.Connection, config: Config, session_id: str, c
     return 1
 
 
+# An answer that only says the card was taken back is the relayer's own word, never the owner's.
+_WITHDRAWAL_RE = re.compile(r"\s*(?:withdrawn|obsolete|retracted)\b", re.I)
+
+
 def cmd_answer(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     me = current_party(conn)
     if me.handle != config.assistant_handle:
         raise UsageError(f"only {config.assistant_handle} relays the user's answers")
+    if _WITHDRAWAL_RE.match(str(args.text)):
+        raise UsageError(
+            f"guild answer records {config.owner_name}'s own answer; to take back a card without one, its author runs "
+            f"`bridge post resolve {args.id}`"
+        )
     try:
         with transaction(conn):
             result = answer_post(
