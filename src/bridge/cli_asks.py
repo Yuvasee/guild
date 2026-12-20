@@ -19,6 +19,7 @@ from bridge.asks import (
     close_ask,
     convert_wait_to_text,
     drop_ask,
+    find_named_prs,
     find_open_duplicate,
     get_ask,
     link_card_to_ask,
@@ -46,6 +47,7 @@ from bridge.errors import UsageError
 from bridge.feed import spawn_typed_delivery
 from bridge.identity import current_party, ensure_current_instance
 from bridge.leads import LeadError, find_lead_on_surface, get_lead, is_assistant_surface, is_surface_locked
+from bridge.review_worktree import REVIEW_LARGE_LOC
 
 WORDS_SHOWN_CHARS = 100
 
@@ -159,6 +161,26 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
     p.add_argument("id", type=int)
     p.add_argument("--why", required=True)
     p.set_defaults(func=cmd_ask_reopen)
+
+
+# "doc registered", "review doc … re-registered", "registered the doc"
+_DOC_REGISTERED_RE = re.compile(r"\bdoc\b[^.;\n]{0,60}?\bregistered\b|\bregistered\b[^.;\n]{0,30}?\bdoc\b", re.I)
+
+
+def find_claimed_docs_missing(conn: sqlite3.Connection, config: Config, ask_id: int, claim: str) -> list[str]:
+    """The open large PRs the claim or the ask's refs name that have no registered doc, when the claim says one is."""
+    if not _DOC_REGISTERED_RE.search(claim):
+        return []
+    rows = {
+        str(r["ref"]).lower(): r
+        for r in conn.execute("SELECT ref, loc, doc_file FROM review_prs WHERE closed_at IS NULL")
+    }
+    text = " ".join([claim, *get_ask(conn, ask_id).refs])
+    return [
+        str(rows[ref]["ref"]).removeprefix("pr:")
+        for ref in sorted(find_named_prs(text, list(rows), config.review_org))
+        if ref in rows and int(rows[ref]["loc"]) >= REVIEW_LARGE_LOC and rows[ref]["doc_file"] is None
+    ]
 
 
 def cmd_ask_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
@@ -281,6 +303,11 @@ def cmd_ask_done(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
         raise UsageError(
             f"#{args.id} points at refs, so the claim needs a line starting 'Not built:' that says which items "
             "of the plan or refs were not built, or 'Not built: none'"
+        )
+    if missing_docs := find_claimed_docs_missing(conn, config, int(args.id), str(args.claim)):
+        raise UsageError(
+            f"the claim says a review doc is registered, but {', '.join(missing_docs)} has none: register it with "
+            "`guild review doc` and check its page answers 200 first"
         )
     if find_reproduced_without_log(str(args.claim)):
         print(

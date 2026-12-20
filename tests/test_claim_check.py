@@ -195,6 +195,17 @@ def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_p
     assert sourced.returncode == 0 and "mouth" not in sourced.stderr
     with bridge_env.connect() as db:
         assert db.execute("SELECT state FROM asks WHERE id = 1").fetchone()[0] == "in_progress"
+    with bridge_env.connect() as db:
+        db.execute(
+            "INSERT INTO review_prs (ref, repo, number, title, url, draft, head, head_oid, base, loc, updated_at, "
+            "first_seen_at, fetched_at) VALUES ('pr:Acme/web#12', 'Acme/web', 12, 'T', "
+            "'https://github.com/Acme/web/pull/12', 0, 'dev/x', 'a1', 'main', 400, '', 1, 1)"
+        )
+    no_doc = team.guild(
+        "ask", "done", "1", "--claim", "Built in https://github.com/Acme/web/pull/12, review doc registered",
+        pid=team.a,
+    )  # fmt: skip
+    assert no_doc.returncode == 2 and "Acme/web#12 has none" in no_doc.stderr, "a doc called registered must exist"
     warned = team.guild("ask", "done", "1", "--claim", "REPRODUCED the retry bug on abc1234", pid=team.a)
     assert warned.returncode == 0 and "cites no log path or URL" in warned.stderr
 
