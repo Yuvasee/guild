@@ -1046,12 +1046,19 @@ DOC_MAX_BYTES = 20_000_000
 REVIEW_LOCKFILES = ("uv.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock")
 
 _DOC_IMAGE_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([\w][\w.-]*)["']""", re.I)
+_DOC_IMAGE_LINK_RE = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*["']([\w][\w.-]*)["']""", re.I)
 
 
-def list_doc_images(text: str, source_dir: Path) -> list[str]:
+def list_doc_image_names(text: str, links: bool = False) -> list[str]:
+    """Image files the doc names by a bare file name: shown by <img src>, and with links also opened by <a href>."""
+    names = _DOC_IMAGE_SRC_RE.findall(text) + (_DOC_IMAGE_LINK_RE.findall(text) if links else [])
+    return [name for name in dict.fromkeys(names) if Path(name).suffix.lower() in DOC_IMAGE_TYPES]
+
+
+def list_doc_images(text: str, source_dir: Path, links: bool = False) -> list[str]:
     """The image files the doc names by a bare file name that exist beside its source."""
     found: list[str] = []
-    for name in dict.fromkeys(_DOC_IMAGE_SRC_RE.findall(text)):
+    for name in list_doc_image_names(text, links):
         origin = source_dir / name
         listed = Path(name).suffix.lower() in DOC_IMAGE_TYPES and origin.is_file() and not origin.is_symlink()
         if listed and 0 < origin.stat().st_size <= DOC_MAX_BYTES:

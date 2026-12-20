@@ -996,7 +996,8 @@ def test_the_page_serves_the_images_the_doc_names_from_beside_its_source_only(
     with transaction(conn):
         store_open_prs(conn, [make_pr()], 500)
     source = tmp_path / "d.html"
-    source.write_text(TOP + '<img src="shot.png"><img src="note.txt"><img src="gone.png">')
+    source.write_text(TOP + '<img src="shot.png"><img src="note.txt"><a href="full.png">full size</a>')
+    (tmp_path / "full.png").write_bytes(b"\x89PNG-full")
     (tmp_path / "shot.png").write_bytes(b"\x89PNG-bytes")
     (tmp_path / "note.txt").write_text("secret")
     (tmp_path / "other.png").write_bytes(b"not named by the doc")
@@ -1007,9 +1008,25 @@ def test_the_page_serves_the_images_the_doc_names_from_beside_its_source_only(
 
     with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/shot.png", timeout=5) as response:
         assert response.read() == b"\x89PNG-bytes" and response.headers["Content-Type"] == "image/png"
+    with urllib.request.urlopen(f"{dashboard}/reviews/Org/app/7/full.png", timeout=5) as response:
+        assert response.read() == b"\x89PNG-full", "a linked screenshot is served as well as a shown one"
     for refused in ("note.txt", "other.png", "gone.png", "..%2Fd.html", "%2e%2e/shot.png", "d.html"):
         http_request(f"{dashboard}/reviews/Org/app/7/{refused}", expect=404)
     http_request(f"{dashboard}/reviews/Org/app/8/shot.png", expect=404)
+
+
+def test_a_doc_naming_an_image_that_is_not_beside_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Screenshots linked from a doc but never copied answered 'no such image' when the owner clicked them."""
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    source = tmp_path / "doc.html"
+    source.write_text(TOP + '<img src="shown.png"><a href="before.png">before</a><a href="after.png">after</a>')
+    (tmp_path / "shown.png").write_bytes(b"\x89PNG")
+    (tmp_path / "before.png").write_bytes(b"\x89PNG")
+    with pytest.raises(DocError, match=r"not beside doc\.html.*: after\.png$"), transaction(conn):
+        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
 
 
 def test_a_worktree_gets_a_workspace_beside_it_that_opens_on_its_pr(tmp_path: Path) -> None:

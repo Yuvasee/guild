@@ -33,6 +33,7 @@ from bridge.review_doc_check import (
     find_doc_problems,
     find_lost_fixes,
     find_other_pr_problems,
+    list_doc_image_names,
     list_doc_images,
     read_doc_head,
 )
@@ -1111,6 +1112,12 @@ def register_doc(
         json.loads(str(row["files"] or "[]")),
     )
     problems.extend(change_problems)
+    stored_images = list_doc_images(text, source.parent, links=True)
+    if missing := [name for name in list_doc_image_names(text, links=True) if name not in stored_images]:
+        problems.append(
+            f"these images are named in the doc but are not beside {source.name}, so the page would show none of "
+            f"them: {', '.join(missing)}"
+        )
     own_repo, _, number = ref.removeprefix("pr:").rpartition("#")
     if number.isdigit():
         problems.extend(find_other_pr_problems(text, int(number), own_repo))
@@ -1123,7 +1130,7 @@ def register_doc(
     temporary = target.with_suffix(".tmp")
     temporary.write_bytes(page)
     temporary.replace(target)
-    store_doc_images(images, source.parent, target)
+    store_doc_images(stored_images, source.parent, target)
     conn.execute(
         """
         UPDATE review_prs SET doc_file = ?, doc_oid = ?, doc_at = ?, doc_head = ?, doc_reviews = ?,
