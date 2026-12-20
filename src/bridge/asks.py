@@ -1281,7 +1281,7 @@ def find_asks_without_card(conn: sqlite3.Connection, config: Config, now: int) -
         for ask in map(map_row_to_ask, rows)
         if is_waiting_on_owner(ask, config.owner_name)
         and not is_owner_hidden(conn, config, ask.owner)
-        and not is_review_queued(conn, ask)
+        and not is_review_queued(conn, config, ask)
     ]
     if not asks:
         return []
@@ -1364,21 +1364,17 @@ def find_named_prs(text: str, open_prs: list[str], review_org: str) -> set[str]:
     return found
 
 
-def is_review_queued(conn: sqlite3.Connection, ask: Ask) -> bool:
-    """It waits on the owner's review of PRs (named in its refs or wait reason) that are all open in the review
-    queue, the owner's other stream: no card needed."""
-    text = " ".join([*ask.refs, ask.wait_why or ""])
-    prs = {f"pr:{repo.lower()}#{number}" for repo, number in _PR_URL.findall(text)}
-    if not prs:
-        return False
-    queued = {
-        str(r[0]).lower()
-        for r in conn.execute(
-            f"SELECT ref FROM review_prs WHERE closed_at IS NULL AND lower(ref) IN ({','.join('?' * len(prs))})",
-            sorted(prs),
-        )
+def is_review_queued(conn: sqlite3.Connection, config: Config, ask: Ask) -> bool:
+    """It waits on the owner's review of PRs that are all open in the review queue, the owner's other stream: no card
+    needed. The PRs are those its wait reason names, by URL or as #N; failing that, the URLs in its refs."""
+    queued = [str(r[0]).lower() for r in conn.execute("SELECT ref FROM review_prs WHERE closed_at IS NULL")]
+    why = ask.wait_why or ""
+    prs = find_named_prs(why, queued, config.review_org) | {
+        f"pr:{repo.lower()}#{number}" for repo, number in _PR_URL.findall(why)
     }
-    return prs <= queued
+    if not prs:
+        prs = {f"pr:{repo.lower()}#{number}" for repo, number in _PR_URL.findall(" ".join(ask.refs))}
+    return bool(prs) and prs <= set(queued)
 
 
 def link_card_to_ask(conn: sqlite3.Connection, ask_id: int, item_id: int) -> None:

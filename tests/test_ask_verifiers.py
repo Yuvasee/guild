@@ -600,11 +600,14 @@ def test_a_card_tied_by_ask_or_by_link_counts_and_a_queued_pr_review_needs_none(
         "Drop the flag", "Theo reviews https://github.com/Acme/Web/pull/12 and https://github.com/Acme/Web/pull/99"
     )
     plain = ask("Approve the copy")
+    short = ask("Fix the type errors", "Theo said he would approve: #12 in his review queue", [
+        "https://github.com/Acme/Web/pull/7"
+    ])  # fmt: skip
 
     sent = send_card_notices(team, CONFIG, HOUR + 15 * 60_000)
     flagged = [line.split(" ")[0] for line in bodies_to(team, sent, "aide")[0].splitlines()[1:]]
     assert flagged == [f"#{missing}", f"#{plain}"], "tied cards and fully queued PR reviews are not flagged"
-    assert by_flag not in (linked, reviewed, by_ref)
+    assert by_flag not in (linked, reviewed, by_ref, short)
 
     resolved = add_post(team, Party("conv-aide", "aide"), "decision", "Old?", "", [], ["A", "B"], HOUR)
     team.execute("UPDATE user_items SET resolved_at = 1 WHERE id = ?", (resolved,))
