@@ -16,7 +16,7 @@ from test_reviews import CONFIG, make_pr
 from test_sandbox_card import COMMENT
 
 from bridge import pinpoint, sandbox_card, serve
-from bridge.config import load_config
+from bridge.config import load_config, state_dir
 from bridge.db import transaction
 from bridge.doc_nav import build_doc_style, remove_injected_parts
 from bridge.pages import add_page
@@ -602,3 +602,10 @@ def test_a_served_doc_keeps_its_html_and_a_doc_with_a_base_gets_no_pinpoint(inst
     assert convert_doc_to_pinpointed(based, "Org/app", 7, "a" * 64) == based, (
         "its loader and key would go to cdn.example"
     )
+
+
+def test_a_doc_key_survives_a_server_restart() -> None:
+    secret = serve.read_pinpoint_secret()
+    assert serve.read_pinpoint_secret() == secret, "a restart reads the same secret, so a doc's key still matches"
+    saved = state_dir() / serve.PINPOINT_SECRET_FILE
+    assert saved.stat().st_mode & 0o777 == 0o600

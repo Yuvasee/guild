@@ -455,6 +455,28 @@ def _convert_html_to_timed(html: bytes, page: Page) -> bytes:
     return convert_page_to_timed(html, page.created_at, page.created_known, read_page_updated_at(page), now_ms())
 
 
+PINPOINT_SECRET_FILE = "pinpoint-secret"
+
+
+def read_pinpoint_secret() -> str:
+    """Kept on disk so a doc opened before a server restart still sends notes with its key."""
+    path = state_dir() / PINPOINT_SECRET_FILE
+    try:
+        if saved := path.read_text(encoding="ascii").strip():
+            return saved
+    except (OSError, UnicodeDecodeError):
+        pass
+    secret = secrets.token_urlsafe(32)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(secret)
+    except OSError:
+        pass
+    return secret
+
+
 class DashboardState:
     def __init__(self, config: Config) -> None:
         self.config = config
@@ -503,7 +525,7 @@ class DashboardState:
             "agent_typed": {"since": None, "left_out": 0},
         }
         """What the last stats recording read from GitHub and the transcripts; the page header shows it."""
-        self.pinpoint_secret = secrets.token_urlsafe(32)
+        self.pinpoint_secret = read_pinpoint_secret()
 
     def snapshot(self) -> dict[str, object]:
         with self._connection() as conn:
