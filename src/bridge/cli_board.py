@@ -455,6 +455,23 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     is_assistant_answer = config.answers_to_you and args.kind in ANSWER_KINDS and me.handle == config.assistant_handle
     if is_assistant_answer and args.ask is None and corrects_id is None and not args.fyi:
         raise UsageError(ASSISTANT_ANSWER_REFUSAL)
+    if args.fyi and args.ask is not None:
+        question = conn.execute("SELECT question FROM asks WHERE id = ?", (int(args.ask),)).fetchone()
+        if question is not None and question["question"]:
+            raise UsageError(
+                f"ask #{args.ask} is {config.owner_name}'s question, and --fyi hides its answer from view: drop --fyi"
+            )
+    if args.fyi and is_assistant_answer and args.ask is None:
+        asked = conn.execute(
+            "SELECT owner_prompt_at FROM conversations WHERE conversation_id = ?", (me.conversation_id,)
+        ).fetchone()
+        if asked is not None and asked["owner_prompt_at"] is not None:
+            print(
+                f"warning: this turn answers {config.owner_name}'s own message, and --fyi folds the post out of sight. "
+                f"If it answers a question of theirs, record it (guild ask add … --question) and post with --ask N, "
+                "without --fyi",
+                file=sys.stderr,
+            )
     unclaimed_owner = unclaimed_state = None
     if args.ask is not None and args.kind == "done":
         claimed = conn.execute("SELECT owner, state FROM asks WHERE id = ?", (int(args.ask),)).fetchone()

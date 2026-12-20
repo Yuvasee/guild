@@ -529,6 +529,17 @@ def test_the_assistant_cannot_post_an_answer_without_the_owners_ask(
     question = bridge_env.cli("tell-user", "Which release?", "--action", pid=pids["b"])
     assert question.returncode == 0, "a question is no answer: " + question.stderr
 
+    with bridge_env.connect() as db:
+        db.execute(
+            "INSERT INTO asks (owner, recorded_by, words, source, state, created_at, updated_at, question) "
+            "VALUES ('aide', 'aide', 'Does this override the settings?', 'tab', 'open', 1, 1, 1)"
+        )
+        db.execute("UPDATE conversations SET owner_prompt_at = 1")
+    folded = bridge_env.cli("post", "insight", "No override", "--ask", "2", "--fyi", pid=pids["b"])
+    status = bridge_env.cli("post", "insight", "No override", "--fyi", pid=pids["b"])
+    assert folded.returncode == 2 and "drop --fyi" in folded.stderr, "an answer to the owner's question is not folded"
+    assert status.returncode == 0 and "this turn answers" in status.stderr, "an fyi in a turn the owner began warns"
+
 
 GROUP_CHECKS = """
 const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
