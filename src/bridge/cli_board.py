@@ -466,11 +466,9 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
             "SELECT owner_prompt_at FROM conversations WHERE conversation_id = ?", (me.conversation_id,)
         ).fetchone()
         if asked is not None and asked["owner_prompt_at"] is not None:
-            print(
-                f"warning: this turn answers {config.owner_name}'s own message, and --fyi folds the post out of sight. "
-                f"If it answers a question of theirs, record it (guild ask add … --question) and post with --ask N, "
-                "without --fyi",
-                file=sys.stderr,
+            raise UsageError(
+                f"this turn answers {config.owner_name}'s own message, and an answer to them is never folded: drop "
+                f"--fyi, and pass --ask N when it answers their question (guild ask add … --question)"
             )
     unclaimed_owner = unclaimed_state = None
     if args.ask is not None and args.kind == "done":

@@ -515,6 +515,8 @@ def test_the_assistant_cannot_post_an_answer_without_the_owners_ask(
     assert bridge_env.cli("tell-user", "Digest posted", pid=pids["b"]).returncode == 0
     config = bridge_env.root / "config.toml"
     config.write_text(config.read_text() + "answers_to_you = true\n")
+    with bridge_env.connect() as db:
+        db.execute("UPDATE conversations SET owner_prompt_at = NULL")
 
     refused = bridge_env.cli("post", "done", "Triage explained", pid=pids["b"])
     old_form = bridge_env.cli("tell-user", "Triage explained", pid=pids["b"])
@@ -538,7 +540,9 @@ def test_the_assistant_cannot_post_an_answer_without_the_owners_ask(
     folded = bridge_env.cli("post", "insight", "No override", "--ask", "2", "--fyi", pid=pids["b"])
     status = bridge_env.cli("post", "insight", "No override", "--fyi", pid=pids["b"])
     assert folded.returncode == 2 and "drop --fyi" in folded.stderr, "an answer to the owner's question is not folded"
-    assert status.returncode == 0 and "this turn answers" in status.stderr, "an fyi in a turn the owner began warns"
+    assert status.returncode == 2 and "this turn answers" in status.stderr, (
+        "nothing is folded in a turn the owner began"
+    )
 
 
 GROUP_CHECKS = """
