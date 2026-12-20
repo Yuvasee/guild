@@ -20,6 +20,7 @@ from bridge.db import now_ms, transaction
 from bridge.doc_nav import (
     ADDED,
     BEHIND_BANNER_STYLE,
+    NAV_MAX_BYTES,
     add_pr_line,
     convert_doc_to_viewable,
     remove_injected_parts,
@@ -1088,6 +1089,11 @@ def register_doc(
         raise DocError(f"{source} is over {DOC_MAX_BYTES // 1_000_000} MB")
     text, _ = remove_injected_parts(source.read_bytes().decode("utf-8", "surrogateescape"))
     page = text.encode("utf-8", "surrogateescape")
+    if len(page) > NAV_MAX_BYTES:
+        raise DocError(
+            f"{source} is {len(page) / 1_000_000:.1f} MB; over {NAV_MAX_BYTES / 1_000_000:.0f} MB the doc is served "
+            'without the shared style and contents bar. Save inline images as files beside it (<img src="name.png">)'
+        )
     commit = read_doc_head(page) or str(row["head_oid"])
     files = list_files_at(Path(str(row["wt_path"])), commit) if row["wt_path"] else None
     trial = ref.removeprefix("pr:").lower() in {pr.lower() for pr in config.doc_format_trial_prs}

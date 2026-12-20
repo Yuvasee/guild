@@ -942,6 +942,17 @@ def test_only_html_files_register(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         register_doc(conn, REVIEWS_CONFIG, REF, tmp_path / "missing.html", NOW)
 
 
+def test_a_doc_too_large_for_the_shared_style_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A doc with screenshots inlined as data: URLs passed 2 MB and was served without the shared style."""
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    source = tmp_path / "doc.html"
+    inline_image = '<img src="data:image/png;base64,' + "A" * 350_000 + '">'
+    source.write_text(TOP + inline_image * 6)
+    with pytest.raises(DocError, match="shared style"), transaction(conn):
+        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
+
+
 def test_the_page_serves_registered_docs_only_and_sandboxed(
     bridge_env: BridgeEnv, dashboard: str, tmp_path: Path
 ) -> None:
