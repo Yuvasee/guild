@@ -31,6 +31,7 @@ from bridge.review_doc_check import (
     DOC_MAX_BYTES,
     find_change_problems,
     find_doc_problems,
+    find_image_folder_problems,
     find_lost_fixes,
     find_other_pr_problems,
     list_doc_image_names,
@@ -1118,6 +1119,7 @@ def register_doc(
             f"these images are named in the doc but are not beside {source.name}, so the page would show none of "
             f"them: {', '.join(missing)}"
         )
+    problems.extend(find_image_folder_problems(text, source.name))
     own_repo, _, number = ref.removeprefix("pr:").rpartition("#")
     if number.isdigit():
         problems.extend(find_other_pr_problems(text, int(number), own_repo))

@@ -59,7 +59,7 @@ def force_approve(conn: sqlite3.Connection, config: Config, ref: str, owner_said
 def map_words_to_approval_body(config: Config, owner_said: str, head_oid: str) -> str:
     return (
         f"{CLAUDE_PREFIX} Approved on {config.owner_name}'s direct order. This is not a {config.review_bot_name} "
-        f"review: no code was reviewed for this approval.\n\n{config.owner_name_at_start}'s words: \"{owner_said}\""
+        f'review: no code was reviewed for this approval.\n\n{config.owner_name_at_start}\'s words: "{owner_said}"'
         f"\n\nApproved head: {head_oid}. This approval does not merge the PR."
     )
 

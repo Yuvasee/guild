@@ -1084,6 +1084,26 @@ _DOC_IMAGE_SRC_RE = re.compile(r"""<img\b[^>]*?\bsrc\s*=\s*["']([\w][\w.-]*)["']
 _DOC_IMAGE_LINK_RE = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*["']([\w][\w.-]*)["']""", re.I)
 
 
+_DOC_IMAGE_PATH_RE = re.compile(r"""<(?:img\b[^>]*?\bsrc|a\b[^>]*?\bhref)\s*=\s*["']([^"'#?]+)["']""", re.I)
+
+
+def find_image_folder_problems(text: str, doc_name: str) -> list[str]:
+    """Images the doc names by a relative path with a folder in it: only files beside the doc are stored and served."""
+    paths = [
+        path
+        for path in dict.fromkeys(_DOC_IMAGE_PATH_RE.findall(text))
+        if "/" in path
+        and not re.match(r"[a-z][a-z0-9+.-]*:|/", path, re.I)
+        and Path(path).suffix.lower() in DOC_IMAGE_TYPES
+    ]
+    if not paths:
+        return []
+    return [
+        "these images are named by a path in a folder, and only files beside the doc are served, so the page would "
+        f"show none of them: {', '.join(paths[:5])}; save them beside {doc_name}"
+    ]
+
+
 def list_doc_image_names(text: str, links: bool = False) -> list[str]:
     """Image files the doc names by a bare file name: shown by <img src>, and with links also opened by <a href>."""
     names = _DOC_IMAGE_SRC_RE.findall(text) + (_DOC_IMAGE_LINK_RE.findall(text) if links else [])
@@ -1865,6 +1885,7 @@ def main(argv: list[str] | None = None) -> int:
         problems.extend(found)
         for warning in unread:
             print(f"warning: {warning}")
+    problems.extend(find_image_folder_problems(page.decode("utf-8", "replace"), Path(args.file).name))
     for problem in problems:
         print(f"- {problem}")
     for lost in find_lost_fixes(page.decode("utf-8", "replace"), args.repo, commit):

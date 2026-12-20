@@ -1029,6 +1029,23 @@ def test_a_doc_naming_an_image_that_is_not_beside_it_is_refused(
         register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
 
 
+def test_a_doc_naming_an_image_in_a_folder_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Screenshots under shots/ were never stored, and the served page answered 404 for each."""
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path / "state"))
+    conn = setup_pr(tmp_path)
+    source = tmp_path / "doc.html"
+    source.write_text(
+        TOP + '<img src="shots/login.png"><a href="https://example.com/a/b.png">ext</a><img src="/reviews/x/1/y.png">'
+    )
+    (tmp_path / "shots").mkdir()
+    (tmp_path / "shots" / "login.png").write_bytes(b"\x89PNG")
+    with (
+        pytest.raises(DocError, match=r"path in a folder.*: shots/login\.png; save them beside doc\.html"),
+        transaction(conn),
+    ):
+        register_doc(conn, REVIEWS_CONFIG, REF, source, NOW)
+
+
 def test_a_worktree_gets_a_workspace_beside_it_that_opens_on_its_pr(tmp_path: Path) -> None:
     _, _, second = make_origin(tmp_path)
     config = config_for(tmp_path)
