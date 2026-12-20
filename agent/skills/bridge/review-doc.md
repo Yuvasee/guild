@@ -115,7 +115,11 @@ only what this PR needs, last in the doc, in this order.
 - **Fields:** only when the PR changes a contract that something outside the PR reads: an API, an event, a stored
   record, a config key. One card per model, one chip per changed field: what it is, who writes it, who reads it,
   limits, a realistic invented example. Flag a field nobody reads. A test fixture, an in-memory class or a local
-  file format gets no Fields. Its fold is open by default (`<details open>`).
+  file format gets no Fields. Its fold is open by default (`<details open>`). One group per entity (model) the PR
+  creates or changes. Each group first explains the entity, then its fields as changes to it: a `<dl class="entity">`
+  right inside the group with exactly four labels, "What it is" (for the user, plain words), "Where it lives"
+  (screen, service or store), "Who creates or edits it", "How it relates" (to other entities). Registration refuses
+  a group without it.
 - **Root cause:** for a bug fix. The symptom, the cause, and the before reproduced on unpatched code.
 - **Rollout:** only for infra, an enabling flag or a migration. Order, rollback, what to watch.
 - **How this will be used:** for a PR that only enables something (off by default, an opt-in value, one step of
@@ -210,8 +214,17 @@ Card markup:
 
 ```html
 <h2>Fields</h2><details open><summary>One new field the web app reads to hide a column</summary>
-<section class="fields"><details class="fields-group" open><summary><code>MeResponse.features</code></summary>
-  <details class="field" data-status="new"><summary><code>refund_reasons</code> whether refund reasons are on</summary>
-    <dl><dt>What it is</dt><dd>…</dd><dt>Who writes, who reads</dt><dd>…</dd><dt>Limits</dt><dd>…</dd>
-      <dt>Example</dt><dd><code>false</code></dd></dl></details></details></section></details>
+<section class="fields"><details class="fields-group" open>
+  <summary><span class="fields-group-name">Account features</span> <code>MeResponse.features</code>
+    <span class="fields-group-line">The switches the web app reads once after sign-in.</span></summary>
+  <dl class="entity"><dt>What it is</dt><dd>The list of optional parts of the product that are on for this account.</dd>
+    <dt>Where it lives</dt><dd>Returned by <code>GET /me</code>; read by the Orders page.</dd>
+    <dt>Who creates or edits it</dt><dd>The API builds it on every request from the account's settings.</dd>
+    <dt>How it relates</dt><dd>One per account; each switch mirrors a setting in the settings service.</dd></dl>
+  <div class="fields-list">
+    <details class="field" data-status="new"><summary><code class="field-name">refund_reasons</code>
+      <span class="field-gist">whether refund reasons are on</span></summary>
+      <dl><dt>What it is</dt><dd>…</dd><dt>Who writes, who reads</dt><dd>…</dd><dt>Limits</dt><dd>…</dd>
+        <dt>Example</dt><dd><code>false</code></dd></dl></details>
+  </div></details></section></details>
 ```

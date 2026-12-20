@@ -147,12 +147,18 @@ class _DocOutline(HTMLParser):
 
 class _FieldsPart(HTMLParser):
     """Under the Fields h2: the tables whose header row names a field column, and per details.field its summary text,
-    its data-status and the dt labels of its details."""
+    its data-status and the dt labels of its details; per details.fields-group its summary text and the dt labels of
+    its dl.entity."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.tables = 0
         self.fields: list[tuple[str, str | None, list[str]]] = []
+        self.groups: list[tuple[str, list[str]]] = []
+        self._group: tuple[list[str], list[str]] | None = None
+        self._group_depth = 0
+        self._in_group_summary = False
+        self._in_entity = False
         self._hidden = 0
         self._heading: list[str] | None = None
         self._in_fields = False
@@ -184,11 +190,18 @@ class _FieldsPart(HTMLParser):
             self._end_header()
         elif tag == "details":
             self._details += 1
-            if self._field is None and "field" in (dict(attrs).get("class") or "").split():
+            classes = (dict(attrs).get("class") or "").split()
+            if self._field is None and "field" in classes:
                 self._field, self._field_depth = ([], dict(attrs).get("data-status"), []), self._details
+            elif self._group is None and "fields-group" in classes:
+                self._group, self._group_depth = ([], []), self._details
         elif tag == "summary" and self._field is not None and not self._field[0]:
             self._in_summary = True
-        elif tag in ("dt", "dd") and self._field is not None:
+        elif tag == "summary" and self._group is not None and self._field is None and not self._group[0]:
+            self._in_group_summary = True
+        elif tag == "dl" and self._group is not None and self._field is None:
+            self._in_entity = "entity" in (dict(attrs).get("class") or "").split()
+        elif tag in ("dt", "dd") and (self._field is not None or self._in_entity):
             self._end_dt()
             self._dt = [] if tag == "dt" else None
 
@@ -205,11 +218,16 @@ class _FieldsPart(HTMLParser):
         elif tag in ("tr", "thead", "table"):
             self._end_header()
         elif tag == "summary":
-            self._in_summary = False
+            self._in_summary = self._in_group_summary = False
         elif tag in ("dt", "dl"):
             self._end_dt()
+            if tag == "dl":
+                self._in_entity = False
         elif tag == "details" and self._details:
             self._end_dt()
+            if self._group is not None and self._details == self._group_depth:
+                self.groups.append((" ".join("".join(self._group[0]).split()), self._group[1]))
+                self._group = None
             if self._field is not None and self._details == self._field_depth:
                 self.fields.append((" ".join("".join(self._field[0]).split()), self._field[1], self._field[2]))
                 self._field = None
@@ -224,6 +242,8 @@ class _FieldsPart(HTMLParser):
             self._cell.append(data)
         if self._in_summary and self._field is not None:
             self._field[0].append(data)
+        if self._in_group_summary and self._group is not None:
+            self._group[0].append(data)
         if self._dt is not None:
             self._dt.append(data)
 
@@ -238,8 +258,12 @@ class _FieldsPart(HTMLParser):
         self._header = None
 
     def _end_dt(self) -> None:
-        if self._field is not None and self._dt is not None:
-            self._field[2].append(" ".join("".join(self._dt).split()))
+        if self._dt is not None:
+            label = " ".join("".join(self._dt).split())
+            if self._in_entity and self._group is not None:
+                self._group[1].append(label)
+            elif self._field is not None:
+                self._field[2].append(label)
         self._dt = None
 
     def _end_cell(self) -> None:
@@ -249,6 +273,7 @@ class _FieldsPart(HTMLParser):
 
 
 FIELD_STATUSES = ("new", "changed", "removed")
+ENTITY_LABELS = ("What it is", "Where it lives", "Who creates or edits it", "How it relates")
 
 
 def find_fields_problems(page: str) -> list[str]:
@@ -280,7 +305,17 @@ def find_fields_problems(page: str) -> list[str]:
             f"Fields has {len(lacking)} field(s) whose <dl> lacks a part ({_list_some(lacking)}); each says what it "
             "is, why it is needed (who writes, who reads), its limits and a realistic example, a <dt> each"
         )
+    unexplained = [name[:60] or "(no summary)" for name, labels in part.groups if not _has_entity_labels(labels)]
+    if unexplained:
+        problems.append(
+            f"Fields has {len(unexplained)} group(s) that do not explain their entity ({_list_some(unexplained)}); "
+            'each group opens with <dl class="entity"> whose <dt> labels are exactly: ' + ", ".join(ENTITY_LABELS)
+        )
     return problems
+
+
+def _has_entity_labels(labels: list[str]) -> bool:
+    return sorted(label.casefold() for label in labels) == sorted(label.casefold() for label in ENTITY_LABELS)
 
 
 def _list_some(items: list[str], most: int = 4) -> str:

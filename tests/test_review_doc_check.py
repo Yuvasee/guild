@@ -220,9 +220,13 @@ FIELD = (
     "<dl><dt>What it is</dt><dd>Why the order was refunded.</dd><dt>Who writes, who reads</dt><dd>form, report</dd>"
     "<dt>Limits</dt><dd>text</dd><dt>Example</dt><dd>arrived damaged</dd></dl></details>"
 )
+ENTITY = (
+    '<dl class="entity"><dt>What it is</dt><dd>An order.</dd><dt>Where it lives</dt><dd>orders table</dd>'
+    "<dt>Who creates or edits it</dt><dd>checkout</dd><dt>How it relates</dt><dd>belongs to a customer</dd></dl>"
+)
 CARDS = (
     '<h2>Fields</h2><section class="fields"><details class="fields-group" open><summary><code>OrderOut</code>'
-    '</summary><div class="fields-list">{}</div></details></section>'
+    "</summary>" + ENTITY + '<div class="fields-list">{}</div></details></section>'
 )
 
 
@@ -233,6 +237,26 @@ def test_fields_written_as_cards_with_a_status_each_pass() -> None:
     assert problems(make_doc(last=readers), files=FILES) == [], "a table that lists no fields may stay"
     later = "<h2>Notes</h2><table><tr><th>Field</th><th>Meaning</th></tr></table>"
     assert problems(make_doc(last=later), files=FILES) == [], "only Fields is held to cards"
+
+
+def test_a_fields_group_without_its_entity_explained_is_refused() -> None:
+    cards = CARDS.format(FIELD.format("new"))
+    refusal = (
+        "Fields has 1 group(s) that do not explain their entity (OrderOut); each group opens with "
+        '<dl class="entity"> whose <dt> labels are exactly: What it is, Where it lives, Who creates or edits it, '
+        "How it relates"
+    )
+    assert problems(make_doc(last=cards.replace(ENTITY, "")), files=FILES) == [refusal]
+    assert problems(make_doc(last=cards.replace("<dt>Where it lives</dt><dd>orders table</dd>", "")), files=FILES) == [
+        refusal
+    ]
+    assert problems(make_doc(last=cards.replace('<dl class="entity">', "<dl>")), files=FILES) == [refusal]
+
+
+def test_the_fields_example_in_the_spec_passes_the_check() -> None:
+    spec = (Path(review_doc_check.__file__).parents[2] / "agent/skills/bridge/review-doc.md").read_text()
+    example = spec.split("Card markup:", 1)[1].split("```html\n", 1)[1].split("```", 1)[0]
+    assert problems(make_doc(last=example), files=FILES) == []
 
 
 def test_fields_as_a_table_is_refused_naming_the_cards() -> None:
