@@ -22,18 +22,23 @@ _PR_RE = re.compile(r"(?<![\w&])#(\d+)\b")
 _SUBJECT_MIN_CHARS = 20
 
 
-def find_first_touch_history(conn: sqlite3.Connection, config: Config, session: str, file_path: str) -> str | None:
-    """The history line block for a file the session has not touched yet; None for a later touch, a file the hook
-    leaves alone, or any git failure. A file with no history yet is not marked, so its later touches still count."""
+def find_first_touch_history(
+    conn: sqlite3.Connection, config: Config, session: str, file_path: str
+) -> tuple[str | None, bool]:
+    """(the history block for a file the session has not touched yet, whether this file is settled). Settled: the
+    hook has nothing more to say about the file this session (added, seen, skipped name, outside git), so the shell
+    gate may stop starting Python for it. Not settled: a git failure or timeout, or a file with under 2 commits."""
     if not session or not os.path.isabs(file_path):
-        return None
+        return None, True
     path = Path(file_path)
     if _is_skipped(path, config):
-        return None
+        return None, True
     deadline = time.monotonic() + GIT_TIMEOUT_S
     top = _run_git(path.parent, ["rev-parse", "--show-toplevel"], deadline)
+    if top is None:
+        return None, False
     if not top:
-        return None
+        return None, True
     relative = os.path.relpath(os.path.join(os.path.realpath(path.parent), path.name), os.path.realpath(top.strip()))
     log = _run_git(
         path.parent,
@@ -42,9 +47,11 @@ def find_first_touch_history(conn: sqlite3.Connection, config: Config, session: 
     )
     rows = [line.split("\t", 3) for line in (log or "").splitlines()]
     commits = [(sha, day, author, subject) for sha, day, author, subject in (r for r in rows if len(r) == 4)]
-    if len(commits) < MIN_COMMITS or not _take_first_touch(conn, session, relative):
-        return None
-    return map_commits_to_text(relative, commits, config)
+    if len(commits) < MIN_COMMITS:
+        return None, False
+    if not _take_first_touch(conn, session, relative):
+        return None, True
+    return map_commits_to_text(relative, commits, config), True
 
 
 def map_commits_to_text(relative: str, commits: list[tuple[str, str, str, str]], config: Config) -> str:
@@ -84,16 +91,19 @@ def _is_skipped(path: Path, config: Config) -> bool:
 
 
 def _run_git(directory: Path, args: list[str], deadline: float) -> str | None:
+    """Git's output; "" when git says no (not a repository); None when it could not answer in time."""
     left = deadline - time.monotonic()
-    if left <= 0 or not directory.is_dir():
+    if left <= 0:
         return None
+    if not directory.is_dir():
+        return ""
     try:
         done = subprocess.run(
             ["git", "-C", str(directory), *args], capture_output=True, text=True, timeout=left, check=False
         )
     except (subprocess.TimeoutExpired, OSError):
         return None
-    return done.stdout if done.returncode == 0 else None
+    return done.stdout if done.returncode == 0 else ""
 
 
 def _take_first_touch(conn: sqlite3.Connection, session: str, relative: str) -> bool:

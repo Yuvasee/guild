@@ -12,6 +12,7 @@ from bridge.config import Config
 from bridge.db import connect
 from bridge.file_history import MAX_CHARS, find_first_touch_history
 from bridge.hooks import run_file_history_hook
+from bridge.install import convert_file_history_to_command
 
 CONFIG = Config(issue_prefixes=("ABC",))
 
@@ -43,7 +44,7 @@ def conn(tmp_path: Path) -> sqlite3.Connection:
 
 
 def history_of(conn: sqlite3.Connection, path: Path, session: str = "s1", config: Config = CONFIG) -> str | None:
-    return find_first_touch_history(conn, config, session, str(path))
+    return find_first_touch_history(conn, config, session, str(path))[0]
 
 
 def test_first_touch_adds_commits_and_refs_and_second_is_silent(repo: Path, conn: sqlite3.Connection) -> None:
@@ -182,3 +183,47 @@ def test_the_hook_adds_context_once_and_only_when_on(
     assert "permissionDecision" not in out["hookSpecificOutput"]
     assert run_hook(monkeypatch, capsys, tmp_path, payload, enabled=True) == ""
     assert run_hook(monkeypatch, capsys, tmp_path, {**payload, "tool_name": "Bash"}, enabled=True) == ""
+
+
+def test_the_shell_gate_starts_the_hook_once_per_session_and_file(tmp_path: Path) -> None:
+    hook = tmp_path / "bridge-hook"
+    hook.write_text(
+        '#!/bin/sh\ncat > /dev/null\necho run >> "$COUNT"\nmkdir -p "$(dirname "$BRIDGE_FILE_HISTORY_MARKER")"\n'
+        'touch "$BRIDGE_FILE_HISTORY_MARKER"\n'
+    )
+    hook.chmod(0o755)
+    count = tmp_path / "count"
+    command = convert_file_history_to_command(str(hook))
+
+    def touch(session: str, file_path: str) -> None:
+        payload = json.dumps({"session_id": session, "tool_name": "Read", "tool_input": {"file_path": file_path}})
+        env = {"PATH": "/usr/bin:/bin", "TMPDIR": str(tmp_path), "COUNT": str(count), "BRIDGE_STATE_DIR": str(tmp_path)}
+        subprocess.run(["sh", "-c", command], input=payload, text=True, env=env, check=True)
+
+    touch("s1", "/r/a.py")
+    touch("s1", "/r/a.py")
+    assert count.read_text().count("run") == 1
+    touch("s1", "/r/b.py")
+    touch("s2", "/r/a.py")
+    assert count.read_text().count("run") == 3
+
+
+@pytest.mark.parametrize("settled", [True, False])
+def test_the_hook_marks_settled_files_only(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], settled: bool
+) -> None:
+    name = "a.py" if settled else "b.py"
+    commit_file(repo, "a.py", "1", "one")
+    commit_file(repo, "a.py", "2", "two")
+    commit_file(repo, "b.py", "1", "one")
+    marker = tmp_path / "marks" / "m"
+    monkeypatch.setenv("BRIDGE_FILE_HISTORY_MARKER", str(marker))
+    payload: dict[str, object] = {
+        "session_id": "s1",
+        "tool_name": "Read",
+        "tool_input": {"file_path": str(repo / name)},
+    }
+
+    run_hook(monkeypatch, capsys, tmp_path, payload, enabled=True)
+
+    assert marker.exists() is settled

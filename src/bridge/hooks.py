@@ -326,6 +326,14 @@ def run_artifact_hook() -> int:
     return 0
 
 
+def _mark_file_settled() -> None:
+    """The shell gate names a marker file in BRIDGE_FILE_HISTORY_MARKER; while it exists the gate starts no Python."""
+    marker = os.environ.get("BRIDGE_FILE_HISTORY_MARKER")
+    if marker:
+        os.makedirs(os.path.dirname(marker), exist_ok=True)
+        Path(marker).touch()
+
+
 def run_file_history_hook() -> int:
     """Fails open and never denies: any error leaves a line in errors.log and the tool runs as it would."""
     try:
@@ -335,6 +343,7 @@ def run_file_history_hook() -> int:
         file_path = cast(dict[str, object], raw_input).get("file_path") if isinstance(raw_input, dict) else None
         session = _str(payload, "session_id")
         if not config.file_history_on_first_touch or not session or not isinstance(file_path, str):
+            _mark_file_settled()
             return 0
         from bridge.file_history import FILE_HISTORY_TOOLS, find_first_touch_history  # only this hook needs it
 
@@ -342,9 +351,11 @@ def run_file_history_hook() -> int:
             return 0
         conn = connect(db_path(), HOOK_BUSY_TIMEOUT_MS)
         try:
-            history = find_first_touch_history(conn, config, session, file_path)
+            history, settled = find_first_touch_history(conn, config, session, file_path)
         finally:
             conn.close()
+        if settled:
+            _mark_file_settled()
         if history:
             sys.stdout.write(convert_context_to_hook_output("PreToolUse", history))
     except Exception:

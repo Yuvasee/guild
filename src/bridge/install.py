@@ -128,7 +128,7 @@ def install_hooks(
     history: JsonObject = {
         "matcher": "Read|Edit|Write|MultiEdit",
         "hooks": [
-            {"type": "command", "command": f"{shlex.quote(executable)} {FILE_HISTORY_HOOK}", "timeout": HOOK_TIMEOUT_S}
+            {"type": "command", "command": convert_file_history_to_command(executable), "timeout": HOOK_TIMEOUT_S}
         ],
     }
     hooks["PreToolUse"] = [*_groups(hooks, "PreToolUse"), history]
@@ -192,6 +192,23 @@ def map_waiter_to_hook_groups(waiter_script: Path, executable: str) -> dict[str,
         "hooks": [{"type": "command", "command": BUSY_MARK_COMMAND, "timeout": HOOK_TIMEOUT_S}]
     }
     return groups
+
+
+def convert_file_history_to_command(executable: str) -> str:
+    """Every Read and Edit passes here and Python takes 0.2 s to start, so a file the hook has settled for this
+    session leaves a marker the shell finds first. The key is the payload's last session_id and file_path text; the
+    hook is right without the marker, which only saves the start."""
+
+    def field(name: str) -> str:
+        return f"""$(printf '%s' "$p" | sed -n 's/.*"{name}" *: *"\\([^"]*\\)".*/\\1/p')"""
+
+    return (
+        f"p=$(cat); s={field('session_id')}; f={field('file_path')}; m=; "
+        '[ -n "$s" ] && [ -n "$f" ] && '
+        """m="${TMPDIR:-/tmp}/bridge-file-history/$(printf '%s\\n%s' "$s" "$f" | cksum | cut -d' ' -f1)"; """
+        '[ -n "$m" ] && [ -f "$m" ] && exit 0; '
+        f"""printf '%s' "$p" | BRIDGE_FILE_HISTORY_MARKER="$m" {shlex.quote(executable)} {FILE_HISTORY_HOOK}; exit 0"""
+    )
 
 
 def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str, ...] = ()) -> str:
