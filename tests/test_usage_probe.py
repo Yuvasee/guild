@@ -61,7 +61,9 @@ def test_claude_tokens_count_a_message_once_even_when_two_transcripts_repeat_it(
 
 
 def codex_event(stamp: str, total: int) -> dict[str, object]:
-    info = {"total_token_usage": {"total_tokens": total}}
+    info = {
+        "total_token_usage": {"total_tokens": total, "input_tokens": total - total // 10, "output_tokens": total // 10}
+    }
     return {"timestamp": stamp, "type": "event_msg", "payload": {"type": "token_count", "info": info}}
 
 
@@ -79,5 +81,8 @@ def test_codex_tokens_are_the_growth_of_a_files_running_total_and_unknown_withou
         ],
     )
 
-    assert usage_probe.count_codex_tokens([str(home)], NOW) == {"2026-12-09": 100, "2026-12-10": 300}
+    assert usage_probe.count_codex_tokens([str(home)], NOW) == {
+        "2026-12-09": {"total": 100, "input": 90, "output": 10},
+        "2026-12-10": {"total": 300, "input": 270, "output": 30},
+    }
     assert usage_probe.count_codex_tokens([str(tmp_path / "empty")], NOW) is None

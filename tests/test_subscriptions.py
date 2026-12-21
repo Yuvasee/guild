@@ -70,11 +70,11 @@ def test_codex_week_comes_from_its_weekly_window() -> None:
     )
 
 
-def test_tokens_are_per_machine_over_the_last_seven_days_and_unknown_codex_stays_none() -> None:
+def test_tokens_are_per_machine_over_the_last_seven_days_with_output_and_parts_and_unknown_codex_stays_none() -> None:
     machines: dict[str, dict[str, object]] = {
         "laptop": {
             "claude_tokens": {"2026-12-10": {"input": 1, "output": 2, "cache_write": 3, "cache_read": 4}},
-            "codex_tokens": {"2026-12-09": 50},
+            "codex_tokens": {"2026-12-09": {"total": 50, "input": 45, "output": 5}},
         },
         "box": {"claude_tokens": {}, "codex_tokens": None},
     }
@@ -83,9 +83,13 @@ def test_tokens_are_per_machine_over_the_last_seven_days_and_unknown_codex_stays
 
     days = cast(list[str], result["days"])
     assert days[0] == "2026-12-04" and days[-1] == "2026-12-10" and len(days) == 7
-    laptop, box = cast(list[dict[str, object]], result["tokens"])
-    assert laptop["claude"] == [0, 0, 0, 0, 0, 0, 10] and laptop["codex"] == [0, 0, 0, 0, 0, 50, 0]
-    assert box["claude"] == [0] * 7 and box["codex"] is None
+    laptop, box = cast(list[dict[str, list[dict[str, object]] | None]], result["tokens"])
+    claude, codex = laptop["claude"], laptop["codex"]
+    assert claude is not None and codex is not None
+    assert claude[6] == {"total": 10, "out": 2, "parts": {"input": 1, "cache write": 3, "cache read": 4}}
+    assert claude[0] == {"total": 0, "out": 0, "parts": {"input": 0, "cache write": 0, "cache read": 0}}
+    assert codex[5] == {"total": 50, "out": 5, "parts": {"input": 45}}
+    assert box["codex"] is None and box["claude"] is not None
 
 
 @pytest.mark.parametrize(

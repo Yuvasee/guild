@@ -74,15 +74,25 @@ def _map_usage_to_codex_item(subscription: Subscription, usage: CodexUsage | Non
     }
 
 
-def _map_days_to_totals(days: Mapping[str, object] | None, dates: Sequence[str]) -> list[int] | None:
-    """A day counted as one number: a Claude day is the sum of its four kinds. None: the machine cannot tell."""
+def _map_days_to_cells(
+    days: Mapping[str, object] | None, dates: Sequence[str], parts: Sequence[tuple[str, str]]
+) -> list[dict[str, object]] | None:
+    """A day as its total, its output and the other parts for a tooltip. None: the machine cannot tell.
+    parts: (name in the probe's day, label shown)."""
     if days is None:
         return None
-    return [_total(days.get(date)) for date in dates]
+    cells: list[dict[str, object]] = []
+    for date in dates:
+        day = cast(Mapping[str, int], days.get(date) or {})
+        total = day["total"] if "total" in day else sum(day.values())
+        cells.append(
+            {"total": total, "out": day.get("output", 0), "parts": {label: day.get(name, 0) for name, label in parts}}
+        )
+    return cells
 
 
-def _total(day: object) -> int:
-    return sum(cast(Mapping[str, int], day).values()) if isinstance(day, dict) else cast(int, day or 0)
+CLAUDE_PARTS = (("input", "input"), ("cache_write", "cache write"), ("cache_read", "cache read"))
+CODEX_PARTS = (("input", "input"),)
 
 
 def map_usage_to_subscriptions(
@@ -107,8 +117,12 @@ def map_usage_to_subscriptions(
         "tokens": [
             {
                 "machine": machine,
-                "claude": _map_days_to_totals(cast("dict[str, object]", probe.get("claude_tokens") or {}), dates),
-                "codex": _map_days_to_totals(cast("dict[str, object] | None", probe.get("codex_tokens")), dates),
+                "claude": _map_days_to_cells(
+                    cast("dict[str, object]", probe.get("claude_tokens") or {}), dates, CLAUDE_PARTS
+                ),
+                "codex": _map_days_to_cells(
+                    cast("dict[str, object] | None", probe.get("codex_tokens")), dates, CODEX_PARTS
+                ),
             }
             for machine, probe in machines.items()
         ],

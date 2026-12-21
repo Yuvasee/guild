@@ -101,9 +101,12 @@ def count_claude_tokens(root: str, now_ms: int) -> dict[str, dict[str, int]]:
     return by_day
 
 
-def count_codex_tokens(homes: tuple[str, ...] | list[str], now_ms: int) -> dict[str, int] | None:
-    """Tokens per UTC day from Codex session files, or None when no file carries a count. A file keeps a running total,
-    so a day gets the growth of that total, and an event repeated in a file adds nothing."""
+CODEX_COUNTS = (("total", "total_tokens"), ("input", "input_tokens"), ("output", "output_tokens"))
+
+
+def count_codex_tokens(homes: tuple[str, ...] | list[str], now_ms: int) -> dict[str, dict[str, int]] | None:
+    """Tokens per UTC day (total, input, output) from Codex session files, or None when no file carries a count. A file
+    keeps running totals, so a day gets their growth, and an event repeated in a file adds nothing."""
     since = datetime.fromtimestamp(now_ms / 1000, UTC) - timedelta(days=DAYS)
     by_day = {}
     found = False
@@ -112,21 +115,24 @@ def count_codex_tokens(homes: tuple[str, ...] | list[str], now_ms: int) -> dict[
             try:
                 if datetime.fromtimestamp(os.path.getmtime(path), UTC) < since:
                     continue
-                before = 0
+                before = {name: 0 for name, _ in CODEX_COUNTS}
                 with open(path, errors="ignore") as f:
                     for line in f:
                         if '"token_count"' not in line:
                             continue
                         try:
                             event = json.loads(line)
-                            total = event["payload"]["info"]["total_token_usage"]["total_tokens"]
+                            used = event["payload"]["info"]["total_token_usage"]
+                            now = {name: int(used.get(key) or 0) for name, key in CODEX_COUNTS}
                             when = datetime.fromisoformat(str(event["timestamp"]).replace("Z", "+00:00"))
-                        except (ValueError, KeyError, TypeError):
+                        except (ValueError, KeyError, TypeError, AttributeError):
                             continue
                         found = True
-                        if total > before and when >= since:
-                            by_day[_day(when)] = by_day.get(_day(when), 0) + total - before
-                        before = max(before, total)
+                        if now["total"] > before["total"] and when >= since:
+                            day = by_day.setdefault(_day(when), {name: 0 for name, _ in CODEX_COUNTS})
+                            for name in day:
+                                day[name] += max(0, now[name] - before[name])
+                        before = {name: max(before[name], now[name]) for name in before}
             except OSError:
                 continue
     return by_day if found else None

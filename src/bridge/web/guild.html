@@ -2424,6 +2424,14 @@ function formatTokens(count) {
   return String(count);
 }
 
+// The total alone misleads, since cache reads dominate it: the output beside it, the other parts in the tooltip.
+function tokenCell(day) {
+  if (!day) return el("td", "", "unknown");
+  const cell = el("td", "", formatTokens(day.total) + " · out " + formatTokens(day.out));
+  cell.title = Object.entries(day.parts).map(([label, count]) => label + " " + count.toLocaleString("en-US")).join("\n");
+  return cell;
+}
+
 function renderSubscriptions() {
   const found = state.subscriptions || { items: [], days: [], tokens: [] };
   if (!changed("subscriptions", [found, Math.floor(state.now / 60000)])) return;
@@ -2460,7 +2468,7 @@ function renderSubscriptions() {
     for (const [agent, days] of [["Claude", machine.claude], ["Codex", machine.codex]]) {
       const line = el("tr");
       line.append(el("td", "", machine.machine), el("td", "", agent));
-      for (let i = 0; i < found.days.length; i++) line.append(el("td", "", formatTokens(days ? days[i] : null)));
+      for (let i = 0; i < found.days.length; i++) line.append(tokenCell(days ? days[i] : null));
       table.append(line);
     }
   }

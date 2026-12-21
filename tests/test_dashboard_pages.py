@@ -124,6 +124,10 @@ eq(formatTokens(1_480_000_000), "1.48B");
 eq(formatTokens(2_500_000), "2.5M");
 eq(formatTokens(48_200), "48k");
 eq(formatTokens(0), "0");
+const cell = tokenCell({ total: 1_200_000_000, out: 4_100_000, parts: { input: 1500, "cache read": 1_190_000_000 } });
+eq(cell.textContent, "1.20B · out 4.1M");
+eq(cell.title, "input 1,500\\ncache read 1,190,000,000");
+eq(tokenCell(null).textContent, "unknown");
 console.log("checks done");
 """
 
