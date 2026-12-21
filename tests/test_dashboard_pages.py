@@ -173,15 +173,6 @@ def test_limit_chips_say_the_percent_and_reset_or_unknown_and_turn_amber_from_80
     assert "checks done" in run_page_script(tmp_path, before, CHIP_CHECKS)
 
 
-def test_a_questions_or_answers_side_with_nothing_to_show_gives_the_other_the_full_row() -> None:
-    html = PAGE.read_text()
-
-    assert (
-        "#top-pair > #needs:has(+ #answers[hidden]), #top-pair > #needs[hidden] + #answers { grid-column: 1 / -1; }"
-        in html
-    )
-
-
 def test_the_spend_block_prints_no_account_lines_only_each_leads_share() -> None:
     html = PAGE.read_text()
     start = html.index("function renderSpend()")

@@ -107,7 +107,6 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #needs { grid-column: 1; }
 #answers { grid-column: 2; }
 /* A side with nothing to show gives the other the whole row. */
-#top-pair > #needs:has(+ #answers[hidden]), #top-pair > #needs[hidden] + #answers { grid-column: 1 / -1; }
 @media (max-width: 960px) { #top-pair { grid-template-columns: minmax(0, 1fr); } #answers { grid-column: 1; } }
 /* Each scrolls in a box of fitted height; the page scrolls on past either end of a box. */
 #top-pair > .section > .body { position: relative; max-height: 58vh; overflow-y: auto; }

@@ -33,20 +33,14 @@ def find_places(chrome: str, shown: list[str], width: int) -> dict[str, list[flo
     return json.loads(found.group(1).replace("&quot;", '"'))
 
 
-def test_questions_stay_left_and_answers_right_on_a_wide_screen(browser: str) -> None:  # noqa: F811
-    places = find_places(browser, ["needs", "answers"], 1440)
+@pytest.mark.parametrize("shown", [["needs", "answers"], ["needs"], ["answers"]])
+def test_questions_stay_left_and_answers_right_on_a_wide_screen(browser: str, shown: list[str]) -> None:  # noqa: F811
+    places = find_places(browser, shown, 1440)
 
     for name, (left, width, top) in places.items():
         assert 0.45 < width < 0.5, name
         assert left == (0 if name == "needs" else pytest.approx(1 - width, abs=0.01)), name
         assert top == 0, name
-
-
-@pytest.mark.parametrize("shown", [["needs"], ["answers"]])
-def test_a_side_alone_takes_the_full_width(browser: str, shown: list[str]) -> None:  # noqa: F811
-    places = find_places(browser, shown, 1440)
-
-    assert places[shown[0]] == [0, 1, 0]
 
 
 @pytest.mark.parametrize("shown", [["needs", "answers"], ["answers"]])
