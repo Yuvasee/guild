@@ -86,3 +86,18 @@ def test_codex_tokens_are_the_growth_of_a_files_running_total_and_unknown_withou
         "2026-12-10": {"total": 300, "input": 270, "output": 30},
     }
     assert usage_probe.count_codex_tokens([str(tmp_path / "empty")], NOW) is None
+
+
+def test_a_message_streamed_in_rows_keeps_its_largest_counts_and_rows_without_an_id_each_count(tmp_path: Path) -> None:
+    root = tmp_path / "projects"
+    placeholder = message("msg-1", "req-1", "2026-12-10T10:00:00Z", 1)
+    final = message("msg-1", "req-1", "2026-12-10T10:00:05Z", 90)
+    no_id: dict[str, object] = {
+        "timestamp": "2026-12-10T10:01:00Z",
+        "message": {"usage": {"input_tokens": 7, "output_tokens": 3}},
+    }
+    write_transcript(root / "a" / "one.jsonl", [placeholder, final, no_id, no_id])
+
+    days = usage_probe.count_claude_tokens(str(root), NOW)
+
+    assert days["2026-12-10"] == {"input": 24, "output": 96, "cache_write": 100, "cache_read": 1000}

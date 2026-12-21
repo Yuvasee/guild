@@ -197,7 +197,7 @@ from bridge.registry import (
     list_sessions,
     reconcile,
 )
-from bridge.remote import collect, list_remote_sessions
+from bridge.remote import collect, collect_local_usage, list_remote_sessions
 from bridge.remote import collect_usage as collect_remote_usage
 from bridge.remote import store as store_remote
 from bridge.review_github import GitHubError, run_gh
@@ -271,7 +271,6 @@ from bridge.status_watchers import alert_watchers, read_watchers
 from bridge.subscriptions import (
     LOCAL_MACHINE,
     map_usage_to_subscriptions,
-    probe_local_usage,
     read_tab_names_by_session,
 )
 from bridge.tabinput import map_tree_to_pane_session, run_agterm
@@ -1289,7 +1288,7 @@ class DashboardState:
         for machine in (LOCAL_MACHINE, *(remote.name for remote in self.config.remotes)):
             count = now - self._tokens_counted_at.get(machine, 0) >= TOKENS_EVERY_S * 1000
             if machine == LOCAL_MACHINE:
-                answer = probe_local_usage(now, count, self.config.codex_usage_homes)
+                answer = collect_local_usage(count, self.config.codex_usage_homes)
             else:
                 remote = next(r for r in self.config.remotes if r.name == machine)
                 answer = collect_remote_usage(remote, count)

@@ -5,7 +5,6 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
-from bridge import usage_probe
 from bridge.codex import CodexUsage
 from bridge.config import Subscription
 from bridge.usage_probe import DAYS
@@ -14,11 +13,6 @@ LOCAL_MACHINE = "laptop"
 WEEK_MINUTES = 7 * 24 * 60
 WEEK_MS = 7 * 24 * 3_600_000
 TABS_SHOWN = 6
-
-
-def probe_local_usage(now: int, count_tokens: bool, codex_homes: Sequence[str]) -> dict[str, object]:
-    homes = tuple(codex_homes) or usage_probe.CODEX_HOMES
-    return usage_probe.collect_usage(now, count_tokens, codex_homes=homes)
 
 
 def read_tab_names_by_session(conn: sqlite3.Connection) -> dict[str, str]:
@@ -118,7 +112,7 @@ def map_usage_to_subscriptions(
             {
                 "machine": machine,
                 "claude": _map_days_to_cells(
-                    cast("dict[str, object]", probe.get("claude_tokens") or {}), dates, CLAUDE_PARTS
+                    cast("dict[str, object] | None", probe.get("claude_tokens")), dates, CLAUDE_PARTS
                 ),
                 "codex": _map_days_to_cells(
                     cast("dict[str, object] | None", probe.get("codex_tokens")), dates, CODEX_PARTS

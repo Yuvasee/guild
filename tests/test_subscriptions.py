@@ -77,19 +77,21 @@ def test_tokens_are_per_machine_over_the_last_seven_days_with_output_and_parts_a
             "codex_tokens": {"2026-12-09": {"total": 50, "input": 45, "output": 5}},
         },
         "box": {"claude_tokens": {}, "codex_tokens": None},
+        "bare": {"log": []},
     }
 
     result = map_usage_to_subscriptions(SUBSCRIPTIONS, machines, None, {}, NOW)
 
     days = cast(list[str], result["days"])
     assert days[0] == "2026-12-04" and days[-1] == "2026-12-10" and len(days) == 7
-    laptop, box = cast(list[dict[str, list[dict[str, object]] | None]], result["tokens"])
+    laptop, box, bare = cast(list[dict[str, list[dict[str, object]] | None]], result["tokens"])
     claude, codex = laptop["claude"], laptop["codex"]
     assert claude is not None and codex is not None
     assert claude[6] == {"total": 10, "out": 2, "parts": {"input": 1, "cache write": 3, "cache read": 4}}
     assert claude[0] == {"total": 0, "out": 0, "parts": {"input": 0, "cache write": 0, "cache read": 0}}
     assert codex[5] == {"total": 50, "out": 5, "parts": {"input": 45}}
     assert box["codex"] is None and box["claude"] is not None
+    assert bare["claude"] is None and bare["codex"] is None, "a host with no counts is unknown, not zero"
 
 
 @pytest.mark.parametrize(
@@ -112,7 +114,7 @@ def test_a_usage_round_counts_tokens_every_ten_minutes_and_a_silent_host_keeps_i
         {"log": [], "claude_tokens": {"d": 2}},
     ]
 
-    def local(now: int, count_tokens: bool, homes: Sequence[str]) -> dict[str, object]:
+    def local(count_tokens: bool, homes: Sequence[str]) -> dict[str, object]:
         asked.append(("laptop", count_tokens))
         return {"log": [], "claude_tokens": {"d": 5}} if count_tokens else {"log": ["fresh"]}
 
@@ -120,7 +122,7 @@ def test_a_usage_round_counts_tokens_every_ten_minutes_and_a_silent_host_keeps_i
         asked.append((remote.name, count_tokens))
         return host_answers.pop(0)
 
-    monkeypatch.setattr(serve, "probe_local_usage", local)
+    monkeypatch.setattr(serve, "collect_local_usage", local)
     monkeypatch.setattr(serve, "collect_remote_usage", host)
     state = serve.DashboardState(Config(remotes=(Remote(name="devbox", ssh="devbox"),)))
 

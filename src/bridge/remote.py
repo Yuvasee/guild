@@ -5,6 +5,8 @@ import re
 import shlex
 import sqlite3
 import subprocess
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import cast
@@ -71,14 +73,12 @@ def collect(remote: Remote) -> Collected:
 USAGE_TIMEOUT_S = 120
 
 
-def collect_usage(remote: Remote, count_tokens: bool) -> dict[str, object] | None:
-    """What the host's usage probe printed, or None when the host or the probe failed."""
-    if not _HOST_RE.fullmatch(remote.name):
-        return None
-    probe = f"COUNT_TOKENS = {count_tokens}\n" + files("bridge").joinpath("usage_probe.py").read_text()
+def _run_usage_probe(command: list[str], count_tokens: bool, extra_lines: str, name: str) -> dict[str, object] | None:
+    """The probe's JSON from a child process that reads it on stdin, or None, with the last stderr line logged."""
+    probe = f"COUNT_TOKENS = {count_tokens}\n{extra_lines}" + files("bridge").joinpath("usage_probe.py").read_text()
     try:
         done = subprocess.run(
-            _map_remote_to_ssh(remote, "python3 -I -S -"),
+            command,
             input=probe,
             capture_output=True,
             text=True,
@@ -86,10 +86,32 @@ def collect_usage(remote: Remote, count_tokens: bool) -> dict[str, object] | Non
             check=False,
             start_new_session=True,
         )
-        raw: object = json.loads(done.stdout) if done.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"usage probe {name} failed: {type(exc).__name__}", flush=True)
+        return None
+    if done.returncode != 0:
+        last = (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1][:200]
+        print(f"usage probe {name} failed: {last}", flush=True)
+        return None
+    try:
+        raw: object = json.loads(done.stdout)
+    except ValueError:
+        print(f"usage probe {name} returned invalid JSON", flush=True)
         return None
     return cast(dict[str, object], raw) if isinstance(raw, dict) else None
+
+
+def collect_usage(remote: Remote, count_tokens: bool) -> dict[str, object] | None:
+    """What the host's usage probe printed, or None when the host or the probe failed."""
+    if not _HOST_RE.fullmatch(remote.name):
+        return None
+    return _run_usage_probe(_map_remote_to_ssh(remote, "python3 -I -S -"), count_tokens, "", remote.name)
+
+
+def collect_local_usage(count_tokens: bool, codex_homes: Sequence[str]) -> dict[str, object] | None:
+    """The same probe on this machine, in a child process: reading a week of transcripts must not hold up the server."""
+    homes = f"CODEX_HOMES_OVERRIDE = {json.dumps(list(codex_homes))}\n" if codex_homes else ""
+    return _run_usage_probe([sys.executable, "-I", "-S", "-"], count_tokens, homes, "this machine")
 
 
 def read_tmux_sessions(remote: Remote | None) -> set[str] | None:

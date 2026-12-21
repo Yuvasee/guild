@@ -64,12 +64,21 @@ def _day(moment):
     return moment.astimezone(UTC).strftime("%Y-%m-%d")
 
 
+CLAUDE_COUNTS = (
+    ("input", "input_tokens"),
+    ("output", "output_tokens"),
+    ("cache_write", "cache_creation_input_tokens"),
+    ("cache_read", "cache_read_input_tokens"),
+)
+
+
 def count_claude_tokens(root: str, now_ms: int) -> dict[str, dict[str, int]]:
     """Tokens per UTC day over the last DAYS days from assistant `usage`, each message once: a transcript repeats the
-    message when a session resumes or forks, so it is keyed by message id and request id."""
+    message when a session resumes or forks, so it is keyed by message id and request id. A message streamed in rows
+    keeps the largest of each count (an early row can carry a placeholder), and a row with no id is counted as it is."""
     since = datetime.fromtimestamp(now_ms / 1000, UTC) - timedelta(days=DAYS)
-    seen = set()
-    by_day = {}
+    keyed = {}
+    unkeyed = []
     for path in glob.glob(os.path.join(os.path.expanduser(root), "**", "*.jsonl"), recursive=True):
         try:
             if datetime.fromtimestamp(os.path.getmtime(path), UTC) < since:
@@ -87,17 +96,21 @@ def count_claude_tokens(root: str, now_ms: int) -> dict[str, dict[str, int]]:
                         continue
                     if not isinstance(usage, dict) or when < since:
                         continue
-                    key = (message.get("id"), row.get("requestId"))
-                    if key in seen:
+                    counts = {name: usage.get(key) or 0 for name, key in CLAUDE_COUNTS}
+                    if message.get("id") is None:
+                        unkeyed.append((_day(when), counts))
                         continue
-                    seen.add(key)
-                    total = by_day.setdefault(_day(when), {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0})
-                    total["input"] += usage.get("input_tokens") or 0
-                    total["output"] += usage.get("output_tokens") or 0
-                    total["cache_write"] += usage.get("cache_creation_input_tokens") or 0
-                    total["cache_read"] += usage.get("cache_read_input_tokens") or 0
+                    key = (message["id"], row.get("requestId"))
+                    day, kept = keyed.setdefault(key, (_day(when), counts))
+                    for name, count in counts.items():
+                        kept[name] = max(kept[name], count)
         except OSError:
             continue
+    by_day = {}
+    for day, counts in [*keyed.values(), *unkeyed]:
+        total = by_day.setdefault(day, {name: 0 for name, _ in CLAUDE_COUNTS})
+        for name, count in counts.items():
+            total[name] += count
     return by_day
 
 
@@ -150,5 +163,14 @@ def collect_usage(
 
 
 if __name__ == "__main__":
-    # A host runs this from stdin with a line `COUNT_TOKENS = False` put before it when it need not count tokens.
-    sys.stdout.write(json.dumps(collect_usage(int(time.time() * 1000), globals().get("COUNT_TOKENS", True))))
+    # Run from stdin: a line `COUNT_TOKENS = False` before it skips the token counts, and
+    # `CODEX_HOMES_OVERRIDE = [...]` names other Codex homes.
+    sys.stdout.write(
+        json.dumps(
+            collect_usage(
+                int(time.time() * 1000),
+                globals().get("COUNT_TOKENS", True),
+                codex_homes=globals().get("CODEX_HOMES_OVERRIDE", CODEX_HOMES),
+            )
+        )
+    )
