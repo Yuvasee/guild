@@ -1154,8 +1154,9 @@ def list_changed_files(worktree: Path, base: str, commit: str) -> list[str] | No
     return None
 
 
-def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int] | None:
-    """Added + deleted lines per file the PR changes against its base; None when they cannot be read."""
+def count_changed_lines(worktree: Path, base: str, commit: str, added_only: bool = False) -> dict[str, int] | None:
+    """Added + deleted lines (or, with `added_only`, added lines) per file the PR changes against its base; None when
+    they cannot be read."""
     if not worktree.is_dir():
         return None
     for ref in (f"origin/{base}", base):
@@ -1179,7 +1180,9 @@ def count_changed_lines(worktree: Path, base: str, commit: str) -> dict[str, int
                 next(records, "")
                 path = next(records, "")
             if path:
-                counts[path] = (int(added) + int(deleted)) if added.isdigit() and deleted.isdigit() else 0
+                counts[path] = (
+                    (int(added) + (0 if added_only else int(deleted))) if added.isdigit() and deleted.isdigit() else 0
+                )
         return counts
     return None
 
@@ -1214,6 +1217,10 @@ def find_change_problems(
         changed = queue_files
         if not any(_is_counted_ui_file(path, ui_paths) for path in queue_files):
             counts = {}
+    added = count_changed_lines(worktree, base, commit, added_only=True) if worktree and counts else None
+    if added is not None and not any(count for path, count in added.items() if _is_counted_ui_file(path, ui_paths)):
+        # Only removed UI lines, such as an unused client dropped: no new screen to show or open.
+        return [], []
     found = find_screenshot_problems(page, changed, ui_paths, shots)
     found += find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
     unread = (_UNREAD_FILES, _UNREAD_LINE_COUNTS)

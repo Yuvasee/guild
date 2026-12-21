@@ -997,3 +997,27 @@ def test_sub_bullets_in_checks_do_not_count_toward_the_six() -> None:
     sub = "<ul><li>a</li><li>b</li><li>c</li></ul>"
     html = f"<h2>Checks</h2><ul><li>One.{sub}</li><li>Two.</li><li>Three.</li><li>Four.</li></ul>"
     assert problems(make_doc().replace(CHECKS.encode(), html.encode()), files=FILES) == []
+
+
+def test_a_pr_that_only_removes_ui_lines_needs_no_screenshot_or_sandbox(tmp_path: Path) -> None:
+    """An unused export client of 167 lines was dropped, no screen changed, and the doc was refused for lacking
+    before-and-after screenshots and a sandbox."""
+    repo, first = make_worktree(tmp_path)
+    (repo / "web").mkdir()
+    (repo / "web" / "client.ts").write_text("".join(f"line {n}\n" for n in range(150)))
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "client", cwd=repo)
+    base = git("rev-parse", "HEAD", cwd=repo)
+    git("rm", "-q", "web/client.ts", cwd=repo)
+    git("commit", "-qm", "drop the unused client", cwd=repo)
+    page = make_doc().decode()
+
+    removed = review_doc_check.find_change_problems(page, [], repo, base, "HEAD", UI, ())
+    (repo / "web").mkdir()
+    (repo / "web" / "client.ts").write_text("one\n")
+    git("add", "-A", cwd=repo)
+    git("commit", "-qm", "a new line", cwd=repo)
+    added, _ = review_doc_check.find_change_problems(page, [], repo, base, "HEAD", UI, ())
+
+    assert removed == ([], []) and first
+    assert any("screenshot" in problem for problem in added)
