@@ -2286,11 +2286,10 @@ def _check_pre_tool_use(
     if payload.get("tool_name") == "Bash" and isinstance(command, str) and (rule := find_rule_refusal(command, config)):
         unprotected = replace(config, prod_kube_contexts=())
         session = _str(payload, "session_id") or ""
-        if (
-            config.autonomy_for("prod_writes") == "never"
-            or find_rule_refusal(command, unprotected)
-            or not find_command_waiver(conn, command, session, now_ms())
-        ):
+        if other_rule := find_rule_refusal(command, unprotected):
+            # An approval lifts only the production rule: say which other one still holds.
+            return _deny(other_rule)
+        if config.autonomy_for("prod_writes") == "never" or not find_command_waiver(conn, command, session, now_ms()):
             return _deny(rule)
         # Waived: every other check still runs, and the waiver is spent only if none refuses.
         decision = _check_pre_tool_use(conn, payload, unprotected, host_checkout, env)

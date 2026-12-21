@@ -180,6 +180,30 @@ def test_an_approved_command_runs_once_only_in_the_posting_session_and_only_with
     assert _decide(conn, DEPLOY) == "deny", "a second run"
 
 
+def test_an_approved_command_another_rule_refuses_is_told_that_rule_and_cannot_be_carded(
+    tmp_path: Path, clock: list[int], bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    """An approved card chained three kubectl writes: the hook kept answering with the production rule, which the
+    approval had lifted, and hid the chained-apply rule that still held."""
+    chained = (
+        "kubectl --context acme-prod -n shop apply -f a.yaml && kubectl --context acme-prod -n shop apply -f b.yaml"
+    )
+    conn = connect(tmp_path / "b.db")
+    item = _post(conn, chained)
+    with transaction(conn):
+        reply_on_card(conn, item, "Run it", "sam", clock[0])
+    payload: dict[str, object] = {"session_id": "conv-aide", "cwd": "/w", "tool_name": "Bash",
+                                  "tool_input": {"command": chained}}  # fmt: skip
+    told = json.loads(handle_pre_tool_use(conn, payload, PROD))["hookSpecificOutput"]["permissionDecisionReason"]
+
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    carded = bridge_env.cli("post", "decision", "Apply both?", "--body", "v2", "--command", chained, pid=team.a)
+
+    assert "runs alone, not chained" in told and "production context" not in told
+    assert carded.returncode == 2 and "no approval could run this command" in carded.stderr
+
+
 def test_an_expired_waiver_is_refused(tmp_path: Path, clock: list[int]) -> None:
     conn = connect(tmp_path / "b.db")
     item = _post(conn)
@@ -391,7 +415,7 @@ def test_a_wrapped_read_or_non_production_write_passes(tmp_path: Path, command: 
 def test_a_card_command_naming_a_context_the_kubeconfig_lacks_is_refused(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
-    """Two production cards failed when approved: their --context was a full cluster name the posting machine did not have."""
+    """Two production cards failed when approved: they named a cluster the posting machine had no context for."""
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0
     assert bridge_env.cli("handle", "aide", pid=team.b).returncode == 0

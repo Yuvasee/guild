@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 
 from bridge.asks import mark_ask_told, send_from_bridge
 from bridge.board import (
@@ -464,6 +465,10 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
                 file=sys.stderr,
             )
     if args.command:
+        from bridge.hooks import find_rule_refusal  # the hook module is large; only a card command needs it
+
+        if other_rule := find_rule_refusal(str(args.command), replace(config, prod_kube_contexts=())):
+            raise UsageError(f"no approval could run this command, since another rule refuses it: {other_rule}")
         if missing := find_unknown_kube_contexts(str(args.command)):
             raise UsageError(
                 f"the command names kubectl context {', '.join(missing)}, which this machine's kubeconfig lacks, so it "
