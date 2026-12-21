@@ -124,6 +124,8 @@ only what this PR needs, last in the doc, in this order.
 - **Rollout:** only for infra, an enabling flag or a migration. Order, rollback, what to watch.
 - **How this will be used:** for a PR that only enables something (off by default, an opt-in value, one step of
   a plan). The plan's steps marked built or not built, what switches it on, who decides, what happens if never.
+- **What history told us:** optional, a few lines, only when a file's git history changed a decision in this PR:
+  which file, which earlier commit or PR, what it changed. Leave it out when the history changed nothing.
 - **Decisions:** only an open technical choice, marked `technical`, with the options.
 
 ### Evidence marks

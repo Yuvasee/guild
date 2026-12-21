@@ -13,7 +13,7 @@ from bridge.codex import CODEX_INTERRUPT
 from bridge.command_rules import list_command_rule_globs
 from bridge.config import state_dir
 from bridge.guard import DEFAULT_TRIGGERS, PUSH_TRIGGER, convert_trigger_to_glob
-from bridge.hooks import ARTIFACT_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
+from bridge.hooks import ARTIFACT_HOOK, FILE_HISTORY_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
 from bridge.rewake_marks import WAITER_SCRIPT
 from bridge.secret_files import list_secret_dir_globs
 
@@ -123,6 +123,15 @@ def install_hooks(
         ],
     }
     hooks["PostToolUse"] = [*_groups(hooks, "PostToolUse"), artifact]
+    # Before the tool runs, so the history reaches the model before it edits; its own group, as the shell gate's globs
+    # would start Python for many plain reads.
+    history: JsonObject = {
+        "matcher": "Read|Edit|Write|MultiEdit",
+        "hooks": [
+            {"type": "command", "command": f"{shlex.quote(executable)} {FILE_HISTORY_HOOK}", "timeout": HOOK_TIMEOUT_S}
+        ],
+    }
+    hooks["PreToolUse"] = [*_groups(hooks, "PreToolUse"), history]
     if secret_dirs:
         # Its own group: the shell gate's globs would start Python for many plain reads.
         cases = "|".join(list_secret_dir_globs(secret_dirs, quote=True))

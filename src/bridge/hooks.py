@@ -200,6 +200,7 @@ HOOK_EVENTS = (
 )  # fmt: skip
 """StopFailure: Claude Code runs it instead of Stop when an API error ends the turn, as the Mac's sleep does."""
 ARTIFACT_HOOK = "ArtifactPublish"
+FILE_HISTORY_HOOK = "FileHistory"
 """A PostToolUse hook of its own for the Artifact tool, outside the hint gate, so every publish reaches /pinned."""
 _DELIVERY_EVENTS = frozenset({"SessionStart", "UserPromptSubmit", "PostToolUse", "PostToolUseFailure"})
 _TOOL_CALL_EVENTS = frozenset({"PostToolUse", "PostToolUseFailure"})
@@ -248,6 +249,8 @@ def main() -> int:
         return run_rewake()
     if event == ARTIFACT_HOOK:
         return run_artifact_hook()
+    if event == FILE_HISTORY_HOOK:
+        return run_file_history_hook()
     if event not in HOOK_EVENTS and event != CODEX_INTERRUPT:
         log_error("hook", f"unknown hook event {event!r}")
         return 0
@@ -320,6 +323,32 @@ def run_artifact_hook() -> int:
         log_error(f"hook {ARTIFACT_HOOK}", str(error))
     except Exception:
         log_error(f"hook {ARTIFACT_HOOK}", traceback.format_exc())
+    return 0
+
+
+def run_file_history_hook() -> int:
+    """Fails open and never denies: any error leaves a line in errors.log and the tool runs as it would."""
+    try:
+        payload = map_stdin_to_payload(sys.stdin.read())
+        config = load_config()
+        raw_input = payload.get("tool_input")
+        file_path = cast(dict[str, object], raw_input).get("file_path") if isinstance(raw_input, dict) else None
+        session = _str(payload, "session_id")
+        if not config.file_history_on_first_touch or not session or not isinstance(file_path, str):
+            return 0
+        from bridge.file_history import FILE_HISTORY_TOOLS, find_first_touch_history  # only this hook needs it
+
+        if payload.get("tool_name") not in FILE_HISTORY_TOOLS:
+            return 0
+        conn = connect(db_path(), HOOK_BUSY_TIMEOUT_MS)
+        try:
+            history = find_first_touch_history(conn, config, session, file_path)
+        finally:
+            conn.close()
+        if history:
+            sys.stdout.write(convert_context_to_hook_output("PreToolUse", history))
+    except Exception:
+        log_error(f"hook {FILE_HISTORY_HOOK}", traceback.format_exc())
     return 0
 
 

@@ -187,9 +187,11 @@ def test_install_hooks_puts_the_secret_directories_in_the_gates(tmp_path: Path) 
     groups = json.loads(settings.read_text())["hooks"]["PreToolUse"]
 
     assert "*vault*" in groups[0]["hooks"][0]["command"]
-    assert [g["matcher"] for g in groups][1:] == ["Read|Grep"]
+    assert [g["matcher"] for g in groups][1:] == ["Read|Edit|Write|MultiEdit", "Read|Grep"]
     install_hooks(settings, "/home/u/.local/bin/bridge-hook")
-    assert [g.get("matcher") for g in json.loads(settings.read_text())["hooks"]["PreToolUse"]][1:] == []
+    assert [g.get("matcher") for g in json.loads(settings.read_text())["hooks"]["PreToolUse"]][1:] == [
+        "Read|Edit|Write|MultiEdit"
+    ]
 
 
 @pytest.mark.parametrize(("path", "started"), [("/h/vault/k", True), ("/h/notes/.env", False)])

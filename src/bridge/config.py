@@ -217,6 +217,9 @@ class Config:
     """The dashboard's Answers shows the assistant's answers to the owner (on an ask of theirs, or in a thread they
     started) on top and folds every other post below, and the assistant's done or insight post needs --ask, --corrects
     or --fyi. Off, Answers is one list and the assistant posts as anyone does."""
+    file_history_on_first_touch: bool = False
+    """The first Read, Edit, Write or MultiEdit of a file in a session adds the file's last 8 commits to the model's
+    context (at most about 400 tokens, once per file per session). Off, a file's history is never added."""
     ask_claim_not_built: bool = False
     """`guild ask done --claim` on an ask that has refs needs a line starting "Not built:" naming what the refs
     asked for and was not built, or "Not built: none". Off, a claim needs no such line."""
@@ -568,6 +571,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         host_script_check=_bool(raw, "host_script_check", defaults.host_script_check),
         assistant_result_block=_bool(raw, "assistant_result_block", defaults.assistant_result_block),
         answers_to_you=_bool(raw, "answers_to_you", defaults.answers_to_you),
+        file_history_on_first_touch=_bool(raw, "file_history_on_first_touch", defaults.file_history_on_first_touch),
         ask_claim_not_built=_bool(raw, "ask_claim_not_built", defaults.ask_claim_not_built),
         stats_from_daily_stats=_bool(raw, "stats_from_daily_stats", defaults.stats_from_daily_stats),
         tell_repeated_errors=_bool(raw, "tell_repeated_errors", defaults.tell_repeated_errors),
