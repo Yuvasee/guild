@@ -304,7 +304,8 @@ def test_pinned_has_the_dashboards_header_and_paints_in_the_saved_theme(bridge_e
     plain = http_request(dashboard + "/pinned")
     assert guild_script is not None and guild_script.group(0) in plain, "the same first-paint script as the dashboard"
     assert 'data-bridge-added="theme"' not in plain
-    for part in ('id="brand" href="/"', 'href="/pinned" aria-current="page"', 'href="/dreams"', 'href="/stats"'):
+    pinned_link = 'href="/pinned" class="gap" aria-current="page"'
+    for part in ('id="brand" href="/"', pinned_link, 'href="/dreams"', 'href="/stats"'):
         assert part in plain, part
     assert plain.index('id="sections"') < plain.index('id="theme-switch"') < plain.index("<main>")
     assert plain.count("data-theme-choice=") == 3 and "@media (prefers-color-scheme" not in plain
@@ -314,33 +315,17 @@ def test_pinned_has_the_dashboards_header_and_paints_in_the_saved_theme(bridge_e
     assert told in http_request(dashboard + "/pinned?starred=1")
 
 
-def test_pinned_has_the_dashboards_menu_and_leads_buttons_and_shows_their_panels_from_the_dashboard(
-    bridge_env: BridgeEnv, dashboard: str
-) -> None:
+def test_pinned_has_the_dashboards_page_links_and_no_popups(bridge_env: BridgeEnv, dashboard: str) -> None:
     web = Path(serve.__file__).parent / "web"
     guild = (web / "guild.html").read_text()
     plain = http_request(dashboard + "/pinned")
-    for button in (
-        '<details id="more-sections" class="pop"><summary>Menu ▾</summary>',
-        '<details id="leads" class="pop"><summary>Leads ▾</summary>',
-    ):
-        assert button in guild and button in plain, button
-    assert (
-        plain.index('id="bar-end"')
-        < plain.index('id="more-sections"')
-        < plain.index('id="leads"')
-        < plain.index('id="theme-switch"')
-    )
-    assert '<iframe id="bar-panels" src="/#bar-panels"' in plain
-    assert '<span id="warn" class="warn" hidden></span>' in plain and '<span id="fresh"></span>' in plain
-    # Copied from the dashboard, so the buttons look the same: change both together.
-    for selector in (
-        ".pop > summary {",
-        "#bar-end > details > summary {",
-        "#bar-end > details[open] > summary {",
-        "#leads > summary .stuck",
-    ):
+    links = ["/", "/asks", "/leads", "/chat", "/spend", "/resources", "/pinned", "/dreams", "/stats"]
+    for page in (guild, plain):
+        bar = re.search(r'<nav id="sections".*?</nav>', page, re.S)
+        assert bar is not None
+        assert re.findall(r'<a href="([^"]+)"', bar.group(0)) == links
+    assert "<iframe" not in plain and 'class="pop"' not in plain and "bar-panels" not in plain
+    # Copied from the dashboard, so the links look the same: change both together.
+    for selector in ("#sections > a {", "#sections > a[aria-current] {", "#sections > a.gap {"):
         rule = next(line for line in guild.splitlines() if line.startswith(selector))
         assert rule in plain.splitlines(), selector
-    dashboard_page = http_request(dashboard + "/")
-    assert "barPanelsMode" in dashboard_page and 'location?.hash === "#bar-panels"' in dashboard_page

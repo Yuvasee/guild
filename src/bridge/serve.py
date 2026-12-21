@@ -67,6 +67,7 @@ from bridge.capacity import (
     send_tabless_host_worker_notices,
 )
 from bridge.claims import list_claims
+from bridge.codex import CodexUsage, read_codex_usage
 from bridge.colleague_comments import (
     HIMSELF,
     claim_choice,
@@ -197,6 +198,7 @@ from bridge.registry import (
     reconcile,
 )
 from bridge.remote import collect, list_remote_sessions
+from bridge.remote import collect_usage as collect_remote_usage
 from bridge.remote import store as store_remote
 from bridge.review_github import GitHubError, run_gh
 from bridge.review_merge import MergeOkRefused, record_merge_ok
@@ -266,6 +268,12 @@ from bridge.signals import SessionRefs, find_signals, map_enrichment_to_status, 
 from bridge.spend import map_file_to_spend
 from bridge.stall_guard import tell_of_stalls
 from bridge.status_watchers import alert_watchers, read_watchers
+from bridge.subscriptions import (
+    LOCAL_MACHINE,
+    map_usage_to_subscriptions,
+    probe_local_usage,
+    read_tab_names_by_session,
+)
 from bridge.tabinput import map_tree_to_pane_session, run_agterm
 from bridge.turncut import SWEEP_EVERY_S as TURN_CUT_SWEEP_EVERY_S
 from bridge.turncut import Inspected, sweep_turn_cuts
@@ -297,12 +305,19 @@ from bridge.workers import (
 
 GUILD_PAGE_VERSION = hashlib.sha256(files("bridge").joinpath("web/guild.html").read_bytes()).hexdigest()[:12]
 """Of the page this service serves: an open page that loaded another one reloads itself."""
+DASHBOARD_PAGES = {
+    "/": "main", "/guild": "main", "/asks": "asks", "/leads": "leads", "/chat": "chat", "/spend": "spend",
+    "/resources": "resources",
+}  # fmt: skip
+"""One page file serves them all: its body says which page it is, and the page shows only that page's sections."""
 RECONCILE_EVERY_S = 10
 MAINTAIN_EVERY_S = 30
 ASKS_EVERY_S = 60
 QUEUE_EVERY_S = 20
 CAPACITY_EVERY_S = 300
 QUOTA_EVERY_S = 120
+USAGE_EVERY_S = 60
+TOKENS_EVERY_S = 600
 ENRICH_EVERY_S = 60
 REMOTE_EVERY_S = 60
 SCAN_EVERY_S = 30
@@ -372,6 +387,7 @@ def serve(config: Config, port: int) -> None:
     state.start_loop("sync_issues_forever", state.sync_issues_once, ISSUE_SYNC_EVERY_S)
     if config.remotes:
         state.start_loop("collect_remotes_forever", state.collect_remotes_once, REMOTE_EVERY_S)
+    state.start_loop("collect_usage_forever", lambda: state.collect_usage_once(now_ms()), USAGE_EVERY_S)
     if config.shadow_filter:
         state.start_loop("shadow_filter_forever", state.shadow_filter_once, SHADOW_EVERY_S)
     if config.stats_from_daily_stats:
@@ -430,6 +446,8 @@ LOOP_STALL_AFTER_MIN = {
     # A round reads GitHub, Linear or a host per item, so one round itself can take minutes.
     "enrich_forever": 30,
     "collect_remotes_forever": 30,
+    # Every minute: the log alone, and a week of transcripts here and over ssh on each host every 10 min.
+    "collect_usage_forever": 30,
     "sync_issues_forever": 45,
     "check_disk_forever": 180,
     "check_quota_forever": 10,
@@ -487,6 +505,9 @@ class DashboardState:
         self._scanned_from: int | None = None
         self._activity: tuple[dict[int, SessionActivity] | None, int | None] = (None, None)
         self._disk: DiskReading | None = None
+        self._usage: dict[str, dict[str, object]] = {}
+        self._tokens_counted_at: dict[str, int] = {}
+        self._codex_usage: CodexUsage | None = None
         self._wake = WakeWatch()
         self._outages = OutageNotices()
         self._poll_spell = FailureSpell()
@@ -693,6 +714,13 @@ class DashboardState:
             guild["page_version"] = GUILD_PAGE_VERSION
             guild["disk"] = map_reading_to_dict(self._disk) if self._disk else None
             guild["spend"] = map_file_to_spend(self.config.spend_file, now_ms())
+            guild["subscriptions"] = map_usage_to_subscriptions(
+                self.config.subscriptions,
+                self._usage,
+                self._codex_usage,
+                read_tab_names_by_session(conn),
+                now_ms(),
+            )
             guild["links"] = [{"name": link.name, "url": link.url} for link in self.config.links]
             guild["agents"] = {
                 "busy": count_busy_agents(conn),
@@ -1254,6 +1282,26 @@ class DashboardState:
                 closed = close_ended_chunks(conn, self.config, now_ms())
         for chunk in closed:
             print(f"closed {chunk.lead}'s chunk '{chunk.name}': {chunk.why}", flush=True)
+
+    def collect_usage_once(self, now: int) -> None:
+        """What each machine's usage probe saw; a host that does not answer keeps its last answer until it does."""
+        usage = dict(self._usage)
+        for machine in (LOCAL_MACHINE, *(remote.name for remote in self.config.remotes)):
+            count = now - self._tokens_counted_at.get(machine, 0) >= TOKENS_EVERY_S * 1000
+            if machine == LOCAL_MACHINE:
+                answer = probe_local_usage(now, count, self.config.codex_usage_homes)
+            else:
+                remote = next(r for r in self.config.remotes if r.name == machine)
+                answer = collect_remote_usage(remote, count)
+            if answer is None:
+                continue
+            if count:
+                self._tokens_counted_at[machine] = now
+            else:
+                answer = {**{k: v for k, v in usage.get(machine, {}).items() if k.endswith("_tokens")}, **answer}
+            usage[machine] = answer
+        self._usage = usage
+        self._codex_usage = read_codex_usage([Path(home).expanduser() for home in self.config.codex_usage_homes])
 
     def collect_remotes_once(self) -> None:
         """One collection per host at a time; ssh runs outside any database transaction."""
@@ -2127,8 +2175,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
         if not self._trusted_request():
             return
-        if self.path in ("/", "/guild"):
+        if (dashboard_page := DASHBOARD_PAGES.get(self.path)) is not None:
             page = files("bridge").joinpath("web/guild.html").read_bytes()
+            page = page.replace(b"<body>", f'<body data-page="{dashboard_page}">'.encode(), 1)
             body = convert_page_to_pinpointed(convert_dashboard_to_themed(page, self.state.read_theme()))
             self._send(200, "text/html; charset=utf-8", body)
         elif self.path in ("/pinpoint.js", "/pinpoint/lib.js"):

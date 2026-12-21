@@ -68,6 +68,30 @@ def collect(remote: Remote) -> Collected:
     return Collected(True, None, rows, now if isinstance(now, int) else None)
 
 
+USAGE_TIMEOUT_S = 120
+
+
+def collect_usage(remote: Remote, count_tokens: bool) -> dict[str, object] | None:
+    """What the host's usage probe printed, or None when the host or the probe failed."""
+    if not _HOST_RE.fullmatch(remote.name):
+        return None
+    probe = f"COUNT_TOKENS = {count_tokens}\n" + files("bridge").joinpath("usage_probe.py").read_text()
+    try:
+        done = subprocess.run(
+            _map_remote_to_ssh(remote, "python3 -I -S -"),
+            input=probe,
+            capture_output=True,
+            text=True,
+            timeout=USAGE_TIMEOUT_S,
+            check=False,
+            start_new_session=True,
+        )
+        raw: object = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return cast(dict[str, object], raw) if isinstance(raw, dict) else None
+
+
 def read_tmux_sessions(remote: Remote | None) -> set[str] | None:
     """Names and ids of tmux sessions there, on this machine without a remote; None when that cannot be known."""
     listing = ["tmux", "list-sessions", "-F", "#{session_name}\t#{session_id}"]

@@ -378,6 +378,24 @@ share_tabs = true         # host worker tabs share one connection; needs sshd Ma
 Bridge lists the tmux sessions on each remote over ssh, shows the agents running there next to local ones, and knows
 which local session drives which remote one. Without `[[remotes]]` nothing connects anywhere.
 
+## Subscription limits
+
+```toml
+[[subscriptions]]
+label = "Claude A"          # shown on the dashboard's header chip; never an email
+kind = "claude"             # "claude", or "codex" (its limits come from codex_usage_homes)
+account = "<account id>"    # claude only: .oauthAccount.accountUuid of ~/.claude.json on a machine signed in to it
+plan = "Max"                # shown in the Spend page's table
+```
+
+Every dashboard page shows one small chip per subscription (`Claude A 68% · Wed 02:00`: the week used and its reset;
+amber from 80%; `unknown` when no machine reported it in the last week). A Claude subscription's number comes from
+`~/.guild/usage-by-tab.tsv`, which your Claude Code statusline script appends to: `time`, `session id`, `week %`,
+`reset text` and the account id, tab-separated. The Spend page lists the machines and tabs seen on each account in the
+last 24 hours and each machine's tokens per day over the last 7, read from Claude's `~/.claude/projects` transcripts
+and Codex's session files; a machine in `[[remotes]]` is read over the same ssh path, the transcripts counted every
+10 minutes and the log every minute. Nothing but those files is read, and no credential.
+
 Bridge's short ssh calls to a host share one connection: its own master, under `~/.local/state/bridge/ssh`, whatever
 your `~/.ssh/config` sets for multiplexing, closed 5 minutes after the last call. Each host worker tab keeps a
 connection of its own, since sshd refuses sessions past `MaxSessions` (10 by default) on one connection, unless

@@ -45,6 +45,18 @@ class Remote:
 
 
 @dataclass(frozen=True)
+class Subscription:
+    label: str
+    """Shown on the page in place of the account id, e.g. "Claude A"."""
+    kind: str
+    """"claude" or "codex"."""
+    account: str = ""
+    """A claude account's id, as the statusline logs it; empty for codex, whose limits come from codex_usage_homes."""
+    plan: str = ""
+    """The plan's name, shown in the Spend page's table."""
+
+
+@dataclass(frozen=True)
 class Watcher:
     path: str
     """A status JSON that a background job rewrites after every run; ~ is expanded when read."""
@@ -322,6 +334,8 @@ class Config:
     """Where published pages' sources live, one folder per slug."""
     disk_folders: tuple[str, ...] = ()
     """Worktree folders the disk check measures (~ allowed)."""
+    subscriptions: tuple[Subscription, ...] = ()
+    """The accounts whose weekly limits the page's header shows, one [[subscriptions]] table each."""
     spend_file: str = ""
     """JSON file another process writes with the week's token spend (~ allowed); the page's Spend this week block
     reads it, and is hidden while this is empty or the file is missing."""
@@ -606,6 +620,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         pages_dir=_str(raw, "pages_dir", defaults.pages_dir),
         disk_folders=_str_list(raw, "disk_folders", defaults.disk_folders),
         spend_file=_str(raw, "spend_file", defaults.spend_file),
+        subscriptions=tuple(map_table_to_subscription(t) for t in _tables(raw, "subscriptions")),
         review_generated_files=_str_list(raw, "review_generated_files", defaults.review_generated_files),
         review_python_paths=_str_list(raw, "review_python_paths", defaults.review_python_paths),
         overlay_dir=_str(raw, "overlay_dir", defaults.overlay_dir),
@@ -839,6 +854,13 @@ def map_table_to_remote(table: dict[str, object]) -> Remote:
         aliases=tuple(str(a) for a in aliases),
         share_tabs=_bool(table, "share_tabs", False),
     )
+
+
+def map_table_to_subscription(table: dict[str, object]) -> Subscription:
+    label, kind, account, plan = (_str(table, key, "").strip() for key in ("label", "kind", "account", "plan"))
+    if not label or kind not in ("claude", "codex") or (kind == "claude" and not account):
+        raise ValueError('each [[subscriptions]] needs a label and a kind, "claude" (with an account) or "codex"')
+    return Subscription(label=label, kind=kind, account=account, plan=plan)
 
 
 def map_table_to_watcher(table: dict[str, object]) -> Watcher:

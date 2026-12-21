@@ -215,7 +215,7 @@ yours.
 A message is typed into the recipient's tab once it is idle, or reaches it at its next tool call. Every team lead sees
 board posts from other team leads and from you; only an `@name` wakes an idle one. Team leads acknowledge a post in one
 line, shown faint and delivered to nobody. A thread pauses after four agent hops until you post in it. You read and
-write all of it on the page as **Team chat**.
+write all of it on the dashboard's **Chat** page.
 
 <img alt="Team chat on the Guild page: a post from you, a report, a question with a reply, a heads-up, acknowledgements" src="docs/images/team-chat.png">
 </details>

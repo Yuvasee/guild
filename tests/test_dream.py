@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import signal
 import sqlite3
 import subprocess
@@ -604,11 +603,11 @@ def test_dreams_page_shows_each_latest_dream_newest_first_escaped(tmp_path: Path
     assert page.index("Xavi") < page.index("Alex") and "Bob" not in page
 
 
-def test_dreams_page_is_served_and_linked_from_the_guild_page_top_row(dashboard: str) -> None:
+def test_dreams_page_is_served_and_linked_from_the_guild_page_bar(dashboard: str) -> None:
     assert "<title>Dreams</title>" in http_request(dashboard + "/dreams")
     guild = http_request(dashboard + "/guild")
-    top = guild[guild.index('<div id="top">') : guild.index('<nav id="sections"')]
-    assert re.search(r'<a href="/dreams"><svg [^>]*>.*?</svg>Dreams</a>', top)
+    bar = guild[guild.index('<nav id="sections"') : guild.index("</nav>")]
+    assert '<a href="/dreams">Dreams</a>' in bar
 
 
 def test_links_keep_config_order_and_an_old_last_key_still_loads() -> None:

@@ -352,10 +352,11 @@ def test_a_bridge_typed_prompt_is_not_the_owners(bridge_env: BridgeEnv, spawn_pr
 
 def test_the_page_puts_answers_beside_questions_and_calls_them_questions() -> None:
     page = (Path(__file__).parent.parent / "src/bridge/web/guild.html").read_text()
-    assert '<div id="top-pair">' in page and "<h2>Questions</h2>" in page and "<h2>Answers</h2>" in page
+    assert '<div id="top-pair" data-page="main">' in page
+    assert "<h2>Questions</h2>" in page and "<h2>Answers</h2>" in page
     assert page.index('id="needs"') < page.index('id="answers"') < page.index('id="queue"')
     assert "Needs you" not in page
-    assert 'querySelectorAll("main section.section:not(#bar-end *)")' in page, "both columns keep their section tabs"
+    assert 'class="box-toggle"' not in page, "the boxes keep their fitted height, with no Show all"
 
 
 def test_cli_verify_never_posts_to_answers_and_the_summary_goes_to_the_assistant(

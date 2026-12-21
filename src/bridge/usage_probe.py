@@ -1,0 +1,148 @@
+# pyright: basic
+"""Reads what one machine knows of its subscriptions: standard library only, so a worker host runs it as
+`python3 -I -S -` over ssh and the Mac imports it. Prints one JSON line when run.
+
+Reads only the statusline's usage log, Claude's project transcripts and Codex's session files: no credentials.
+"""
+
+import glob
+import json
+import os
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+
+DAYS = 7
+SEEN_WINDOW_MS = 24 * 3_600_000
+LOG_TAIL_BYTES = 8 * 1024 * 1024
+USAGE_LOG = "~/.guild/usage-by-tab.tsv"
+CLAUDE_PROJECTS = "~/.claude/projects"
+CODEX_HOMES = ("~/.codex",)
+
+
+def parse_usage_log(text: str, now_ms: int) -> list[dict[str, object]]:
+    """Rows of the last 24 h from the statusline's log: time, session id, week %, reset, and an account id on newer
+    lines. An older line has no account column, so its account is empty."""
+    rows = []
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        try:
+            at_ms = int(datetime.fromisoformat(parts[0].replace("Z", "+00:00")).timestamp() * 1000)
+            week_pct = float(parts[2])
+        except ValueError:
+            continue
+        if now_ms - at_ms > SEEN_WINDOW_MS:
+            continue
+        rows.append(
+            {
+                "at": at_ms,
+                "session": parts[1],
+                "week_pct": week_pct,
+                "reset": parts[3],
+                "account": parts[4].strip() if len(parts) > 4 else "",
+            }
+        )
+    return rows
+
+
+def read_usage_log(path: str, now_ms: int) -> list[dict[str, object]]:
+    path = os.path.expanduser(path)
+    try:
+        with open(path, "rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - LOG_TAIL_BYTES))
+            tail = f.read().decode("utf-8", errors="ignore")
+    except OSError:
+        return []
+    # A tail cut starts mid-line; that line fails to parse and is skipped.
+    return parse_usage_log(tail, now_ms)
+
+
+def _day(moment):
+    return moment.astimezone(UTC).strftime("%Y-%m-%d")
+
+
+def count_claude_tokens(root: str, now_ms: int) -> dict[str, dict[str, int]]:
+    """Tokens per UTC day over the last DAYS days from assistant `usage`, each message once: a transcript repeats the
+    message when a session resumes or forks, so it is keyed by message id and request id."""
+    since = datetime.fromtimestamp(now_ms / 1000, UTC) - timedelta(days=DAYS)
+    seen = set()
+    by_day = {}
+    for path in glob.glob(os.path.join(os.path.expanduser(root), "**", "*.jsonl"), recursive=True):
+        try:
+            if datetime.fromtimestamp(os.path.getmtime(path), UTC) < since:
+                continue
+            with open(path, errors="ignore") as f:
+                for line in f:
+                    if '"usage"' not in line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                        message = row.get("message") or {}
+                        usage = message.get("usage")
+                        when = datetime.fromisoformat(str(row.get("timestamp")).replace("Z", "+00:00"))
+                    except (ValueError, AttributeError):
+                        continue
+                    if not isinstance(usage, dict) or when < since:
+                        continue
+                    key = (message.get("id"), row.get("requestId"))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    total = by_day.setdefault(_day(when), {"input": 0, "output": 0, "cache_write": 0, "cache_read": 0})
+                    total["input"] += usage.get("input_tokens") or 0
+                    total["output"] += usage.get("output_tokens") or 0
+                    total["cache_write"] += usage.get("cache_creation_input_tokens") or 0
+                    total["cache_read"] += usage.get("cache_read_input_tokens") or 0
+        except OSError:
+            continue
+    return by_day
+
+
+def count_codex_tokens(homes: tuple[str, ...] | list[str], now_ms: int) -> dict[str, int] | None:
+    """Tokens per UTC day from Codex session files, or None when no file carries a count. A file keeps a running total,
+    so a day gets the growth of that total, and an event repeated in a file adds nothing."""
+    since = datetime.fromtimestamp(now_ms / 1000, UTC) - timedelta(days=DAYS)
+    by_day = {}
+    found = False
+    for home in homes:
+        for path in glob.glob(os.path.join(os.path.expanduser(home), "sessions", "*", "*", "*", "rollout-*.jsonl")):
+            try:
+                if datetime.fromtimestamp(os.path.getmtime(path), UTC) < since:
+                    continue
+                before = 0
+                with open(path, errors="ignore") as f:
+                    for line in f:
+                        if '"token_count"' not in line:
+                            continue
+                        try:
+                            event = json.loads(line)
+                            total = event["payload"]["info"]["total_token_usage"]["total_tokens"]
+                            when = datetime.fromisoformat(str(event["timestamp"]).replace("Z", "+00:00"))
+                        except (ValueError, KeyError, TypeError):
+                            continue
+                        found = True
+                        if total > before and when >= since:
+                            by_day[_day(when)] = by_day.get(_day(when), 0) + total - before
+                        before = max(before, total)
+            except OSError:
+                continue
+    return by_day if found else None
+
+
+def collect_usage(
+    now_ms: int, count_tokens: bool = True, usage_log: str = USAGE_LOG, codex_homes: tuple[str, ...] = CODEX_HOMES
+) -> dict[str, object]:
+    """The token counts take seconds of reading, so a caller that has recent ones asks for the log alone."""
+    usage = {"now": now_ms, "log": read_usage_log(usage_log, now_ms)}
+    if count_tokens:
+        usage["claude_tokens"] = count_claude_tokens(CLAUDE_PROJECTS, now_ms)
+        usage["codex_tokens"] = count_codex_tokens(codex_homes, now_ms)
+    return usage
+
+
+if __name__ == "__main__":
+    # A host runs this from stdin with a line `COUNT_TOKENS = False` put before it when it need not count tokens.
+    sys.stdout.write(json.dumps(collect_usage(int(time.time() * 1000), globals().get("COUNT_TOKENS", True))))
