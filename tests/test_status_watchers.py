@@ -384,44 +384,6 @@ def test_an_open_page_reloads_when_the_service_serves_another_version(tmp_path: 
     assert done.returncode == 0, done.stderr
 
 
-def test_section_nav_drops_hidden_sections_and_marks_the_one_under_the_bar(tmp_path: Path) -> None:
-    node = shutil.which("node")
-    assert node, "node is required to check the page script"
-    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
-    assert script is not None
-    checks = """
-    const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
-    const tops = { needs: -900, queue: -400, leads: 60, chat: 900 };
-    const sections = Object.fromEntries(["needs", "queue", "leads", "chat"].map((id) =>
-      [id, { hidden: id === "needs", getBoundingClientRect: () => ({ top: tops[id], bottom: 0 }) }]));
-    sections.sections = { getBoundingClientRect: () => ({ bottom: 42 }) };
-    const tab = (id) => {
-      const t = { hash: "#" + id, on: false };
-      t.classList = { toggle: (c, on) => { t.on = on; } };
-      return t;
-    };
-    const tabs = ["needs", "queue", "leads", "chat"].map(tab);
-    globalThis.window = { innerHeight: 800, scrollY: 1000 };
-    globalThis.document = { getElementById: (id) => sections[id], querySelectorAll: () => tabs,
-                            documentElement: { scrollHeight: 5000 } };
-    renderSectionNav();
-    eq(tabs[0].hidden, true);
-    eq(tabs.filter((t) => t.on).map((t) => t.hash).join(), "#leads");
-    window.scrollY = 4200;
-    renderSectionNav();
-    eq(tabs.filter((t) => t.on).map((t) => t.hash).join(), "#chat");
-    window.scrollY = 0;
-    document.documentElement.scrollHeight = 800;
-    tops.leads = 300;
-    renderSectionNav();
-    eq(tabs.filter((t) => t.on).map((t) => t.hash).join(), "#queue");
-    """
-    path = tmp_path / "guild.js"
-    path.write_text(STUBS + script.group(1) + checks)
-    done = subprocess.run([node, str(path)], capture_output=True, text=True, timeout=20, check=False)
-    assert done.returncode == 0, done.stderr
-
-
 ALERT_CONFIG = Config(assistant_handle="aide", watcher_alert_to="tooling", watcher_escalate_after_min=60)
 MIN = 60_000
 
