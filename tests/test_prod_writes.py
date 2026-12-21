@@ -388,6 +388,23 @@ def test_a_wrapped_read_or_non_production_write_passes(tmp_path: Path, command: 
     assert _decide(connect(tmp_path / "b.db"), command) == "allow"
 
 
+def test_a_card_command_naming_a_context_the_kubeconfig_lacks_is_refused(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    """Two production cards failed when approved: their --context was a full cluster name the posting machine did not have."""
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    assert bridge_env.cli("handle", "aide", pid=team.b).returncode == 0
+    wrong = "kubectl --context cluster/acme-prod -n shop rollout restart deploy/web"
+    right = wrong.replace("cluster/", "")
+    refused = bridge_env.cli("post", "decision", "Restart web?", "--body", "v2", "--command", wrong, pid=team.a)
+    known = bridge_env.cli("post", "decision", "Restart web?", "--body", "v2", "--command", right, pid=team.a)
+
+    assert refused.returncode == 2 and "cluster/acme-prod" in refused.stderr
+    assert "kubeconfig lacks" in refused.stderr
+    assert known.returncode == 0, known.stderr
+
+
 def test_a_command_drafted_by_a_lead_and_carded_by_the_assistant_runs_only_in_the_leads_session(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, clock: list[int]
 ) -> None:

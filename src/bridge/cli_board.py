@@ -1,6 +1,8 @@
 import argparse
 import re
+import shutil
 import sqlite3
+import subprocess
 import sys
 from collections.abc import Sequence
 
@@ -247,6 +249,24 @@ def read_dash_text(text: str) -> str:
     return body
 
 
+_KUBE_CONTEXT_RE = re.compile(r"""--(?:kube-)?context[= ]+['"]?([^\s'"$]+)""")
+
+
+def find_unknown_kube_contexts(command: str) -> list[str]:
+    """The --context names a card's command gives that the local kubeconfig lacks; none when kubectl is missing."""
+    named = list(dict.fromkeys(_KUBE_CONTEXT_RE.findall(command)))
+    if not named or shutil.which("kubectl") is None:
+        return []
+    try:
+        listed = subprocess.run(
+            ["kubectl", "config", "get-contexts", "-o", "name"], capture_output=True, text=True, timeout=10, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    known = set(listed.stdout.split())
+    return [name for name in named if name not in known] if listed.returncode == 0 else []
+
+
 def cmd_send(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     reject_outside_guild(conn, config)
     args.text = read_dash_text(str(args.text))
@@ -444,6 +464,11 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
                 file=sys.stderr,
             )
     if args.command:
+        if missing := find_unknown_kube_contexts(str(args.command)):
+            raise UsageError(
+                f"the command names kubectl context {', '.join(missing)}, which this machine's kubeconfig lacks, so it "
+                "would fail when approved; use a name from `kubectl config get-contexts -o name`"
+            )
         if args.option and [o.strip() for o in args.option] != list(COMMAND_OPTIONS):
             raise UsageError(f"a post with --command has the options {' and '.join(COMMAND_OPTIONS)}; drop --option")
         args.option = list(COMMAND_OPTIONS)

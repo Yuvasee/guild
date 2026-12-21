@@ -364,6 +364,9 @@ def bridge_env(tmp_path: Path) -> BridgeEnv:
     for name in ("du", "docker"):
         (stub_bin / name).write_text("#!/bin/sh\nexit 1\n")
         (stub_bin / name).chmod(0o755)
+    # A card's --command is checked against the kubeconfig's contexts; the tests' clusters are these.
+    (stub_bin / "kubectl").write_text("#!/bin/sh\nprintf 'acme-prod\\nacme-test\\n'\n")
+    (stub_bin / "kubectl").chmod(0o755)
     config = tmp_path / "config.toml"
     # Each message wakes its tab at once, as before batching; the batch tests set their own.
     config.write_text(
