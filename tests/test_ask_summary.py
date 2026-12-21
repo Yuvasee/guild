@@ -125,3 +125,24 @@ def test_a_lead_records_an_ask_only_with_a_summary_and_can_fix_it_later(
     assert "Make the weekly export finish" in listed.stdout and "Fix the export" not in listed.stdout
     with bridge_env.connect() as db:
         assert get_ask(db, 1).summary == "Make the weekly export finish"
+
+
+def test_an_ask_naming_a_queued_pr_without_a_ref_is_told_to_add_one(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    """A rework ask recorded with the PR only in its words left the PR in the owner's Open block."""
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    write_assistant(bridge_env, "old-b")
+    conn = bridge_env.connect()
+    with conn:
+        queue_pr(conn, "Acme/Web", 12, None)
+
+    def add(*extra: str) -> str:
+        done = team.guild("ask", "add", "alex", "--words", "cut #12 down", "--summary", "#12: cut", "--again", *extra,
+                          pid=team.b)  # fmt: skip
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    assert "rework? add --ref https://github.com/Acme/Web/pull/12" in add()
+    assert "rework?" not in add("--ref", "https://github.com/Acme/Web/pull/12")

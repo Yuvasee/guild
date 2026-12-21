@@ -213,7 +213,19 @@ def cmd_ask_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Conf
             )
         ask = add_ask(conn, owner, me.handle, words, source, refs, now_ms(), bool(args.question), args.summary)
     print(f"#{ask.id} open, owner {ask.owner}")
+    if not refs:
+        for url in list_queued_pr_urls(conn, config, " ".join(filter(None, [words, args.summary]))):
+            print(f"rework? add --ref {url} (guild ask note {ask.id} --ref …) so it leaves Open")
     return 0
+
+
+def list_queued_pr_urls(conn: sqlite3.Connection, config: Config, text: str) -> list[str]:
+    """The URLs of PRs open in the owner's review queue that the text names."""
+    urls = {
+        str(r["ref"]).lower(): str(r["url"])
+        for r in conn.execute("SELECT ref, url FROM review_prs WHERE closed_at IS NULL")
+    }
+    return [urls[ref] for ref in sorted(find_named_prs(text, list(urls), config.review_org)) if ref in urls]
 
 
 def cmd_ask_list(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
