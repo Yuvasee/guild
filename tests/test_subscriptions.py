@@ -1,3 +1,4 @@
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,7 +8,14 @@ import pytest
 
 from bridge import serve
 from bridge.codex import CodexUsage
-from bridge.config import Config, Remote, Subscription, map_table_to_subscription
+from bridge.config import (
+    Config,
+    Remote,
+    Subscription,
+    UsageHost,
+    map_table_to_subscription,
+    map_table_to_usage_host,
+)
 from bridge.subscriptions import map_usage_to_subscriptions
 
 NOW = int(datetime(2026, 12, 10, 12, 0, tzinfo=UTC).timestamp() * 1000)
@@ -142,3 +150,80 @@ def test_a_usage_round_counts_tokens_every_ten_minutes_and_a_silent_host_keeps_i
         ("devbox", True),
     ]
     assert state._usage["devbox"] == {"log": [], "claude_tokens": {"d": 2}}  # pyright: ignore[reportPrivateUsage]
+
+
+REVIEWBOX = UsageHost(name="reviewbox", ssh="reviewbox-ssm", label="reviewbox (PR reviews)", status_file="")
+
+
+def write_watch(path: Path, status: str, summary: str, minutes_ago: int) -> None:
+    ran = datetime.fromtimestamp(NOW / 1000 - minutes_ago * 60, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path.write_text(
+        json.dumps(
+            {"name": "Reviewbox", "last_run_utc": ran, "status": status, "summary": summary, "stale_after_min": 25}
+        )
+    )
+
+
+def reviewbox_item(tmp_path: Path, status: str, summary: str, minutes_ago: int = 5) -> dict[str, object]:
+    watch = tmp_path / "watch.json"
+    write_watch(watch, status, summary, minutes_ago)
+    host = UsageHost(REVIEWBOX.name, REVIEWBOX.ssh, REVIEWBOX.label, str(watch))
+    return cast(list[dict[str, object]], map_usage_to_subscriptions((), {}, None, {}, NOW, (host,))["items"])[0]
+
+
+def test_a_usage_host_row_has_an_unknown_week_and_its_status_files_summary_and_time(tmp_path: Path) -> None:
+    summary = "Claude weekly limits on reviewbox used up: reviews run on Codex"
+
+    item = reviewbox_item(tmp_path, "failed", summary)
+
+    assert (item["label"], item["kind"], item["week_pct"], item["resets"]) == (
+        "reviewbox (PR reviews)",
+        "host",
+        None,
+        None,
+    )
+    assert item["status"] == summary
+    assert item["last_seen"] == NOW - 5 * 60_000
+    assert item["limit_reached"] is True
+    assert item["chip"] == "reviewbox limit reached"
+
+
+def test_a_usage_host_that_is_fine_or_whose_file_is_old_raises_no_limit_chip(tmp_path: Path) -> None:
+    fine = reviewbox_item(tmp_path, "ok", "Reviews run on Claude")
+    old = reviewbox_item(tmp_path, "failed", "Claude weekly limits on reviewbox used up", minutes_ago=90)
+
+    assert fine["limit_reached"] is False and fine["status"] == "Reviews run on Claude"
+    assert old["limit_reached"] is False
+
+
+def test_a_usage_host_without_a_status_file_has_no_subscription_row() -> None:
+    assert map_usage_to_subscriptions((), {}, None, {}, NOW, (REVIEWBOX,))["items"] == []
+
+
+def test_a_usage_host_needs_a_name_and_an_ssh_host_and_is_read_as_a_machine_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ValueError, match="usage_hosts"):
+        map_table_to_usage_host({"name": "x"})
+    assert map_table_to_usage_host(
+        {"name": "reviewbox", "ssh": "reviewbox-ssm", "label": "L", "status_file": "~/w.json"}
+    ) == UsageHost("reviewbox", "reviewbox-ssm", "L", "~/w.json")
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(tmp_path))
+    asked: list[tuple[str, str]] = []
+
+    def host(remote: Remote, count_tokens: bool) -> dict[str, object]:
+        asked.append((remote.name, remote.ssh))
+        return {"log": [], "claude_tokens": {}}
+
+    def local(count_tokens: bool, homes: Sequence[str]) -> dict[str, object]:
+        return {"log": []}
+
+    monkeypatch.setattr(serve, "collect_local_usage", local)
+    monkeypatch.setattr(serve, "collect_remote_usage", host)
+    state = serve.DashboardState(Config(usage_hosts=(UsageHost("reviewbox", "reviewbox-ssm"),)))
+
+    state.collect_usage_once(1_000_000_000)
+
+    assert asked == [("reviewbox", "reviewbox-ssm")]
+    assert "reviewbox" in state._usage  # pyright: ignore[reportPrivateUsage]
+    assert Config(usage_hosts=(UsageHost("reviewbox", "reviewbox-ssm"),)).remotes == ()

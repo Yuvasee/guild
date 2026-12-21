@@ -78,7 +78,7 @@ from bridge.colleague_comments import (
     settle_unfinished_choices,
 )
 from bridge.compaction import give_up_driving, map_screen_to_draft
-from bridge.config import Config, config_path, db_path, load_config, state_dir
+from bridge.config import Config, Remote, config_path, db_path, load_config, state_dir
 from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_screen, record_context_screens
 from bridge.db import CLI_LOCK_WAIT_MS, connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
@@ -719,6 +719,7 @@ class DashboardState:
                 self._codex_usage,
                 read_tab_names_by_session(conn),
                 now_ms(),
+                self.config.usage_hosts,
             )
             guild["links"] = [{"name": link.name, "url": link.url} for link in self.config.links]
             guild["agents"] = {
@@ -1285,13 +1286,13 @@ class DashboardState:
     def collect_usage_once(self, now: int) -> None:
         """What each machine's usage probe saw; a host that does not answer keeps its last answer until it does."""
         usage = dict(self._usage)
-        for machine in (LOCAL_MACHINE, *(remote.name for remote in self.config.remotes)):
+        probed = {r.name: r for r in (*self.config.remotes, *(Remote(h.name, h.ssh) for h in self.config.usage_hosts))}
+        for machine in (LOCAL_MACHINE, *probed):
             count = now - self._tokens_counted_at.get(machine, 0) >= TOKENS_EVERY_S * 1000
             if machine == LOCAL_MACHINE:
                 answer = collect_local_usage(count, self.config.codex_usage_homes)
             else:
-                remote = next(r for r in self.config.remotes if r.name == machine)
-                answer = collect_remote_usage(remote, count)
+                answer = collect_remote_usage(probed[machine], count)
             if answer is None:
                 continue
             if count:

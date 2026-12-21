@@ -1,7 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import cast
 
 from conftest import http_request
 
@@ -38,9 +37,7 @@ def test_a_fresh_file_gives_each_account_lead_harness_and_other(tmp_path: Path) 
     spend = map_file_to_spend(str(tmp_path / "spend.json"), ms(now))
 
     assert spend is not None
-    accounts = cast(list[dict[str, object]], spend["accounts"])
-    assert [(a["id"], a["active"], a["weekly_pct"]) for a in accounts] == [("A", True, 89.0), ("B", False, 0.0)]
-    assert accounts[0]["resets_at"] == ms(datetime(2026, 12, 2, tzinfo=UTC))
+    assert "accounts" not in spend
     assert spend["rows"] == [{"name": "alex", "share": 0.103, "est_pct": 9.3}]
     assert spend["harness"] == {"name": "harness", "share": 0.147, "est_pct": 13.4}
     assert spend["other"] == {"name": "other", "share": 0.021, "est_pct": 2.0}
@@ -69,7 +66,7 @@ def test_the_guild_api_has_no_block_without_a_spend_file(dashboard: str) -> None
     assert json.loads(http_request(dashboard + "/api/guild"))["spend"] is None
 
 
-def test_an_unknown_weekly_pct_stays_unknown_and_only_web_links_are_kept(tmp_path: Path) -> None:
+def test_only_web_links_are_kept_and_the_files_accounts_are_not_passed_on(tmp_path: Path) -> None:
     path = tmp_path / "spend.json"
     now = 1_800_000_000_000
     made = datetime.fromtimestamp(now / 1000, UTC).isoformat()
@@ -78,7 +75,7 @@ def test_an_unknown_weekly_pct_stays_unknown_and_only_web_links_are_kept(tmp_pat
     )
     spend = map_file_to_spend(str(path), now)
     assert spend is not None
-    assert spend["accounts"] == [{"id": "B", "active": False, "weekly_pct": None, "resets_at": None}]
+    assert "accounts" not in spend
     assert spend["page"] == ""
 
 

@@ -48,15 +48,6 @@ def map_file_to_spend(path: str, now: int) -> dict[str, object] | None:
         return {"stale_hours": (now - made) // 3_600_000}
     page = raw.get("page")
     return {
-        "accounts": [
-            {
-                "id": str(a.get("id", "")),
-                "active": a.get("active") is True,
-                "weekly_pct": _number(a.get("weekly_pct")) if a.get("weekly_pct") is not None else None,
-                "resets_at": _ms(a.get("resets_at")),
-            }
-            for a in _rows(raw.get("accounts"))
-        ],
         "rows": [_map_share_row(str(lead.get("lead", "")), lead) for lead in _rows(raw.get("leads"))],
         "harness": _map_share_row("harness", raw.get("harness")),
         "other": _map_share_row("other", raw.get("other")),

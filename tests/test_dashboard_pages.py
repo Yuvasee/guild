@@ -71,7 +71,8 @@ def test_main_has_questions_answers_and_prs_with_no_asks_popups_or_show_all() ->
     assert not {"more-sections", "box-toggle"} & set(outline.ids)
     html = PAGE.read_text()
     assert "box-toggle" not in html and ">Show all</button>" not in html
-    assert 'class="pop"' not in html.replace('<details id="links" class="pop" hidden>', "")
+    assert "pop" not in re.findall(r"<details[^>]*class=\"([^\"]*)\"", html)
+    assert 'el("details", "pop")' not in html and "closePops" not in html and "details.pop" not in html
     assert "Team chat" not in html and "Hotspots</button>" not in html
 
 
@@ -119,6 +120,18 @@ const chips = document.getElementById("limits").children;
 const shown = "Claude A 68% · Wed 02:00|Claude B 91% · Wed 02:00|Claude A unknown";
 eq(chips.map((chip) => chip.textContent).join("|"), shown);
 eq(chips.map((chip) => chip.className).join("|"), "limit|limit high|limit");
+const reviewbox = {
+  label: "reviewbox (PR reviews)", kind: "host", week_pct: null, resets: null, machines: [],
+  chip: "reviewbox limit reached", status: "Claude weekly limits on reviewbox used up",
+};
+state.subscriptions = { items: [claude, { ...reviewbox, limit_reached: false }], days: [], tokens: [] };
+renderLimits();
+eq(document.getElementById("limits").children.map((chip) => chip.textContent).join("|"), "Claude A 68% · Wed 02:00");
+state.subscriptions = { items: [claude, { ...reviewbox, limit_reached: true }], days: [], tokens: [] };
+renderLimits();
+const reached = document.getElementById("limits").children;
+eq(reached.map((chip) => chip.textContent).join("|"), "Claude A 68% · Wed 02:00|reviewbox limit reached");
+eq(reached[1].title, "Claude weekly limits on reviewbox used up");
 eq(formatTokens(null), "unknown");
 eq(formatTokens(1_480_000_000), "1.48B");
 eq(formatTokens(2_500_000), "2.5M");
@@ -158,3 +171,30 @@ def test_limit_chips_say_the_percent_and_reset_or_unknown_and_turn_amber_from_80
         ]
     )
     assert "checks done" in run_page_script(tmp_path, before, CHIP_CHECKS)
+
+
+def test_a_questions_or_answers_side_with_nothing_to_show_gives_the_other_the_full_row() -> None:
+    html = PAGE.read_text()
+
+    assert (
+        "#top-pair > #needs:has(+ #answers[hidden]), #top-pair > #needs[hidden] + #answers { grid-column: 1 / -1; }"
+        in html
+    )
+
+
+def test_the_spend_block_prints_no_account_lines_only_each_leads_share() -> None:
+    html = PAGE.read_text()
+    start = html.index("function renderSpend()")
+    spend_script = html[start : html.index("const WEEKDAY_NAMES")]
+
+    assert "spend.accounts" not in spend_script and "not active" not in spend_script
+    assert "each lead's share of this week's tokens" in html
+    assert 'if (spend.page) box.append(linkTo(spend.page, "Details"))' in spend_script
+
+
+def test_the_asks_table_stacks_each_ask_under_560_px() -> None:
+    html = PAGE.read_text()
+    phone = html[html.index("@media (max-width: 560px)") :]
+
+    assert ".asktable thead, .asktable .ask > tr.row > td.col-updated { display: none; }" in phone
+    assert ".asktable .ask > tr.row { display: flex; flex-wrap: wrap;" in phone

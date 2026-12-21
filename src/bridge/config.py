@@ -57,6 +57,18 @@ class Subscription:
 
 
 @dataclass(frozen=True)
+class UsageHost:
+    name: str
+    """Shown as the machine in the Spend page's token table."""
+    ssh: str
+    label: str = ""
+    """With status_file: the host's row in the Subscriptions table, e.g. "reviewbox (PR reviews)"."""
+    status_file: str = ""
+    """A watcher status file (~ allowed) on this machine: the row shows its summary and time, and the header a
+    chip while the summary says the limits are used up."""
+
+
+@dataclass(frozen=True)
 class Watcher:
     path: str
     """A status JSON that a background job rewrites after every run; ~ is expanded when read."""
@@ -336,6 +348,8 @@ class Config:
     """Worktree folders the disk check measures (~ allowed)."""
     subscriptions: tuple[Subscription, ...] = ()
     """The accounts whose weekly limits the page's header shows, one [[subscriptions]] table each."""
+    usage_hosts: tuple[UsageHost, ...] = ()
+    """Machines read over ssh only for their token counts, one [[usage_hosts]] table each; nothing else runs there."""
     spend_file: str = ""
     """JSON file another process writes with the week's token spend (~ allowed); the page's Spend this week block
     reads it, and is hidden while this is empty or the file is missing."""
@@ -621,6 +635,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         disk_folders=_str_list(raw, "disk_folders", defaults.disk_folders),
         spend_file=_str(raw, "spend_file", defaults.spend_file),
         subscriptions=tuple(map_table_to_subscription(t) for t in _tables(raw, "subscriptions")),
+        usage_hosts=tuple(map_table_to_usage_host(t) for t in _tables(raw, "usage_hosts")),
         review_generated_files=_str_list(raw, "review_generated_files", defaults.review_generated_files),
         review_python_paths=_str_list(raw, "review_python_paths", defaults.review_python_paths),
         overlay_dir=_str(raw, "overlay_dir", defaults.overlay_dir),
@@ -861,6 +876,13 @@ def map_table_to_subscription(table: dict[str, object]) -> Subscription:
     if not label or kind not in ("claude", "codex") or (kind == "claude" and not account):
         raise ValueError('each [[subscriptions]] needs a label and a kind, "claude" (with an account) or "codex"')
     return Subscription(label=label, kind=kind, account=account, plan=plan)
+
+
+def map_table_to_usage_host(table: dict[str, object]) -> UsageHost:
+    name, ssh, label, status_file = (_str(table, key, "").strip() for key in ("name", "ssh", "label", "status_file"))
+    if not name or not ssh:
+        raise ValueError("each [[usage_hosts]] needs a name and an ssh host")
+    return UsageHost(name=name, ssh=ssh, label=label, status_file=status_file)
 
 
 def map_table_to_watcher(table: dict[str, object]) -> Watcher:

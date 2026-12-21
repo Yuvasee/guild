@@ -393,8 +393,19 @@ amber from 80%; `unknown` when no machine reported it in the last week). A Claud
 `~/.guild/usage-by-tab.tsv`, which your Claude Code statusline script appends to: `time`, `session id`, `week %`,
 `reset text` and the account id, tab-separated. The Spend page lists the machines and tabs seen on each account in the
 last 24 hours and each machine's tokens per day over the last 7, read from Claude's `~/.claude/projects` transcripts
-and Codex's session files; a machine in `[[remotes]]` is read over the same ssh path, the transcripts counted every
+and Codex's session files; a machine in `[[remotes]]` or `[[usage_hosts]]` is read over the same ssh path, the transcripts counted every
 10 minutes and the log every minute. Nothing but those files is read, and no credential.
+
+```toml
+[[usage_hosts]]                 # a machine read only for its token counts: no tabs, workers or tmux
+name = "reviewbox"              # the machine's name in the Spend page's token table
+ssh = "reviewbox"               # a host from ~/.ssh/config; python3 must be there
+label = "reviewbox (PR reviews)"      # with status_file: its row in the Subscriptions table, week "unknown"
+status_file = "~/.local/state/reviewbox-watch.json"   # a watcher status file on this machine
+```
+
+The row shows the status file's summary and time, and the header shows a "reviewbox limit reached" chip only while
+that summary says the limits are "used up". Which account the host's tokens belong to is not read.
 
 Bridge's short ssh calls to a host share one connection: its own master, under `~/.local/state/bridge/ssh`, whatever
 your `~/.ssh/config` sets for multiplexing, closed 5 minutes after the last call. Each host worker tab keeps a

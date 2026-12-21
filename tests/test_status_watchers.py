@@ -227,10 +227,7 @@ def test_page_rewrites_watcher_chips_at_most_once_a_minute(tmp_path: Path) -> No
     const node = () => ({ dataset: {}, children: [], classList: { toggle() {} }, setAttribute() {},
                           append(...kids) { this.children.push(...kids); }, replaceChildren() { writes++; } });
     const box = { ...node(), replaceChildren(...kids) { this.children = kids; } };
-    const quiet = () => ({ dataset: {}, classList: { toggle() {} }, replaceChildren() {} });
-    const pop = () => ({ ...quiet(), children: [quiet(), quiet()] });
-    const others = { links: pop(), laptop: pop() };
-    globalThis.document = { getElementById: (id) => others[id] || box, createElement: node };
+    globalThis.document = { getElementById: () => box, createElement: node };
     const w = (at) => ({ name: "a", path: "p", status: "ok", state: "ok", summary: "", detail: "",
                          stale_after_min: 20, last_run_at: at });
     state.watchers = [w(1_000_000), { ...w(1_030_000), state: "failed", status: "failed" }];
@@ -241,8 +238,8 @@ def test_page_rewrites_watcher_chips_at_most_once_a_minute(tmp_path: Path) -> No
       renderWatchers();
       if (writes !== before) moments.add(second);
     }
-    // Per minute mark: the Guild Health chip, its panel and the failed watcher's chip; the ok one's is hidden.
-    if (writes !== 9) throw new Error("chips rewritten " + writes + " times");
+    // Per minute mark: the Guild Health chip and the failed watcher's chip; the ok one has none.
+    if (writes !== 6) throw new Error("chips rewritten " + writes + " times");
     if ([...moments].join() !== "0,60,120") throw new Error("rewritten at seconds " + [...moments].join());
     """
     path = tmp_path / "guild.js"
@@ -284,27 +281,25 @@ def test_header_shows_one_health_chip_and_a_watcher_chip_only_while_it_is_not_ok
       if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b));
     };
     const render = (states) => { state.watchers = states.map(w); renderWatchers(); };
-    const shownChips = () => box.children.slice(1).filter((pop) => !pop.hidden).map((pop) => {
-      const [dot, name] = pop.children[0].children;
-      return [name.textContent, dot.className.replace("dot tiny ", ""), pop.children[0].className];
+    const shownChips = () => box.children.slice(1).map((chip) => {
+      const [dot, name] = chip.children;
+      return [name.textContent, dot.className.replace("dot tiny ", ""), chip.className];
     });
     render(STATES);
     eq(shownChips(), CHIPS);
     if (!STATES.length) eq(box.children.length, 0);
     else {
       const [health] = box.children;
-      const [chip, panel] = health.children;
-      eq(chip.children.map((kid) => [kid.className, kid.textContent]),
+      eq(health.children.map((kid) => [kid.className, kid.textContent]),
          [["dot tiny LEVEL", ""], ["", "Guild Health"]]);
       const notOkCount = STATES.filter((state) => state !== "ok").length;
-      eq(chip.attributes["aria-label"],
-         "Guild Health: " + (notOkCount ? notOkCount + " of 2 watchers not ok" : "all watchers ok"));
-      eq(panel.children.map((entry) => entry.children[1].split(":")[0]), ["a", "b"]);
-      eq(panel.children.every((entry) => entry.children[1].includes("Status file: p")), true);
-      health.open = true;
+      const words = "Guild Health: " + (notOkCount ? notOkCount + " of 2 watchers not ok" : "all watchers ok");
+      eq(health.title.startsWith(words), true);
+      eq(["a", "b"].every((name) => health.title.includes(name + ": ")), true);
+      eq(health.title.includes("Status file: p0") && health.title.includes("Status file: p1"), true);
       render(["ok", "failed"]);
       render(["ok", "ok"]);
-      eq([box.children[0] === health, health.open, shownChips()], [true, true, []]);
+      eq(shownChips(), []);
     }
     """
     for word, value in (("STATES", json.dumps(states)), ("CHIPS", json.dumps(chips)), ("LEVEL", health_level)):

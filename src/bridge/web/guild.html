@@ -72,28 +72,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .alive.fresh { background: var(--working); }
 .alive.late { background: var(--waiting); }
 .alive.stale { background: var(--stuck); }
-/* Right of the name: Guild Health, a chip per watcher that is not ok, the limit chips, and Links, a menu of the configured sites. */
+/* Right of the name: Guild Health, a chip per watcher that is not ok, and the limit chips. */
 #watchers { display: flex; flex-wrap: wrap; gap: 6px; }
 .watch { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 11px; background: var(--row); font-size: 12px; color: var(--soft); white-space: nowrap; }
 .watch b { font-weight: 600; color: var(--ink); }
 .watch.late { background: color-mix(in srgb, var(--waiting) 14%, transparent); color: var(--ink); }
 .watch.bad { background: color-mix(in srgb, var(--stuck) 9%, transparent); color: var(--ink); }
-#watchers .health > .panel { max-height: 70vh; overflow-y: auto; }
-#watchers .health > .panel > div + div { margin-top: 10px; }
-#watchers .health > .panel .dot { margin-right: 6px; }
-#pages { display: flex; align-items: center; gap: 12px; font-size: 13px; }
-#pages > a { display: inline-flex; align-items: center; gap: 4px; }
-#pages svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#pages > a, #pages summary { color: var(--soft); text-decoration: none; }
-#pages > a:hover, #pages summary:hover { color: var(--ink); }
-/* A click opens the details under its row, right-aligned, so on a phone it never runs off the screen. */
 #top { position: relative; }
-.pop { margin: 0; font-size: inherit; color: inherit; }
-.pop > summary { display: inline-flex; align-items: center; list-style: none; cursor: pointer; }
-.pop > summary::-webkit-details-marker { display: none; }
-.pop > .panel { position: absolute; z-index: 10; right: 0; top: calc(100% + 6px); width: max-content; max-width: min(440px, calc(100vw - 32px)); padding: 10px 12px; background: var(--raise); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgb(0 0 0 / .14); font-size: 12px; line-height: 1.6; color: var(--soft); white-space: pre-wrap; overflow-wrap: anywhere; }
-.pop > .panel a { display: block; padding: 2px 0; font-size: 13px; color: var(--ink); text-decoration: none; }
-.pop > .panel a:hover { text-decoration: underline; }
 
 /* Stays on screen while the page scrolls; a narrow screen scrolls the bar sideways, never the page. The links are the pages. */
 #sections { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 26px; padding: 8px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -121,6 +106,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #top-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 36px; align-items: start; max-width: 190ch; margin: 0 auto; }
 #needs { grid-column: 1; }
 #answers { grid-column: 2; }
+/* A side with nothing to show gives the other the whole row. */
+#top-pair > #needs:has(+ #answers[hidden]), #top-pair > #needs[hidden] + #answers { grid-column: 1 / -1; }
 @media (max-width: 960px) { #top-pair { grid-template-columns: minmax(0, 1fr); } #answers { grid-column: 1; } }
 /* Each scrolls in a box of fitted height; the page scrolls on past either end of a box. */
 #top-pair > .section > .body { position: relative; max-height: 58vh; overflow-y: auto; }
@@ -512,12 +499,12 @@ th.what { width: 32%; } th.who { width: 22%; } th.since { width: 44px; padding-r
 details { margin-top: 6px; font-size: 12px; color: var(--faint); }
 details summary { cursor: pointer; }
 details summary:hover { color: var(--soft); }
-details:not(.pop) table { margin-top: 4px; color: var(--faint); }
-details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
+details table { margin-top: 4px; color: var(--faint); }
+details td.what { color: var(--faint); font-weight: 400; }
 
 @media (max-width: 560px) {
   main { --gutter: 16px; padding: 18px var(--gutter) 64px; }
-  #top .end, #pages { column-gap: 8px; }
+  #top .end { column-gap: 8px; }
   /* Beside the name, so it never wraps onto a line of its own. */
   #top .alive { position: absolute; right: 0; top: 12px; }
   /* Nine links and the theme switch do not fit one line: the bar wraps and scrolls with the page. */
@@ -552,6 +539,18 @@ details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
   .pipeline td.c-doc::before { content: "Doc "; color: var(--faint); }
   .pipeline td.c-folder::before { content: "Review "; color: var(--faint); }
   .pipeline td.c-action { margin-left: auto; }
+  /* Each ask is a card: number and summary; then owner, status, who it waits on and age. The column heads go. */
+  .asktable { min-width: 0; }
+  .asktable, .asktable tbody { display: block; }
+  .asktable thead, .asktable .ask > tr.row > td.col-updated { display: none; }
+  .asktable .ask > tr.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; margin-bottom: 4px; padding: 8px 12px; border-radius: 10px; background: var(--row); cursor: pointer; }
+  .asktable .ask > tr.row > td { display: block; width: auto; padding: 0; background: none; border-radius: 0; }
+  .asktable .ask > tr.row::after { content: ""; flex-basis: 100%; height: 0; order: 1; }
+  .asktable .ask > tr.row > td.col-id { margin-right: 8px; font-weight: 600; }
+  .asktable .ask > tr.row > td.words { flex: 1 1 0; min-width: 0; }
+  .asktable .ask > tr.row > td.col-owner, .asktable .ask > tr.row > td.col-status, .asktable .ask > tr.row > td.col-wait, .asktable .ask > tr.row > td.col-age { order: 2; font-size: 12px; color: var(--soft); }
+  .asktable .ask > tr.row > td.col-status::before, .asktable .ask > tr.row > td.col-wait::before, .asktable .ask > tr.row > td.col-age::before { content: "·"; margin: 0 6px; color: var(--faint); }
+  .asktable .ask > tr.row > td.col-wait.you { color: var(--you); font-weight: 600; }
 }
 /* Colleague comments: one quiet row each; the ones still waiting on a lead or on you carry a colored edge. */
 #colleagues .body { max-width: 110ch; }
@@ -576,7 +575,7 @@ details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
 </head>
 <body>
 <main>
-  <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="pages"><details id="links" class="pop" hidden><summary>Links ▾</summary><div class="panel"></div></details></span><span id="limits"></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
+  <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="limits"></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
   <nav id="sections" aria-label="Pages"><a href="/" data-page="main">Main</a><a href="/asks" data-page="asks">Asks</a><a href="/leads" data-page="leads" id="nav-leads">Leads</a><a href="/chat" data-page="chat">Chat</a><a href="/spend" data-page="spend">Spend</a><a href="/resources" data-page="resources">Resources</a><a href="/pinned" class="gap">Pinned</a><a href="/dreams">Dreams</a><a href="/stats">Stats</a><span id="bar-end"><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
 
   <!--
@@ -612,7 +611,7 @@ details:not(.pop) td.what { color: var(--faint); font-weight: 400; }
     <div id="replying" hidden></div>
     <div class="body" id="room"></div>
   </section>
-  <section id="spend" class="section" data-page="spend" hidden><header><h2>Spend this week</h2><span class="note" id="spend-note"></span></header><div class="body"></div></section>
+  <section id="spend" class="section" data-page="spend" hidden><header><h2>Spend this week</h2><span class="note" id="spend-note">each lead's share of this week's tokens</span></header><div class="body"></div></section>
   <section id="subscriptions" class="section" data-page="spend"><header><h2>Subscriptions</h2><span class="note">the weekly limit of each account, and where it was used in the last 24 h</span></header><div class="body"></div></section>
   <section id="tokens" class="section" data-page="spend"><header><h2>Tokens per machine</h2><span class="note">last 7 days, UTC days</span></header><div class="body"></div></section>
   <section id="resources" class="section" data-page="resources"><header><h2>Resources</h2></header><div class="body"></div></section>
@@ -2362,15 +2361,9 @@ function renderSpend() {
     box.append(el("p", "note", "spend data is " + spend.stale_hours + " h old"));
     return;
   }
-  for (const account of spend.accounts) {
-    const pct = account.weekly_pct === null ? "unknown" : Math.round(account.weekly_pct) + "%";
-    const parts = [account.id + " " + pct, account.active ? "active" : "not active"];
-    if (account.resets_at) parts.push("resets " + spendTime(account.resets_at));
-    box.append(el("p", "note", parts.join(" · ")));
-  }
   const table = el("table");
   const head = el("tr");
-  head.append(el("th", "", "Lead"), el("th", "", "Share"), el("th", "", "Est. % of active week"));
+  head.append(el("th", "", "Lead"), el("th", "", "Share of this week's tokens"), el("th", "", "Est. % of active week"));
   table.append(head);
   for (const row of [...spend.rows, spend.harness, spend.other]) {
     const line = el("tr");
@@ -2408,7 +2401,12 @@ function limitChip(item) {
 function renderLimits() {
   const items = state.subscriptions ? state.subscriptions.items : [];
   if (!changed("limits", items)) return;
-  document.getElementById("limits").replaceChildren(...items.map((item) => {
+  document.getElementById("limits").replaceChildren(...items.filter((item) => item.kind !== "host" || item.limit_reached).map((item) => {
+    if (item.kind === "host") {
+      const alert = el("span", "limit high", item.chip);
+      alert.title = item.status;
+      return alert;
+    }
     const chip = limitChip(item);
     const node = el("span", "limit" + (chip.high ? " high" : ""), chip.text);
     node.title = chip.title;
@@ -2446,7 +2444,7 @@ function renderSubscriptions() {
     for (const item of found.items) {
       const known = item.week_pct !== null && item.week_pct !== undefined;
       const line = el("tr");
-      const seen = el("td", "", limitMachines(item));
+      const seen = el("td", "", item.kind === "host" ? item.status : limitMachines(item));
       seen.style.whiteSpace = "pre-line";
       line.append(el("td", "", item.label), el("td", "", item.plan || "—"), el("td", "", known ? Math.round(item.week_pct) + "%" : "unknown"),
         el("td", "", limitReset(item) || "unknown"), seen, el("td", "", item.last_seen ? spendTime(item.last_seen) : "never"));
@@ -3546,59 +3544,31 @@ function mapWatcherLinesToHealth(lines) {
   return { level, words: "Guild Health: " + words };
 }
 
-function renderPop(cls) {
-  const pop = el("details", "pop");
-  pop.append(el("summary", cls), el("div", "panel"));
-  return pop;
-}
-
 function mapWatcherLineToPanelText(line) {
   return line.name + ": " + line.words + "\n" + line.tip;
 }
 
-function renderHealth(pop, lines) {
-  const signature = JSON.stringify(lines);
-  if (pop.dataset.shown === signature) return;
-  pop.dataset.shown = signature;
+function renderHealth(chip, lines) {
   const health = mapWatcherLinesToHealth(lines);
-  const [chip, panel] = pop.children;
-  chip.title = health.words;
-  chip.setAttribute("aria-label", health.words);
+  chip.className = "watch health";
+  chip.title = health.words + "\n\n" + lines.map(mapWatcherLineToPanelText).join("\n\n");
   chip.replaceChildren(el("span", "dot tiny " + health.level), el("b", null, "Guild Health"));
-  panel.replaceChildren(...lines.map((line) => {
-    const entry = el("div");
-    entry.append(el("span", "dot tiny " + line.level), mapWatcherLineToPanelText(line));
-    return entry;
-  }));
 }
 
 // Ages count from one shared minute mark, so every chip's words change together, at most once a minute.
-// A chip is updated in place, so an open panel stays open across polls; a watcher back to ok closes its own.
 function renderWatchers() {
   const minute = Math.floor(state.now / 60_000) * 60_000;
   const lines = (state.watchers || []).map((watcher) => mapWatcherToLine(watcher, minute));
-  const box = document.getElementById("watchers");
-  const popCount = lines.length ? lines.length + 1 : 0;
-  if (box.children.length !== popCount) {
-    box.replaceChildren(...Array.from({ length: popCount }, () => renderPop("watch")));
-  }
-  if (!lines.length) return;
-  const [health, ...watcherPops] = box.children;
-  health.className = "pop health";
-  renderHealth(health, lines);
-  lines.forEach((line, index) => {
-    const pop = watcherPops[index];
-    pop.hidden = line.level === "working";
-    if (pop.hidden) pop.open = false;
-    const signature = JSON.stringify(line);
-    if (pop.hidden || pop.dataset.shown === signature) return;
-    pop.dataset.shown = signature;
-    const [chip, panel] = pop.children;
-    chip.className = "watch" + { waiting: " late", stuck: " bad" }[line.level];
+  if (!changed("watchers", lines)) return;
+  const bad = lines.filter((line) => line.level !== "working").map((line) => {
+    const chip = el("span", "watch" + { waiting: " late", stuck: " bad" }[line.level]);
     chip.title = line.words + "\n" + line.tip;
     chip.replaceChildren(el("span", "dot tiny " + line.level), el("b", null, line.name), line.short);
-    panel.textContent = mapWatcherLineToPanelText(line);
+    return chip;
   });
+  const health = el("span");
+  renderHealth(health, lines);
+  document.getElementById("watchers").replaceChildren(...(lines.length ? [health, ...bad] : []));
 }
 
 function mapBatchingToText(batching) {
@@ -3615,16 +3585,13 @@ function renderBatching() {
   badge.title = "Whether messages to a tab wait and arrive together, read from the live settings; change with: guild batch";
 }
 
-// Links to other sites, in config order.
+// The configured sites, in config order, as links at the end of the page bar.
 function renderLinks() {
   const links = state.links || [];
-  const menu = document.getElementById("links");
-  menu.hidden = !links.length;
-  const signature = JSON.stringify(links);
-  if (menu.dataset.shown === signature) return;
-  menu.dataset.shown = signature;
-  menu.children[1].replaceChildren(...links.map((link) => {
-    const a = el("a", null, link.name + " ↗");
+  if (!changed("links", links)) return;
+  for (const old of document.querySelectorAll("#sections > a.site")) old.remove();
+  document.getElementById("bar-end").before(...links.map((link, index) => {
+    const a = el("a", "site" + (index ? "" : " gap"), link.name + " ↗");
     a.href = link.url;
     a.target = "_blank";
     a.rel = "noopener";
@@ -3669,19 +3636,6 @@ function diskFree(disk) {
   tip.push("Under 40 GB free or over 90% used, the assistant hears once.");
   return { name: "Disk: " + gb(disk.free) + " free", short: gb(disk.free) + " free", tip: tip.join("\n"), bad: disk.low };
 }
-
-// One panel open at a time; a click elsewhere or Escape closes it, and Escape gives focus back to its summary.
-function closePops(except) {
-  document.querySelectorAll("details.pop[open]").forEach((pop) => { if (pop !== except) pop.open = false; });
-}
-// A control that rerenders on click is detached by the time the click gets here, so its pop comes from the click's path.
-document.addEventListener("click", (event) => closePops(event.composedPath().find((node) => node.matches && node.matches("details.pop")) || null));
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape") return;
-  const focused = document.activeElement && document.activeElement.closest && document.activeElement.closest("details.pop[open]");
-  closePops(null);
-  if (focused) focused.firstElementChild.focus();
-});
 
 const COLLEAGUE_CALLS = {
   undecided: "Not decided yet",

@@ -6,13 +6,15 @@ from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from bridge.codex import CodexUsage
-from bridge.config import Subscription
+from bridge.config import Subscription, UsageHost, Watcher
+from bridge.status_watchers import read_watcher
 from bridge.usage_probe import DAYS
 
 LOCAL_MACHINE = "laptop"
 WEEK_MINUTES = 7 * 24 * 60
 WEEK_MS = 7 * 24 * 3_600_000
 TABS_SHOWN = 6
+LIMITS_USED_UP = "used up"
 
 
 def read_tab_names_by_session(conn: sqlite3.Connection) -> dict[str, str]:
@@ -68,6 +70,26 @@ def _map_usage_to_codex_item(subscription: Subscription, usage: CodexUsage | Non
     }
 
 
+def _map_host_to_item(host: UsageHost, now: int) -> dict[str, object]:
+    """A host whose tokens belong to no known account: its week is unknown, its status comes from its status file."""
+    shown = read_watcher(Watcher(path=host.status_file, name=host.label or host.name), now)
+    summary = str(shown.get("summary") or shown.get("why") or shown["state"])
+    last_run = shown.get("last_run_at")
+    return {
+        "label": host.label or host.name,
+        "kind": "host",
+        "plan": "",
+        "week_pct": None,
+        "resets": None,
+        "resets_at": None,
+        "machines": [],
+        "status": summary,
+        "last_seen": last_run if isinstance(last_run, int) else None,
+        "limit_reached": shown["state"] != "stale" and LIMITS_USED_UP in summary.lower(),
+        "chip": f"{host.name} limit reached",
+    }
+
+
 def _map_days_to_cells(
     days: Mapping[str, object] | None, dates: Sequence[str], parts: Sequence[tuple[str, str]]
 ) -> list[dict[str, object]] | None:
@@ -95,6 +117,7 @@ def map_usage_to_subscriptions(
     codex_usage: CodexUsage | None,
     tab_names: Mapping[str, str],
     now: int,
+    hosts: Sequence[UsageHost] = (),
 ) -> dict[str, object]:
     """machines: the probe's answer per machine name; a machine not heard from is left out, not shown as zero."""
     items = [
@@ -102,7 +125,7 @@ def map_usage_to_subscriptions(
         if s.kind == "claude"
         else _map_usage_to_codex_item(s, codex_usage, now)
         for s in subscriptions
-    ]
+    ] + [_map_host_to_item(h, now) for h in hosts if h.status_file]
     today = datetime.fromtimestamp(now / 1000, UTC).date()
     dates = [(today - timedelta(days=back)).isoformat() for back in range(DAYS - 1, -1, -1)]
     return {
