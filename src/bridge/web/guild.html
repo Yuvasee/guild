@@ -3247,6 +3247,16 @@ function renderQueueTableRow(pr) {
     name.append(waiting);
   }
   name.append(linkTo(pr.url, pr.label, "ref"));
+  let hold_mark = null;
+  if (pr.group === "drafts" && pr.holds.length) {
+    const held_age = age(state.now - pr.held_since);
+    const same_as_waiting = pr.waiting_days && held_age === pr.waiting_days + "d";
+    const ages = draft_row ? ", open " + pr.draft_days + "d" : same_as_waiting ? "" : " · " + held_age;
+    hold_mark = el("span", "mark hold", pr.holds.join(", ") + ages);
+    hold_mark.title = pr.group_why + (draft_row ? ". Open " + pr.draft_days + " days; its newest commit is " : ". The age counts from its newest commit: ") + held_age + (draft_row ? " old." : ".");
+  }
+  // A draft's age goes first: the cell cuts what does not fit.
+  if (hold_mark && draft_row) name.append(hold_mark);
   const asked = queueAskedMark(pr);
   if (asked) name.append(asked);
   // Ahead of the title, which the cell cuts; among the drafts the group's header already says it.
@@ -3275,14 +3285,7 @@ function renderQueueTableRow(pr) {
     mark.title = "It changes another team's code; its body carries a why and the assistant's OK";
     name.append(mark);
   }
-  if (pr.group === "drafts" && pr.holds.length) {
-    const held_age = age(state.now - pr.held_since);
-    const same_as_waiting = pr.waiting_days && held_age === pr.waiting_days + "d";
-    const ages = draft_row ? ", open " + pr.draft_days + "d" : same_as_waiting ? "" : " · " + held_age;
-    const mark = el("span", "mark hold", pr.holds.join(", ") + ages);
-    mark.title = pr.group_why + (draft_row ? ". Open " + pr.draft_days + " days; its newest commit is " : ". The age counts from its newest commit: ") + held_age + (draft_row ? " old." : ".");
-    name.append(mark);
-  }
+  if (hold_mark && !draft_row) name.append(hold_mark);
   name.append(" ", el("span", "title", pr.title));
   const stackedOn = pr.stack_parent && state.reviews.prs.find((other) => other.ref === pr.stack_parent);
   name.title = pr.repo + "#" + pr.number + ": " + pr.title + " · " + pr.group_why

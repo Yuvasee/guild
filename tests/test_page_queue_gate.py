@@ -20,6 +20,9 @@ const cell = (row) => row.children.find((n) => n.classList.contains("pr"));
 const text = (node) => node.children.map((c) => c.text ?? c.textContent ?? "").join("");
 const mark = (more) => cell(renderQueueTableRow(pr(more))).children.find((n) => n.className === "mark hold");
 eq(mark({}).textContent, "draft, open 20d", "a draft shows how long it is open");
+const marks = (more) => cell(renderQueueTableRow(pr({ held: "held", held_why: "", held_by: "ana", held_at: 0, ...more })))
+  .children.filter((n) => (n.className || "").startsWith("mark")).map((n) => n.className).join();
+eq(marks({}), "mark hold,mark", "a draft's age comes before other marks, so a narrow cell does not cut it");
 const badge = (more) => cell(renderQueueTableRow(pr(more))).children.find((n) => n.className === "waiting-long");
 eq(badge({}), undefined, "no second day count beside a draft's");
 const gated = { draft: false, draft_days: null, holds: ["CI failing"] };
