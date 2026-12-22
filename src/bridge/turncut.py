@@ -1,6 +1,7 @@
 """A turn an API error cut short, as the Mac's sleep does: Claude Code then runs StopFailure instead of Stop, and the
 tab waits idle with nothing to start it again. bridge resumes a lead's or a worker's tab once per cut."""
 
+import socket
 import sqlite3
 from pathlib import Path
 
@@ -26,6 +27,11 @@ SLEEP_TEXT = "went to sleep"
 SWEEP_EVERY_S = 120
 IDLE_AFTER_MS = 2 * 60_000
 """StopFailure resumes a cut within seconds; a tab still idle on one this long is one no hook took."""
+MAX_RESUMES = 3
+"""Resumes of one tab within RESUMES_WITHIN_MS, the first one counted: a failing API is not asked again all night."""
+RESUMES_WITHIN_MS = 12 * 3600_000
+API_ADDRESS = ("api.anthropic.com", 443)
+API_CONNECT_TIMEOUT_S = 3.0
 Inspected = dict[str, tuple[tuple[int, int], TrailingFailure | None]]
 
 
@@ -78,19 +84,16 @@ def take_turn_cut(
     # The transcript's answers stop at a compaction boundary; a compaction since the resume is progress too.
     progress = max(answered_at or 0, int(compacted["compacted_at"] or 0) if compacted else 0)
     if last is None or progress > int(last["created_at"]):
-        recipient = resolve_tab(conn, conversation_id, str(tab["handle"]))
-        result = send_message(conn, bridge, [recipient], "info", convert_cut_to_resume_text(cause, at_ms), at_ms)
-        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (TURN_CUT, result.message_id))
-        return [(result.message_id, recipient)]
+        return [_send_resume(conn, conversation_id, str(tab["handle"]), cause, at_ms, at_ms)]
     if last["cancelled_at"] is not None:
         return []
-    # Told once: cancelled, the resume is never typed after the alert, whatever holds it now.
+    # Told once: cancelled, this resume is never typed after the alert, whatever holds it now.
     conn.execute("UPDATE messages SET cancelled_at = ? WHERE id = ?", (at_ms, last["id"]))
     name = f"{tab['handle']}'s tab" + (f" ({tab['tab_name']})" if tab["tab_name"] else "")
     body = (
         f"{name} was cut again by {cause} at {_clock(at_ms)}, after bridge resumed it once (#{last['id']} at "
-        f"{_clock(int(last['created_at']))}); bridge types no second resume. Look: agtermctl session text --target "
-        f"{tab['agterm_session']} --pane-id {surface}. Resume it by hand once the cause is gone."
+        f"{_clock(int(last['created_at']))}). {_map_cut_to_next_step(conn, conversation_id, error, at_ms)} Look: "
+        f"agtermctl session text --target {tab['agterm_session']} --pane-id {surface}."
     )
     assistant = _find_assistant(conn, config, conversation_id)
     if assistant is None:
@@ -102,11 +105,63 @@ def take_turn_cut(
     return [(result.message_id, assistant)]
 
 
+def _send_resume(
+    conn: sqlite3.Connection, conversation_id: str, handle: str, cause: str, cut_at: int, at_ms: int
+) -> tuple[int, Recipient]:
+    recipient = resolve_tab(conn, conversation_id, handle)
+    bridge = Party(SYSTEM_CONVERSATION, "bridge")
+    result = send_message(conn, bridge, [recipient], "info", convert_cut_to_resume_text(cause, cut_at), at_ms)
+    conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (TURN_CUT, result.message_id))
+    return result.message_id, recipient
+
+
+def _map_cut_to_next_step(conn: sqlite3.Connection, conversation_id: str, error: str | None, at_ms: int) -> str:
+    if error == "server_error" and _count_resumes(conn, conversation_id, at_ms) < MAX_RESUMES:
+        return "bridge resumes it again once the API can be reached."
+    return "bridge types no more resumes. Resume it by hand once the cause is gone."
+
+
+def _count_resumes(conn: sqlite3.Connection, conversation_id: str, at_ms: int) -> int:
+    row = conn.execute(
+        """
+        SELECT count(*) FROM messages m JOIN message_recipients r ON r.message_id = m.id
+        WHERE r.conversation_id = ? AND m.post_type = ? AND m.created_at > ?
+        """,
+        (conversation_id, TURN_CUT, at_ms - RESUMES_WITHIN_MS),
+    ).fetchone()
+    return int(row[0])
+
+
+def _is_cut_after_resume(conn: sqlite3.Connection, conversation_id: str, cut_at: int, at_ms: int) -> bool:
+    """The turn a resume started was cut too, the assistant was told, and the tab still has resumes left."""
+    last = conn.execute(
+        """
+        SELECT m.cancelled_at FROM messages m JOIN message_recipients r ON r.message_id = m.id
+        WHERE r.conversation_id = ? AND m.post_type = ? ORDER BY m.id DESC LIMIT 1
+        """,
+        (conversation_id, TURN_CUT),
+    ).fetchone()
+    return (
+        last is not None
+        and (last["cancelled_at"] or 0) >= cut_at
+        and _count_resumes(conn, conversation_id, at_ms) < MAX_RESUMES
+    )
+
+
+def is_api_reachable() -> bool:
+    try:
+        with socket.create_connection(API_ADDRESS, API_CONNECT_TIMEOUT_S):
+            return True
+    except OSError:
+        return False
+
+
 def sweep_turn_cuts(
     conn: sqlite3.Connection, config: Config, at_ms: int, inspected: Inspected
 ) -> list[tuple[int, Recipient]]:
-    """Tells the assistant once of each lead's or worker's tab idle on a cut no StopFailure took or whose resume could
-    not be typed; resumes nothing, so a hook that takes the cut later never reads the sweep's doing as a second cut.
+    """Resumes each lead's or worker's tab whose resumed turn an API error cut too, once the API can be reached again.
+    Tells the assistant once of a tab idle on a cut no StopFailure took or whose resume could not be typed, and does
+    not resume that one, so a hook that takes the cut later never reads the sweep's doing as a second cut.
 
     inspected: each transcript's (mtime_ns, size) when last read and the failure it ended on, so an unchanged one is
     not read again, while its cut is checked every sweep: a resume still waiting at one may have failed by the next.
@@ -120,7 +175,7 @@ def sweep_turn_cuts(
     ).fetchall()
     leads = find_lead_conversations(conn)
     live: set[str] = set()
-    found: list[tuple[str, str, str, int, str]] = []
+    found: list[tuple[str, str, str, TrailingFailure]] = []
     for row in rows:
         conversation_id, surface, path = str(row["conversation_id"]), str(row["surface"]), str(row["transcript_path"])
         if not _is_resumable(conn, config, conversation_id, surface, leads):
@@ -136,12 +191,17 @@ def sweep_turn_cuts(
             failure = read_trailing_failure(Path(path))
             inspected[path] = (version, failure)
         if failure is not None and TOO_LONG_TEXT not in failure.text:
-            cause = map_failure_to_cause(failure.error, failure.text)
-            found.append((conversation_id, surface, path, failure.at_ms, cause))
+            found.append((conversation_id, surface, path, failure))
     for path in set(inspected) - live:
         del inspected[path]
     sent: list[tuple[int, Recipient]] = []
-    for conversation_id, surface, path, cut_at, cause in found:
+    # Asked before any write transaction, and only when a tab waits for it: a dead network holds the connect.
+    online = (
+        any(f.error == "server_error" and _is_cut_after_resume(conn, c, f.at_ms, at_ms) for c, _, _, f in found)
+        and is_api_reachable()
+    )
+    for conversation_id, surface, path, failure in found:
+        cut_at, cause = failure.at_ms, map_failure_to_cause(failure.error, failure.text)
         seen = inspected.get(path)
         if seen is None or _stat_version(path) != seen[0]:
             # A prompt or answer since the read: the next sweep reads it again.
@@ -152,6 +212,11 @@ def sweep_turn_cuts(
                 "SELECT 1 FROM instances WHERE conversation_id = ? AND surface = ? AND ended_at IS NULL",
                 (conversation_id, surface),
             ).fetchone():
+                continue
+            if failure.error == "server_error" and _is_cut_after_resume(conn, conversation_id, cut_at, at_ms):
+                handle = conn.execute("SELECT handle FROM surfaces WHERE surface = ?", (surface,)).fetchone()
+                if online and handle and handle["handle"] and not is_context_full(conn, conversation_id):
+                    sent.append(_send_resume(conn, conversation_id, str(handle["handle"]), cause, cut_at, at_ms))
                 continue
             told = conn.execute(
                 "SELECT cut_told_at FROM conversations WHERE conversation_id = ?", (conversation_id,)

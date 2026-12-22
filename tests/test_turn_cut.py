@@ -443,6 +443,51 @@ def _fail_typing(cut: Cut, message_id: int, t_s: int) -> None:
         record_failed_delivery(conn, message_id, "conv-a", BASE_NS // 1_000_000 + t_s * 1000)
 
 
+def test_a_tab_cut_again_is_resumed_once_the_api_is_reachable_and_three_times_at_most(cut: Cut) -> None:
+    _cut_resumed_by_hook(cut)
+    inspected: Inspected = {}
+    probes: list[bool] = []
+
+    def sweep(t_s: int, online: bool) -> list[str]:
+        def probe() -> bool:
+            probes.append(online)
+            return online
+
+        with mock.patch("bridge.turncut.is_api_reachable", probe):
+            return _sweep(cut, t_s, inspected)
+
+    def cut_again(t_s: int) -> None:
+        _write_idle_transcript(cut, t_s, _answer(-300), _prompt(0), _failure(10), _prompt(t_s - 5), _failure(t_s))
+        cut.fail(t_s + 1)
+
+    waiting = sweep(200, True)
+    cut_again(4000)
+    offline = [sweep(4200, False), sweep(4320, False)]
+    back = [sweep(4440, True), sweep(4560, True)]
+    cut_again(8000)
+    third = sweep(8200, True)
+    cut_again(12000)
+    after_third = sweep(12200, True)
+
+    assert (waiting, offline, back, third, after_third) == ([], [[], []], [["alex"], []], ["alex"], [])
+    assert probes == [False, False, True, True], "asked only while a tab waits for the API"
+    assert len(cut.messages(TURN_CUT)) == 3
+    alerts = [str(a["body"]) for a in cut.messages("to-assistant")]
+    assert ["resumes it again once the API can be reached" in a for a in alerts] == [True, True, False]
+    assert "bridge types no more resumes. Resume it by hand" in alerts[2]
+
+
+def test_a_tab_cut_again_by_a_usage_limit_is_not_resumed_by_the_sweep(cut: Cut) -> None:
+    _cut_resumed_by_hook(cut)
+    limit = _failure(4000, "You've hit your weekly limit", "rate_limit")
+    _write_idle_transcript(cut, 4000, _answer(-300), _prompt(0), _failure(10), _prompt(3990), limit)
+    cut.fail(4001, "You've hit your weekly limit", "rate_limit")
+
+    with mock.patch("bridge.turncut.is_api_reachable", side_effect=AssertionError("asked for nothing")):
+        assert _sweep(cut, 4200) == []
+    assert "bridge types no more resumes" in str(cut.messages("to-assistant")[0]["body"])
+
+
 def test_a_cut_whose_resume_could_not_be_typed_is_told_to_the_assistant_once(cut: Cut) -> None:
     resume = _cut_resumed_by_hook(cut)
     inspected: Inspected = {}
