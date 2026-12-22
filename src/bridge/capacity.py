@@ -12,7 +12,7 @@ from bridge.compaction import read_context_full
 from bridge.config import Config
 from bridge.db import map_ms_to_local_time
 from bridge.enrich import is_ref_ended, load_enrichment
-from bridge.feed import LEAD_TO_WORKER
+from bridge.feed import LEAD_TO_WORKER, NEXT_TURN
 from bridge.guard import READY
 from bridge.host_workers import list_records, read_session_state
 from bridge.leads import (
@@ -54,6 +54,8 @@ HOST_TAB_LATE_MS = 10 * 60_000
 WORKER_SILENT_MS = 30 * 60_000
 WORKER_SILENT_LOOKBACK_MS = 24 * 3_600_000
 WORKER_IDLE_MIN_MS = 10 * 60_000
+WAITING_MAIL_MS = 30 * 60_000
+WAITING_MAIL_IDLE_MS = 15 * 60_000
 PRESENCE_FRESH_MS = 24 * 3_600_000
 SIGNAL_REPEAT_MS = 2 * 3_600_000
 SUGGESTIONS_MAX = 3
@@ -772,6 +774,57 @@ def send_silent_worker_wakes(conn: sqlite3.Connection, config: Config, now: int)
         delivered = send_from_bridge(conn, config, str(row["lead"]), text, now)
         if delivered:
             record_signal_post(conn, f"worker-silent:{row['id']}:{row['worker']}", delivered[0][0], now)
+            sent.extend(delivered)
+    return sent
+
+
+def send_waiting_mail_notices(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """Mail no hook has offered for 30 minutes to a lead's worker idle 15: an idle worker has no next hook, so the
+    lead hears it, once per oldest waiting message."""
+    rows = conn.execute(
+        """
+        SELECT min(m.id) AS oldest, m.created_at, m.from_handle AS sender, count(*) AS waiting, r.handle AS worker,
+               ls.handle AS lead, ls.surface AS lead_surface, ws.surface AS worker_surface,
+               coalesce(wi.last_activity_at, wi.first_seen_at) AS idle_since
+        FROM message_recipients r
+        JOIN messages m ON m.id = r.message_id
+        JOIN instances wi ON wi.instance_id = (
+            SELECT instance_id FROM instances WHERE conversation_id = r.conversation_id AND ended_at IS NULL
+            ORDER BY proc_start_ms DESC LIMIT 1
+        )
+        JOIN surfaces ws ON ws.surface = wi.surface
+        JOIN tab_parents tp ON tp.agterm_session = ws.agterm_session
+        JOIN surfaces ls ON ls.agterm_session = tp.parent_session
+        JOIN leads l ON l.surface = ls.surface AND l.retired_at IS NULL
+        WHERE r.offered_at IS NULL AND r.acked_at IS NULL AND r.done_at IS NULL AND r.declined_at IS NULL
+          AND m.cancelled_at IS NULL AND m.board = 0 AND m.post_type IS NOT ?1 AND m.created_at <= ?2
+          AND wi.status = 'idle' AND coalesce(wi.last_activity_at, wi.first_seen_at) <= ?3
+          AND NOT EXISTS (SELECT 1 FROM leads own WHERE own.surface = ws.surface AND own.retired_at IS NULL)
+          AND NOT EXISTS (
+              SELECT 1 FROM closed_workers cw
+              WHERE cw.conversation_id = r.conversation_id AND cw.closed_at > m.created_at
+          )
+        GROUP BY r.conversation_id
+        """,
+        (NEXT_TURN, now - WAITING_MAIL_MS, now - WAITING_MAIL_IDLE_MS),
+    ).fetchall()
+    sent: list[tuple[int, Recipient]] = []
+    for row in rows:
+        key = f"mail-waiting:{row['oldest']}:{row['worker']}"
+        if (
+            conn.execute("SELECT 1 FROM signal_posts WHERE key = ?", (key,)).fetchone()
+            or is_surface_locked(conn, config, row["lead_surface"])
+            or is_surface_locked(conn, config, row["worker_surface"])
+        ):
+            continue
+        text = (
+            f"{row['worker']} is idle and has not read {row['waiting']} message(s) sent to it; the oldest is "
+            f"#{row['oldest']} from {row['sender']}, {_convert_ms_to_age(now - int(row['created_at']))} old. "
+            f'`bridge send {row["worker"]} "…"` wakes it.'
+        )
+        delivered = send_from_bridge(conn, config, str(row["lead"]), text, now)
+        if delivered:
+            record_signal_post(conn, key, delivered[0][0], now)
             sent.extend(delivered)
     return sent
 

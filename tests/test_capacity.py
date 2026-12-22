@@ -33,10 +33,12 @@ from bridge.capacity import (
     send_silent_worker_wakes,
     send_stale_focus_nudges,
     send_tabless_host_worker_notices,
+    send_waiting_mail_notices,
 )
+from bridge.cli_board import print_wake_lines
 from bridge.config import Config
 from bridge.db import connect
-from bridge.feed import LEAD_TO_WORKER
+from bridge.feed import LEAD_TO_WORKER, NEXT_TURN, WORKER_TO_WORKER, take_ripe_batches
 from bridge.host_workers import HostWorker
 from bridge.leads import LeadWork, lead_dir, set_lead_domains, write_notes
 from bridge.procinfo import ProcessRow
@@ -631,3 +633,88 @@ def test_a_host_worker_whose_tab_never_started_is_told_to_its_lead_once_after_te
     assert asked == ["g-far-0a1b"], "a closed worker's host is not asked again; an unreachable one is"
     states["g-far-0a1b"] = "present"
     assert [handle for handle, _ in notices(now + 2 * HOUR)] == ["alex"], "told once its host answers"
+
+
+def add_worker(conn: sqlite3.Connection, handle: str, lead: str, pid: int) -> Party:
+    add_session(conn, handle, f"W-{handle}", "idle", 0, pid=pid)
+    conn.execute(
+        "INSERT INTO tab_parents (agterm_session, parent_session) VALUES (?, ?)", (f"W-{handle}", f"TAB-{lead}")
+    )
+    return Party(f"conv-{handle}", handle)
+
+
+def send_and_wake(conn: sqlite3.Connection, sender: Party, to: str) -> tuple[int, list[int]]:
+    recipient = resolve_handle(conn, to)
+    message_id = send_message(conn, sender, [recipient], "info", "production error", WORKDAY_NOON).message_id
+    with (
+        mock.patch("bridge.cli_board.read_tree", return_value=None),
+        mock.patch("bridge.cli_board.spawn_typed_delivery") as spawn,
+    ):
+        print_wake_lines(conn, Config(batch_age_min=0), sender, message_id, [recipient])
+    return message_id, [call.args[0] for call in spawn.call_args_list]
+
+
+def test_mail_between_workers_of_one_lead_is_typed_into_the_idle_tab(
+    conn: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_lead(conn, "alex", [])
+    wren = add_worker(conn, "wren", "alex", pid=300)
+    add_worker(conn, "finch", "alex", pid=301)
+
+    message_id, spawned = send_and_wake(conn, wren, "finch")
+
+    assert spawned == [message_id]
+    assert [m for m, _ in take_ripe_batches(conn, Config(batch_age_min=0), WORKDAY_NOON, {})] == [message_id]
+    mark = conn.execute("SELECT post_type FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
+    assert mark == WORKER_TO_WORKER
+    assert capsys.readouterr().out == "finch is a fellow worker: this is typed into its tab as soon as it is idle.\n"
+
+
+def test_mail_to_another_leads_worker_is_not_typed_and_the_sender_is_told(
+    conn: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_lead(conn, "alex", [])
+    add_lead(conn, "boris", [])
+    wren = add_worker(conn, "wren", "alex", pid=300)
+    add_worker(conn, "finch", "boris", pid=301)
+
+    _, spawned = send_and_wake(conn, wren, "finch")
+
+    assert spawned == []
+    assert take_ripe_batches(conn, Config(batch_age_min=0), WORKDAY_NOON, {}) == []
+    assert capsys.readouterr().out == "finch reads this at its next turn; bridge does not wake it for your messages.\n"
+
+
+def test_the_lead_hears_once_of_mail_waiting_in_its_idle_workers_tab(conn: sqlite3.Connection) -> None:
+    minute = 60_000
+    now = WORKDAY_NOON
+    add_lead(conn, "alex", [])
+    add_worker(conn, "finch", "alex", pid=301)
+
+    def send(at: int, post_type: str | None = None) -> int:
+        to = [resolve_handle(conn, "finch")]
+        message_id = send_message(conn, Party("conv-other", "wren"), to, "info", "words", at).message_id
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (post_type, message_id))
+        return message_id
+
+    def notices(at: int) -> list[str]:
+        sent = send_waiting_mail_notices(conn, CONFIG, at)
+        return [str(conn.execute("SELECT body FROM messages WHERE id = ?", (mid,)).fetchone()[0]) for mid, _ in sent]
+
+    send(now - 60 * minute, NEXT_TURN)
+    board_post = send(now - 60 * minute)
+    conn.execute("UPDATE messages SET board = 1 WHERE id = ?", (board_post,))
+    oldest = send(now)
+    send(now + minute)
+    assert notices(now + 29 * minute) == [], "under 30 minutes"
+    conn.execute("UPDATE instances SET status = 'active' WHERE surface = 'finch'")
+    assert notices(now + 31 * minute) == [], "a busy worker has a next hook"
+    conn.execute(
+        "UPDATE instances SET status = 'idle', last_activity_at = ? WHERE surface = 'finch'", (now + 20 * minute,)
+    )
+    assert notices(now + 31 * minute) == [], "idle under 15 minutes"
+    assert notices(now + 40 * minute) == [
+        f"finch is idle and has not read 2 message(s) sent to it; the oldest is #{oldest} from wren, 40m old. "
+        '`bridge send finch "…"` wakes it.'
+    ]
+    assert notices(now + 3 * HOUR) == [], "once per oldest waiting message"

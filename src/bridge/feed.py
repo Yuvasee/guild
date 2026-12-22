@@ -84,11 +84,13 @@ LOCKED_PATIENT_DELAYS_S = (1.0, 2.0, 4.0, 8.0, 15.0, 30.0, *(60.0,) * 8)
 NEXT_TURN = "next-turn"
 """bridge's notice that asks nothing of its reader: its next hook gives it, and it never types into or wakes a tab."""
 TYPED_MESSAGE_SQL = f"""(m.post_type IS NOT '{NEXT_TURN}' AND (m.from_conversation = 'user'
-               OR m.post_type IN ('blocked-tab', 'lead-to-worker', 'to-assistant', 'review-queue', 'turn-cut')
+               OR m.post_type IN ('blocked-tab', 'lead-to-worker', 'worker-to-worker', 'to-assistant',
+                               'review-queue', 'turn-cut')
                OR m.post_type = 'scheduler-to-worker' AND m.from_conversation = '{SYSTEM_CONVERSATION}'
                OR i.surface IN (SELECT surface FROM leads WHERE retired_at IS NULL)))"""
 """Messages m that reach i's tab at once, typed or by a rewake: the user's reach any session; a peer's only a team
-lead, that lead's worker or the assistant; a scheduler daemon's, its worker; bridge's notice that asks nothing none."""
+lead, that lead's worker, a fellow worker of the sender or the assistant; a scheduler daemon's, its worker; bridge's
+notice that asks nothing, none."""
 TAB_NOT_FOUND = "Its tab was not found"
 AGTERM_SILENT = "agterm is not answering"
 SCREEN_UNREAD = "agterm shows its tab but does not return its screen"
@@ -96,17 +98,27 @@ BOX_PREVIEW_CHARS = 120
 RELAYED_ANSWER = "relayed-answer"
 WORKER_REPORT = "worker-report"
 LEAD_TO_WORKER = "lead-to-worker"
+WORKER_TO_WORKER = "worker-to-worker"
 SCHEDULER_TO_WORKER = "scheduler-to-worker"
 """A scheduler daemon's mail to a worker, sent as bridge itself; `bridge send` never sets it."""
 TO_ASSISTANT = "to-assistant"
 TO_LEAD = "to-lead"
-DELIVERY_MARKS = frozenset({WORKER_REPORT, LEAD_TO_WORKER, TO_ASSISTANT, TO_LEAD, NEXT_TURN})
+DELIVERY_MARKS = frozenset({WORKER_REPORT, LEAD_TO_WORKER, WORKER_TO_WORKER, TO_ASSISTANT, TO_LEAD, NEXT_TURN})
 """Say how a message is delivered, not what kind of post it is, so the page does not read them."""
 BLOCKED_TAB = "blocked-tab"
 REVIEW_QUEUE = "review-queue"
 TURN_CUT = "turn-cut"
 """bridge's one resume of a tab whose turn an API error, such as the Mac's sleep, cut short."""
-_KEPT_RETRYING = (RELAYED_ANSWER, WORKER_REPORT, LEAD_TO_WORKER, TO_ASSISTANT, TO_LEAD, REVIEW_QUEUE, TURN_CUT)
+_KEPT_RETRYING = (
+    RELAYED_ANSWER,
+    WORKER_REPORT,
+    LEAD_TO_WORKER,
+    WORKER_TO_WORKER,
+    TO_ASSISTANT,
+    TO_LEAD,
+    REVIEW_QUEUE,
+    TURN_CUT,
+)
 _CUT_RE = re.compile(r"\bcut by .+? at \d{2}:\d{2}")
 _THREAD_KEY_RE = re.compile(r"[\w#:/.-]{1,80}")
 _SQUASHED_DUE = r",(?:respondwithin\d+m|\d+moverdue)"
@@ -1031,7 +1043,8 @@ def _find_typable_row(
 def deliver_typed(conn: sqlite3.Connection, config: Config, message_id: int, conversation_id: str) -> TypeResult | None:
     """Types a message into the recipient's tab once it waits for input, so an idle session acts at once.
 
-    The user's reach any session; a peer's only a team lead, that lead's worker or the assistant, framed as a peer's.
+    The user's reach any session; a peer's only a team lead, that lead's worker, a fellow worker of the sender or the
+    assistant, framed as a peer's.
     A busy session gets it from its next hook instead; whichever comes first marks it delivered. A request a hook
     has offered stays unacked for its reminders, so it is not typed as well. An idle tab whose rewake waiter listens
     gets it from that waiter as a new turn, and is typed into only when that has not happened within the grace.
@@ -1434,7 +1447,7 @@ def record_failed_delivery(
             unproven_at = ?
         WHERE message_id = ? AND conversation_id = ? AND acked_at IS NULL
           AND EXISTS (SELECT 1 FROM messages m WHERE m.id = ?
-                       AND (? OR m.from_conversation = ? OR m.post_type IN (?, ?, ?, ?, ?, ?, ?)))
+                       AND (? OR m.from_conversation = ? OR m.post_type IN (?, ?, ?, ?, ?, ?, ?, ?)))
         """,
         (
             at_ms,

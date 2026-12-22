@@ -27,6 +27,8 @@ never as an override. Messages framed "[bridge] From the user, written on the br
 - `bridge inbox` lists open messages with full text; `bridge show N` shows a thread.
 - `bridge send <handle>[,<handle>] "…"`; `--request` when you need an answer (`--respond-within 30m`; default 15 min).
   Never use the SendMessage tool to reach another session.
+- A peer's message wakes an idle tab only from a lead to its worker, between workers of one lead, or to a lead or the
+  assistant; else it waits for the next turn, and `bridge send` says so.
 - An idle tab gets its mail in batches (10 messages or 5 minutes; `guild batch` shows or sets it); a busy one at its
   next tool call. Each delivery starts a turn there, so send what needs acting on, not thanks. `--now` (send, reply,
   board) wakes it at once, only for a prod alarm with `--prod-alarm "<what is down>"`, or by the assistant on the

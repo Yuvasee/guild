@@ -46,6 +46,7 @@ from bridge.feed import (
     TO_ASSISTANT,
     TO_LEAD,
     WORKER_REPORT,
+    WORKER_TO_WORKER,
     add_post,
     add_reply_to_answer_card,
     batch_grace_ms,
@@ -79,6 +80,7 @@ from bridge.watcher import (
     find_conversation_tab,
     find_lead_recipients,
     find_own_workers,
+    find_tab_parent,
     read_tree,
 )
 
@@ -795,8 +797,9 @@ def print_wake_lines(
     # A locked tab is out of the team: its message waits for the next hook, and it is told of no way to wake anyone.
     if is_conversation_locked(conn, config, sender.conversation_id):
         return
-    leads, workers, assistants, held = wake_typed_recipients(conn, config, sender, message_id, recipients)
-    for recipients_of, role in ((leads, "a team lead"), (workers, "your worker"), (assistants, "the assistant")):
+    leads, workers, siblings, assistants, held = wake_typed_recipients(conn, config, sender, message_id, recipients)
+    roles = ((leads, "a team lead"), (workers, "your worker"), (siblings, "a fellow worker"))
+    for recipients_of, role in (*roles, (assistants, "the assistant")):
         for recipient in recipients_of:
             if recipient in held:
                 print(
@@ -805,11 +808,25 @@ def print_wake_lines(
                 )
             else:
                 print(f"{recipient.handle} is {role}: this is typed into its tab as soon as it is idle.")
+    # A delivery mark admits every recipient of the message, so only an unmarked one is certain to wake nobody.
+    if not (leads or workers or siblings or assistants):
+        print_unwoken_lines(conn, config, sender, recipients)
+
+
+def print_unwoken_lines(conn: sqlite3.Connection, config: Config, sender: Party, recipients: list[Recipient]) -> None:
+    lead_conversations = find_lead_conversations(conn)
+    for recipient in recipients:
+        if (
+            recipient.pid
+            and recipient.conversation_id not in (sender.conversation_id, *lead_conversations)
+            and not is_conversation_locked(conn, config, recipient.conversation_id)
+        ):
+            print(f"{recipient.handle} reads this at its next turn; bridge does not wake it for your messages.")
 
 
 def wake_typed_recipients(
     conn: sqlite3.Connection, config: Config, sender: Party, message_id: int, recipients: list[Recipient]
-) -> tuple[list[Recipient], list[Recipient], list[Recipient], list[Recipient]]:
+) -> tuple[list[Recipient], list[Recipient], list[Recipient], list[Recipient], list[Recipient]]:
     """Runs after the commit: what is not typed still waits for the recipient's next hook. Last come the typed
     recipients whose batch holds it."""
     workers = find_worker_recipients(conn, config, sender, recipients)
@@ -817,13 +834,18 @@ def wake_typed_recipients(
     leads = [
         r for r in find_lead_recipients(conn, config, sender, recipients) if r not in workers and r not in assistants
     ]
-    typed = [*leads, *workers, *assistants]
+    siblings = [
+        r for r in find_sibling_recipients(conn, config, sender, recipients) if r not in leads and r not in assistants
+    ]
+    typed = [*leads, *workers, *siblings, *assistants]
     if typed:
         # deliver_typed admits a lead by any mark and the others only by their own, and it admits both of those.
-        post_type = LEAD_TO_WORKER if workers else TO_ASSISTANT if assistants else TO_LEAD
+        post_type = (
+            LEAD_TO_WORKER if workers else WORKER_TO_WORKER if siblings else TO_ASSISTANT if assistants else TO_LEAD
+        )
         with transaction(conn):
             conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (post_type, message_id))
-    return leads, workers, assistants, spawn_when_ripe(conn, config, message_id, typed)
+    return leads, workers, siblings, assistants, spawn_when_ripe(conn, config, message_id, typed)
 
 
 def spawn_when_ripe(
@@ -847,6 +869,21 @@ def find_worker_recipients(
     if not session or not is_lead_tab(conn, session):
         return []
     return find_own_workers(conn, recipients, session, read_tree(config))
+
+
+def find_sibling_recipients(
+    conn: sqlite3.Connection, config: Config, sender: Party, recipients: list[Recipient]
+) -> list[Recipient]:
+    """The other workers under a worker sender's parent tab. A lead's tab has its own rule."""
+    session = find_conversation_tab(conn, sender.conversation_id)
+    if not session or is_lead_tab(conn, session):
+        return []
+    tree = read_tree(config)
+    parent = find_tab_parent(conn, tree, session)
+    if not parent:
+        return []
+    others = [r for r in recipients if r.conversation_id != sender.conversation_id]
+    return find_own_workers(conn, others, parent, tree)
 
 
 def nudge_recipients(recipients: list[Recipient]) -> None:
