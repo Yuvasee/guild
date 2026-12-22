@@ -283,6 +283,27 @@ def test_a_heading_and_a_negation_end_what_they_cover(body: str, expected: tuple
     assert tuple(ref for ref, _ in map_markdown_to_dependencies(body, APP, 205)) == expected
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("Related: #12 — depends on this PR: #12 has this PR's branch merged in, so this PR merges first.", ()),
+        ("Related: **#12** — merges after this PR, as #12 contains it.", ()),
+        ("Related: https://github.com/Acme-Org/monorepo/pull/12 is blocked by this PR: #12 needs its table.", ()),
+        ("Related: #12 — depends on this PR: #13 has the table.", (f"{APP}#13",)),
+        ("Related: #12 — depends on this PR's base: #12 adds it.", (f"{APP}#12",)),
+        ("Related: #12 — depends on this PR: #12 is a draft. Merge after #12.", (f"{APP}#12",)),
+        ("Depends on this PR: #12.", (f"{APP}#12",)),
+        ("If #12 merges after this PR, #12 must be rebased.", (f"{APP}#12",)),
+        ("Related: #12; depends on this PR: #12.", (f"{APP}#12",)),
+        ("Related: #12 — stacked; this PR merges after #12.", (f"{APP}#12",)),
+    ],
+)
+def test_a_pr_said_to_come_after_this_one_is_no_wait_and_an_unclear_direction_is(
+    body: str, expected: tuple[str, ...]
+) -> None:
+    assert tuple(ref for ref, _ in map_markdown_to_dependencies(body, APP, 205)) == expected
+
+
 def test_that_pr_in_a_paragraph_naming_two_is_no_dependency() -> None:
     assert map_markdown_to_dependencies("Related: #8 and #9. This merges after that PR.", APP, 205) == ()
 

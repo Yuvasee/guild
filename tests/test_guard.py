@@ -546,6 +546,13 @@ def test_a_wait_on_a_pr_quoting_a_body_sentence_holds_while_the_body_read_live_s
     assert blocks(edited)[0] == [now] and "is in." in now, "the live sentence is quoted"
     for sentence in ("Merge once #12 is merged.", "Do not merge before #12 is merged."):
         assert blocks(f"Adds the warp drive. {sentence}")[0] == [quoting(sentence)], "other words that name it"
+    after = "Related: #12 — stacked on this PR (it has this branch), so #12 merges after this PR; it does not wait."
+    assert blocks(after) == ([], [13]), "the edited line says the other PR comes after"
+    for unclear in (f"{after} Hold it until #12 is in.", "Related: #12 — stacked.", "Is #12 stacked on this PR?",
+                    "Is PR #12 stacked on this PR or the reverse?", "#12 is stacked on this PR or the reverse.",
+                    "We have not confirmed that #12 is stacked on this PR.", "#12 merges after this PR if it is late.",
+                    "Unless it moves, #12 merges after this PR."):  # fmt: skip
+        assert len(blocks(unclear)[0]) == 1, "another mention, or no direction, keeps the wait"
     url = "Merge after #12. History: https://github.com/Other/Web/pull/12."
     assert blocks(url)[0] == [quoting("Merge after #12.")], "a link to another repo's #12 does not move the bare #12"
     [[new], _] = blocks("Adds the warp drive. Merge after #14.")

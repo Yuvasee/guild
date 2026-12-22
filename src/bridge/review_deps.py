@@ -58,6 +58,17 @@ _SUBJECT_RE = re.compile(
     re.I,
 )
 _SUBJECT_REACH = 200
+# '#12 — stacked on this PR', '#12 merges after this PR'. Narrow on purpose: whatever it does not take keeps the wait.
+_AFTER_THIS_RE = re.compile(
+    rf"(?P<subject>{_PR_PLAIN})[^\w;.]*"
+    r"(?:(?:must|should|will|is|are|to|be)[\s*_]+)*"
+    r"(?:(?:stacked|based)[\s*_]+on|depend(?:s|ent)?[\s*_]+on|blocked[\s*_]+(?:by|on)"
+    r"|(?:merge[sd]?|lands?|ships?|comes?|goes)[\s*_]+(?:only[\s*_]+)?after)"
+    r"[\s*_]+this[\s*_]+(?:PR|one)\b(?!['\u2019]s)",
+    re.I,
+)
+_STARTS_SENTENCE_RE = re.compile(r"^[\W_]*(?:\w+[*_]*:[\W_]*)?$")
+_UNSURE_RE = re.compile(r"\b(?:if|unless|or|otherwise|whether|maybe|perhaps|probably)\b|\?\W*$", re.I)
 # Unlike the dependency reader's clause end, 'also' goes on ('goes with #8 and also #9'), a negation ends it ('goes
 # with #8, not with #9'), and a word in a repo name ('Org/related#8') ends nothing.
 _PAIR_CLAUSE_END_RE = re.compile(
@@ -77,8 +88,8 @@ def map_markdown_to_dependencies(body: str, repo: str, number: int) -> tuple[tup
     """Each PR its body says it merges only after, as owner/repo#N, with the first sentence that says so, cut to show.
     A sentence that says so must name that PR in the same clause after the words that say so, in the list its colon
     opens, or point back to the only PR its paragraph names ('that PR'). A bare mention, a PR named before the words
-    ('#12 depends on this'), a negation ('no longer blocked by') or a deploy of something else ('the next deploy after
-    #12 merges') give none."""
+    ('#12 depends on this PR: #12 has its branch'), a negation ('no longer blocked by') or a deploy of something else
+    ('the next deploy after #12 merges') give none."""
     found: dict[str, str] = {}
     text = _MD_LINK_RE.sub(r"\1", MD_HIDDEN_RE.sub("", body))
     full = _map_text_to_full_refs(text, repo)
@@ -87,6 +98,7 @@ def map_markdown_to_dependencies(body: str, repo: str, number: int) -> tuple[tup
         sentences = _map_paragraph_to_sentences(paragraph)
         for index, sentence in enumerate(sentences):
             shown, negated_until = "", 0
+            after_this = _find_prs_after_this(sentence)
             for trigger in _find_triggers(sentence):
                 if trigger.start() < negated_until:
                     continue
@@ -106,10 +118,26 @@ def map_markdown_to_dependencies(body: str, repo: str, number: int) -> tuple[tup
                     named = _find_prs("\n".join(sentences[index + 1 :]), repo, number, full)
                 if not named and _BACK_REF_RE.search(clause) and len(in_paragraph) == 1:
                     named = in_paragraph
+                for said in after_this:
+                    if said.start() <= trigger.start() and trigger.end() <= said.end():
+                        named = named - _find_prs(said["subject"], repo, number, full)
                 if named:
                     shown = shown or _cut_to_shown(" ".join(_EMPHASIS_RE.sub("", sentence).split()))
                     found.update({pr: shown for pr in named if pr not in found})
     return tuple(sorted(found.items()))
+
+
+def _find_prs_after_this(sentence: str) -> list[re.Match[str]]:
+    """Each PR the sentence plainly says comes after this one: it opens the sentence, after a label at most, or
+    follows from that ('#12 — stacked on this PR, so #12 merges after this PR')."""
+    found: list[re.Match[str]] = []
+    if _UNSURE_RE.search(sentence):
+        return found
+    for match in _AFTER_THIS_RE.finditer(sentence):
+        before = sentence[: match.start()]
+        if before.endswith(", so ") if found else _STARTS_SENTENCE_RE.match(before):
+            found.append(match)
+    return found
 
 
 def _map_paragraph_to_sentences(paragraph: str) -> list[str]:
@@ -193,13 +221,17 @@ def map_markdown_to_preconditions(body: str, repo: str, number: int) -> tuple[st
 
 def find_sentence_naming(body: str, repo: str, pr: str) -> str | None:
     """The first sentence of its body that names `pr` (owner/repo#N) in any words, cut to show. A bare #N names this
-    repo's #N, as well as any other repo's #N the body names in full."""
+    repo's #N, as well as any other repo's #N the body names in full. A mention that says it comes after this PR
+    ('#N is stacked on this PR') is left out."""
     text = _MD_LINK_RE.sub(r"\1", MD_HIDDEN_RE.sub("", body))
     full = _map_text_to_full_refs(text, repo)
     key = pr.casefold()
     for block in _map_text_to_blocks(text):
         for sentence in re.split(r"(?<=[.!?])\s+", _EMPHASIS_RE.sub("", block)):
+            after_this = {said.start("subject") for said in _find_prs_after_this(sentence)}
             for match in PR_RE.finditer(sentence):
+                if match.start() in after_this:
+                    continue
                 named = _map_match_to_full_ref(match, repo)
                 refs = {named} if named else {f"{repo}#{match['number']}", *full.get(match["number"], ())}
                 if key in {ref.casefold() for ref in refs}:
