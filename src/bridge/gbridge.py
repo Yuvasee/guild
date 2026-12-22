@@ -1263,7 +1263,11 @@ def send_hook(home: Path, event: str, payload: dict[str, Any]) -> str:
     return output if isinstance(output, str) else ""
 
 
-SANDBOX_LOGINS_HIDDEN = "<!-- sandbox-logins: hidden by bridge; open the PR's sandbox card on the dashboard -->"
+SANDBOX_LOGINS_HIDDEN = (
+    "<!-- sandbox-logins: hidden by bridge; to use them in a script, without printing them: "
+    "sandbox-logins-env.sh <owner/repo> <PR> <file>, then: set -a; . <file>; set +a. "
+    "A person opens the PR's sandbox card on the dashboard -->"
+)
 _LT = r"(?:<|\\u003c)"
 _GT = r"(?:>|\\u003e)"
 # The \u003c form is how Go's JSON encoder (gh --json) writes "<".

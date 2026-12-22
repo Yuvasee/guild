@@ -212,6 +212,9 @@ directory but runs inside one are not seen. Each
 directory's last name joins the shell gate at `bridge install-hooks`, so run it again after a change. Empty, the
 default, refuses nothing.
 
+bridge hides the test logins in a PR sandbox's comment from agents. `scripts/sandbox-logins-env.sh <owner/repo> <PR>
+<file>` writes them to a private file and prints only their names; put it on `PATH` on the Mac and on each worker host.
+
 `prod_kube_contexts = ["acme-prod", "*-production"]` names production kube contexts (fnmatch patterns): there the
 guard lets kubectl and helm only read there (kubectl get, describe, logs, top, explain, api-resources, api-versions,
 version, cluster-info, auth can-i, diff, events, wait; helm list, status, history, get, show, template, search, version,
