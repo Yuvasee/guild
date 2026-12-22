@@ -83,9 +83,12 @@ from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_s
 from bridge.db import CLI_LOCK_WAIT_MS, connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
 from bridge.doc_nav import (
+    DOC_ICON,
+    PAGE_ICON,
     THEMES,
     convert_dashboard_to_themed,
     convert_doc_to_viewable,
+    convert_page_to_iconed,
     convert_page_to_starrable,
     convert_page_to_themed,
     convert_page_to_zoomable,
@@ -618,6 +621,7 @@ class DashboardState:
             kind = mimetypes.guess_type(found.name)[0] or "application/octet-stream"
             body = found.read_bytes()
             if kind == "text/html":
+                body = convert_page_to_iconed(body, PAGE_ICON)
                 body = convert_page_to_pinpointed(convert_page_to_zoomable(_convert_html_to_timed(body, page)))
             return 200, None, kind, body
         if not urllib.parse.urlsplit(path).path.endswith("/"):
@@ -637,7 +641,10 @@ class DashboardState:
                         convert_page_to_themed(
                             convert_page_to_starrable(
                                 convert_page_to_downloadable(
-                                    convert_served_page_to_styled(html_file.read_bytes()), f"/p/{page.slug}/download"
+                                    convert_page_to_iconed(
+                                        convert_served_page_to_styled(html_file.read_bytes()), PAGE_ICON
+                                    ),
+                                    f"/p/{page.slug}/download",
                                 ),
                                 f"/api/pinned/page-{page.slug}/star",
                                 page.starred_at is not None,
@@ -1472,7 +1479,9 @@ class DashboardState:
         if doc is None:
             return None
         key = build_doc_key(self.pinpoint_secret, repo, number)
-        downloadable = convert_page_to_downloadable(doc, f"/reviews/{repo}/{number}/doc/download")
+        downloadable = convert_page_to_downloadable(
+            convert_page_to_iconed(doc, DOC_ICON), f"/reviews/{repo}/{number}/doc/download"
+        )
         themed = convert_page_to_zoomable(convert_page_to_themed(downloadable, self.read_theme()))
         return convert_doc_to_pinpointed(self._add_doc_times(themed, repo, number), repo, number, key)
 

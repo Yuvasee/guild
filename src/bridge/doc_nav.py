@@ -1,6 +1,7 @@
 import html
 import json
 import re
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
@@ -47,6 +48,7 @@ _PARTS = {
     "times": "the created and updated line",
     "download": "the download link",
     "star": "the star",
+    "icon": "the tab icon",
 }
 """What each value of the mark names."""
 _LEGACY_IDS = {NAV_ID: "bar", VIEW_ID: "viewer", DOC_STYLE_ID: "style", "ds-theme": "switch", "bdv-pop": "popover"}
@@ -286,6 +288,9 @@ class _DocScanner(HTMLParser):
         self.after_head: int | None = None
         self.after_doctype: int | None = None
         self.html_attrs_at: int | None = None
+        self.after_html_tag: int | None = None
+        self.after_head_tag: int | None = None
+        self.has_icon = False
         self.inert = 0
         self.raw = False
         self.open: _Heading | None = None
@@ -299,7 +304,12 @@ class _DocScanner(HTMLParser):
         anchor = next((value for name, value in attrs if name == "id" and value), None)
         if anchor:
             self.ids.add(anchor)
-        if tag == "html" and self.html_attrs_at is None:
+        if tag == "head" and self.after_head_tag is None:
+            self.after_head_tag = at + len(self.get_starttag_text() or "")
+        elif tag == "link" and not self.inert:
+            self.has_icon |= any("icon" in (value or "").lower().split() for name, value in attrs if name == "rel")
+        elif tag == "html" and self.html_attrs_at is None:
+            self.after_html_tag = at + len(self.get_starttag_text() or "")
             self.html_attrs_at = -1 if any(name == TERMS_FLAG for name, _ in attrs) else at + len("<html")
         elif tag == "body" and self.after_body is None:
             self.after_body = at + len(self.get_starttag_text() or "")
@@ -411,6 +421,8 @@ class _AddedScanner(HTMLParser):
         )  # fmt: skip
         if tag == "script" and not attrs and what is None:
             self._script = (at, [])
+        # A browser saves a void element without the slash, and it has no end tag to cut up to.
+        closed = closed or tag == "link"
         if what is not None:
             if own_id == VIEW_ID and ADDED not in named:
                 self.legacy_view = True
@@ -729,6 +741,43 @@ def build_doc_style() -> str:
 def _build_diagram_zoom() -> bytes:
     script = files("bridge").joinpath("web/diagram-zoom.js").read_text(encoding="utf-8")
     return f'<script {ADDED}="zoom">{script}</script>'.encode()
+
+
+def _build_icon_url(shapes: str) -> str:
+    svg = f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'>{shapes}</svg>"
+    return "data:image/svg+xml," + urllib.parse.quote(svg, safe=" ='/:.")
+
+
+PAGE_ICON = _build_icon_url(
+    "<rect width='16' height='16' rx='3' fill='#2f6fde'/>"
+    "<path d='M4 5h8M4 8h8M4 11h5' stroke='#fff' stroke-width='1.6'/>"
+)
+DOC_ICON = _build_icon_url(
+    "<rect width='16' height='16' rx='3' fill='#1a7f37'/>"
+    "<path d='M3.5 8.5l3 3 6-7' stroke='#fff' stroke-width='2.2' fill='none'/>"
+)
+
+
+def convert_page_to_iconed(page: bytes, icon_url: str) -> bytes:
+    """The page with a tab icon at the start of its head; as is when it declares its own, is too large to scan or
+    cannot be read as HTML."""
+    if len(page) > NAV_MAX_BYTES:
+        return page
+    text = page.decode("utf-8", "surrogateescape")
+    scanner = _DocScanner(text)
+    try:
+        scanner.feed(text)
+        scanner.close()
+    except (AssertionError, ValueError):
+        return page
+    if scanner.has_icon:
+        return page
+    # Without a <head> tag the parser still opens one here, before the first element that belongs to it.
+    starts = (scanner.after_head_tag, scanner.after_html_tag, scanner.after_doctype)
+    # A byte order mark stays first: after anything else it is text, which would end the head.
+    at = next((at for at in starts if at is not None), int(text.startswith("\ufeff")))
+    link = f'<link {ADDED}="icon" rel="icon" href="{icon_url}">'
+    return (text[:at] + link + text[at:]).encode("utf-8", "surrogateescape")
 
 
 def add_before_body_end(page: bytes, part: bytes) -> bytes:

@@ -547,7 +547,7 @@ def test_a_review_docs_snapshot_reads_only_its_own_images_and_only_with_its_key(
     key = build_doc_key(server.state.pinpoint_secret, "Org/app", 7)
 
     page = server.request("GET", path="/reviews/Org/app/7/doc")[2]
-    assert page.startswith(DOC_WITH_IMAGES.decode()), "the server leaves the doc's own HTML as it is"
+    assert DOC_WITH_IMAGES.decode() in page, "the server leaves the doc's own HTML as it is"
 
     status, response, body = server.request(
         "GET", headers={"Origin": "null"}, path=f"/reviews/Org/app/7/shot.png?k={key}"

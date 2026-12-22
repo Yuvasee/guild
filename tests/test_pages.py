@@ -12,7 +12,7 @@ from conftest import BridgeEnv, SpawnProcess, http_request
 from test_leads import Team
 
 from bridge.db import MIGRATIONS, connect
-from bridge.doc_nav import build_doc_style, convert_page_to_zoomable
+from bridge.doc_nav import PAGE_ICON, build_doc_style, convert_page_to_zoomable
 from bridge.pages import (
     PageError,
     add_page,
@@ -340,14 +340,15 @@ def test_routes_serve_the_local_page_and_its_folder_never_a_hosted_copy(
     download = '<script data-bridge-added="download">window.bridgeDownload="/p/live/download";</script>'
     told = '{"url":"/api/pinned/page-live/star","starred":false}'
     star = f'<script data-bridge-added="star">window.bridgeStar={told};</script>'
-    served_page = "<!doctype html>" + download + star + build_doc_style() + "<title>x</title>"
+    icon = f'<link data-bridge-added="icon" rel="icon" href="{PAGE_ICON}">'
+    served_page = "<!doctype html>" + icon + download + star + build_doc_style() + "<title>x</title>"
     status, location, live = request_without_redirect(dashboard + "/p/live/")
     assert (status, location) == (200, None)
     assert live.startswith(served_page + '<div data-bridge-added="times"'), "no body tag: the times line is at the end"
     assert live.endswith("</div>" + convert_page_to_zoomable(b"").decode())
     assert (source / "index.html").read_text() == "<!doctype html><title>x</title>", "the style is added as served"
     other = http_request(dashboard + "/p/live/other.html")
-    assert other.startswith('<body><div data-bridge-added="times"') and " &middot; Updated " in other
+    assert other.startswith(icon + '<body><div data-bridge-added="times"') and " &middot; Updated " in other
     (source / "other.html").write_text(other)
     assert http_request(dashboard + "/p/live/other.html").count('data-bridge-added="times"') == 1, "saved and served"
     assert request_without_redirect(dashboard + "/p/live/img/a.svg") == (200, None, "<svg/>")
