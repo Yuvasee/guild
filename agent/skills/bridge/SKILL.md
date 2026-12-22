@@ -211,7 +211,8 @@ press Publish there. They comment on GitHub; bridge types the comments into the 
 - Shipped behaviour that departs from what users were promised goes to the owner through the assistant at once.
 - Codex from a script: `timeout 1800 codex exec ... </dev/null` (it waits on stdin without it; a queued run waits
   inside the timeout).
-- `guild review published <pr> <link>` for a post outside the review channel; `guild review list` shows the page.
+- `guild review published <pr> <link>` for a post outside the review channel; `--decision N` when the owner chose to
+  publish it on card N, so it counts as their Publish. `guild review list` shows the page.
   `guild digest` shows the channel's published PRs nobody approved; `guild answer N "…"` relays the user's answer
   (assistant only).
 

@@ -1618,14 +1618,16 @@ options:
 record a Slack post made by hand, so it is never posted again
 
 ```text
-usage: guild review published [-h] pr link
+usage: guild review published [-h] [--decision DECISION] pr link
 
 positional arguments:
   pr
   link
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help           show this help message and exit
+  --decision DECISION  the decision card on which the owner chose to publish this PR: it counts as
+                       their Publish
 ```
 
 ### guild review hold

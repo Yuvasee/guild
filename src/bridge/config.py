@@ -235,6 +235,8 @@ class Config:
     review_owner_slack_id: str = ""
     """The owner's Slack user id: their review post that asks a mentioned colleague a question holds the merge. Empty:
     no post is known as theirs, so none holds."""
+    publish_answer_words: tuple[str, ...] = ("Publish",)
+    """First words of a card's answer that make it the owner's Publish, for `guild review published --decision`."""
     review_mention_people: tuple[tuple[str, str], ...] = ()
     """(name, Slack user id) of colleagues the owner may mention in a review post, in the order the form shows them."""
     review_checkouts_dir: str = ""
@@ -613,6 +615,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_bot_name=_str(raw, "review_bot_name", defaults.review_bot_name),
         review_bot_ssh=_str(raw, "review_bot_ssh", defaults.review_bot_ssh).strip(),
         no_issue_repos=_str_list(raw, "no_issue_repos", defaults.no_issue_repos),
+        publish_answer_words=_str_list(raw, "publish_answer_words", defaults.publish_answer_words),
         required_reviews=_str_list(raw, "required_reviews", defaults.required_reviews),
         review_stall_status=_str(raw, "review_stall_status", defaults.review_stall_status),
         review_channel_name=_str(raw, "review_channel_name", defaults.review_channel_name),

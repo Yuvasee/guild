@@ -417,3 +417,131 @@ def test_a_host_worker_updates_a_pr_that_is_not_held(tmp_path: Path) -> None:
     assert _verdict(conn, "gh pr update-branch 8", "/home/dev/app", reader) is None
     held = _verdict(conn, "gh pr update-branch 7", "/home/dev/app", reader)
     assert held is not None and held.startswith("bridge: dev/x is the branch of Org/app#7")
+
+
+LINK = "https://x.slack.com/archives/C1/p1"
+URL = "https://github.com/Org/app/pull/7"
+OPTIONS = ["Publish", "Publish now", "Publish tomorrow", "Publish, but not yet", "Publisher first", "I look first"]
+
+
+def add_card(conn: Any, answer: str | None = "Publish", at: int | None = 1700, **changes: Any) -> int:
+    row = {
+        "created_at": 1600, "severity": "action", "source": "agent", "kind": "decision", "text": "Publish it today?",
+        "body": "10 lines, CI is green.", "links": json.dumps([{"label": "app#7", "url": URL}]),
+        "options": json.dumps(OPTIONS), "answer": answer, "answered_at": at, "resolved_at": at, **changes,
+    }  # fmt: skip
+    names = ", ".join(row)
+    with transaction(conn):
+        cursor = conn.execute(
+            f"INSERT INTO user_items ({names}) VALUES ({', '.join('?' * len(row))})", tuple(row.values())
+        )
+    return int(cursor.lastrowid)
+
+
+def publish_by_decision(conn: Any, decision: int, config: Config = CONFIG) -> None:
+    with transaction(conn):
+        record_published_elsewhere(conn, config, REF, LINK, 9000, decision)
+
+
+@pytest.mark.parametrize("posted_before", [False, True], ids=["first-record", "already-recorded"])
+def test_the_owners_publish_answer_on_a_card_counts_as_their_publish(tmp_path: Path, posted_before: bool) -> None:
+    conn = setup_pr(
+        tmp_path, approved_by=("mira",), head_oid="a2", commits=(("a1", 1000), ("a2", 1800))
+    )  # fmt: skip
+    if posted_before:
+        with transaction(conn):
+            record_published_elsewhere(conn, CONFIG, REF, LINK, 1750)
+        assert ready_view(conn)[0]["merge_path"] is None, "a post alone is no word of the owner's"
+    hold(conn)
+    publish_by_decision(conn, add_card(conn))
+    row = conn.execute("SELECT * FROM review_prs").fetchone()
+    assert (row["reviewed_at"], row["reviewed_oid"]) == (1700, "a1"), "as if pressed when they answered"
+    assert (row["post_state"], row["post_link"], row["held_at"]) == ("external", LINK, None)
+    view, _ = ready_view(conn)
+    assert view["merge_path"] == READY and view["commits_since"] == 1
+
+
+@pytest.mark.parametrize(
+    ("changes", "why"),
+    [
+        ({"kind": "blocked"}, "not a decision card"),
+        ({"answer": None, "at": None}, "no answer"),
+        ({"answered_by": "xo"}, "relayed by xo"),
+        ({"resolved_why": "withdrawn"}, "withdrawn"),
+        ({"links": None}, "does not name"),
+        ({"links": json.dumps([{"label": "PR", "url": "https://github.com/Org/lib/pull/7"}])}, "names another PR"),
+        ({"body": "Goes out with #8."}, "names another PR"),
+        ({"body": "Together: #7/#8."}, "names another PR"),
+        ({"body": "Then PR 8."}, "names another PR"),
+        ({"body": "Same as lib#7."}, "names another PR"),
+        ({"body": "Together with pp#7."}, "names another PR"),
+        ({"answer": "Publish app#8 now", "options": '["Publish app#8 now"]'}, "names another PR"),
+        ({"options": '["Publish", "Publish #8"]'}, "names another PR"),
+        ({"answer": "Publish it"}, "not one of the card's options"),
+        ({"options": None}, "not one of the card's options"),
+        ({"answer": "I look first"}, "does not say to publish"),
+        ({"answer": "Publisher first"}, "does not say to publish"),
+        ({"answer": "Publish tomorrow"}, "does not say to publish"),
+        ({"answer": "Publish, but not yet"}, "does not say to publish"),
+        ({"at": 1400}, "older than the hold"),
+        ({"at": 900}, "no commit from before"),
+    ],
+)
+def test_a_card_that_is_not_the_owners_publish_of_this_pr_records_nothing(
+    tmp_path: Path, changes: dict[str, Any], why: str
+) -> None:
+    conn = setup_pr(tmp_path, approved_by=("mira",))
+    if changes.get("at") != 900:
+        hold(conn)
+    decision = add_card(conn, **changes)
+    before = tuple(conn.execute("SELECT * FROM review_prs").fetchone())
+    with pytest.raises(ReviewError, match=why):
+        publish_by_decision(conn, decision)
+    assert tuple(conn.execute("SELECT * FROM review_prs").fetchone()) == before
+
+
+def test_a_card_may_name_the_pr_in_its_text_and_the_publish_word_is_configured(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, approved_by=("mira",))
+    config = Config(publish_answer_words=("Ship",))
+    options = json.dumps(["ship app#7 now", "Publish"])
+    with pytest.raises(ReviewError, match="does not say to publish"):
+        publish_by_decision(conn, add_card(conn, options=options), config)
+    publish_by_decision(
+        conn, add_card(conn, "ship app#7 now", text="PR #7 today?", links=None, options=options), config
+    )
+    assert conn.execute("SELECT reviewed_at FROM review_prs").fetchone()[0] == 1700
+
+
+def test_a_repo_named_without_its_orgs_prefix_is_this_one_only_while_no_other_repo_fits(tmp_path: Path) -> None:
+    pr = make_pr(ref="pr:Acme/acme-app#7", repo="Acme/acme-app", url="https://github.com/Acme/acme-app/pull/7")
+    conn = connect(tmp_path / "t.db")
+    with transaction(conn):
+        store_open_prs(conn, [pr], 500)
+    decision = add_card(conn, text="Publish app#7?", links=json.dumps([{"label": "app#7", "url": pr.url}]))
+    with transaction(conn):
+        record_published_elsewhere(conn, CONFIG, pr.ref, LINK, 9000, decision)
+        conn.execute("UPDATE review_prs SET reviewed_at = NULL")
+        store_open_prs(conn, [pr, make_pr()], 500)
+    with pytest.raises(ReviewError, match="names another PR"), transaction(conn):
+        record_published_elsewhere(conn, CONFIG, pr.ref, LINK, 9000, decision)
+
+
+def test_a_newer_publish_answer_ends_a_hold_put_on_an_already_published_pr(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, approved_by=("mira",))
+    with transaction(conn):
+        record_publish(conn, CONFIG, REF, "theo", 1400)
+    hold(conn)
+    publish_by_decision(conn, add_card(conn))
+    row = conn.execute("SELECT reviewed_at, held_at FROM review_prs").fetchone()
+    assert tuple(row) == (1700, None)
+
+
+def test_a_backport_or_a_closed_pr_takes_no_publish_from_a_card(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, base="release/1")
+    decision = add_card(conn)
+    with pytest.raises(ReviewError, match="backport"):
+        publish_by_decision(conn, decision, Config(backport_bases=("release/*",)))
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET closed_at = 1")
+    with pytest.raises(ReviewError, match="not an open PR"):
+        publish_by_decision(conn, decision)

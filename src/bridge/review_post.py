@@ -19,10 +19,12 @@ from zoneinfo import ZoneInfo
 from bridge.agent_prefix import CLAUDE_PREFIX
 from bridge.asks import send_from_bridge
 from bridge.backport import is_backport_base
-from bridge.board import BODY_MAX_CHARS, Recipient
+from bridge.board import BODY_MAX_CHARS, Recipient, convert_item_id_to_question_ref
 from bridge.config import Config, read_overlay, state_dir
 from bridge.db import now_ms, transaction
+from bridge.feed import WITHDRAWN
 from bridge.leads import REVIEW_DOC_SPEC, find_internal_names, find_lead_of, list_internal_names
+from bridge.review_deps import PR_RE
 from bridge.review_merge import store_merge_blocks
 from bridge.review_notices import tell_owner
 from bridge.review_owner import Owner, find_last_pusher, find_owner, map_lead_to_owner
@@ -60,6 +62,8 @@ DRY_RUN = "dry-run"
 FAILED = "failed"
 INTERRUPTED = "interrupted"
 EXTERNAL = "external"
+_PUBLISH_FILLERS = frozenset({"", "it", "this", "the", "pr", "now", "as", "is"})
+_ANY_NUMBER_RE = re.compile(r"(?:#|/pull/|\bPRs?\s+)(?P<number>\d+)", re.I)
 _WAITING = (None, WAITING_SENTENCE, WAITING_STACK, WAITING_DRAFT)
 _DONE = (POSTED, POSTED_NO_LINK, DRY_RUN)
 
@@ -140,14 +144,19 @@ def record_publish(
         raise ReviewError("already published")
     if row["post_state"] in _WAITING:
         record_post_choice(conn, ref, direct, mention_ids, comment)
-    if row["reviewed_at"] is not None:
-        return
+    if row["reviewed_at"] is None:
+        _record_owner_review(conn, config, row, by, now, str(row["head_oid"]))
+
+
+def _record_owner_review(
+    conn: sqlite3.Connection, config: Config, row: sqlite3.Row, by: str, at: int, head_oid: str
+) -> None:
     conn.execute(
         "UPDATE review_prs SET reviewed_at = ?, reviewed_by = ?, reviewed_oid = ? WHERE ref = ?",
-        (now, by, row["head_oid"], ref),
+        (at, by, head_oid, row["ref"]),
     )
     if row["draft"]:
-        _set_ready(conn, ref, by, now)
+        _set_ready(conn, str(row["ref"]), by, at)
     store_merge_blocks(conn, config)
 
 
@@ -193,7 +202,12 @@ def record_sentence(conn: sqlite3.Connection, config: Config, ref: str, sentence
     )
 
 
-def record_published_elsewhere(conn: sqlite3.Connection, config: Config, ref: str, link: str, now: int) -> None:
+def record_published_elsewhere(
+    conn: sqlite3.Connection, config: Config, ref: str, link: str, now: int, decision: int | None = None
+) -> None:
+    """The post is no one's word in particular; with `decision`, the owner's answer on that card is their Publish."""
+    if decision is not None:
+        _record_publish_by_decision(conn, config, ref, decision)
     cursor = conn.execute(
         "UPDATE review_prs SET post_state = ?, post_link = ?, post_at = ?, post_detail = NULL WHERE ref = ?",
         (EXTERNAL, link, now, ref),
@@ -201,6 +215,83 @@ def record_published_elsewhere(conn: sqlite3.Connection, config: Config, ref: st
     if cursor.rowcount == 0:
         raise ReviewError(f"{ref} is not in the queue")
     store_merge_blocks(conn, config)
+
+
+def _record_publish_by_decision(conn: sqlite3.Connection, config: Config, ref: str, decision: int) -> None:
+    """Dated by the answer, so an older one ends no hold and commits pushed after it show as after the review."""
+    card_ref = convert_item_id_to_question_ref(decision)
+    refuse_backport_post(conn, config, ref)
+    row = conn.execute("SELECT * FROM review_prs WHERE ref = ? AND closed_at IS NULL", (ref,)).fetchone()
+    if row is None:
+        raise ReviewError(f"{ref} is not an open PR in the queue")
+    answered_at = _check_publish_decision(conn, config, row, decision)
+    if row["held_at"] is not None and answered_at < int(row["held_at"]):
+        raise ReviewError(f"the answer on {card_ref} is older than the hold on {ref}")
+    head = conn.execute(
+        "SELECT oid FROM review_heads WHERE ref = ? AND committed_at <= ? ORDER BY committed_at DESC LIMIT 1",
+        (ref, answered_at),
+    ).fetchone()
+    if head is None:
+        raise ReviewError(f"{ref} has no commit from before the answer on {card_ref}")
+    # A newer answer is the owner's word again: it ends a hold put on after their first Publish.
+    if row["reviewed_at"] is None or int(row["reviewed_at"]) < answered_at:
+        _record_owner_review(conn, config, row, config.user_alias or "user", answered_at, str(head["oid"]))
+
+
+def _check_publish_decision(conn: sqlite3.Connection, config: Config, row: sqlite3.Row, decision: int) -> int:
+    """When the owner answered this card with a plain yes to publishing this one PR; anything else is refused."""
+    card_ref = convert_item_id_to_question_ref(decision)
+    card = conn.execute("SELECT * FROM user_items WHERE id = ? AND source = 'agent'", (decision,)).fetchone()
+    if card is None or card["kind"] != "decision":
+        raise ReviewError(f"{card_ref} is not a decision card")
+    if card["resolved_why"] == WITHDRAWN:
+        raise ReviewError(f"{card_ref} was withdrawn")
+    if card["answer"] is None or card["answered_at"] is None:
+        raise ReviewError(f"{card_ref} has no answer from {config.owner_name}")
+    if card["answered_by"] is not None:
+        raise ReviewError(f"the answer on {card_ref} was relayed by {card['answered_by']}, not given on the card")
+    links: list[dict[str, str]] = json.loads(str(card["links"] or "[]"))
+    answer = str(card["answer"]).strip()
+    options: list[str] = json.loads(str(card["options"] or "[]"))
+    said = [str(card["text"]), str(card["body"] or ""), answer, *options]
+    text = "\n".join([*said, *(f"{k['label']} {k['url']}" for k in links)])
+    if others := _list_other_prs(conn, text, row):
+        raise ReviewError(f"{card_ref} names another PR than {row['ref']}: {', '.join(others)}")
+    if not any(_is_ref_named(conn, m.group(), str(row["ref"])) for m in PR_RE.finditer(text)):
+        raise ReviewError(f"{card_ref} does not name {row['ref']} by link or number")
+    if answer not in options:
+        raise ReviewError(f"the answer {answer!r} is not one of the card's options")
+    if not _is_publish_answer(answer, config.publish_answer_words):
+        raise ReviewError(f"the answer {answer!r} does not say to publish now (publish_answer_words)")
+    return int(card["answered_at"])
+
+
+def _list_other_prs(conn: sqlite3.Connection, text: str, row: sqlite3.Row) -> list[str]:
+    """Every number written like a PR's counts, a card's own Q#N too: a card that may be about two PRs is refused."""
+    queued = {str(r[0]).casefold() for r in conn.execute("SELECT DISTINCT repo FROM review_prs")}
+    others = [m.group() for m in _ANY_NUMBER_RE.finditer(text) if int(m["number"]) != int(row["number"])]
+    for match in PR_RE.finditer(text):
+        owner, name = match["url_owner"] or match["owner"], (match["url_repo"] or match["repo"] or "").casefold()
+        # People drop the org's prefix: 'infra#36' for acme-infra.
+        short = {r for r in queued if r.endswith((f"/{name}", f"-{name}"))}
+        repos = {f"{owner}/{name}".casefold()} if owner else short
+        if name and repos != {str(row["repo"]).casefold()}:
+            others.append(match.group())
+    return list(dict.fromkeys(others))
+
+
+def _is_ref_named(conn: sqlite3.Connection, mention: str, ref: str) -> bool:
+    try:
+        return map_arg_to_ref(conn, mention) == ref
+    except ReviewError:
+        return False
+
+
+def _is_publish_answer(answer: str, publish_words: tuple[str, ...]) -> bool:
+    """Only words known to add nothing may follow the publish word: 'Publish tomorrow' and 'Publish, but not yet'
+    start with it too, in any language."""
+    first, *rest = (word.strip(".,!:").casefold() for word in PR_RE.sub("", answer).split() or [""])
+    return first in {word.casefold() for word in publish_words} and set(rest) <= _PUBLISH_FILLERS
 
 
 def record_hold(conn: sqlite3.Connection, config: Config, ref: str, why: str, by: str, now: int) -> None:

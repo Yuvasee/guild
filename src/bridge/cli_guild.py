@@ -455,6 +455,11 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = review_sub.add_parser("published", help="record a Slack post made by hand, so it is never posted again")
     p.add_argument("pr")
     p.add_argument("link")
+    p.add_argument(
+        "--decision",
+        type=int,
+        help=f"the decision card on which {config.owner_name} chose to publish this PR: it counts as their Publish",
+    )
     p.set_defaults(func=cmd_review_published)
     p = review_sub.add_parser("ready", help="retired: mark the draft ready on GitHub with gh pr ready instead")
     p.add_argument("pr")
@@ -1873,8 +1878,10 @@ def cmd_review_published(args: argparse.Namespace, conn: sqlite3.Connection, con
         raise UsageError("the link is the https:// permalink of the post")
     with transaction(conn):
         ref = map_arg_to_ref(conn, str(args.pr))
-        record_published_elsewhere(conn, config, ref, str(args.link), now_ms())
+        record_published_elsewhere(conn, config, ref, str(args.link), now_ms(), args.decision)
     print(f"{ref}: published, and it will not be posted again")
+    if args.decision is not None:
+        print(f"{config.owner_name}'s answer on Q#{args.decision} counts as their Publish")
     return 0
 
 

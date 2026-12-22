@@ -4,7 +4,7 @@ from collections.abc import Iterator
 
 from bridge.review_marks import MD_HIDDEN_RE
 
-_PR_RE = re.compile(
+PR_RE = re.compile(
     r"https?://github\.com/(?P<url_owner>[\w.-]+)/(?P<url_repo>[\w.-]+)/pull/(?P<url_number>\d+)"
     r"|(?<![\w/.&-])(?:(?:(?P<owner>[\w.-]+)/)?(?P<repo>[\w.-]+))?#(?P<number>\d+)\b"
 )
@@ -48,7 +48,7 @@ _GOES_WITH_RE = re.compile(
     re.I,
 )
 _THIS_PR_RE = re.compile(r"^\W*(?:this|it)\b", re.I)
-_PR_PLAIN = "(?:" + re.sub(r"\(\?P<\w+>", "(?:", _PR_RE.pattern) + ")"
+_PR_PLAIN = "(?:" + re.sub(r"\(\?P<\w+>", "(?:", PR_RE.pattern) + ")"
 # The PRs right before the words, then a modal or negation, are their subject: '#12 goes with this', '#8 must merge
 # together with #9' (two other PRs). Read only this far back, so a long run of PRs costs no quadratic time.
 _SUBJECT_RE = re.compile(
@@ -199,7 +199,7 @@ def find_sentence_naming(body: str, repo: str, pr: str) -> str | None:
     key = pr.casefold()
     for block in _map_text_to_blocks(text):
         for sentence in re.split(r"(?<=[.!?])\s+", _EMPHASIS_RE.sub("", block)):
-            for match in _PR_RE.finditer(sentence):
+            for match in PR_RE.finditer(sentence):
                 named = _map_match_to_full_ref(match, repo)
                 refs = {named} if named else {f"{repo}#{match['number']}", *full.get(match["number"], ())}
                 if key in {ref.casefold() for ref in refs}:
@@ -332,7 +332,7 @@ def map_markdown_to_related_prs(body: str, repo: str, number: int) -> tuple[str,
 def _map_text_to_full_refs(text: str, repo: str) -> dict[str, set[str]]:
     """Number to the owner/repo#N refs that name it in full: "goes with Org/lib#12 ... #12" means Org/lib's #12."""
     full: dict[str, set[str]] = {}
-    for match in _PR_RE.finditer(text):
+    for match in PR_RE.finditer(text):
         pr = _map_match_to_full_ref(match, repo)
         if pr is not None:
             full.setdefault(pr.rpartition("#")[2], set()).add(pr)
@@ -349,7 +349,7 @@ def _map_match_to_full_ref(match: re.Match[str], repo: str) -> str | None:
 
 def _find_prs(text: str, repo: str, number: int, full: dict[str, set[str]]) -> set[str]:
     prs: set[str] = set()
-    for match in _PR_RE.finditer(text):
+    for match in PR_RE.finditer(text):
         named = _map_match_to_full_ref(match, repo)
         prs.update({named} if named else full.get(match["number"]) or {f"{repo}#{match['number']}"})
     return {pr for pr in prs if pr.lower() != f"{repo}#{number}".lower()}
