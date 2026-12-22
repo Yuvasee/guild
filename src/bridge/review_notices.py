@@ -541,10 +541,10 @@ def tell_issue_missing(conn: sqlite3.Connection, config: Config, now: int) -> li
 
 
 def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
-    """Two open PRs changing the same files: the newer one's owner is told once per pair. A PR
-    with no owner yet waits for one; a pair that no longer overlaps is forgotten. A pair is told only when
-    the poll before also found it: a PR opened on the default branch and retargeted seconds later shows its parent's
-    files until the next poll."""
+    """Two open PRs changing the same files: the newer one's owner is told once per pair, and only while it is the PR
+    that waits. A PR with no owner yet waits for one; a pair that no longer overlaps is forgotten. A pair is told only
+    when the poll before also found it: a PR opened on the default branch and retargeted seconds later shows its
+    parent's files until the next poll."""
     rows = conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall()
     by_ref = {str(r["ref"]): r for r in rows}
     overlaps = map_rows_to_overlaps(rows, config)
@@ -565,6 +565,8 @@ def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tu
     newer = {(a, b): max(a, b, key=lambda ref: int(by_ref[ref]["number"])) for a, b in overlaps}
     all_keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}" for (a, b), ref in newer.items()}
     keys = {f"{OVERLAP_KEY}{a}|{b}|{ref}": ((a, b), ref) for (a, b), ref in newer.items() if f"{a}|{b}" in seen_before}
+    # Not told while nobody waits: an older draft marked ready makes the newer PR wait, and it must hear then.
+    keys = {key: value for key, value in keys.items() if overlaps[value[0]].waiting_ref}
     told = {
         str(r[0])
         for r in conn.execute(

@@ -4050,21 +4050,30 @@ def test_only_the_newer_of_two_ready_prs_waits_for_a_related_line(
     assert (view[9]["reviews_gap"], view[10]["reviews_gap"]) == (None, gap)
 
 
-@pytest.mark.parametrize(
-    ("older", "newer"),
-    [({"draft": True}, {}), ({}, {"related_prs": ("Org/app#7",)})],
-    ids=["older-is-draft", "newer-names-older"],
-)
-def test_the_overlap_notice_asks_nobody_when_no_pr_waits(
-    tmp_path: Path, older: dict[str, Any], newer: dict[str, Any]
-) -> None:
-    conn = setup_overlap(tmp_path, {"files": ("app/a.py",), **older}, {"files": ("app/a.py",), **newer})
+def test_the_overlap_notice_asks_nobody_when_the_newer_pr_names_the_older(tmp_path: Path) -> None:
+    conn = setup_overlap(tmp_path, {"files": ("app/a.py",)}, {"files": ("app/a.py",), "related_prs": ("Org/app#7",)})
     with transaction(conn):
         add_session(conn, "c1", "ana", branch="dev/b")
         told = tell_overlaps(conn, CONFIG, 1000)
     body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
-    assert len(told) == 1 and "change the same files (app/a.py)" in body
-    assert "needs a line" not in body and "say why" not in body
+    assert len(told) == 1 and "change the same files (app/a.py). No Related line is needed now." in body
+    assert "needs a line" not in body
+
+
+def test_an_overlap_with_an_older_draft_is_told_only_once_the_draft_is_ready(tmp_path: Path) -> None:
+    conn = setup_overlap(tmp_path, {"files": ("app/a.py",), "draft": True}, {"files": ("app/a.py",)})
+    with transaction(conn):
+        add_session(conn, "c1", "ana", branch="dev/b")
+        while_draft = tell_overlaps(conn, CONFIG, 1000)
+        conn.execute("UPDATE review_prs SET draft = 0")
+        once_ready = tell_overlaps(conn, CONFIG, 2000)
+        conn.execute("UPDATE review_prs SET draft = 1 WHERE ref = ?", (REF,))
+        tell_overlaps(conn, CONFIG, 3000)
+        conn.execute("UPDATE review_prs SET draft = 0")
+        ready_again = tell_overlaps(conn, CONFIG, 4000)
+    body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
+    assert while_draft == [] and len(once_ready) == 1 and ready_again == []
+    assert "https://x/8 needs a line" in body
 
 
 def test_the_notice_waits_for_the_newer_prs_owner(tmp_path: Path) -> None:
