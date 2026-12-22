@@ -55,7 +55,7 @@ def test_each_page_path_serves_the_dashboard_marked_with_its_page(dashboard: str
     # Questions and Answers sit inside the main page's box, which carries its page.
     assert outline.pages == {**PAGE_SECTIONS, "": ["needs", "answers"]}
     assert [href for href in outline.links if href.startswith("/")] == [
-        "/", "/asks", "/leads", "/chat", "/spend", "/resources", "/pinned", "/dreams", "/stats",
+        "/", "/pinned", "/asks", "/leads", "/chat", "/spend", "/resources", "/dreams", "/stats",
     ]  # fmt: skip
 
 

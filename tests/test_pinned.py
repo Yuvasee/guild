@@ -304,7 +304,7 @@ def test_pinned_has_the_dashboards_header_and_paints_in_the_saved_theme(bridge_e
     plain = http_request(dashboard + "/pinned")
     assert guild_script is not None and guild_script.group(0) in plain, "the same first-paint script as the dashboard"
     assert 'data-bridge-added="theme"' not in plain
-    pinned_link = 'href="/pinned" class="gap" aria-current="page"'
+    pinned_link = 'href="/pinned" class="primary" aria-current="page"'
     for part in ('id="brand" href="/"', pinned_link, 'href="/dreams"', 'href="/stats"'):
         assert part in plain, part
     assert plain.index('id="sections"') < plain.index('id="theme-switch"') < plain.index("<main>")
@@ -319,13 +319,14 @@ def test_pinned_has_the_dashboards_page_links_and_no_popups(bridge_env: BridgeEn
     web = Path(serve.__file__).parent / "web"
     guild = (web / "guild.html").read_text()
     plain = http_request(dashboard + "/pinned")
-    links = ["/", "/asks", "/leads", "/chat", "/spend", "/resources", "/pinned", "/dreams", "/stats"]
+    links = ["/", "/pinned", "/asks", "/leads", "/chat", "/spend", "/resources", "/dreams", "/stats"]
     for page in (guild, plain):
         bar = re.search(r'<nav id="sections".*?</nav>', page, re.S)
         assert bar is not None
         assert re.findall(r'<a href="([^"]+)"', bar.group(0)) == links
     assert "<iframe" not in plain and 'class="pop"' not in plain and "bar-panels" not in plain
     # Copied from the dashboard, so the links look the same: change both together.
-    for selector in ("#sections > a {", "#sections > a[aria-current] {", "#sections > a.gap {"):
+    selectors = ("a", "a.primary", "a[aria-current]", "a.gap", "a.minor", "a.minor.gap")
+    for selector in (f"#sections > {link} {{" for link in selectors):
         rule = next(line for line in guild.splitlines() if line.startswith(selector))
         assert rule in plain.splitlines(), selector

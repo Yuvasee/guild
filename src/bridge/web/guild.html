@@ -81,12 +81,16 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #top { position: relative; }
 
 /* Stays on screen while the page scrolls; a narrow screen scrolls the bar sideways, never the page. The links are the pages. */
-#sections { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 26px; padding: 8px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line); }
+#sections { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 26px; padding: 8px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line); }
 #sections::-webkit-scrollbar { display: none; }
 #sections > a { flex: none; padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); text-decoration: none; white-space: nowrap; }
+#sections > a.primary { font-size: 14.5px; color: var(--ink); }
 #sections > a:hover { color: var(--ink); }
 #sections > a[aria-current] { background: var(--row); color: var(--ink); font-weight: 600; }
 #sections > a.gap { margin-left: 10px; }
+#sections > a.minor { font-size: 12px; padding: 3px 8px; }
+#sections > a.site { font-size: 12px; }
+#sections > a.minor.gap { margin-left: 26px; }
 #nav-leads .stuck, #nav-leads.laptop-bad { color: var(--stuck); font-weight: 600; }
 .elsewhere { display: none !important; }
 /* One chip per subscription, quiet until its week is nearly used. */
@@ -568,7 +572,7 @@ details td.what { color: var(--faint); font-weight: 400; }
 <body>
 <main>
   <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="limits"></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
-  <nav id="sections" aria-label="Pages"><a href="/" data-page="main">Main</a><a href="/asks" data-page="asks">Asks</a><a href="/leads" data-page="leads" id="nav-leads">Leads</a><a href="/chat" data-page="chat">Chat</a><a href="/spend" data-page="spend">Spend</a><a href="/resources" data-page="resources">Resources</a><a href="/pinned" class="gap">Pinned</a><a href="/dreams">Dreams</a><a href="/stats">Stats</a><span id="bar-end"><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
+  <nav id="sections" aria-label="Pages"><a href="/" class="primary" data-page="main">Main</a><a href="/pinned" class="primary">Pinned</a><a href="/asks" class="minor gap" data-page="asks">Asks</a><a href="/leads" class="minor" data-page="leads" id="nav-leads">Leads</a><a href="/chat" class="minor" data-page="chat">Chat</a><a href="/spend" class="minor" data-page="spend">Spend</a><a href="/resources" class="minor" data-page="resources">Resources</a><a href="/dreams" class="minor">Dreams</a><a href="/stats" class="minor">Stats</a><span id="bar-end"><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
 
   <!--
     A section: <section id=X class=section hidden><header><h2>…</h2></header><div class=body></div></section>,

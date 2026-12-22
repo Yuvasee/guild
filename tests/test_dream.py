@@ -607,7 +607,7 @@ def test_dreams_page_is_served_and_linked_from_the_guild_page_bar(dashboard: str
     assert "<title>Dreams</title>" in http_request(dashboard + "/dreams")
     guild = http_request(dashboard + "/guild")
     bar = guild[guild.index('<nav id="sections"') : guild.index("</nav>")]
-    assert '<a href="/dreams">Dreams</a>' in bar
+    assert '<a href="/dreams" class="minor">Dreams</a>' in bar
 
 
 def test_links_keep_config_order_and_an_old_last_key_still_loads() -> None:
