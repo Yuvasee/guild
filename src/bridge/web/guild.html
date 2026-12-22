@@ -81,7 +81,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #top { position: relative; }
 
 /* Stays on screen while the page scrolls; a narrow screen scrolls the bar sideways, never the page. The links are the pages. */
-#sections { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 26px; padding: 8px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line); }
+#sections { position: sticky; top: 0; z-index: 5; display: flex; align-items: baseline; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--gutter)) 26px; padding: 8px var(--gutter); background: var(--bg); border-bottom: 1px solid var(--line); }
 #sections::-webkit-scrollbar { display: none; }
 #sections > a { flex: none; padding: 3px 10px; border-radius: 8px; font-size: 13px; color: var(--soft); text-decoration: none; white-space: nowrap; }
 #sections > a.primary { font-size: 14.5px; color: var(--ink); }
