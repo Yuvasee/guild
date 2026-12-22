@@ -825,7 +825,7 @@ type /model <model> into lead tabs once each is idle with an empty box; locked t
 usage: guild lead model [-h] [--all] model [names ...]
 
 positional arguments:
-  model       a model id or alias, e.g. claude-opus-5-5
+  model       a model id or alias, e.g. claude-opus-5-6
   names       lead names or the assistant's handle
 
 options:

@@ -103,7 +103,9 @@ def test_reopen_resumes_the_worker_under_my_tab_with_its_old_name(worker: Worker
     assert again.returncode == 2 and "already reopened in tab Task one (TAB-W)" in again.stderr
 
 
-def test_a_worker_closed_and_reopened_by_its_bare_name_keeps_its_model_and_tab_letter(worker: Worker) -> None:
+def test_a_worker_closed_and_reopened_by_its_bare_name_gets_the_current_model_and_letter(
+    worker: Worker,
+) -> None:
     worker.write_tree(name="S Task one")
     closed_id = _close(worker)
     _end_worker_run(worker)
@@ -118,7 +120,7 @@ def test_a_worker_closed_and_reopened_by_its_bare_name_keeps_its_model_and_tab_l
     assert done.returncode == 0, done.stderr
     [launch] = _launches(worker)
     assert "--name S Task one --cwd" in launch
-    assert "--model claude-sonnet-5-5 --resume" in launch
+    assert "--model claude-sonnet-5-6 --resume" in launch
     assert conn.execute("SELECT tab_name FROM closed_workers").fetchone()[0] == "S Task one"
 
 

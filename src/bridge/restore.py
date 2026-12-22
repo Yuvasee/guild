@@ -1,3 +1,4 @@
+import re
 import shlex
 import shutil
 import subprocess
@@ -28,6 +29,14 @@ _VARIADIC = frozenset(
 
 _ALLOWED_TOOLS = frozenset({"--allowedTools", "--allowed-tools"})
 _SELF_GRANTED_TOOLS = "mcp__computer-use__"
+
+
+_REPLACED_MODEL_RE = re.compile(r"""(--model[ =]['"]*claude-(?:opus|sonnet)-5)-5(?![\w.-])""")
+
+
+def map_resume_command_to_current_model(command: str) -> str:
+    """A resume line keeps the --model its session started on, which would bring a replaced model back."""
+    return _REPLACED_MODEL_RE.sub(r"\1-6", command)
 
 
 @dataclass(frozen=True)
@@ -74,7 +83,7 @@ def build_restore_command(argv: list[str], conversation_id: str) -> str:
         else:
             i += 1
     kept.extend(["--resume", conversation_id])
-    return shlex.join(kept)
+    return map_resume_command_to_current_model(shlex.join(kept))
 
 
 def _is_self_granted(flag: str, group: list[str]) -> bool:

@@ -35,7 +35,7 @@ def current_ref_sql(min_turn: str, *, for_polling: bool = False) -> str:
 
 _FILE_STATUS = {"idle": "idle", "busy": "active"}
 _PASTE_TAG_RE = re.compile(r"</?pasted_content[^>]*>")
-WORKER_MODELS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5"}
+WORKER_MODELS = {"opus": "claude-opus-5-6", "sonnet": "claude-sonnet-5-6", "haiku": "claude-haiku-5-5"}
 _WORKER_MODEL_PREFIX_RE = re.compile(r"^[OSH] (?=\S)")
 
 

@@ -10,7 +10,7 @@ from bridge.gitinfo import read_git_info
 from bridge.install import install_hooks, uninstall_hooks
 from bridge.refs import extract_branch_refs, extract_refs, map_ref_to_label
 from bridge.registry import convert_tab_name_to_handle, map_agterm_tree_to_tabs, rename_agterm_tab
-from bridge.restore import build_restore_command
+from bridge.restore import build_restore_command, map_resume_command_to_current_model
 
 
 def test_extract_refs_from_prose_with_configured_prefixes() -> None:
@@ -203,3 +203,12 @@ def test_a_scratch_state_reading_the_accounts_own_sessions_renames_no_tab(
 
     assert (refused, renamed) == (False, True)
     assert (tmp_path / "log").read_text() == "session rename Own session --target S-1\n"
+
+
+def test_a_resume_line_moves_a_replaced_model_to_the_current_one() -> None:
+    argv = ["/bin/claude", "--model", "claude-opus-5-5", "--effort", "high"]
+    assert build_restore_command(argv, "x") == "/bin/claude --model claude-opus-5-6 --effort high --resume x"
+    away = "ssh -t box 'cd /w && ~/.local/bin/claude --model claude-sonnet-5-5 --resume x'"
+    assert "--model claude-sonnet-5-6 --resume" in map_resume_command_to_current_model(away)
+    for kept in ("claude --model claude-haiku-5-5", "claude --model claude-opus-5-50", "claude --model opus"):
+        assert map_resume_command_to_current_model(kept) == kept

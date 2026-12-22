@@ -172,7 +172,7 @@ def test_engine_claude_gives_a_codex_lead_a_claude_worker_at_the_given_model_and
 
     assert "(claude, sonnet)" in capsys.readouterr().out
     launch = _launch_line(bridge_env)
-    assert "claude " in launch and "--model claude-sonnet-5-5" in launch and "worker-launchers" not in launch
+    assert "claude " in launch and "--model claude-sonnet-5-6" in launch and "worker-launchers" not in launch
     [brief] = (Path(bridge_env.env["BRIDGE_STATE_DIR"]) / "worker-briefs").glob("*.md")
     assert "Your engine and model: claude, sonnet." in brief.read_text()
 

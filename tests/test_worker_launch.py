@@ -176,8 +176,8 @@ def test_worker_resume_line_keeps_its_settings_model_and_no_chrome(tmp_path: Pat
 @pytest.mark.parametrize(
     ("alias", "model", "tab"),
     [
-        ("opus", "claude-opus-5-5", "O Task"),
-        ("sonnet", "claude-sonnet-5-5", "S Task"),
+        ("opus", "claude-opus-5-6", "O Task"),
+        ("sonnet", "claude-sonnet-5-6", "S Task"),
         ("haiku", "claude-haiku-5-5", "H Task"),
     ],
 )
@@ -288,7 +288,7 @@ def test_a_worker_with_none_of_the_three_models_is_refused_and_told_them(
 
 
 @pytest.mark.parametrize(
-    ("alias", "model"), [("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5")]
+    ("alias", "model"), [("opus", "claude-opus-5-6"), ("sonnet", "claude-sonnet-5-6"), ("haiku", "claude-haiku-5-5")]
 )
 def test_a_host_worker_runs_on_the_chosen_model_under_a_prefixed_tab_and_a_bare_name(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch, alias: str, model: str
@@ -591,6 +591,35 @@ def test_a_busy_tab_reads_queued_not_stuck(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setattr("builtins.print", capture_print)
     assert cli_guild.cmd_lead_model(args, conn, Config()) == 0
     assert printed[0].startswith("alex: queued")
+
+
+def test_an_open_model_switch_dialog_ends_the_wait_for_the_input_box(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The dialog hides the input box: the command waited two minutes for the box and only then confirmed."""
+    from bridge import cli_guild
+    from bridge.config import Config
+
+    screens = ["\u276f ", "Switch model?\n\u276f 1. Yes, switch to Opus 5.6\n  2. No, go back"]
+    wanted: list[bool] = []
+
+    def type_when_idle(config: Config, session: str, pane: str, command: str, still_wanted: Any, **_: object) -> str:
+        wanted.extend([still_wanted(), still_wanted()])
+        return "unwanted"
+
+    monkeypatch.setattr(
+        cli_guild, "read_screen_tail", mock.create_autospec(cli_guild.read_screen_tail, side_effect=["", *screens])
+    )
+    monkeypatch.setattr(cli_guild, "type_when_idle", type_when_idle)
+    confirm = mock.create_autospec(cli_guild.confirm_model_switch, return_value="switched")
+    monkeypatch.setattr(cli_guild, "confirm_model_switch", confirm)
+    monkeypatch.setattr(
+        cli_guild, "is_surface_locked", mock.create_autospec(cli_guild.is_surface_locked, return_value=False)
+    )
+    conn: Any = mock.Mock()
+    conn.execute.return_value.fetchone.return_value = {"surface": "P1", "agterm_session": "S1"}
+    args: Any = mock.Mock(model="claude-opus-5-6", names=["alex"], all=False)
+
+    assert cli_guild.cmd_lead_model(args, conn, Config()) == 0
+    assert wanted == [True, False] and confirm.call_count == 1
 
 
 def test_the_codex_rule_reaches_only_a_worker_on_a_host_where_codex_runs(tmp_path: Path) -> None:

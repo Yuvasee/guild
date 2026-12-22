@@ -163,6 +163,7 @@ from bridge.registry import (
     reconcile,
     set_handle,
 )
+from bridge.restore import map_resume_command_to_current_model
 from bridge.review_digest import build_digest
 from bridge.review_doc_check import (
     find_missing_how_to_test,
@@ -372,7 +373,7 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = lead_sub.add_parser(
         "model", help="type /model <model> into lead tabs once each is idle with an empty box; locked tabs are skipped"
     )
-    p.add_argument("model", help="a model id or alias, e.g. claude-opus-5-5")
+    p.add_argument("model", help="a model id or alias, e.g. claude-opus-5-6")
     p.add_argument("names", nargs="*", help="lead names or the assistant's handle")
     p.add_argument("--all", action="store_true", help="every active lead and the assistant")
     p.set_defaults(func=cmd_lead_model)
@@ -853,6 +854,10 @@ def cmd_lead_model(args: argparse.Namespace, conn: sqlite3.Connection, config: C
         def unlocked(surface: str = surface) -> bool:
             return not is_surface_locked(conn, config, surface)
 
+        def still_wanted(session: str = session, unlocked: Callable[[], bool] = unlocked) -> bool:
+            # The dialog covers the input box, so waiting for the box to come back would last the whole wait.
+            return unlocked() and not _SWITCH_DIALOG_RE.search(read_screen_tail(config, session))
+
         def may_probe_box(surface: str = surface, session: str = session) -> bool:
             status = conn.execute(
                 "SELECT status FROM instances WHERE surface = ? AND ended_at IS NULL ORDER BY first_seen_at DESC "
@@ -865,9 +870,9 @@ def cmd_lead_model(args: argparse.Namespace, conn: sqlite3.Connection, config: C
             print(f"{name}: already on it")
             continue
         result = type_when_idle(
-            config, session, surface, f"/model {model}", unlocked, wait_s=WAKE_WAIT_S, may_probe_box=may_probe_box
+            config, session, surface, f"/model {model}", still_wanted, wait_s=WAKE_WAIT_S, may_probe_box=may_probe_box
         )
-        if result in ("typed", "stuck"):
+        if result in ("typed", "stuck") or (result == "unwanted" and unlocked()):
             result = confirm_model_switch(config, session, model) or result
         if result in ("typed", "stuck"):
             # A busy tab takes /model as its next prompt: it switches when its turn ends, not within this wait.
@@ -1547,6 +1552,7 @@ def cmd_worker_reopen(args: argparse.Namespace, conn: sqlite3.Connection, config
     if is_surface_locked(conn, config, _my_surface(conn)):
         raise UsageError("this tab is locked, and Guild ignores locked tabs")
     closed = find_closed_worker(conn, str(args.worker))
+    closed = replace(closed, resume_command=map_resume_command_to_current_model(closed.resume_command))
     if me.handle != config.assistant_handle and not is_lead_of_closed(conn, closed, parent, me.conversation_id):
         raise UsageError(f"only its lead {closed.parent_handle} or {config.assistant_handle} reopens {closed.tab_name}")
     if CODEX_UNPINNED_RESUME in closed.resume_command:
