@@ -39,6 +39,7 @@ from bridge.review_merge import is_resolving_all_that_is_left, map_row_to_approv
 from bridge.review_owner import Owner, find_lead_above, find_owner
 from bridge.review_queue import (
     WAITING_FOR_YOU,
+    Overlap,
     find_bot_blocking_review_at,
     find_bot_wait_since,
     find_rereview_since,
@@ -577,9 +578,10 @@ def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tu
             due.setdefault((pair, owner.handle, owner.conversation_id), (owner, []))[1].append(key)
     sent: list[tuple[int, Recipient]] = []
     for (pair, _, _), (owner, pair_keys) in due.items():
-        asked = [str(r["url"]) for r in map(by_ref.get, pair) if r and list_refs_lacking_related_line(r, [pair])]
+        only_this = {pair: overlaps[pair]}
+        asked = [str(by_ref[ref]["url"]) for ref in pair if list_refs_lacking_related_line(by_ref[ref], only_this)]
         message_id, recipient = tell_owner(
-            conn, owner, map_overlap_to_text(by_ref[pair[0]], by_ref[pair[1]], overlaps[pair], asked), now
+            conn, owner, map_overlap_to_text(by_ref[pair[0]], by_ref[pair[1]], overlaps[pair].paths, asked), now
         )
         sent.append((message_id, recipient))
         for key in pair_keys:
@@ -590,10 +592,11 @@ def tell_overlaps(conn: sqlite3.Connection, config: Config, now: int) -> list[tu
 def map_overlap_to_text(a: sqlite3.Row, b: sqlite3.Row, paths: tuple[str, ...], asked: list[str]) -> str:
     shown = ", ".join(_cut_path(path) for path in paths[:OVERLAP_PATHS_SHOWN])
     more = f", +{len(paths) - OVERLAP_PATHS_SHOWN} more" if len(paths) > OVERLAP_PATHS_SHOWN else ""
+    ask = ": stack one on the other, or say why they are independent." if asked else ". No Related line is needed now."
     return (
         f"{a['url']} ({_cut_title(str(a['title']))}) and {b['url']} "
-        f"({_cut_title(str(b['title']))}) change the same files ({shown}{more}): stack one on "
-        "the other, or say why they are independent."
+        f"({_cut_title(str(b['title']))}) change the same files ({shown}{more})"
+        + ask
         + "".join(f" {url} needs a line 'Related: #N — stacked | independent because …'." for url in asked)
     )
 
@@ -655,7 +658,7 @@ def record_signal_post(conn: sqlite3.Connection, key: str, message_id: int, now:
 
 
 def list_gates(
-    conn: sqlite3.Connection, config: Config, row: sqlite3.Row, overlaps: dict[tuple[str, str], tuple[str, ...]]
+    conn: sqlite3.Connection, config: Config, row: sqlite3.Row, overlaps: dict[tuple[str, str], Overlap]
 ) -> list[str]:
     """What keeps a PR ready on GitHub out of the owner's review order, as the queue page holds it there: CI not green,
     the review bot's block or no review of the head, no doc, a review missing, no How-used section, no Related line."""

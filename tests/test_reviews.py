@@ -3916,7 +3916,6 @@ def test_two_prs_changing_one_file_tell_the_newer_prs_owner_once(tmp_path: Path)
     assert bodies == {
         "https://github.com/Org/app/pull/7 (T) and https://x/8 (U) change the same files (app/a.py, app/b.py, "
         "app/c.py, +2 more): stack one on the other, or say why they are independent. "
-        "https://github.com/Org/app/pull/7 needs a line 'Related: #N — stacked | independent because …'. "
         "https://x/8 needs a line 'Related: #N — stacked | independent because …'."
     }
 
@@ -3944,28 +3943,6 @@ def test_one_owner_of_both_overlapping_prs_gets_one_message(tmp_path: Path) -> N
         told = tell_overlaps(conn, CONFIG, 1000)
     assert [owner.handle if owner else None for owner in owners] == ["ana", "ana"]
     assert [recipient.handle for _, recipient in told] == ["ana"]
-
-
-def test_no_ask_for_a_related_line_when_both_prs_have_it_but_the_pair_is_still_told(tmp_path: Path) -> None:
-    conn = setup_overlap(
-        tmp_path,
-        {"files": ("app/a.py",), "related_prs": ("Org/app#8",)},
-        {"files": ("app/a.py",), "related_prs": ("Org/app#7",)},
-    )
-    with transaction(conn):
-        add_session(conn, "c1", "ana", branch="dev/b")
-        told = tell_overlaps(conn, CONFIG, 1000)
-    body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
-    assert len(told) == 1 and "needs a line" not in body and "change the same files" in body
-
-
-def test_the_ask_names_the_other_pr_when_only_it_lacks_the_line(tmp_path: Path) -> None:
-    conn = setup_overlap(tmp_path, {"files": ("app/a.py",), "related_prs": ("Org/app#8",)}, {"files": ("app/a.py",)})
-    with transaction(conn):
-        add_session(conn, "c1", "ana", branch="dev/b")
-        told = tell_overlaps(conn, CONFIG, 1000)
-    body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
-    assert len(told) == 1 and body.count("needs a line") == 1 and "https://x/8 needs a line" in body
 
 
 def test_a_pair_that_stops_overlapping_is_forgotten_and_told_again_if_it_overlaps_again(tmp_path: Path) -> None:
@@ -4035,19 +4012,45 @@ def test_no_overlap_inside_a_stack_whose_pr_was_retargeted_past_its_parent_or_lo
     assert [recipient.handle for _, recipient in told] == ["s9"] * 4
 
 
-def test_an_overlapping_pr_is_ready_only_once_its_body_names_the_other_on_a_related_line(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("older", "newer", "gap"),
+    [
+        ({}, {}, "no Related line for #9"),
+        ({}, {"related_prs": ("Org/app#9",)}, None),
+        ({"draft": True}, {}, None),
+        ({}, {"draft": True}, None),
+    ],
+    ids=["both-ready", "newer-names-older", "older-is-draft", "newer-is-draft"],
+)
+def test_only_the_newer_of_two_ready_prs_waits_for_a_related_line(
+    tmp_path: Path, older: dict[str, Any], newer: dict[str, Any], gap: str | None
+) -> None:
+    files = ("app/a.py",)
+    # "#10" sorts before "#9" as text.
     conn = setup_overlap(
         tmp_path,
-        {"files": ("app/a.py",), "related_prs": ("Org/app#8",)},
-        {"files": ("app/a.py",)},
+        {"files": files, "ref": "pr:Org/app#9", "number": 9, **older},
+        {"files": files, "ref": "pr:Org/app#10", "number": 10, **newer},
     )
     view = {p["number"]: p for p in cast(list[dict[str, Any]], map_db_to_reviews(conn, CONFIG, 1000)["prs"])}
-    assert view[7]["reviews_gap"] is None
-    assert view[8]["reviews_gap"] == "no Related line for #7"
+    assert (view[9]["reviews_gap"], view[10]["reviews_gap"]) == (None, gap)
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [({"draft": True}, {}), ({}, {"related_prs": ("Org/app#7",)})],
+    ids=["older-is-draft", "newer-names-older"],
+)
+def test_the_overlap_notice_asks_nobody_when_no_pr_waits(
+    tmp_path: Path, older: dict[str, Any], newer: dict[str, Any]
+) -> None:
+    conn = setup_overlap(tmp_path, {"files": ("app/a.py",), **older}, {"files": ("app/a.py",), **newer})
     with transaction(conn):
-        conn.execute("UPDATE review_prs SET draft = 1 WHERE number = 8")
-    drafted = {p["number"]: p for p in cast(list[dict[str, Any]], map_db_to_reviews(conn, CONFIG, 1000)["prs"])}
-    assert drafted[8]["reviews_gap"] is None
+        add_session(conn, "c1", "ana", branch="dev/b")
+        told = tell_overlaps(conn, CONFIG, 1000)
+    body = str(conn.execute("SELECT body FROM messages").fetchone()[0])
+    assert len(told) == 1 and "change the same files (app/a.py)" in body
+    assert "needs a line" not in body and "say why" not in body
 
 
 def test_the_notice_waits_for_the_newer_prs_owner(tmp_path: Path) -> None:

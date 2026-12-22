@@ -150,10 +150,17 @@ def map_row_to_approval_left(
     return _APPROVAL_LEFT.get(waits[0], waits[0]) if waits else "ready to merge (lead)"
 
 
-def map_rows_to_overlaps(rows: Sequence[sqlite3.Row], config: Config) -> dict[tuple[str, str], tuple[str, ...]]:
-    """(ref, ref), in order, to the paths both change, for two open PRs of one repo neither of which is stacked on the
-    other. Files the line count leaves out (lock, generated, docs, images) do not count, nor does a backport: it
-    changes its default-branch PR's files by design."""
+@dataclass(frozen=True)
+class Overlap:
+    paths: tuple[str, ...]
+    waiting_ref: str | None
+    """The newer PR, which needs a Related line naming the other; None when it is ready and the older a draft."""
+
+
+def map_rows_to_overlaps(rows: Sequence[sqlite3.Row], config: Config) -> dict[tuple[str, str], Overlap]:
+    """(ref, ref), in order, for two open PRs of one repo neither of which is stacked on the other. Files the line
+    count leaves out (lock, generated, docs, images) do not count, nor does a backport: it changes its default-branch
+    PR's files by design."""
     excluded = list_loc_excluded(config)
     children: dict[str, list[str]] = {}
     by_head = {(str(r["repo"]).casefold(), str(r["head"])): str(r["ref"]).casefold() for r in rows}
@@ -174,7 +181,8 @@ def map_rows_to_overlaps(rows: Sequence[sqlite3.Row], config: Config) -> dict[tu
         for r in rows
         if r["files"] is not None and not is_backport_base(config.backport_bases, str(r["base"]))
     }
-    found: dict[tuple[str, str], tuple[str, ...]] = {}
+    by_ref = {str(r["ref"]): r for r in rows}
+    found: dict[tuple[str, str], Overlap] = {}
     for a, b in itertools.combinations(sorted(paths), 2):
         shared = paths[a] & paths[b]
         if not shared or repos[a] != repos[b]:
@@ -183,7 +191,10 @@ def map_rows_to_overlaps(rows: Sequence[sqlite3.Row], config: Config) -> dict[tu
             children, b.casefold()
         ):
             continue
-        found[(a, b)] = tuple(sorted(shared))
+        older, newer = sorted((a, b), key=lambda ref: int(by_ref[ref]["number"]))
+        # A draft never holds a ready PR.
+        held_by_draft = by_ref[older]["draft"] and not by_ref[newer]["draft"]
+        found[(a, b)] = Overlap(tuple(sorted(shared)), None if held_by_draft else newer)
     return found
 
 
@@ -258,9 +269,10 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "its owner is told once. A line 'Not an enabling PR: <reason>' turns the check off; drafts are not "
             "checked.",
             "Two open PRs of one repo that change the same file (not lock, generated or docs files), neither stacked "
-            "on the other: each owner is told once, and each is ready for you once its description has a line "
-            "'Related: #N — stacked | independent because …' naming the other; drafts are not checked. A Related "
-            "line saying independent does not make it wait for that PR's merge.",
+            "on the other: the newer one's (higher number) owner is told once, and only the newer one needs a line "
+            "'Related: #N — stacked | independent because …' naming the other before it is ready for you. A draft "
+            "never holds a ready PR, and drafts are not checked. A Related line saying independent does not make it "
+            "wait for that PR's merge.",
             "A PR that an open task waits on (waiting on you or an approval, with the PR's link in its refs or wait "
             "reason) is marked 'task #N waits on this' and keeps its place in the list.",
         ],
@@ -337,19 +349,19 @@ def map_row_to_usage_gap(row: sqlite3.Row) -> str | None:
     return None if row["draft"] or not row["usage_missing"] else USAGE_GAP
 
 
-def list_refs_lacking_related_line(row: sqlite3.Row, overlaps: Iterable[tuple[str, str]]) -> list[str]:
-    """The PRs this one overlaps whose ref its body's Related lines do not name."""
+def list_refs_lacking_related_line(row: sqlite3.Row, overlaps: Mapping[tuple[str, str], Overlap]) -> list[str]:
+    """The PRs this one waits behind whose ref its body's Related lines do not name."""
     ref = str(row["ref"])
     related = {r.casefold() for r in json.loads(str(row["related_prs"]))}
     return [
         b if a == ref else a
-        for a, b in overlaps
-        if ref in (a, b) and _map_ref_to_key(b if a == ref else a) not in related
+        for (a, b), overlap in overlaps.items()
+        if ref == overlap.waiting_ref and _map_ref_to_key(b if a == ref else a) not in related
     ]
 
 
-def map_row_to_related_gap(row: sqlite3.Row, overlaps: Mapping[tuple[str, str], object]) -> str | None:
-    """Why a PR changing the same files as another open PR is not ready for the owner: its body has no Related line
+def map_row_to_related_gap(row: sqlite3.Row, overlaps: Mapping[tuple[str, str], Overlap]) -> str | None:
+    """Why a PR changing the same files as an older open PR is not ready for the owner: its body has no Related line
     naming that PR. A draft is not checked yet."""
     if row["draft"]:
         return None
@@ -522,7 +534,7 @@ def map_row_to_review(
     config: Config,
     row: sqlite3.Row,
     now: int,
-    overlaps: Mapping[tuple[str, str], object] | None = None,
+    overlaps: Mapping[tuple[str, str], Overlap] | None = None,
     reworked: Mapping[str, list[int]] | None = None,
 ) -> dict[str, object]:
     ref = str(row["ref"])
