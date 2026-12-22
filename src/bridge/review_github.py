@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any, cast
 
-from bridge.agent_prefix import strip_agent_prefix
+from bridge.agent_prefix import CLAUDE_PREFIX, strip_agent_prefix
 from bridge.config import Config
 from bridge.refs import names_issue, needs_issue
 from bridge.review_deps import (
@@ -69,8 +69,9 @@ query($owner: String!, $name: String!, $number: Int!) {
       ... on StatusContext { context state } } } } } } }
     reviews(last: 100) { nodes { state body submittedAt commit { oid } author { __typename login } } }
     comments(last: 100) { nodes { body createdAt author { __typename login } } }
-    reviewThreads(first: 100) { nodes { isResolved comments(first: 1) { nodes { author { __typename login } } }
-      lastComment: comments(last: 1) { nodes { author { login } pullRequestReview { state } } } } }
+    reviewThreads(first: 100) { nodes { isResolved
+      comments(first: 1) { nodes { body author { __typename login } } }
+      lastComment: comments(last: 1) { totalCount nodes { body author { login } pullRequestReview { state } } } } }
   } }
 }
 """
@@ -549,7 +550,6 @@ def read_live_merge_facts(
         head: Any = commits[-1]["commit"] if commits else {}
         rollup: Any = head.get("statusCheckRollup") or {}
         reviews: list[Any] = pr["reviews"]["nodes"]
-        author = config.review_author.casefold()
         head_oid = str(head.get("oid") or "")
         bot_cleared = is_cleared_by_review_bot(reviews, head_oid, config, map_rollup_to_status_contexts(rollup))
         threads: list[Any] = pr["reviewThreads"]["nodes"]
@@ -561,7 +561,7 @@ def read_live_merge_facts(
             bot_cleared=bot_cleared,
             checks=rollup.get("state"),
             merge_state=pr.get("mergeStateStatus"),
-            his_threads=sum(1 for t in threads if not t.get("isResolved") and _map_thread_to_starter(t) == author),
+            his_threads=sum(1 for t in threads if not t.get("isResolved") and _is_his_thread(t, config.review_author)),
             head_oid=head_oid or None,
             colleague_threads=list_waiting_colleagues(threads, config.review_author, config.review_bot_logins),
             colleague_comments=list_unanswered_colleague_comments(
@@ -627,7 +627,7 @@ def _is_check_running(node: Any) -> bool:
 def map_threads_to_review_threads(nodes: list[Any], author: str, bots: Sequence[str] = ()) -> ReviewThreads:
     """A thread the owner's pending review opened is a draft only they see: it counts as neither open nor theirs."""
     sent = [t for t in nodes if t and not t.get("isResolved") and _map_thread_to_first_review_state(t) != PENDING]
-    his = [t for t in sent if _map_thread_to_starter(t) == author.casefold()]
+    his = [t for t in sent if _is_his_thread(t, author)]
     return ReviewThreads(
         len(sent),
         tuple(map_thread_to_his_thread(t) for t in his),
@@ -760,6 +760,23 @@ def map_thread_to_his_thread(thread: Any) -> HisThread:
         last_author=str(author.get("login") or ""),
         last_body=str(node.get("body") or ""),
     )
+
+
+def _is_his_thread(thread: Any, author: str) -> bool:
+    """Started by the owner's account, but not by an agent on it: an agent's reply is first in its thread once the
+    comment it answered is deleted. Only the first and last comments are read, so one with more stays the owner's."""
+    if _map_thread_to_starter(thread) != author.casefold():
+        return False
+    last_connection: Any = thread.get("lastComment") or {}
+    comments: list[Any] = [*thread["comments"]["nodes"], *(last_connection.get("nodes") or [])]
+    if int(last_connection.get("totalCount") or 0) not in (1, 2):
+        return True
+    for comment in comments:
+        said_by: Any = comment.get("author") or {}
+        is_ours = str(said_by.get("login") or "").casefold() == author.casefold()
+        if not is_ours or not str(comment.get("body") or "").lstrip().startswith(CLAUDE_PREFIX):
+            return True
+    return False
 
 
 def _map_thread_to_starter(thread: Any) -> str:

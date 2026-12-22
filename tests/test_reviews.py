@@ -69,6 +69,7 @@ from bridge.review_github import (
     map_reviews_to_approvers,
     map_reviews_to_change_requesters,
     map_threads_to_review_threads,
+    read_live_merge_facts,
 )
 from bridge.review_merge import (
     MergeOkRefused,
@@ -1785,15 +1786,17 @@ def review_thread(
     replies: list[tuple[int, str, str]] | None = None,
     pending: bool = False,
     last_pending: bool = False,
+    body: str = "first words",
 ) -> Any:
     first = {
         "author": {"login": login},
+        "body": body,
         "url": url,
         "pullRequestReview": {"state": "PENDING" if pending else "COMMENTED"},
     }
-    last_id, last_login, body = (replies or [(1, login, "first words")])[-1]
+    last_id, last_login, last_body = (replies or [(1, login, body)])[-1]
     last = {
-        "databaseId": last_id, "author": {"login": last_login}, "body": body,
+        "databaseId": last_id, "author": {"login": last_login}, "body": last_body,
         "pullRequestReview": {"state": "PENDING" if last_pending or pending else "COMMENTED"},
     }  # fmt: skip
     return {
@@ -1808,6 +1811,35 @@ def test_owners_unresolved_threads_are_counted_from_who_started_them() -> None:
         [review_thread("Me"), review_thread("me", resolved=True), review_thread("bot")], "me"
     )
     assert (threads.open, len(threads.his)) == (2, 1)
+
+
+@pytest.mark.parametrize(
+    ("changes", "his"),
+    [
+        ({}, 0),
+        ({"replies": [(9, "me", "🤖 Claude: Settled elsewhere.")]}, 0),
+        ({"body": "Why this way?"}, 1),
+        ({"replies": [(9, "me", "No, keep it.")]}, 1),
+        ({"replies": [(9, "kai", "🤖 Claude: quoted")]}, 1),
+        ({"replies": [(8, "kai", "Still wrong."), (9, "me", "🤖 Claude: Fixed.")]}, 1),
+    ],
+    ids=["alone", "own-reply", "owner-started", "owner-replied", "colleague-replied", "middle-unread"],
+)
+def test_an_agents_reply_left_first_in_its_thread_is_no_open_comment_of_the_owner(
+    changes: dict[str, Any], his: int
+) -> None:
+    fields: dict[str, Any] = {"body": "🤖 Claude: Agreed, done.", **changes}
+    node = review_thread("Me", **fields)
+    threads = map_threads_to_review_threads([node], "me")
+    assert (threads.open, len(threads.his)) == (1, his)
+    answer: Any = {"data": {"repository": {"pullRequest": {
+        "isDraft": False, "commits": {"nodes": []}, "reviews": {"nodes": []}, "comments": {"nodes": []},
+        "reviewThreads": {"nodes": [node]},
+    }}}}  # fmt: skip
+    with mock.patch("bridge.review_github.run_gh", return_value=json.dumps(answer)) as gh:
+        assert read_live_merge_facts(CONFIG, "Org/app", 7).his_threads == his
+    query = gh.call_args.args[0][3]
+    assert "comments(first: 1) { nodes { body " in query and "comments(last: 1) { totalCount nodes { body " in query
 
 
 def test_owners_thread_carries_its_link_and_its_last_reply() -> None:
