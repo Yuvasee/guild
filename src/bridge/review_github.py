@@ -304,6 +304,18 @@ def fetch_pr_body(repo: str, number: int, timeout_s: float) -> str:
     return run_gh(["api", f"repos/{repo}/pulls/{number}", "--jq", '.body // ""'], timeout_s)
 
 
+def fetch_sandbox_kept(repo: str, number: int, timeout_s: float) -> bool | None:
+    """Whether the PR is open and its body asks to keep its sandbox; None when GitHub knows no such PR."""
+    try:
+        read = run_gh(["api", f"repos/{repo}/pulls/{number}", "--jq", '.state, (.body // "")'], timeout_s)
+    except GitHubError as exc:
+        if "HTTP 404" in str(exc):
+            return None
+        raise
+    state, _, body = read.partition("\n")
+    return state == "open" and PERSIST_SANDBOX in body
+
+
 def add_label(repo: str, number: int, label: str) -> None:
     """Creates the label in the repo first when adding it fails, then adds it once more."""
     add = ["api", "-X", "POST", f"repos/{repo}/issues/{number}/labels", "-f", f"labels[]={label}"]

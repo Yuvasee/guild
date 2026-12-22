@@ -11,8 +11,9 @@ from bridge.config import Config, map_toml_to_config
 from bridge.db import connect
 from bridge.gbridge import may_need_guard
 from bridge.guard import make_host_repo_reader, segment_command
-from bridge.hooks import find_rule_refusal, handle_pre_tool_use
+from bridge.hooks import find_kept_sandbox_refusal, find_rule_refusal, handle_pre_tool_use
 from bridge.install import convert_event_to_command, list_guard_globs
+from bridge.review_github import GitHubError
 
 PROD = Config(prod_kube_contexts=("acme-prod", "*-production"), assistant_handle="aide")
 
@@ -480,13 +481,21 @@ SANDBOX = Config(sandbox_repos=("acme/shop",))
 KEPT = "PR 4821 asks to keep its sandbox (PERSIST_SANDBOX in its body): remove the flag from the PR body first"
 
 
-def _queue_pr(conn: sqlite3.Connection, repo: str, number: int, persist: int, closed: bool = False) -> None:
-    conn.execute(
-        "INSERT INTO review_prs (ref, repo, number, title, url, draft, head, head_oid, base, loc, updated_at, "
-        "first_seen_at, fetched_at, persist_sandbox, closed_at) VALUES (?, ?, ?, 't', 'u', 0, 'b', 'o', 'main', 1, 0, "
-        "0, 0, ?, ?)",
-        (f"pr:{repo}#{number}", repo, number, persist, 1 if closed else None),
-    )
+UNREAD = "could not read PR 4821 on GitHub"
+
+
+def _answer_pr(monkeypatch: pytest.MonkeyPatch, prs: dict[str, str | GitHubError]) -> list[str]:
+    asked: list[str] = []
+
+    def answer(args: list[str], timeout_s: float = 0) -> str:
+        asked.append(args[1])
+        found = prs.get(args[1], GitHubError("gh failed: gh: Not Found (HTTP 404)"))
+        if isinstance(found, GitHubError):
+            raise found
+        return found
+
+    monkeypatch.setattr("bridge.review_github.run_gh", answer)
+    return asked
 
 
 def _sandbox_decision(conn: sqlite3.Connection, command: str) -> str:
@@ -514,23 +523,63 @@ TEARDOWNS = [
 ]
 
 
-@pytest.mark.parametrize("template", TEARDOWNS)
-def test_tearing_down_a_sandbox_whose_pr_asks_to_keep_it_is_refused(tmp_path: Path, template: str) -> None:
-    conn = connect(tmp_path / "b.db")
-    _queue_pr(conn, "acme/shop", 4821, 1)
-
-    assert KEPT in _sandbox_decision(conn, template.format(n=4821))
+PR = "repos/acme/shop/pulls/4821"
+KEEPS = "open\nText\n\nPERSIST_SANDBOX=true\n"
 
 
 @pytest.mark.parametrize("template", TEARDOWNS)
-def test_tearing_down_a_sandbox_the_pr_does_not_keep_or_nobody_knows_passes(tmp_path: Path, template: str) -> None:
-    conn = connect(tmp_path / "b.db")
-    _queue_pr(conn, "acme/shop", 4821, 0)
-    _queue_pr(conn, "acme/shop", 4822, 1, closed=True)
-    _queue_pr(conn, "acme/other", 4823, 1)
+def test_tearing_down_a_sandbox_whose_pr_asks_to_keep_it_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: str
+) -> None:
+    _answer_pr(monkeypatch, {PR: KEEPS})
 
-    for number in (4821, 4822, 4823, 4824):
-        assert KEPT.split(" asks")[0][:3] not in _sandbox_decision(conn, template.format(n=number))
+    assert KEPT in _sandbox_decision(connect(tmp_path / "b.db"), template.format(n=4821))
+
+
+@pytest.mark.parametrize("answer", ["open\nText\n", "open\n\n", KEEPS.replace("open", "closed", 1)])
+@pytest.mark.parametrize("template", TEARDOWNS)
+def test_tearing_down_a_sandbox_the_pr_does_not_keep_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, template: str, answer: str
+) -> None:
+    asked = _answer_pr(monkeypatch, {PR: answer})
+
+    decision = _sandbox_decision(connect(tmp_path / "b.db"), template.format(n=4821))
+    assert "PR 4821" not in decision
+    assert asked == [PR]
+
+
+def test_the_flag_is_read_from_github_not_from_the_last_poll(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn = connect(tmp_path / "b.db")
+    conn.execute(
+        "INSERT INTO review_prs (ref, repo, number, title, url, draft, head, head_oid, base, loc, updated_at, "
+        "first_seen_at, fetched_at, persist_sandbox) VALUES ('pr:acme/shop#4821', 'acme/shop', 4821, 't', 'u', 0, "
+        "'b', 'o', 'main', 1, 0, 0, 0, 1)"
+    )
+    command = "helm --kube-context test-cluster uninstall shop-pr-4821"
+    _answer_pr(monkeypatch, {PR: "open\nThe flag was removed a minute ago\n"})
+    assert _sandbox_decision(conn, command) == ""
+
+    conn.execute("UPDATE review_prs SET persist_sandbox = 0")
+    _answer_pr(monkeypatch, {PR: KEEPS})
+    assert KEPT in _sandbox_decision(conn, command)
+
+
+@pytest.mark.parametrize("error", ["gh failed: TimeoutExpired", "gh failed: gh: Not Found (HTTP 404)"])
+def test_a_sandbox_whose_pr_cannot_be_read_is_not_torn_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: str
+) -> None:
+    _answer_pr(monkeypatch, {PR: GitHubError(error)})
+
+    assert UNREAD in _sandbox_decision(connect(tmp_path / "b.db"), "kubectl --context t delete ns pr-4821")
+
+
+def test_a_pr_found_in_one_of_two_sandbox_repos_answers_for_its_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    repos = Config(sandbox_repos=("acme/other", "acme/shop"))
+    _answer_pr(monkeypatch, {PR: "open\nText\n"})
+    assert find_kept_sandbox_refusal(repos, "kubectl delete ns pr-4821") is None
+
+    _answer_pr(monkeypatch, {PR: KEEPS})
+    assert KEPT in (find_kept_sandbox_refusal(repos, "kubectl delete ns pr-4821") or "")
 
 
 @pytest.mark.parametrize(
@@ -546,8 +595,7 @@ def test_tearing_down_a_sandbox_the_pr_does_not_keep_or_nobody_knows_passes(tmp_
         "kubectl --context t get ns pr-4821",
     ],
 )
-def test_other_names_and_verbs_pass(tmp_path: Path, command: str) -> None:
-    conn = connect(tmp_path / "b.db")
-    _queue_pr(conn, "acme/shop", 4821, 1)
+def test_other_names_and_verbs_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    _answer_pr(monkeypatch, {PR: KEEPS, f"{PR}0": "open\n"})
 
-    assert _sandbox_decision(conn, command) == ""
+    assert _sandbox_decision(connect(tmp_path / "b.db"), command) == ""

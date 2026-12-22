@@ -718,13 +718,34 @@ _KEPT_SANDBOX = (
     "bridge: PR {number} asks to keep its sandbox (PERSIST_SANDBOX in its body): remove the flag from the PR body "
     "first, or the next CI run recreates the sandbox"
 )
+_UNREAD_SANDBOX_PR = (
+    "bridge: could not read PR {number} on GitHub ({error}), so nobody knows whether it asks to keep its sandbox "
+    "(PERSIST_SANDBOX in its body). Nothing was deleted; run the command again once GitHub answers"
+)
+_SANDBOX_PR_TIMEOUT_S = 5.0
 _SANDBOX_NAMES_RE = {"kubectl": re.compile(r"pr-(\d+)"), "helm": re.compile(r"[a-z][a-z0-9]*-pr-(\d+)")}
 
 
-def find_kept_sandbox_refusal(conn: sqlite3.Connection, config: Config, command: str) -> str | None:
+def _find_sandbox_pr_refusal(repos: tuple[str, ...], number: int) -> str | None:
+    from bridge.review_github import GitHubError, fetch_sandbox_kept
+
+    try:
+        kept = [fetch_sandbox_kept(repo, number, _SANDBOX_PR_TIMEOUT_S) for repo in repos]
+    except GitHubError as exc:
+        return _UNREAD_SANDBOX_PR.format(number=number, error=exc)
+    if True in kept:
+        return _KEPT_SANDBOX.format(number=number)
+    # GitHub also answers 404 for a repo this login cannot see.
+    return None if False in kept else _UNREAD_SANDBOX_PR.format(number=number, error="no such PR, or no access")
+
+
+def find_kept_sandbox_refusal(config: Config, command: str) -> str | None:
     """helm uninstall <release>-pr-<N> or kubectl delete ns pr-<N> while open PR <N> of a sandbox repo carries
-    PERSIST_SANDBOX: CI recreates the sandbox on its next run. A closed PR runs no CI, so its sandbox may go. Only the
-    plain routes: a mistake-stopper, not a lock."""
+    PERSIST_SANDBOX: CI recreates the sandbox on its next run. A closed PR runs no CI, so its sandbox may go. The
+    body is read from GitHub now: the stored one is as old as the last poll. Only the plain routes: a mistake-stopper,
+    not a lock."""
+    if not config.sandbox_repos:
+        return None
     for line, _ in _list_command_lines(command):
         for words, _ in line:
             program = os.path.basename(words[0]) if words else ""
@@ -740,15 +761,10 @@ def find_kept_sandbox_refusal(conn: sqlite3.Connection, config: Config, command:
                 kinds = ("ns", "namespace", "namespaces")
                 typed = [t.split("/", 1) for t in names if "/" in t]
                 names = [n for k, n in typed if k in kinds] + (names[1:] if names[:1] and names[0] in kinds else [])
-            repos = [r.lower() for r in config.sandbox_repos]
-            query = (
-                "SELECT 1 FROM review_prs WHERE number = ? AND persist_sandbox = 1 AND closed_at IS NULL "
-                f"AND lower(repo) IN ({','.join('?' * len(repos))})"
-            )
             for name in names:
                 found = _SANDBOX_NAMES_RE[program].fullmatch(name)
-                if found and conn.execute(query, (int(found[1]), *repos)).fetchone():
-                    return _KEPT_SANDBOX.format(number=found[1])
+                if found and (refusal := _find_sandbox_pr_refusal(config.sandbox_repos, int(found[1]))):
+                    return refusal
     return None
 
 
@@ -2284,7 +2300,7 @@ def find_text_denial(
         or find_rerun_failed_refusal(
             command, cwd, config.rerun_failed_refusals, host_checkout or read_repo_facts, env or {}, home
         )
-        or (find_kept_sandbox_refusal(conn, config, command) if conn else None)
+        or find_kept_sandbox_refusal(config, command)
         or find_unnamed_cluster_refusal(command)
         or (find_codex_read_refusal(command, _str(payload, "cwd") or os.getcwd()) if local else None)
         or (find_mac_suite_refusal(conn, config, command, _str(payload, "session_id"), env or {}) if local else None)
