@@ -271,6 +271,7 @@ review_bot_ssh = "reviewbot-host"         # ssh host where gh is logged in as th
 review_stall_status = "reviewbot/stall"   # the commit status your bot sets red when it stalls; empty watches none
 linear_require_project = true      # refuse a new Linear issue, or a gh pr create, with no project (default false)
 linear_require_status_and_basis = true # refuse a new Linear issue in Triage, with no status or no "Basis: Q#N" line (default false)
+wake_fellow_workers = true         # a worker's mail to another worker of the same lead wakes its idle tab (default false)
 pr_issue_in_title_or_branch = true # a PR's issue key counts only in its title or branch, not its body (default false)
 review_gate_reminders = true       # a gate holding a ready PR is told to its owner again after 4 h, then daily (default false)
 review_gate_list = true            # one list a day to the assistant of every gate open over 24 h, and of PRs waiting 24 h on a re-review (default false)

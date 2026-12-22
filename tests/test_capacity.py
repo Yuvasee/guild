@@ -643,14 +643,14 @@ def add_worker(conn: sqlite3.Connection, handle: str, lead: str, pid: int) -> Pa
     return Party(f"conv-{handle}", handle)
 
 
-def send_and_wake(conn: sqlite3.Connection, sender: Party, to: str) -> tuple[int, list[int]]:
+def send_and_wake(conn: sqlite3.Connection, sender: Party, to: str, fellows: bool = True) -> tuple[int, list[int]]:
     recipient = resolve_handle(conn, to)
     message_id = send_message(conn, sender, [recipient], "info", "production error", WORKDAY_NOON).message_id
     with (
         mock.patch("bridge.cli_board.read_tree", return_value=None),
         mock.patch("bridge.cli_board.spawn_typed_delivery") as spawn,
     ):
-        print_wake_lines(conn, Config(batch_age_min=0), sender, message_id, [recipient])
+        print_wake_lines(conn, Config(batch_age_min=0, wake_fellow_workers=fellows), sender, message_id, [recipient])
     return message_id, [call.args[0] for call in spawn.call_args_list]
 
 
@@ -668,6 +668,17 @@ def test_mail_between_workers_of_one_lead_is_typed_into_the_idle_tab(
     mark = conn.execute("SELECT post_type FROM messages WHERE id = ?", (message_id,)).fetchone()[0]
     assert mark == WORKER_TO_WORKER
     assert capsys.readouterr().out == "finch is a fellow worker: this is typed into its tab as soon as it is idle.\n"
+
+
+def test_without_the_setting_a_fellow_worker_is_not_woken_and_the_sender_is_told(
+    conn: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_lead(conn, "alex", [])
+    wren = add_worker(conn, "wren", "alex", pid=300)
+    add_worker(conn, "finch", "alex", pid=301)
+
+    assert send_and_wake(conn, wren, "finch", fellows=False)[1] == []
+    assert capsys.readouterr().out == "finch reads this at its next turn; bridge does not wake it for your messages.\n"
 
 
 def test_mail_to_another_leads_worker_is_not_typed_and_the_sender_is_told(

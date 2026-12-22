@@ -326,6 +326,8 @@ class Config:
     """A new Linear issue without a project is refused (the save_issue hook and guild linear create), and so is a gh pr
     create whose named issues are all in none; off by default."""
     linear_require_status_and_basis: bool = False
+    wake_fellow_workers: bool = False
+    """A worker's mail to another worker of the same lead wakes its idle tab, in the usual batches."""
     """A new Linear issue without a status other than Triage and a Basis: Q#N line is refused (the Linear create hooks
     and guild linear create), and leads and workers are told so; off by default."""
     pr_issue_in_title_or_branch: bool = False
@@ -632,6 +634,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         ask_stale_list=_bool(raw, "ask_stale_list", defaults.ask_stale_list),
         ask_spot_check=_bool(raw, "ask_spot_check", defaults.ask_spot_check),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
+        wake_fellow_workers=_bool(raw, "wake_fellow_workers", defaults.wake_fellow_workers),
         linear_require_status_and_basis=_bool(
             raw, "linear_require_status_and_basis", defaults.linear_require_status_and_basis
         ),

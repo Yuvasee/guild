@@ -874,7 +874,10 @@ def find_worker_recipients(
 def find_sibling_recipients(
     conn: sqlite3.Connection, config: Config, sender: Party, recipients: list[Recipient]
 ) -> list[Recipient]:
-    """The other workers under a worker sender's parent tab. A lead's tab has its own rule."""
+    """The other workers under a worker sender's parent tab, with wake_fellow_workers on. A lead's tab has its own
+    rule."""
+    if not config.wake_fellow_workers:
+        return []
     session = find_conversation_tab(conn, sender.conversation_id)
     if not session or is_lead_tab(conn, session):
         return []
