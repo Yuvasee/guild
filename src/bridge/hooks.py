@@ -1718,7 +1718,7 @@ def find_lost_status_script_note(command: str, cwd: str | None) -> str | None:
 _REDIRECT_RE = re.compile(r"^\d*(?:[<>]|&>)")
 _BARE_REDIRECT_RE = re.compile(r"\d*(?:<<-?|<<<|>>|>\||<>|[<>]&?|&>>?)")
 _KEEPS_EXIT_CODE_RE = re.compile(
-    r"(?:set\s+-o\s+pipefail|setopt\s+pipefail|\bset\s+-\w*e\w*o\s+pipefail|pipestatus)", re.I
+    r"(?:\bset[ \t]+(?:[-+]?\w+[ \t]+)*-\w*o\w*[ \t]+pipefail|setopt\s+pipefail|pipestatus)", re.I
 )
 _RUNNER_VALUE_OPTIONS = frozenset({
     "--project", "--python", "-p", "--with", "--directory", "--package", "--group", "--extra", "--env-file", "--index",

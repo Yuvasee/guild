@@ -26,6 +26,8 @@ NOTED = [
     ("go test ./... | tee out.txt", "go test"),
     ("uvx pyright | tail -1", "pyright"),
     ("set +o pipefail; pytest | tail", "pytest"),
+    ("set -u; echo -o pipefail; pytest | tail", "pytest"),
+    ("set +uo pipefail; pytest | tail", "pytest"),
     ("pytest tests/test_pipefail.py | tail", "pytest"),
     ("uv run --project . pytest | tail", "pytest"),
     ("uv run --python 3.12 pytest | tail", "pytest"),
@@ -34,6 +36,11 @@ NOTED = [
 ]
 QUIET = [
     "set -o pipefail; uv run pytest -q | tail -3",
+    "set -uo pipefail; pytest | tail",
+    "set -ueo pipefail; pytest | tail",
+    "set -oe pipefail; pytest | tail",
+    "set -eu -o pipefail; pytest | tail",
+    "set -o errexit -o pipefail; pytest | tail",
     "uv run pytest -q | tail -3; echo ${PIPESTATUS[0]}",
     "uv run pytest -q",
     "git log --oneline | head",
@@ -150,6 +157,7 @@ def test_a_checker_pipe_with_a_status_read_gets_one_note(tmp_path: Path) -> None
         ("#!/bin/bash\npython check.py 2>&1 | tee out.log\n", True),
         ("#!/bin/bash\npython check.py |& tail -3\n", True),
         ("#!/bin/bash\nset -euo pipefail\npython check.py 2>&1 | tee out.log\n", False),
+        ("#!/bin/bash\nset -uo pipefail\npython check.py 2>&1 | tee out.log\n", False),
         ("#!/bin/bash\npython check.py 2>&1 | tee out.log\necho ${PIPESTATUS[0]}\n", False),
         ("#!/bin/bash\nsysctl -n vm.loadavg | awk '{print $2}'\n", False),
         ("#!/bin/bash\ngrep x file | head -1\n", False),
