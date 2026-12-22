@@ -161,6 +161,35 @@ def test_an_issue_done_signal_goes_where_the_router_says_and_nowhere_when_it_fin
     assert asked[0] == ("issue:ABC-1", ["pr:acme/web#9", "pr:acme/web#4"], ["pr:acme/web#9"])
 
 
+def test_an_issue_put_back_to_todo_after_the_question_is_not_asked_about_again() -> None:
+    merged = [linked(9, "merged", True, 1_000)]
+    sessions = [SessionRefs("S", "ana", "feat/abc-1", ["issue:ABC-1"])]
+
+    def find(state: str, state_type: str, *told: str) -> list[str]:
+        enrichment: dict[str, dict[str, object]] = {"issue:ABC-1": issue(state, merged, state_type)}
+        return [s.key for s in find_signals(sessions, enrichment, at_ms=NOW, told_keys=frozenset(told))]
+
+    asked = "issue:ABC-1:done?:In Progress"
+    assert find("Todo", "unstarted") == ["issue:ABC-1:done?:Todo"], "never asked: a finished issue may sit in Todo"
+    assert find("Todo", "unstarted", asked) == [] and find("Backlog", "backlog", asked) == []
+    assert find("Todo", "unstarted", "issue:ABC-10:done?:In Progress") != [], "another issue's question"
+    assert find("Todo", "unstarted", "issue:ABC-1:done?:Todo") != [], "the page keeps the open question"
+    assert find("In Review", "started", asked) == ["issue:ABC-1:done?:In Review"]
+
+
+def test_an_issue_known_by_its_old_and_new_id_is_asked_about_once_by_the_new_one() -> None:
+    moved = {**issue("In Progress", [linked(9, "merged", True, 1_000)]), "url": "https://t/acme/issue/NEW-5/some-title"}
+    sessions = [SessionRefs("S", "ana", "feat/abc-1", ["issue:ABC-1", "issue:NEW-5"])]
+    enrichment: dict[str, dict[str, object]] = {"issue:ABC-1": moved, "issue:NEW-5": moved}
+
+    found = find_signals(sessions, enrichment, at_ms=NOW)
+
+    assert [s.key for s in found] == ["issue:NEW-5:done?:In Progress"] and found[0].text.startswith("NEW-5 t: still")
+    todo = {**moved, "state": "Todo", "state_type": "unstarted"}
+    told_by_old_id = frozenset({"issue:ABC-1:done?:In Progress"})
+    assert find_signals(sessions, {"issue:ABC-1": todo}, at_ms=NOW, told_keys=told_by_old_id) == []
+
+
 def test_an_issue_with_many_merged_prs_names_a_few_and_counts_the_rest() -> None:
     enrichment: dict[str, dict[str, object]] = {
         "issue:ABC-1": issue("In Progress", [linked(n, "merged", True, 1_000) for n in range(1, 101)]),

@@ -13,6 +13,10 @@ _WAITING_STATES = frozenset({"blocked"})
 """A lead's truthful answer to "is it done?" when the work merged but something else must happen first."""
 ISSUE_QUIET_MS = 2 * 3_600_000
 _PRS_NAMED_MAX = 5
+_NOT_STARTED_TYPES = frozenset({"backlog", "unstarted"})
+ISSUE_DONE_MARK = ":done?:"
+"""In an issue's "is it done?" signal key, between its ref and its state."""
+_ISSUE_URL_KEY_RE = re.compile(r"/issue/([A-Za-z0-9]+-\d+)(?:/|$)")
 
 STALL = "stall"
 CI_STOPPED = "ci stopped"
@@ -116,11 +120,13 @@ def find_signals(
     stall_context: str = "",
     bot_name: str = "The review bot",
     ci_blocked: dict[str, tuple[str, str]] | None = None,
+    told_keys: frozenset[str] = frozenset(),
 ) -> list[Signal]:
     """PR states that ask for the user's hand (ready to merge, red CI, changes, a stalled review bot), then issues
     that look finished. A PR's signals go to its owner by route_pr; with none found, to the session pick_owner picks.
     stall_context is the commit status the bot's stall watch sets on a PR's head (review_stall_status). ci_blocked
-    maps a lowercased PR ref to (head commit, why GitHub refused to run its CI there)."""
+    maps a lowercased PR ref to (head commit, why GitHub refused to run its CI there). told_keys are the keys of the
+    signals already sent."""
     signals: dict[str, Signal] = {}
     sessions = _unify_pr_spelling(sessions, enrichment)
     pr_refs = sorted({r for s in sessions for r in s.refs if r.startswith("pr:")})
@@ -138,9 +144,25 @@ def find_signals(
             signals.setdefault(signal.key, signal)
     for ref in sorted({r for s in sessions for r in s.refs if r.startswith("issue:")}):
         signal = _issue_done_signal(ref, enrichment.get(ref), sessions, at_ms, enrichment, route_issue)
-        if signal:
+        if signal and not _is_answered(ref, enrichment.get(ref) or {}, told_keys):
             signals.setdefault(signal.key, signal)
     return list(signals.values())
+
+
+def map_issue_to_current_ref(ref: str, data: dict[str, object]) -> str:
+    """An issue moved to another team answers to its old id too; its URL carries the current one."""
+    match = _ISSUE_URL_KEY_RE.search(str(data.get("url") or ""))
+    return f"issue:{match.group(1).upper()}" if match else ref
+
+
+def _is_answered(ref: str, data: dict[str, object], told_keys: frozenset[str]) -> bool:
+    """Asked in another state and since put in a state of work not started: that is the lead's answer."""
+    if data.get("state_type") not in _NOT_STARTED_TYPES:
+        return False
+    names = tuple(f"{name}{ISSUE_DONE_MARK}" for name in (ref, map_issue_to_current_ref(ref, data)))
+    return any(
+        told.startswith(names) and not told.endswith(f"{ISSUE_DONE_MARK}{data.get('state')}") for told in told_keys
+    )
 
 
 def _issue_done_signal(
@@ -183,7 +205,8 @@ def _issue_done_signal(
     last_merge = max((int(str(p["merged_at"])) for p in linked if isinstance(p.get("merged_at"), int)), default=0)
     if at_ms is not None and at_ms - last_merge < ISSUE_QUIET_MS:
         return None
-    key = ref.removeprefix("issue:")
+    current_ref = map_issue_to_current_ref(ref, data)
+    key = current_ref.removeprefix("issue:")
     merged = [str(p.get("ref")) for p in linked if p.get("status") == "merged"]
     unmerged = len(linked) - len(merged)
     # A message to a lead has a size cap, and a long-running issue can collect dozens of PRs.
@@ -206,7 +229,7 @@ def _issue_done_signal(
     if routed is None:
         return None
     # Keyed by issue and state only: a dismissal holds until the issue moves, whatever PRs merge meanwhile.
-    return Signal(f"{ref}:done?:{state}", "info", "drift", text, str(data.get("url") or ""), *routed)
+    return Signal(f"{current_ref}{ISSUE_DONE_MARK}{state}", "info", "drift", text, str(data.get("url") or ""), *routed)
 
 
 def pick_issue_owner(ref: str, sessions: list[SessionRefs]) -> SessionRefs | None:

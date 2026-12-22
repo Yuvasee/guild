@@ -268,7 +268,7 @@ from bridge.share import (
     render_share_plan,
     send_share,
 )
-from bridge.signals import SessionRefs, find_signals, map_enrichment_to_status, map_signal_to_dict
+from bridge.signals import ISSUE_DONE_MARK, SessionRefs, find_signals, map_enrichment_to_status, map_signal_to_dict
 from bridge.spend import map_file_to_spend
 from bridge.stall_guard import tell_of_stalls
 from bridge.status_watchers import alert_watchers, read_watchers
@@ -2062,6 +2062,10 @@ def map_db_to_snapshot(conn: sqlite3.Connection, config: Config, now: int) -> di
                 "WHERE closed_at IS NULL AND ci_blocked_by IS NOT NULL"
             )
         },
+        frozenset(
+            str(r["key"])
+            for r in conn.execute("SELECT key FROM signal_posts WHERE instr(key, ?) > 0", (ISSUE_DONE_MARK,))
+        ),
     )
     return {
         "now": now,
