@@ -116,7 +116,11 @@ def _send_resume(
 
 
 def _map_cut_to_next_step(conn: sqlite3.Connection, conversation_id: str, error: str | None, at_ms: int) -> str:
-    if error == "server_error" and _count_resumes(conn, conversation_id, at_ms) < MAX_RESUMES:
+    # The sweep reads transcripts on this machine only: a host worker's tab gets no second resume.
+    swept = conn.execute(
+        "SELECT 1 FROM conversations WHERE conversation_id = ? AND transcript_path IS NOT NULL", (conversation_id,)
+    ).fetchone()
+    if swept and error == "server_error" and _count_resumes(conn, conversation_id, at_ms) < MAX_RESUMES:
         return "bridge resumes it again once the API can be reached."
     return "bridge types no more resumes. Resume it by hand once the cause is gone."
 

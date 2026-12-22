@@ -27,7 +27,7 @@ from bridge.feed import (
 )
 from bridge.hooks import HOOK_EVENTS, handle_hook
 from bridge.tabinput import TypeResult, type_when_idle
-from bridge.turncut import Inspected, sweep_turn_cuts
+from bridge.turncut import Inspected, sweep_turn_cuts, take_turn_cut
 
 SLEEP_TEXT = "API Error: Your computer went to sleep mid-response. The response above may be incomplete."
 BASE_NS = 1_800_000_000_000 * 1_000_000
@@ -475,6 +475,16 @@ def test_a_tab_cut_again_is_resumed_once_the_api_is_reachable_and_three_times_at
     alerts = [str(a["body"]) for a in cut.messages("to-assistant")]
     assert ["resumes it again once the API can be reached" in a for a in alerts] == [True, True, False]
     assert "bridge types no more resumes. Resume it by hand" in alerts[2]
+
+
+def test_a_tab_whose_transcript_is_on_another_machine_is_promised_no_second_resume(cut: Cut) -> None:
+    _cut_resumed_by_hook(cut)
+    with cut.env.connect() as conn:
+        error = "server_error"
+        conn.execute("UPDATE conversations SET transcript_path = NULL WHERE conversation_id = 'conv-a'")
+        take_turn_cut(conn, CONFIG, "conv-a", "PANE-A", error, "API Error", None, _ms(4000))
+
+    assert "bridge types no more resumes" in str(cut.messages("to-assistant")[0]["body"])
 
 
 def test_a_tab_cut_again_by_a_usage_limit_is_not_resumed_by_the_sweep(cut: Cut) -> None:
