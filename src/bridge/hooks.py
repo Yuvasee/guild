@@ -720,23 +720,11 @@ _KEPT_SANDBOX = (
 )
 _UNREAD_SANDBOX_PR = (
     "bridge: could not read PR {number} on GitHub ({error}), so nobody knows whether it asks to keep its sandbox "
-    "(PERSIST_SANDBOX in its body). Nothing was deleted; run the command again once GitHub answers"
+    "(PERSIST_SANDBOX in its body). Nothing was deleted; {next_step}"
 )
-_SANDBOX_PR_TIMEOUT_S = 5.0
+SANDBOX_READS_S = 3.0
+"""All reads of one command together: past the hook's own timeout (5 s) the delete would run unchecked."""
 _SANDBOX_NAMES_RE = {"kubectl": re.compile(r"pr-(\d+)"), "helm": re.compile(r"[a-z][a-z0-9]*-pr-(\d+)")}
-
-
-def _find_sandbox_pr_refusal(repos: tuple[str, ...], number: int) -> str | None:
-    from bridge.review_github import GitHubError, fetch_sandbox_kept
-
-    try:
-        kept = [fetch_sandbox_kept(repo, number, _SANDBOX_PR_TIMEOUT_S) for repo in repos]
-    except GitHubError as exc:
-        return _UNREAD_SANDBOX_PR.format(number=number, error=exc)
-    if True in kept:
-        return _KEPT_SANDBOX.format(number=number)
-    # GitHub also answers 404 for a repo this login cannot see.
-    return None if False in kept else _UNREAD_SANDBOX_PR.format(number=number, error="no such PR, or no access")
 
 
 def find_kept_sandbox_refusal(config: Config, command: str) -> str | None:
@@ -744,8 +732,30 @@ def find_kept_sandbox_refusal(config: Config, command: str) -> str | None:
     PERSIST_SANDBOX: CI recreates the sandbox on its next run. A closed PR runs no CI, so its sandbox may go. The
     body is read from GitHub now: the stored one is as old as the last poll. Only the plain routes: a mistake-stopper,
     not a lock."""
-    if not config.sandbox_repos:
+    numbers = _list_deleted_sandboxes(command) if config.sandbox_repos else []
+    if not numbers:
         return None
+    from bridge.review_github import GitHubError, RoundOver, bound_gh_round, fetch_sandbox_kept
+
+    with bound_gh_round(SANDBOX_READS_S):
+        for number in numbers:
+            try:
+                kept = [fetch_sandbox_kept(repo, number, SANDBOX_READS_S) for repo in config.sandbox_repos]
+            except (GitHubError, RoundOver) as exc:
+                error = "no answer in time" if isinstance(exc, RoundOver) else str(exc)
+                step = "run it again once GitHub answers, for one PR at a time"
+                return _UNREAD_SANDBOX_PR.format(number=number, error=error, next_step=step)
+            if True in kept:
+                return _KEPT_SANDBOX.format(number=number)
+            if False not in kept:
+                # GitHub also answers 404 for a repo this login cannot see.
+                step = "check the number, and that gh is signed in with access to the repo"
+                return _UNREAD_SANDBOX_PR.format(number=number, error="no such PR, or no access", next_step=step)
+    return None
+
+
+def _list_deleted_sandboxes(command: str) -> list[int]:
+    numbers: list[int] = []
     for line, _ in _list_command_lines(command):
         for words, _ in line:
             program = os.path.basename(words[0]) if words else ""
@@ -761,11 +771,8 @@ def find_kept_sandbox_refusal(config: Config, command: str) -> str | None:
                 kinds = ("ns", "namespace", "namespaces")
                 typed = [t.split("/", 1) for t in names if "/" in t]
                 names = [n for k, n in typed if k in kinds] + (names[1:] if names[:1] and names[0] in kinds else [])
-            for name in names:
-                found = _SANDBOX_NAMES_RE[program].fullmatch(name)
-                if found and (refusal := _find_sandbox_pr_refusal(config.sandbox_repos, int(found[1]))):
-                    return refusal
-    return None
+            numbers += [int(found[1]) for name in names if (found := _SANDBOX_NAMES_RE[program].fullmatch(name))]
+    return list(dict.fromkeys(numbers))
 
 
 _SECRET_VALUES = (

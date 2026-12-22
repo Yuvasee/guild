@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -11,8 +12,8 @@ from bridge.config import Config, map_toml_to_config
 from bridge.db import connect
 from bridge.gbridge import may_need_guard
 from bridge.guard import make_host_repo_reader, segment_command
-from bridge.hooks import find_kept_sandbox_refusal, find_rule_refusal, handle_pre_tool_use
-from bridge.install import convert_event_to_command, list_guard_globs
+from bridge.hooks import SANDBOX_READS_S, find_kept_sandbox_refusal, find_rule_refusal, handle_pre_tool_use
+from bridge.install import HOOK_TIMEOUT_S, convert_event_to_command, list_guard_globs
 from bridge.review_github import GitHubError
 
 PROD = Config(prod_kube_contexts=("acme-prod", "*-production"), assistant_handle="aide")
@@ -571,6 +572,25 @@ def test_a_sandbox_whose_pr_cannot_be_read_is_not_torn_down(
     _answer_pr(monkeypatch, {PR: GitHubError(error)})
 
     assert UNREAD in _sandbox_decision(connect(tmp_path / "b.db"), "kubectl --context t delete ns pr-4821")
+
+
+def test_a_hung_github_refuses_the_delete_before_the_hook_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\nexec sleep 30\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    monkeypatch.setattr("bridge.hooks.SANDBOX_READS_S", 0.3)
+
+    started = time.monotonic()
+    refusal = find_kept_sandbox_refusal(SANDBOX, "kubectl delete ns pr-4821 pr-4822 pr-4823")
+    assert UNREAD in (refusal or "")
+    assert time.monotonic() - started < 3
+
+
+def test_the_github_reads_leave_the_hook_time_to_refuse() -> None:
+    assert HOOK_TIMEOUT_S - SANDBOX_READS_S >= 2
 
 
 def test_a_pr_found_in_one_of_two_sandbox_repos_answers_for_its_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
