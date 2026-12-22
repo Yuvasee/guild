@@ -18,7 +18,6 @@ from bridge.review_queue import (
     WAITING_FOR_YOU,
     WAITING_LONG_DAYS,
     map_db_to_reviews,
-    map_row_to_posted_ms,
 )
 
 SHOWN_KEY = "waiting-line:"
@@ -32,10 +31,11 @@ class WaitingPr:
     url: str
     waits_on: str
     since_ms: int
+    age_words: str
 
 
 def list_long_waiting_prs(conn: sqlite3.Connection, config: Config, now: int) -> list[WaitingPr]:
-    """PRs that have waited for the owner, or been published and open, for more than 7 days, the longest first."""
+    """PRs waiting for the owner, or published and open, for more than 7 days, the longest first."""
     page = map_page_to_ranked_page(
         {"needs": []}, map_db_to_reviews(conn, config, now), load_projects(conn), config.project_short_names
     )
@@ -49,15 +49,21 @@ def list_long_waiting_prs(conn: sqlite3.Connection, config: Config, now: int) ->
         if is_published:
             is_mergeable = is_approved(row) and row["merge_state"] == "CLEAN"
             waits_on = "approved, not merged" if is_mergeable else "published, not merged"
-            # A post someone else made is recorded when found; its link carries when it went out.
-            since = int(row["reviewed_at"] or map_row_to_posted_ms(row) or row["post_at"] or row["first_seen_at"])
+            # The PR's whole age, not its age since publishing: a late re-publish must not hide it.
+            since = int(row["first_seen_at"])
+            age_words = "days in the queue"
         elif pr["group"] == WAITING_FOR_YOU:
             waits_on = f"waits for {config.owner_name}"
             since = _find_waiting_since(conn, pr)
+            age_words = "days"
         else:
             continue
         if now - since > WAITING_LONG_DAYS * MS_PER_DAY:
-            found.append(WaitingPr(str(pr["ref"]), str(pr["label"]), str(pr["title"]), str(pr["url"]), waits_on, since))
+            found.append(
+                WaitingPr(
+                    str(pr["ref"]), str(pr["label"]), str(pr["title"]), str(pr["url"]), waits_on, since, age_words
+                )
+            )
     return sorted(found, key=lambda pr: (pr.since_ms, pr.ref))
 
 
@@ -98,5 +104,5 @@ def record_waiting_line(conn: sqlite3.Connection, config: Config, now: int) -> s
         elif map_ms_to_date(row[0]) != map_ms_to_date(now):
             continue
         days = (now - pr.since_ms) // MS_PER_DAY
-        return f'Longest waiting: {pr.label} "{pr.title}", {pr.waits_on}, {days} days: {pr.url}'
+        return f'Longest waiting: {pr.label} "{pr.title}", {pr.waits_on}, {days} {pr.age_words}: {pr.url}'
     return None

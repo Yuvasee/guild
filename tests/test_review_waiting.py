@@ -41,8 +41,9 @@ def run_day(conn: Any, capsys: pytest.CaptureFixture[str], now: int) -> list[str
 
 
 def line(number: int, days: int, waits_on: str = f"waits for {CONFIG.owner_name}") -> str:
+    age_words = "days" if waits_on.startswith("waits for") else "days in the queue"
     return (
-        f'Longest waiting: app#{number} "Change {number}", {waits_on}, {days} days: '
+        f'Longest waiting: app#{number} "Change {number}", {waits_on}, {days} {age_words}: '
         f"https://github.com/Org/app/pull/{number}"
     )
 
@@ -84,24 +85,24 @@ def test_a_pr_back_after_the_owners_comments_counts_from_the_fix(
     assert run_day(conn, capsys, NOW) == [line(7, 9)]
 
 
-def test_a_published_pr_still_open_is_named_by_its_days_since_publishing(
+def test_a_published_pr_still_open_is_named_by_its_days_in_the_queue_however_late_it_was_published(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     conn = connect(tmp_path / "t.db")
-    add_pr(conn, 1, 40)
+    add_pr(conn, 1, 5)
     publish(conn, 1, 2)
-    add_pr(conn, 2, 30)
-    publish(conn, 2, 12)
+    add_pr(conn, 2, 27)
+    publish(conn, 2, 1)
     add_pr(conn, 3, 9)
     add_pr(conn, 4, 30, draft=True)
     publish(conn, 4, 20)
     add_pr(conn, 5, 30, title="Do not merge: spike")
     publish(conn, 5, 20)
 
-    assert run_day(conn, capsys, NOW) == [line(2, 12, "published, not merged")]
+    assert run_day(conn, capsys, NOW) == [line(2, 27, "published, not merged")]
     assert run_day(conn, capsys, NOW + DAY) == [line(3, 10)]
     assert run_day(conn, capsys, NOW + 2 * DAY) == []
-    assert run_day(conn, capsys, NOW + 6 * DAY) == [line(1, 8, "published, not merged")]
+    assert run_day(conn, capsys, NOW + 3 * DAY) == [line(1, 8, "published, not merged")]
 
 
 @pytest.mark.parametrize("group_column", [None, "ready"])
@@ -114,7 +115,7 @@ def test_an_approved_clean_published_pr_is_named_as_approved(
     with transaction(conn):
         conn.execute("UPDATE review_prs SET merge_path = ?", (group_column,))
 
-    assert run_day(conn, capsys, NOW) == [line(6, 10, "approved, not merged")]
+    assert run_day(conn, capsys, NOW) == [line(6, 30, "approved, not merged")]
 
 
 def test_a_published_pr_with_the_owners_comments_open_is_left_out(
@@ -128,13 +129,3 @@ def test_a_published_pr_with_the_owners_comments_open_is_left_out(
         conn.execute("UPDATE review_comments SET ref = 'pr:Org/app#8', verdict = ?", (HIS,))
 
     assert run_day(conn, capsys, NOW) == []
-
-
-def test_a_post_found_late_counts_from_the_time_in_its_link(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    conn = connect(tmp_path / "t.db")
-    add_pr(conn, 9, 30)
-    link = f"https://x.slack.com/archives/C1/p{(NOW - 20 * DAY) // 1000}000000"
-    with transaction(conn):
-        conn.execute("UPDATE review_prs SET post_state = 'external', post_link = ?, post_at = ?", (link, NOW))
-
-    assert run_day(conn, capsys, NOW) == [line(9, 20, "published, not merged")]
