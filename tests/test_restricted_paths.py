@@ -456,6 +456,30 @@ def test_a_host_create_is_judged_for_closed_areas_by_its_gbridges_files(tmp_path
     assert find_restricted_path_refusal(conn, CONFIG, plain, str(app), "c", touched, False) is None, "an open area"
 
 
+def test_a_host_create_after_a_cd_with_a_tilde_is_read_from_the_hosts_home(
+    tmp_path: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read_test_roots(_home: Path) -> list[str]:
+        return [str(checkout.parent)]
+
+    monkeypatch.setenv("HOME", str(checkout.parent))
+    monkeypatch.setattr(gbridge, "read_roots", read_test_roots)
+    command = f"cd ~/{checkout.name} && gh pr create -t Round -b x"
+    [reported] = gbridge.read_guard_checkouts(tmp_path, command, str(tmp_path))
+    assert reported["changed_files"] == ["services/pricing/round.py"]
+    monkeypatch.setenv("HOME", "/Users/me")
+
+    conn = connect(tmp_path / "t.db")
+    facts = RepoFacts("/home/dev/app", "dev/x", {"origin": "Org/app"})
+    app = HostCheckout("/home/dev/app", facts, facts.repo_root, changed_files=("app/x.py",))
+    cwd = Path("/home/dev/worker")
+    for command in ("cd ~/app && gh pr create -t Round -b x", "cd && cd app && gh pr create -t Round -b x"):
+        host = make_host_repo_reader([app], ("/home/dev",), "/home/dev")
+        assert closed_refusal(conn, command, cwd, host, local=False) is None, command
+        no_home = make_host_repo_reader([app], ("/home/dev",))
+        assert closed_refusal(conn, command, cwd, no_home, local=False) == UNREAD_CREATE, command
+
+
 def test_merge_and_auto_merge_hold_a_closed_area_pr_until_its_body_has_an_area_waiver(tmp_path: Path) -> None:
     conn = connect(tmp_path / "t.db")
     with transaction(conn):

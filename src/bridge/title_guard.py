@@ -430,7 +430,7 @@ def find_missing_issue_refusal(
     file there is not read here."""
     if not config.issue_prefixes or not config.review_org or "gh" not in command:
         return None
-    for call in _list_gh_calls(command, cwd):
+    for call in _list_gh_calls(command, cwd, read_repo):
         refusal = _check_pr_issue(
             conn,
             config,
@@ -473,8 +473,10 @@ def _read_git_command(tokens: list[str]) -> str | None:
     return None
 
 
-def _list_gh_calls(command: str, cwd: str | None) -> list[_GhCall]:
-    """Each gh command's arguments, its env prefix and the directory it runs in, when a leading cd surely set it."""
+def _list_gh_calls(command: str, cwd: str | None, read_repo: RepoReader | None = None) -> list[_GhCall]:
+    """Each gh command's arguments, its env prefix and the directory it runs in, when a leading cd surely set it.
+    With a host's reader, a ~ is the home there."""
+    home = read_repo.home if isinstance(read_repo, HostRepoReader) else os.path.expanduser("~")
     calls: list[_GhCall] = []
     directory = cwd
     branch_moved = False
@@ -491,7 +493,7 @@ def _list_gh_calls(command: str, cwd: str | None) -> list[_GhCall]:
         if tokens[0] == "cd":
             # Only a cd that surely ran and still holds: one of the cds the command starts with, outside a subshell.
             sure = leading_cds and depth == 0 and joined_by in (";", "&&", "\n")
-            directory = _change_dir(directory, tokens[1:]) if sure else None
+            directory = _change_dir(directory, tokens[1:], home) if sure else None
             continue
         leading_cds = False
         if tokens[0] == "git":
@@ -642,7 +644,7 @@ def find_restricted_path_refusal(
     if not config.restricted_paths or "gh" not in command:
         return None
     deadline = time.monotonic() + _GIT_DIFF_BUDGET_S
-    for call in _list_gh_calls(command, cwd):
+    for call in _list_gh_calls(command, cwd, read_repo):
         refusal = _check_pr_restricted(
             conn, config, call, conversation_id, read_repo or read_repo_facts, command if read_files else "", deadline
         )
@@ -823,7 +825,7 @@ def find_colleague_reply_refusal(
     None when the guard cannot tell which PR or thread."""
     if not config.review_org or "gh" not in command:
         return None
-    for call in _list_gh_calls(command, cwd):
+    for call in _list_gh_calls(command, cwd, read_repo):
         target = _map_gh_call_to_answer(conn, call, read_repo or read_repo_facts)
         if target is None:
             continue
@@ -941,12 +943,18 @@ def map_missing_issue_to_refusal(config: Config, where: str, fill: bool, in_titl
     )
 
 
-def _change_dir(directory: str | None, args: list[str]) -> str | None:
+def _change_dir(directory: str | None, args: list[str], home: str | None) -> str | None:
     if not args:
-        return os.path.expanduser("~")
+        return home
     if len(args) != 1 or args[0] == "-" or _is_shell_value(args[0]):
         return None
-    path = os.path.expanduser(args[0])
+    path = args[0]
+    if path == "~" or path.startswith("~/"):
+        if home is None:
+            return None
+        path = home + path[1:]
+    elif path.startswith("~"):
+        return None
     if os.path.isabs(path):
         return os.path.normpath(path)
     return os.path.normpath(os.path.join(directory, path)) if directory else None
