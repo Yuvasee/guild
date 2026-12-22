@@ -524,6 +524,17 @@ _MENU_ROW_RE = re.compile(r"^\s+\u276f\s*/\S+\s{2,}\S")
 it sits right under the box's closing rule and is no prompt."""
 
 
+_TITLED_RULE_RE = re.compile(r"^ \S.* \u2500$")
+
+
+def _is_titled_rule(lines: list[str], prompt: int) -> bool:
+    """Claude Code writes the session's title into the box's top rule, at its right end: a title as long as the pane
+    is wide leaves one dash after it and none before. Only over a box that a plain rule closes."""
+    return _TITLED_RULE_RE.match(lines[prompt - 1]) is not None and any(
+        line.startswith("\u2500") for line in lines[prompt + 1 :]
+    )
+
+
 def _find_input_box(lines: list[str]) -> tuple[int, int] | None:
     """From the last prompt line under a rule up to, not including, the rule that closes it.
 
@@ -534,7 +545,7 @@ def _find_input_box(lines: list[str]) -> tuple[int, int] | None:
         for i, line in enumerate(lines)
         if line.lstrip().startswith("\u276f")
         and i > 0
-        and lines[i - 1].startswith("\u2500")
+        and (lines[i - 1].startswith("\u2500") or _is_titled_rule(lines, i))
         and not _MENU_ROW_RE.match(line)
     ]
     if not starts:

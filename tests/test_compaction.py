@@ -325,6 +325,19 @@ def test_draft_is_the_text_inside_the_input_box() -> None:
     assert map_screen_to_draft("\u276f a shell prompt") is None
 
 
+def test_a_box_whose_top_rule_is_all_session_title_is_read() -> None:
+    rule = "\u2500" * 60
+    title = " [bridge] Compaction is done and the notes are above. Cont\u2026".ljust(58)[:58] + " \u2500"
+    above = "\u273b Crunched for 2s \u00b7 done 21:45\n" + " " * 26 + "\u2714 Update installed \u00b7 /restart to apply"
+    footer = "  Opus 5.6 | 74% ctx | ~/repo\n  -- INSERT -- \u23f5\u23f5 bypass permissions on (shift+tab to cycle)"
+    screen = f"{above}\n{title}\n\u276f\u00a0\n{rule}\n{footer}"
+    assert len(title) == len(rule)
+    assert map_screen_to_idle(screen) and map_screen_to_draft(screen) == ""
+    typed = screen.replace("\u276f\u00a0", "\u276f fix the login")
+    assert map_screen_to_draft(typed) == "fix the login" and not map_screen_to_idle(typed)
+    assert map_screen_to_draft(f"{title}\n\u276f a prompt\n  its answer") is None, "no rule closes it"
+
+
 def test_a_clear_hint_left_on_the_box_line_is_no_draft() -> None:
     rule = "\u2500" * 60
     hint = " " * 99 + "new task? /clear to save 108.7k tokens"
