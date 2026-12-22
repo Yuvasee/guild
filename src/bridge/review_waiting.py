@@ -1,4 +1,4 @@
-"""The one PR the day report names as waiting longest for the owner's review."""
+"""The one PR the day report names: the longest waiting for the owner's review, or published and still open."""
 
 import sqlite3
 from dataclasses import dataclass
@@ -9,7 +9,16 @@ from zoneinfo import ZoneInfo
 from bridge.attention import load_projects, map_page_to_ranked_page
 from bridge.config import Config
 from bridge.review_classify import HIS
-from bridge.review_queue import COMMENTS_OPEN, MS_PER_DAY, WAITING_FOR_YOU, WAITING_LONG_DAYS, map_db_to_reviews
+from bridge.review_merge import READY, is_approved
+from bridge.review_post import EXTERNAL
+from bridge.review_queue import (
+    DO_NOT_MERGE_RE,
+    MS_PER_DAY,
+    PUBLISHED,
+    WAITING_FOR_YOU,
+    WAITING_LONG_DAYS,
+    map_db_to_reviews,
+)
 
 SHOWN_KEY = "waiting-line:"
 
@@ -20,22 +29,41 @@ class WaitingPr:
     label: str
     title: str
     url: str
+    waits_on: str
     since_ms: int
 
 
 def list_long_waiting_prs(conn: sqlite3.Connection, config: Config, now: int) -> list[WaitingPr]:
-    """PRs that have waited for the owner for more than 7 days, the longest first."""
+    """PRs that have waited for the owner, or been published and open, for more than 7 days, the longest first."""
     page = map_page_to_ranked_page(
         {"needs": []}, map_db_to_reviews(conn, config, now), load_projects(conn), config.project_short_names
     )
-    found = [
-        WaitingPr(str(pr["ref"]), str(pr["label"]), str(pr["title"]), str(pr["url"]), _find_waiting_since(conn, pr))
-        for pr in cast(dict[str, list[dict[str, Any]]], page["reviews"])["prs"]
-        if pr["group"] == WAITING_FOR_YOU
-        and (pr["state"] != COMMENTS_OPEN or (pr["resolve_threads"] and pr["resolve_is_last"]))
-    ]
-    long_waiting = [pr for pr in found if now - pr.since_ms > WAITING_LONG_DAYS * MS_PER_DAY]
-    return sorted(long_waiting, key=lambda pr: (pr.since_ms, pr.ref))
+    found: list[WaitingPr] = []
+    for pr in cast(dict[str, list[dict[str, Any]]], page["reviews"])["prs"]:
+        if pr["draft"] or DO_NOT_MERGE_RE.search(str(pr["title"])) or _has_unanswered_comments(pr):
+            continue
+        row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (pr["ref"],)).fetchone()
+        # An approved PR leaves the published group for the ready one, and is no less unmerged there.
+        is_published = pr["group"] in (PUBLISHED, READY) and bool(row["reviewed_at"] or row["post_state"] == EXTERNAL)
+        if is_published:
+            is_mergeable = is_approved(row) and row["merge_state"] == "CLEAN"
+            waits_on = "approved, not merged" if is_mergeable else "published, not merged"
+            since = int(row["reviewed_at"] or row["post_at"] or row["first_seen_at"])
+        elif pr["group"] == WAITING_FOR_YOU:
+            waits_on = f"waits for {config.owner_name}"
+            since = _find_waiting_since(conn, pr)
+        else:
+            continue
+        if now - since > WAITING_LONG_DAYS * MS_PER_DAY:
+            found.append(WaitingPr(str(pr["ref"]), str(pr["label"]), str(pr["title"]), str(pr["url"]), waits_on, since))
+    return sorted(found, key=lambda pr: (pr.since_ms, pr.ref))
+
+
+def _has_unanswered_comments(pr: dict[str, Any]) -> bool:
+    """The owner commented and no commit followed: it waits on the PR's owner, unless only resolving is left."""
+    if pr["resolve_threads"] and pr["resolve_is_last"]:
+        return False
+    return pr["his_last_at"] is not None and not pr["commits_after_his"]
 
 
 def _find_waiting_since(conn: sqlite3.Connection, pr: dict[str, Any]) -> int:
@@ -68,5 +96,5 @@ def record_waiting_line(conn: sqlite3.Connection, config: Config, now: int) -> s
         elif map_ms_to_date(row[0]) != map_ms_to_date(now):
             continue
         days = (now - pr.since_ms) // MS_PER_DAY
-        return f'Longest waiting for {config.owner_name}: {pr.label} "{pr.title}", {days} days: {pr.url}'
+        return f'Longest waiting: {pr.label} "{pr.title}", {pr.waits_on}, {days} days: {pr.url}'
     return None
