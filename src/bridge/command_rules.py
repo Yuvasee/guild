@@ -31,7 +31,7 @@ class CommandRule:
     says: str
     match: tuple[str, ...] = ()
     context: str = ""
-    tool: str = ""
+    tools: tuple[str, ...] = ()
     field: str = ""
     unless: tuple[str, ...] = ()
 
@@ -61,7 +61,7 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
 
     rule = CommandRule(
         id=text("id"), action=text("action"), says=text("says"), match=texts("match"), context=text("context"),
-        tool=text("tool"), field=text("field"), unless=texts("unless"),
+        tools=texts("tools"), field=text("field"), unless=texts("unless"),
     )  # fmt: skip
     if unknown := set(table) - set(CommandRule.__dataclass_fields__):
         raise ValueError(f"rule {rule.id!r}: unknown keys {sorted(unknown)}")
@@ -69,7 +69,7 @@ def _map_table_to_rule(table: dict[str, object]) -> CommandRule:
         not rule.id
         or not rule.says
         or rule.action not in _ACTIONS
-        or bool(rule.match) == bool(rule.tool and rule.field)
+        or bool(rule.match) == bool(rule.tools and rule.field)
     ):
         raise ValueError(f"rule {rule.id!r}: needs an id, says, action refuse or confirm, and match or tool with field")
     if rule.context not in ("", "prod"):

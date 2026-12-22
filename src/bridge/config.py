@@ -325,6 +325,9 @@ class Config:
     linear_require_project: bool = False
     """A new Linear issue without a project is refused (the save_issue hook and guild linear create), and so is a gh pr
     create whose named issues are all in none; off by default."""
+    linear_require_status_and_basis: bool = False
+    """A new Linear issue without a status other than Triage and a Basis: Q#N line is refused (the Linear create hooks
+    and guild linear create), and leads and workers are told so; off by default."""
     pr_issue_in_title_or_branch: bool = False
     """A PR's issue key counts only in its title or branch, where the review page reads it, not in its body; backports
     are exempt. Off by default: the body counts too."""
@@ -629,6 +632,9 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         ask_stale_list=_bool(raw, "ask_stale_list", defaults.ask_stale_list),
         ask_spot_check=_bool(raw, "ask_spot_check", defaults.ask_spot_check),
         linear_require_project=_bool(raw, "linear_require_project", defaults.linear_require_project),
+        linear_require_status_and_basis=_bool(
+            raw, "linear_require_status_and_basis", defaults.linear_require_status_and_basis
+        ),
         pr_issue_in_title_or_branch=_bool(raw, "pr_issue_in_title_or_branch", defaults.pr_issue_in_title_or_branch),
         issue_no_project_recheck_minutes=_non_negative_int(
             raw, "issue_no_project_recheck_minutes", defaults.issue_no_project_recheck_minutes

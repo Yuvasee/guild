@@ -205,7 +205,19 @@ def test_install_hooks_matches_the_linear_issue_tool_and_artifact(tmp_path: Path
     install_hooks(settings, "/home/u/.local/bin/bridge-hook")
     group = json.loads(settings.read_text())["hooks"]["PreToolUse"][0]
     assert group["matcher"] == (
-        "Bash|Artifact|Skill|SendMessage|mcp__claude_ai_Linear__save_issue|mcp__claude_ai_Linear__save_comment"
+        "Bash|Artifact|Skill|SendMessage|"
+        + "|".join(
+            f"mcp__claude_ai_Linear__{name}"
+            for name in (
+                "save_issue",
+                "CreateIssue",
+                "UpdateIssue",
+                "BulkUpdateIssue",
+                "save_comment",
+                "PostComment",
+                "EditComment",
+            )
+        )
     )
 
 

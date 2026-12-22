@@ -244,7 +244,7 @@ bridge skill:
 | Large PRs name their reviews before the owner's queue | a review doc at 100+ lines with a Checks list; no review is required by name | `required_reviews` and `review_bot_name` in config, the `brief-reviews` and `lead-reviews` texts (below), `REVIEW_LARGE_LOC` in `src/bridge/review_worktree.py` |
 | How a large PR's review doc looks | sections, folds, provenance marks | `agent/skills/bridge/review-doc.md` |
 | What agents write on GitHub, and their replies on the tracker, start with a prefix (a PR description, a tracker description or an issue's first comment does not); none names an internal session | `🤖 Claude:`; leads' names and the words worker, lead, Guild, bridge | `CLAUDE_PREFIX` in `src/bridge/agent_prefix.py`, `INTERNAL_WORDS` in `src/bridge/leads.py` |
-| A new tracker issue cites the owner's card (`Q#N` in its description, `--ok Q#N` on `guild linear create`) | asked | `new_issue = "alone"` in `[autonomy]` lifts it; every other check stays |
+| A new tracker issue cites the owner's card (`Q#N` in its description, `--ok Q#N` on `guild linear create`) | asked | `new_issue = "alone"` in `[autonomy]` lifts it, unless `linear_require_status_and_basis` is on; every other check stays |
 | An ask closes when a session other than the one that claimed it has verified it | `agent` | `verify = "owner"` in `[autonomy]`: only the assistant, relaying the owner's OK, verifies |
 | Tab, workspace and worker names are in English | non-ASCII letters are refused | `is_english_name` in `src/bridge/registry.py` |
 
@@ -267,6 +267,7 @@ doc_format_trial_prs = ["org/app#7"]      # review docs on trial of a new format
 review_bot_ssh = "reviewbot-host"         # ssh host where gh is logged in as the bot, for `guild review force-approve`
 review_stall_status = "reviewbot/stall"   # the commit status your bot sets red when it stalls; empty watches none
 linear_require_project = true      # refuse a new Linear issue, or a gh pr create, with no project (default false)
+linear_require_status_and_basis = true # refuse a new Linear issue in Triage, with no status or no "Basis: Q#N" line (default false)
 pr_issue_in_title_or_branch = true # a PR's issue key counts only in its title or branch, not its body (default false)
 review_gate_reminders = true       # a gate holding a ready PR is told to its owner again after 4 h, then daily (default false)
 review_gate_list = true            # one list a day to the assistant of every gate open over 24 h, and of PRs waiting 24 h on a re-review (default false)

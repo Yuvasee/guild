@@ -906,7 +906,7 @@ def find_command_rule_refusal(payload: dict[str, object], config: Config) -> str
     if tool == "Bash" and isinstance(command, str):
         return _find_command_refusal(command, rules, config, session)
     for rule in rules:
-        value = tool_input.get(rule.field) if rule.tool == tool else None
+        value = tool_input.get(rule.field) if tool in rule.tools else None
         if not value or str(value).casefold() in (u.casefold() for u in rule.unless):
             continue
         if rule.action == "refuse":
@@ -925,13 +925,13 @@ def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: 
     ]  # fmt: skip
     if not fired and confirm is not None:
         # A tool call carries no command to prefix: its confirm comes in a command of its own.
-        fired = [r for r in rules if r.tool and r.action == "confirm" and r.id == confirm[0]]
+        fired = [r for r in rules if r.tools and r.action == "confirm" and r.id == confirm[0]]
     if not fired:
         return None
     if refused := next((r for r in fired if r.action == "refuse"), None):
         return RULE_REFUSED.format(id=refused.id, says=refused.says)
     rule = next((r for r in fired if confirm is None or r.id != confirm[0]), fired[0])
-    request = (_TOOL_RULE_CONFIRM if rule.tool else _RULE_CONFIRM).format(id=rule.id, says=rule.says)
+    request = (_TOOL_RULE_CONFIRM if rule.tools else _RULE_CONFIRM).format(id=rule.id, says=rule.says)
     if len(fired) > 1:
         ids = " and ".join(r.id for r in fired)
         return (
@@ -946,7 +946,9 @@ def _find_command_refusal(command: str, rules: tuple[CommandRule, ...], config: 
     if problem := _find_confirm_problem(rule, confirm[0], reason, session):
         return f"{problem}\n{request}"
     # The command itself is not logged: its credentials (helm --kube-token x) pass the scrub.
-    matched = next((p for w, prof in lines if (p := _find_matched_pattern(rule, w, config, prof))), rule.tool)
+    matched = next(
+        (p for w, prof in lines if (p := _find_matched_pattern(rule, w, config, prof))), "|".join(rule.tools)
+    )
     append_confirm({"session": session, "id": rule.id, "match": matched, "reason": reason})
     return None
 
@@ -2236,6 +2238,7 @@ def find_text_denial(
         CREATE_RULE,
         PR_BODY_RULE,
         PROJECT_RULE,
+        STATUS_AND_BASIS_RULE,
         find_leak_refusal,
         find_owner_label_writes,
         find_prefixed_linear_title,
@@ -2244,6 +2247,7 @@ def find_text_denial(
         find_projectless_linear_create,
         find_unbased_linear_create,
         find_unsourced_owner_refusal,
+        find_unstated_linear_create,
         map_label_write_to_denial,
         map_titles_to_denial,
     )
@@ -2253,6 +2257,10 @@ def find_text_denial(
     tool = str(payload.get("tool_name") or "")
     if (linear_title := find_prefixed_linear_title(tool, tool_input)) is not None:
         return _deny(map_titles_to_denial([linear_title]))
+    if config.linear_require_status_and_basis and (
+        find_unstated_linear_create(tool, tool_input) or find_unbased_linear_create(tool, tool_input)
+    ):
+        return _deny(STATUS_AND_BASIS_RULE)
     if config.autonomy_for("new_issue") == "ask" and find_unbased_linear_create(tool, tool_input):
         return _deny(CREATE_RULE)
     if config.linear_require_project and find_projectless_linear_create(tool, tool_input):

@@ -1456,7 +1456,7 @@ def test_a_host_workers_linear_title_goes_to_the_macs_title_check_and_fails_clos
     answers.append({"checked": True, "output": ""})
     assert save("Fix the login bug") == ""
     assert sent[0]["payload"]["tool_input"] == {
-        "title": "Fix the login bug", "id": None, "description": "long text", "assignee": None,
+        "title": "Fix the login bug", "description": "long text", "team": "PROJ",
     }  # fmt: skip
     answers.append({"checked": True, "output": '{"denied": 1}'})
     assert save("🤖 Claude: Fix the login bug") == '{"denied": 1}'

@@ -355,7 +355,7 @@ class FakeLinear:
 
 
 def args(**values: object) -> argparse.Namespace:
-    return argparse.Namespace(**values)
+    return argparse.Namespace(**{"state": None, **values})
 
 
 def test_search_prints_one_line_per_issue_and_filters_by_team() -> None:
@@ -432,6 +432,39 @@ def test_create_without_a_project_is_refused_before_any_call_only_when_the_key_i
     )
     create_issue(api, args(team="acme", title="x", project=None, description=None, ok="Q#1"), CONFIG)  # type: ignore[arg-type]
     assert "projectId" not in api.calls[-1][1]["input"]  # type: ignore[index]
+
+
+def test_with_the_status_key_on_create_needs_a_card_and_a_state_that_is_not_triage() -> None:
+    states = [
+        {"id": "s0", "name": "Triage", "type": "triage"},
+        {"id": "s1", "name": "Todo", "type": "unstarted"},
+        {"id": "s2", "name": "Inbox", "type": "triage"},
+    ]
+    api = FakeLinear(
+        {
+            "teams(": {"teams": {"nodes": [{"id": "team-1", "states": {"nodes": states}}]}},
+            "issueCreate": {"issueCreate": {"success": True, "issue": {"identifier": "ACME-17", "url": "u"}}},
+        }
+    )
+    on = replace(CONFIG, linear_require_status_and_basis=True, autonomy=MappingProxyType({"new_issue": "alone"}))
+
+    def create(state: str | None, ok: str | None = "Q#1") -> None:
+        create_issue(api, args(team="acme", title="x", project=None, description=None, ok=ok, state=state), on)  # type: ignore[arg-type]
+
+    for state, ok in ((None, "Q#1"), ("Triage", "Q#1"), ("todo", None)):
+        with pytest.raises(LinearCliError, match="needs a status and its basis"):
+            create(state, ok)
+    assert api.calls == []
+    with pytest.raises(LinearCliError, match="needs a status and its basis"):
+        create("Inbox")
+    with pytest.raises(LinearCliError, match="has no state 'Nope'"):
+        create("Nope")
+    create("todo")
+    assert api.calls[-1][1]["input"]["stateId"] == "s1"  # type: ignore[index]
+    parser = argparse.ArgumentParser()
+    add_linear_commands(parser.add_subparsers())
+    line = ["linear", "create", "--team", "ACME", "--title", "x", "--state", "Backlog"]
+    assert parser.parse_args(line).state == "Backlog"
 
 
 def test_new_issue_alone_lifts_only_the_card_and_a_given_card_is_still_checked_and_recorded() -> None:

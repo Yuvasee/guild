@@ -69,6 +69,10 @@ LINEAR_CREATE_RULE = (
     "{new_issue}; never a sub-issue. Several PRs per issue are fine, not for scope growth: new scope is its own task "
     "(Tech Debt if it can), with {owner}'s OK; out of scope too."
 )
+LINEAR_STATUS_RULE = (
+    "A new Linear issue gets a status, Todo when {owner} said to do it, otherwise Backlog, never Triage, and a "
+    "'Basis: Q#N' line in its description."
+)
 WORKER_ISSUE_RULE = (
     "A fix PR uses an existing open issue's id; if none fits, ask your lead. Never create an issue. One "
     "self-caused occurrence: one line in your report, no issue, no PR."
@@ -86,7 +90,7 @@ ROLE_TEMPLATE = "\n".join(
         "[guild] You are {display}, a team lead under {owner}; `{assistant}` is the assistant.",
         "Your scope: {scope}{refs}",
         "- Linear, your scope: keep what's real, close the stale; shared projects: only {owner}'s part. Move issues: "
-        f"In Progress at start, In Review at its PR. {LINEAR_CREATE_RULE}",
+        f"In Progress at start, In Review at its PR. {LINEAR_CREATE_RULE}{{status_rule}}",
         "{grooming}",
         "- Delegate first: a deliverable or multi-step investigation goes to a worker (nested tab, `bridge` "
         "skill), independent ones in parallel, never queued; in your tab only coordination, short checks, reviews, "
@@ -240,10 +244,16 @@ EVIDENCE_RULE = (
 )
 
 
+def _say_status_rule(config: Config) -> str:
+    if not config.linear_require_status_and_basis:
+        return ""
+    return " " + LINEAR_STATUS_RULE.format(owner=config.owner_name)
+
+
 def map_names_to_brief_rules(names: list[str], config: Config) -> str:
     """The rules every worker starts with, its own names spelled out."""
     claude = CLAUDE_RULE.format(ours=f"not {', '.join(names)}")
-    linear = WORKER_ISSUE_RULE + say_no_issue_repos(config)
+    linear = WORKER_ISSUE_RULE + say_no_issue_repos(config) + _say_status_rule(config)
     reviews = read_overlay(config, "brief-reviews", BRIEF_REVIEWS_RULE, owner=config.owner_name)
     evidence_log = (
         "Raw output of a command you cite as evidence is saved to a log file outside your worktree (it is removed "
@@ -685,6 +695,7 @@ def convert_lead_to_role(lead: Lead, config: Config) -> str:
         reviews=read_overlay(config, "lead-reviews", **names),
         pages_dir=config.pages_dir,
         new_issue=NEW_ISSUE_RULES[config.autonomy_for("new_issue")].format(**names) + say_no_issue_repos(config),
+        status_rule=_say_status_rule(config),
         verify=VERIFY_RULES[config.autonomy_for("verify")].format(**names),
         **names,
     )

@@ -14,7 +14,9 @@ from urllib.parse import unquote
 
 from bridge.agent_prefix import (
     CLAUDE_PREFIX,
+    LINEAR_CREATE_ISSUE_TOOL,
     LINEAR_ISSUE_TOOLS,
+    LINEAR_SAVE_ISSUE_TOOL,
     LINEAR_WRITE_TOOLS,
     TITLE_RULE,
     is_prefixed,
@@ -208,10 +210,32 @@ def find_prefixed_pr_body(command: str, cwd: str | None, read_files: bool = True
 
 
 def find_prefixed_linear_title(tool: str, tool_input: dict[str, object]) -> str | None:
-    title = tool_input.get("title")
-    if tool in LINEAR_ISSUE_TOOLS and isinstance(title, str) and is_prefixed(title):
-        return title
-    return None
+    if tool not in LINEAR_ISSUE_TOOLS:
+        return None
+    return next((t for t in _list_linear_texts(tool_input.get("title"), ("set", "prepend")) if is_prefixed(t)), None)
+
+
+def _list_linear_texts(value: object, operations: tuple[str, ...]) -> list[str]:
+    """The new text of a Linear title or description: a string, or the CreateIssue family's list of operations."""
+    if isinstance(value, str):
+        return [value]
+    if not isinstance(value, list):
+        return []
+    texts: list[str] = []
+    for item in cast(list[object], value):
+        operation = cast(dict[str, object], item) if isinstance(item, dict) else {}
+        kind, text = operation.get("type"), operation.get("value")
+        if kind not in operations or not isinstance(text, str):
+            continue
+        if kind == "patch":
+            text = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+"))
+        texts.append(text)
+    return texts
+
+
+def is_linear_create(tool: str, tool_input: dict[str, object]) -> bool:
+    """CreateIssue always creates; save_issue creates without an id; the update tools never do."""
+    return tool == LINEAR_CREATE_ISSUE_TOOL or (tool == LINEAR_SAVE_ISSUE_TOOL and not tool_input.get("id"))
 
 
 _BASIS_RE = re.compile(r"\bQ#\d+")
@@ -219,13 +243,26 @@ CREATE_RULE = "bridge: no new Linear issue without the owner's OK. Cite the Q#N 
 
 
 def find_unbased_linear_create(tool: str, tool_input: dict[str, object]) -> bool:
-    """A save_issue without an id creates an issue; the format of Q#N is checked, not that the card exists."""
+    """The format of Q#N is checked, not that the card exists."""
     description = tool_input.get("description")
-    return (
-        tool in LINEAR_ISSUE_TOOLS
-        and not tool_input.get("id")
-        and not (isinstance(description, str) and _BASIS_RE.search(description))
-    )
+    return is_linear_create(tool, tool_input) and not (isinstance(description, str) and _BASIS_RE.search(description))
+
+
+STATUS_AND_BASIS_RULE = (
+    'bridge: a new Linear issue needs a status and its basis. Give state Todo (type "unstarted") when the owner said '
+    'to do it, otherwise Backlog (type "backlog"), never Triage; and a "Basis: Q#N" line in the description.'
+)
+
+
+def find_unstated_linear_create(tool: str, tool_input: dict[str, object]) -> bool:
+    """A create with no status or with Triage. A status given only as an id passes: its name is not known here."""
+    if not is_linear_create(tool, tool_input):
+        return False
+    state = tool_input.get("state")
+    if isinstance(state, dict):
+        given = cast(dict[str, object], state)
+        state = given.get("type") or given.get("name") or given.get("id")
+    return not (isinstance(state, str) and state.strip()) or state.strip().casefold() == "triage"
 
 
 PROJECT_RULE = (
@@ -236,9 +273,9 @@ PROJECT_RULE = (
 
 def find_projectless_linear_create(tool: str, tool_input: dict[str, object]) -> bool:
     project = tool_input.get("project")
-    return (
-        tool in LINEAR_ISSUE_TOOLS and not tool_input.get("id") and not (isinstance(project, str) and project.strip())
-    )
+    if isinstance(project, dict):
+        project = cast(dict[str, object], project).get("id")
+    return is_linear_create(tool, tool_input) and not (isinstance(project, str) and project.strip())
 
 
 def map_titles_to_denial(titles: list[str]) -> str:
@@ -539,7 +576,7 @@ def _find_projectless_issue_refusal(config: Config, keys: set[str]) -> str | Non
     return (
         f"bridge: no Linear project holds {' or '.join(sorted(keys))} (or Linear does not know it), so the review "
         f"page would show this PR under none. Put the issue in a project in Linear first (the connector's "
-        f"save_issue with its id and project), or name an issue that has one in the title or branch."
+        f"save_issue or UpdateIssue with its project), or name an issue that has one in the title or branch."
     )
 
 
@@ -1166,6 +1203,9 @@ def find_unsourced_owner_refusal(
     texts: list[str] = []
     if tool in LINEAR_WRITE_TOOLS:
         texts = [value for value in tool_input.values() if isinstance(value, str)]
+        for field in ("title", "description"):
+            if isinstance(tool_input.get(field), list):
+                texts += _list_linear_texts(tool_input[field], ("set", "prepend", "append", "replace", "patch"))
     elif tool == "Bash" and isinstance(command := tool_input.get("command"), str) and "gh" in command:
         texts = [text for call in _list_gh_calls(command, cwd) for text in _read_gh_texts(call, command, read_files)]
     if unsourced := find_unsourced_owner_words("\n\n".join(texts), config.owner_names):

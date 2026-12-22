@@ -8,6 +8,7 @@ from conftest import VENV_BIN, BridgeEnv, SpawnProcess
 from test_leads import Team
 
 from bridge import claim_check
+from bridge.agent_prefix import LINEAR_WRITE_TOOLS
 from bridge.claim_check import find_state_claim_problems, read_live_sha
 from bridge.config import Config
 from bridge.install import convert_event_to_command, install_hooks
@@ -165,7 +166,8 @@ def test_install_hooks_matches_both_linear_writes(tmp_path: Path) -> None:
     settings = tmp_path / "settings.json"
     install_hooks(settings, "/home/u/.local/bin/bridge-hook")
     matcher = json.loads(settings.read_text())["hooks"]["PreToolUse"][0]["matcher"]
-    assert matcher.endswith("mcp__claude_ai_Linear__save_issue|mcp__claude_ai_Linear__save_comment")
+    assert matcher.endswith("|".join(LINEAR_WRITE_TOOLS))
+    assert matcher.endswith("mcp__claude_ai_Linear__EditComment") and "__save_comment|" in matcher
 
 
 def test_claims_and_briefs_are_refused_at_the_cli(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:

@@ -25,7 +25,9 @@ query($id: String!) {
 }
 """
 _ISSUE_ID = "query($id: String!) { issue(id: $id) { id identifier comments(first: 1) { nodes { id } } } }"
-_TEAM = "query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id } } }"
+_TEAM = """
+query($key: String!) { teams(filter: { key: { eq: $key } }) { nodes { id states { nodes { id name type } } } } }
+"""
 _PROJECT = """
 query($name: String!, $team: String!) {
   projects(filter: { name: { eqIgnoreCase: $name }, accessibleTeams: { some: { key: { eq: $team } } } }, first: 5) {
@@ -41,6 +43,12 @@ mutation($issueId: String!, $body: String!) {
   commentCreate(input: { issueId: $issueId, body: $body }) { success comment { url } }
 }
 """
+
+
+_NEEDS_STATUS_AND_BASIS = (
+    "a new issue needs a status and its basis: pass --state Todo when the owner said to do it, otherwise --state "
+    "Backlog, never a Triage one, and --ok Q#N"
+)
 
 
 class LinearCliError(Exception):
@@ -60,6 +68,7 @@ def add_linear_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser
     p = linear_sub.add_parser("create", help="a new issue; prints its key and link. Search for a duplicate first")
     p.add_argument("--team", required=True, help="a team key, e.g. ACME")
     p.add_argument("--title", required=True)
+    p.add_argument("--state", help="a state name of the team, e.g. Todo or Backlog")
     p.add_argument("--project", help="the project's name; required when linear_require_project is on")
     p.add_argument("--description", help="its text, or - to read it from stdin")
     p.add_argument("--ok", help="the Q#N of the owner's card that approved it")
@@ -140,6 +149,9 @@ def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> li
         basis = f"Basis: {args.ok}"
     else:
         raise LinearCliError("no new Linear issue without the owner's OK: pass --ok Q#N (their card)")
+    state = str(args.state or "").strip()
+    if config.linear_require_status_and_basis and (not basis or state.casefold() in ("", "triage")):
+        raise LinearCliError(_NEEDS_STATUS_AND_BASIS)
     if config.linear_require_project and not args.project:
         raise LinearCliError(
             "a new issue needs --project, or it shows on no project's page: pick one the team uses in Linear"
@@ -149,6 +161,15 @@ def create_issue(api: LinearApi, args: argparse.Namespace, config: Config) -> li
     if len(teams) != 1:
         raise LinearCliError(f"no team with the key {team}")
     issue_input: dict[str, object] = {"teamId": teams[0].get("id"), "title": title}
+    if state:
+        states = _nodes(teams[0].get("states"))
+        found_state = next((s for s in states if str(s.get("name")).casefold() == state.casefold()), None)
+        if found_state is None:
+            names = ", ".join(str(s.get("name")) for s in states)
+            raise LinearCliError(f"{team} has no state '{state}'; its states: {names}")
+        if config.linear_require_status_and_basis and found_state.get("type") == "triage":
+            raise LinearCliError(_NEEDS_STATUS_AND_BASIS)
+        issue_input["stateId"] = found_state.get("id")
     if args.project:
         projects = _nodes(_get(api.query(_PROJECT, {"name": str(args.project), "team": team}), "projects"))
         if len(projects) != 1:

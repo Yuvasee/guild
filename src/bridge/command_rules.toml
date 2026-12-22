@@ -33,7 +33,10 @@ says = "Restarting a tab ends every process running in it: check its background 
 
 [[rule]]
 id = "R36"
-tool = "mcp__claude_ai_Linear__save_issue"
+tools = [
+    "mcp__claude_ai_Linear__save_issue", "mcp__claude_ai_Linear__CreateIssue",
+    "mcp__claude_ai_Linear__UpdateIssue", "mcp__claude_ai_Linear__BulkUpdateIssue",
+]
 field = "assignee"
 unless = ["me"]
 action = "confirm"

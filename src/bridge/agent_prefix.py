@@ -8,8 +8,20 @@ TITLE_RULE = (
     "Linear (not a PR description, a Linear description or an issue's first comment), never at the start of a PR, "
     "issue or commit title"
 )
-LINEAR_ISSUE_TOOLS = ("mcp__claude_ai_Linear__save_issue",)
-LINEAR_WRITE_TOOLS = (*LINEAR_ISSUE_TOOLS, "mcp__claude_ai_Linear__save_comment")
+LINEAR_SAVE_ISSUE_TOOL = "mcp__claude_ai_Linear__save_issue"
+LINEAR_CREATE_ISSUE_TOOL = "mcp__claude_ai_Linear__CreateIssue"
+LINEAR_ISSUE_TOOLS = (
+    LINEAR_SAVE_ISSUE_TOOL,
+    LINEAR_CREATE_ISSUE_TOOL,
+    "mcp__claude_ai_Linear__UpdateIssue",
+    "mcp__claude_ai_Linear__BulkUpdateIssue",
+)
+LINEAR_WRITE_TOOLS = (
+    *LINEAR_ISSUE_TOOLS,
+    "mcp__claude_ai_Linear__save_comment",
+    "mcp__claude_ai_Linear__PostComment",
+    "mcp__claude_ai_Linear__EditComment",
+)
 ARTIFACT_TOOL = "Artifact"
 # Actions that publish nothing; a missing action is a publish, and delete is refused with publishing.
 ARTIFACT_READ_ACTIONS = frozenset({"read", "list", "open", "quickstart"})

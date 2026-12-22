@@ -51,8 +51,6 @@ UNREACHABLE_EXIT = 75
 # Under the 120 s Claude's Bash tool gives a command by default, so the worker reads the final answer.
 WRITE_RETRY_FOR_S = 100
 WRITE_RETRY_DELAYS_S = (2, 4, 8, 15, 30)
-LINEAR_FIELDS = ("id", "description", "assignee")
-"""What the Mac's guard reads of a Linear issue save besides its title."""
 # Claude gives the hook 15 s and runs the command if it times out; the guard must answer, or refuse, before then.
 GUARD_TIMEOUT_S = 10
 GUARD_DEADLINE_S = 12
@@ -102,7 +100,12 @@ _HEREDOC_RE = re.compile(r"(?<!<)<<(?!<)(-?)\s*(?:'([^']+)'|\"([^\"]+)\"|\\?([A-
 _REDIRECT_RE = re.compile(r"(?<!<)<<(?!<)")
 _REPO_ENV_RE = re.compile(r"^(GH_REPO|GH_HOST|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_CONFIG\w*)$")
 # bridge.agent_prefix.LINEAR_ISSUE_TOOLS: their titles get the Mac's title check.
-LINEAR_ISSUE_TOOLS = ("mcp__claude_ai_Linear__save_issue",)
+LINEAR_ISSUE_TOOLS = (
+    "mcp__claude_ai_Linear__save_issue",
+    "mcp__claude_ai_Linear__CreateIssue",
+    "mcp__claude_ai_Linear__UpdateIssue",
+    "mcp__claude_ai_Linear__BulkUpdateIssue",
+)
 # git before 2.44 lets these take a branch another worktree has checked out, leaving that worktree on the old commit.
 _FORCED_SWITCH_RE = re.compile(
     r"\bgit\b[^;&|\n]*?\b(?:checkout|switch)\b[^;&|\n]*?\s(?:-[BC]|--force-create)[\s=]+([^\s;&|()]+)"
@@ -327,8 +330,12 @@ def run_guard(home: Path) -> None:
         tool_input = cast(dict[str, Any], raw_input) if isinstance(raw_input, dict) else {}
         tool = payload.get("tool_name")
         publish = tool == "Artifact"
-        field = "command" if tool == "Bash" else "title" if tool in LINEAR_ISSUE_TOOLS else None
+        linear = tool in LINEAR_ISSUE_TOOLS
+        field = "command" if tool == "Bash" else "title" if linear else None
         text = tool_input.get(field) if field else None
+        if linear and isinstance(text, list):
+            # BulkUpdateIssue's title is a list of operations.
+            text = "\n".join(str(op.get("value")) for op in cast(list[dict[str, Any]], text))
         cwd = payload.get("cwd")
         scripts: list[dict[str, str]] = []
         if field == "command" and isinstance(text, str) and isinstance(cwd, str):
@@ -340,8 +347,11 @@ def run_guard(home: Path) -> None:
                 return
         # A Linear create is always checked on the Mac (it needs a basis), whatever its title matches; so is an
         # assignee other than the session's own user.
-        linear = tool in LINEAR_ISSUE_TOOLS
-        creates = linear and (not tool_input.get("id") or tool_input.get("assignee") not in (None, "", "me"))
+        creates = linear and (
+            tool == "mcp__claude_ai_Linear__CreateIssue"
+            or (tool == "mcp__claude_ai_Linear__save_issue" and not tool_input.get("id"))
+            or tool_input.get("assignee") not in (None, "", "me")
+        )
         globs = read_globs(home)
         if (
             not publish
@@ -358,7 +368,7 @@ def run_guard(home: Path) -> None:
             "event": "PreToolUse",
             "payload": {
                 "session_id": payload.get("session_id"), "cwd": cwd, "tool_name": tool,
-                "tool_input": {field: text, **({k: tool_input.get(k) for k in LINEAR_FIELDS} if linear else {})}
+                "tool_input": (tool_input if linear else {field: text})
                 if field
                 else {},
             },
