@@ -19,7 +19,7 @@ from bridge.board import (
 from bridge.cli_asks import convert_ms_to_age
 from bridge.config import Config, read_overlay
 from bridge.feed import REVIEW_QUEUE, resolve_tab
-from bridge.guard import READY
+from bridge.guard import READY, map_row_to_dependency_blockers
 from bridge.issue_sync import list_stale_issue_lines
 from bridge.review_classify import (
     _WAKING,  # pyright: ignore[reportPrivateUsage]
@@ -47,6 +47,7 @@ from bridge.review_queue import (
     list_refs_lacking_related_line,
     map_logins_to_rereview_text,
     map_row_to_bot_threads,
+    map_row_to_draft_days,
     map_row_to_group,
     map_row_to_related_gap,
     map_row_to_reviews_gap,
@@ -82,6 +83,9 @@ STALE_DRAFT_KEY = "stale-draft:"
 STALE_DRAFT_AFTER_MS = 7 * 24 * HOUR_MS
 STALE_DRAFT_READ_WITHIN_MS = HOUR_MS
 """A draft is judged only on a read of GitHub this recent: while reads fail, its stored last change is old news."""
+DRAFT_AGE_KEY = "draft-age:"
+DRAFT_AGE_TOLD_AFTER_DAYS = 14
+DRAFT_AGE_TOLD_EVERY_MS = 7 * 24 * HOUR_MS
 
 
 @dataclass(frozen=True)
@@ -905,4 +909,43 @@ def tell_stale_drafts(conn: sqlite3.Connection, config: Config, now: int) -> lis
         # What did not fit is told on the next poll.
         for key, _ in drafts[:shown]:
             record_signal_post(conn, key, message_id, now)
+    return sent
+
+
+def tell_aged_drafts(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
+    """A draft open for more than 14 days that waits on nothing its body or stack names: its owner's lead, or the
+    owner with no live lead above it, hears, and again after 7 days, one message per lead per poll. A backport or a
+    draft the owner reviewed is left alone."""
+    told = _load_signal_times(conn, DRAFT_AGE_KEY)
+    due: dict[tuple[str, str], tuple[Owner, list[tuple[str, str]]]] = {}
+    for row in conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL AND draft").fetchall():
+        ref = str(row["ref"])
+        days = map_row_to_draft_days(row, now) or 0
+        if (
+            days <= DRAFT_AGE_TOLD_AFTER_DAYS
+            or now - told.get(ref, 0) < DRAFT_AGE_TOLD_EVERY_MS
+            or row["reviewed_at"]
+            or is_backport_base(config.backport_bases, str(row["base"]))
+            or map_row_to_dependency_blockers(row)
+        ):
+            continue
+        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
+        lead = None if owner is None else find_lead_above(conn, config, owner) or owner
+        if lead is None:
+            continue
+        line = f"{row['url']} ({_cut_title(str(row['title']))}): open {days} days"
+        due.setdefault((lead.handle, lead.conversation_id), (lead, []))[1].append((ref, line))
+    sent: list[tuple[int, Recipient]] = []
+    for lead, drafts in due.values():
+        head = (
+            f"These drafts have been open for more than {DRAFT_AGE_TOLD_AFTER_DAYS} days and name nothing they wait "
+            "for. For each: mark it ready for review (gh pr ready <url>), name what it waits for in its body ('Merge "
+            "after #N'), or close it. bridge asks again in 7 days while it stays:"
+        )
+        text, shown = _fit_lines(head, [f"- {line}" for _, line in drafts], "more in the next message")
+        message_id, recipient = tell_owner(conn, lead, text, now)
+        sent.append((message_id, recipient))
+        # What did not fit is told on the next poll.
+        for ref, _ in drafts[:shown]:
+            record_signal_post(conn, f"{DRAFT_AGE_KEY}{ref}", message_id, now)
     return sent

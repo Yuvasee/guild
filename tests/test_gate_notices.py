@@ -11,7 +11,9 @@ from bridge import asks, pages
 from bridge.asks import add_ask
 from bridge.db import transaction
 from bridge.review_classify import HOUR_MS
-from bridge.review_notices import tell_open_gates, tell_stale_drafts, tell_stale_list
+from bridge.review_notices import tell_aged_drafts, tell_open_gates, tell_stale_drafts, tell_stale_list
+from bridge.review_queue import map_db_to_reviews
+from bridge.review_stacks import map_prs_to_dependencies, store_dependencies
 from bridge.reviews import store_open_prs
 
 DAY_MS = 24 * HOUR_MS
@@ -373,3 +375,77 @@ def test_asks_of_a_locked_tab_stay_off_the_daily_list(tmp_path: Path) -> None:
         add_ask(conn, "kim", "aide", "open plans", "tab", [], 0)
     [(_, body)] = run(conn, replace(CONFIG, ask_stale_list=True), 4 * DAY_MS)
     assert "open plans" in body and "private plans" not in body
+
+
+def run_aged_drafts(conn: Any, now: int, config: Any = CONFIG) -> list[tuple[str, str]]:
+    with transaction(conn):
+        sent = tell_aged_drafts(conn, config, now)
+    return [
+        (recipient.handle, str(conn.execute("SELECT body FROM messages WHERE id = ?", (message_id,)).fetchone()[0]))
+        for message_id, recipient in sent
+    ]
+
+
+def test_a_draft_open_over_14_days_is_told_to_its_lead_then_again_after_7_days(tmp_path: Path) -> None:
+    conn = setup_pr(tmp_path, draft=True, created_at=iso(1000))
+    with transaction(conn):
+        add_lead(conn, "Alex", "s-alex")
+        add_session(conn, "c-lead", "alex", surface="s-alex", session="tab-alex")
+        add_session(conn, "c1", "worker", branch="dev/x", session="tab-worker")
+        conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('tab-worker', 'tab-alex')")
+    at_14_days = run_aged_drafts(conn, 1000 + 14 * DAY_MS)
+    first = run_aged_drafts(conn, 1000 + 15 * DAY_MS)
+    day_6 = run_aged_drafts(conn, 1000 + 22 * DAY_MS - 1)
+    day_7 = run_aged_drafts(conn, 1000 + 22 * DAY_MS)
+    assert at_14_days == [] and day_6 == []
+    assert first == [
+        (
+            "alex",
+            "These drafts have been open for more than 14 days and name nothing they wait for. For each: mark it "
+            "ready for review (gh pr ready <url>), name what it waits for in its body ('Merge after #N'), or close it. "
+            "bridge asks again in 7 days while it stays:\n"
+            "- https://github.com/Org/app/pull/7 (T): open 15 days",
+        )
+    ]
+    assert [(handle, body.rsplit(": ", 1)[1]) for handle, body in day_7] == [("alex", "open 22 days")]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"draft": False},
+        {"preconditions": ('its body says: "Merge after the API is out"',)},
+        {"must_merge": ("Org/app#5",)},
+        {"base": "release/1"},
+    ],
+    ids=["ready", "names-what-it-waits-for", "names-an-open-pr", "backport"],
+)
+def test_no_draft_age_notice_for_a_ready_pr_a_named_dependency_or_a_backport(
+    tmp_path: Path, changes: dict[str, Any]
+) -> None:
+    config = replace(CONFIG, backport_bases=("release/*",))
+    conn = setup_pr(tmp_path, **{"draft": True, "created_at": iso(1000), **changes})
+    with transaction(conn):
+        add_session(conn, "c1", "worker", branch="dev/x")
+        pr = make_pr(**{"draft": True, "created_at": iso(1000), **changes})
+        store_dependencies(conn, map_prs_to_dependencies([pr], {"Org/app#5": "OPEN"}, config.backport_bases))
+    assert run_aged_drafts(conn, 30 * DAY_MS, config) == []
+
+
+@pytest.mark.parametrize(
+    ("changes", "days"),
+    [
+        ({"draft": True, "created_at": iso(1000)}, 20),
+        # Not read from GitHub yet: counted from when the queue first saw it.
+        ({"draft": True}, 0),
+        ({"draft": False, "created_at": iso(1000)}, None),
+    ],
+    ids=["from-creation", "from-first-seen", "ready"],
+)
+def test_the_queue_counts_the_days_a_draft_has_been_open(
+    tmp_path: Path, changes: dict[str, Any], days: int | None
+) -> None:
+    conn = setup_pr(tmp_path, **changes)
+    conn.execute("UPDATE review_prs SET first_seen_at = ?", (20 * DAY_MS,))
+    view: Any = map_db_to_reviews(conn, CONFIG, 1000 + 20 * DAY_MS)
+    assert view["prs"][0]["draft_days"] == days

@@ -12,6 +12,7 @@ import pytest
 from conftest import BridgeEnv
 from test_status_watchers import STUBS
 
+from bridge import review_github
 from bridge.asks import Actor, add_ask, start_ask
 from bridge.attention import Project, store_projects
 from bridge.board import BODY_MAX_CHARS, SYSTEM_CONVERSATION
@@ -2215,6 +2216,19 @@ def test_two_fixes_between_polls_are_two_rounds(tmp_path: Path) -> None:
         store_open_prs(conn, [make_pr(head_oid="c3", commits=(("a1", 1000), ("b2", 3000), ("c3", 5000)))], 600)
     view: Any = map_db_to_reviews(conn, CONFIG, 0)
     assert (view["prs"][0]["state"], view["prs"][0]["rounds"]) == ("fixed", 2)
+
+
+def test_the_search_reads_when_a_pr_was_opened() -> None:
+    node: Any = {
+        "number": 7, "title": "T", "url": "u", "isDraft": True, "createdAt": "2026-11-01T10:00:00Z", "updatedAt": "U",
+        "headRefName": "h", "headRefOid": "b2", "baseRefName": "main", "additions": 5, "deletions": 1,
+        "repository": {"nameWithOwner": "Org/app"}, "baseRef": None, "commits": {"nodes": []},
+        "files": {"pageInfo": {"hasNextPage": False}, "nodes": []},
+        "reviewRequests": {"nodes": []}, "reviews": {"nodes": []},
+        "latestReviews": {"nodes": []}, "latestOpinionatedReviews": {"nodes": []},
+    }  # fmt: skip
+    assert map_node_to_open_pr(node, CONFIG, {}).created_at == "2026-11-01T10:00:00Z"
+    assert " createdAt " in review_github._SEARCH_QUERY  # pyright: ignore[reportPrivateUsage]
 
 
 def test_a_many_file_pr_lists_its_files_only_for_a_new_head() -> None:

@@ -70,6 +70,7 @@ from bridge.review_worktree import (
     map_row_to_doc_heads,
     map_worktree_to_workspace,
 )
+from bridge.transcript import map_iso_to_ms
 
 GITHUB_EVERY_S = 90
 COMMENT_MAX_CHARS = 300
@@ -238,7 +239,8 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "you pressed Publish, or a post is on record. In progress: drafts on GitHub, whose owners are "
             "asked once to mark them ready there when they are, and PRs not yet past their gates (CI, review bot, "
             "missing reviews), and PRs an open ask of the owner's names in its refs, until the ask waits on anyone "
-            "or is done.",
+            "or is done. A draft open for more than 14 days that names nothing it waits for is raised with its lead, "
+            "again every 7 days.",
             *(
                 [
                     f"Backports (lead merges): PRs onto {', '.join(config.backport_bases)}. They never enter your "
@@ -373,6 +375,14 @@ def map_since_to_waiting_days(since_ms: int, now: int) -> int | None:
     """Whole days since a start time in ms, from the 7th on; None before that."""
     days = (now - since_ms) // MS_PER_DAY
     return days if days >= WAITING_LONG_DAYS else None
+
+
+def map_row_to_draft_days(row: sqlite3.Row, now: int) -> int | None:
+    """Whole days a draft has been open, from its creation on GitHub, or from when the queue first saw it until a
+    poll has read that; None for a PR that is no draft."""
+    if not row["draft"]:
+        return None
+    return (now - (map_iso_to_ms(row["created_at"]) or int(row["first_seen_at"]))) // MS_PER_DAY
 
 
 def map_gate_to_hold(config: Config, gate: str) -> str:
@@ -608,6 +618,7 @@ def map_row_to_review(
         "fixed_at": max(heads) if state == FIXED else None,
         "first_seen_at": row["first_seen_at"],
         "waiting_days": map_since_to_waiting_days(int(row["first_seen_at"]), now),
+        "draft_days": map_row_to_draft_days(row, now),
         "issue_keys": issue_keys,
         "project": project,
         "project_short": map_project_to_short(project, config.project_short_names),

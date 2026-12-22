@@ -13,22 +13,26 @@ state.now = 1_000_000_000;
 state.reviews = { prs: [] };
 const DAY = 86400000;
 const pr = (more) => ({ ref: "o/r#1", label: "r#1", url: "u", title: "A title", group: "drafts",
-  draft: true, holds: ["draft"], held_since: state.now - 15 * DAY, waiting_days: 15, first_seen_at: 0,
+  draft: true, holds: ["draft"], held_since: state.now - 15 * DAY, waiting_days: 15, first_seen_at: 0, draft_days: 20,
   holds_why: "", group_why: "why", repo: "o/r", number: 1,
   restricted: [], approvers: [], resolve_threads: [], loc: 5, lead: "x", owner: "x", ...more });
 const cell = (row) => row.children.find((n) => n.classList.contains("pr"));
 const text = (node) => node.children.map((c) => c.text ?? c.textContent ?? "").join("");
 const mark = (more) => cell(renderQueueTableRow(pr(more))).children.find((n) => n.className === "mark hold");
-eq(mark({}).textContent, "draft", "same days as the waiting mark: age hidden");
-eq(mark({ held_since: state.now - 34 * 60000 }).textContent, "draft · 34m", "different age kept");
-eq(mark({ held_since: state.now - 7 * DAY }).textContent, "draft · 7d", "different day count kept");
-eq(mark({ waiting_days: null }).textContent, "draft · 15d", "no waiting mark: age kept");
+eq(mark({}).textContent, "draft, open 20d", "a draft shows how long it is open");
+const badge = (more) => cell(renderQueueTableRow(pr(more))).children.find((n) => n.className === "waiting-long");
+eq(badge({}), undefined, "no second day count beside a draft's");
+const gated = { draft: false, draft_days: null, holds: ["CI failing"] };
+eq(mark(gated).textContent, "CI failing", "same days as the waiting mark: age hidden");
+eq(mark({ ...gated, held_since: state.now - 34 * 60000 }).textContent, "CI failing · 34m", "different age kept");
+eq(mark({ ...gated, held_since: state.now - 7 * DAY }).textContent, "CI failing · 7d", "different day count kept");
+eq(mark({ ...gated, waiting_days: null }).textContent, "CI failing · 15d", "no waiting mark: age kept");
 console.log("queue gate checks done");
 """
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_in_progress_row_shows_gate_inline_and_hides_age_equal_to_waiting_days(tmp_path: Path) -> None:
+def test_in_progress_row_shows_gate_inline_and_how_long_a_draft_is_open(tmp_path: Path) -> None:
     html = PAGE.read_text()
     script = re.search(r"<script>(.*)</script>", html, re.S)
     assert script is not None

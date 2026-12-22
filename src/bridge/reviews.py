@@ -50,6 +50,7 @@ from bridge.review_merge import (
 from bridge.review_notices import (
     record_stack_parent_merges,
     take_comment_wakes,
+    tell_aged_drafts,
     tell_bot_round_cap,
     tell_bot_waits,
     tell_issue_missing,
@@ -98,9 +99,9 @@ def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> Non
                                     merge_state, in_merge_queue, commit_oids, updated_at, first_seen_at, fetched_at,
                                     threads_key, loc_rule, body_reviews, depends_on, usage_missing,
                                     bot_cleared, must_merge, persist_sandbox, issue_missing, files,
-                                    related_prs)
+                                    related_prs, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?)
+                    ?, ?, ?)
             ON CONFLICT (ref) DO UPDATE SET
                 title = excluded.title, url = excluded.url, draft = excluded.draft, head = excluded.head,
                 head_oid = excluded.head_oid, base = excluded.base, stack_parent = excluded.stack_parent,
@@ -109,6 +110,7 @@ def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> Non
                 usage_missing = excluded.usage_missing,
                 must_merge = excluded.must_merge, persist_sandbox = excluded.persist_sandbox,
                 issue_missing = excluded.issue_missing, files = excluded.files, related_prs = excluded.related_prs,
+                created_at = excluded.created_at,
                 approved_by = excluded.approved_by, changes_requested_by = excluded.changes_requested_by,
                 bot_approved = excluded.bot_approved,
                 bot_cleared = excluded.bot_cleared,
@@ -131,6 +133,7 @@ def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> Non
                 map_pr_to_threads_key(pr), LOC_RULE, convert_reviews_to_text(pr.body_reviews), pr.depends_on,
                 pr.usage_missing, int(pr.bot_cleared), json.dumps(pr.must_merge),
                 int(pr.persist_sandbox), int(pr.issue_missing), json.dumps(pr.files), json.dumps(pr.related_prs),
+                pr.created_at or None,
             ),
         )  # fmt: skip
         if not pr.open_threads:
@@ -299,6 +302,7 @@ def poll_review_queue(
         ("tell_open_gates", lambda: tell_open_gates(conn, config, now)),
         ("tell_stale_list", lambda: tell_stale_list(conn, config, now)),
         ("tell_stale_drafts", lambda: tell_stale_drafts(conn, config, now)),
+        ("tell_aged_drafts", lambda: tell_aged_drafts(conn, config, now)),
         ("tell_bot_waits", lambda: tell_bot_waits(conn, config, now)),
         ("tell_issue_missing", lambda: tell_issue_missing(conn, config, now)),
         ("tell_overlaps", lambda: tell_overlaps(conn, config, now)),

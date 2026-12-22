@@ -30,7 +30,7 @@ query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 25, after: $after) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      number title body url isDraft updatedAt mergeStateStatus isInMergeQueue
+      number title body url isDraft createdAt updatedAt mergeStateStatus isInMergeQueue
       headRefName headRefOid baseRefName additions deletions
       repository { nameWithOwner }
       baseRef { associatedPullRequests(states: OPEN, first: 1) { nodes { number } } }
@@ -185,6 +185,7 @@ class OpenPr:
     commits: tuple[tuple[str, int], ...] = ()
     """(oid, committer time), oldest first."""
     updated_at: str = ""
+    created_at: str = ""
     open_threads: int = 0
     """Unresolved threads, a thread of the owner's pending review among them: GitHub lists it before it is sent."""
     thread_flags: str = ""
@@ -410,6 +411,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
         in_merge_queue=bool(node.get("isInMergeQueue")),
         commits=tuple((str(c["oid"]), map_iso_to_ms(c.get("committedDate")) or 0) for c in commits),
         updated_at=str(node["updatedAt"]),
+        created_at=str(node.get("createdAt") or ""),
         open_threads=sum(1 for thread in threads if not thread.get("isResolved")),
         thread_flags="".join("r" if thread.get("isResolved") else "o" for thread in threads),
         labels=tuple(str(n["name"]) for n in labels),

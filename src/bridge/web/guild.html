@@ -3240,7 +3240,8 @@ function renderQueueTableRow(pr) {
   row.append(rankCell);
   queueCell(row, pr.project_short || "", "project", pr.project);
   const name = el("td", "pr");
-  if (pr.waiting_days) {
+  const draft_row = pr.draft && pr.group === "drafts";
+  if (pr.waiting_days && !draft_row) {
     const waiting = el("span", "waiting-long", "⏳ " + pr.waiting_days + " days");
     waiting.title = "In the queue 7 days or more: first seen " + fullTime(pr.first_seen_at);
     name.append(waiting);
@@ -3277,8 +3278,9 @@ function renderQueueTableRow(pr) {
   if (pr.group === "drafts" && pr.holds.length) {
     const held_age = age(state.now - pr.held_since);
     const same_as_waiting = pr.waiting_days && held_age === pr.waiting_days + "d";
-    const mark = el("span", "mark hold", pr.holds.join(", ") + (same_as_waiting ? "" : " · " + held_age));
-    mark.title = pr.group_why + ". The age counts from its newest commit: " + held_age + ".";
+    const ages = draft_row ? ", open " + pr.draft_days + "d" : same_as_waiting ? "" : " · " + held_age;
+    const mark = el("span", "mark hold", pr.holds.join(", ") + ages);
+    mark.title = pr.group_why + (draft_row ? ". Open " + pr.draft_days + " days; its newest commit is " : ". The age counts from its newest commit: ") + held_age + (draft_row ? " old." : ".");
     name.append(mark);
   }
   name.append(" ", el("span", "title", pr.title));

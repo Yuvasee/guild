@@ -1107,6 +1107,10 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_slack_posts ADD COLUMN thread_read_at INTEGER;
     ALTER TABLE review_prs ADD COLUMN slack_question TEXT;
     """,
+    # When GitHub says the PR was opened, so a draft's age does not start at the queue's first read of it.
+    """
+    ALTER TABLE review_prs ADD COLUMN created_at TEXT;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

@@ -71,6 +71,7 @@ REVIEW_STEPS = [
     "tell_open_gates",
     "tell_stale_list",
     "tell_stale_drafts",
+    "tell_aged_drafts",
     "tell_bot_waits",
     "tell_issue_missing",
     "tell_overlaps",
