@@ -19,6 +19,7 @@ from urllib.parse import urlsplit
 from bridge.config import Config
 from bridge.db import now_ms, transaction
 from bridge.errlog import log_error
+from bridge.pages import DEFAULT_PORT
 from bridge.review_doc_check import find_sandbox_urls
 from bridge.review_github import GitHubError, run_gh
 
@@ -97,9 +98,21 @@ def fetch_sandbox_comment(repo: str, number: int) -> str | None:
     return str(json.loads(lines[-1])) if lines else None
 
 
+# Private-use characters mark a link inside a line's plain text: start, address, middle, shown text, end.
+_LINK_START, _LINK_MIDDLE, _LINK_END = "\ue000", "\ue001", "\ue002"
+_MARKED_LINK_RE = re.compile(
+    f"{_LINK_START}([^{_LINK_MIDDLE}]*){_LINK_MIDDLE}([^{_LINK_START}{_LINK_END}]*){_LINK_END}"
+)
+# A web address or a dashboard path: browsers read "/\\" and a "/" with a tab after it as the start of another host.
+_CARD_HREF_RE = re.compile(r"(?:https?://|/(?!/))[^\s\\\x00-\x1f\ue000-\ue002]*")
+_MARKS_RE = re.compile(f"{_LINK_START}[^{_LINK_MIDDLE}]*{_LINK_MIDDLE}|{_LINK_END}")
+# Text shown as it is up to a bare address; the punctuation that ends a sentence is not part of the address.
+_BARE_URL_RE = re.compile(r"https?://[^\s<>`\"'\ue000-\ue002]*[^\s<>`\"'\ue000-\ue002.,;:!?)\]]")
+
+
 class _SectionReader(HTMLParser):
     """The 'How to test' section, an h2/h3 heading's or a <details> whose <summary> says so: its paragraphs and list
-    items, each with whether it is an ol step."""
+    items, each with whether it is an ol step. A link to a web address or a dashboard page is marked in the text."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -111,6 +124,7 @@ class _SectionReader(HTMLParser):
         self._numbers: list[int] = []
         self._skip = 0
         self._pre = 0
+        self._in_link = False
         self._done = False
         self._details = 0
         self._fold: int | None = None
@@ -133,6 +147,11 @@ class _SectionReader(HTMLParser):
             self._pre += 1
         elif tag == "br":
             self._text.append("\n")
+        elif tag == "a" and self.found and not self._done:
+            href = (dict(attrs).get("href") or "").strip()
+            self._in_link = bool(_CARD_HREF_RE.fullmatch(href))
+            if self._in_link:
+                self._text.append(f"{_LINK_START}{href}{_LINK_MIDDLE}")
         elif tag == "ol":
             self._numbers.append(0)
         elif tag in ("p", "li", "ul"):
@@ -159,6 +178,9 @@ class _SectionReader(HTMLParser):
             self._skip = max(0, self._skip - 1)
         elif tag == "pre":
             self._pre = max(0, self._pre - 1)
+        elif tag == "a" and self._in_link:
+            self._text.append(_LINK_END)
+            self._in_link = False
         elif tag == "ol" and self._numbers:
             self.flush()
             self._numbers.pop()
@@ -168,6 +190,7 @@ class _SectionReader(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._skip:
             return
+        data = re.sub("[\ue000-\ue002]", "", data)
         if self._summary is not None:
             self._summary += data
         if self._heading is not None:
@@ -193,8 +216,7 @@ def read_how_to_test(doc_html: str) -> tuple[tuple[str, bool], ...]:
 def _link(url: str) -> str:
     if not url:
         return "none"
-    shown = escape(url)
-    return f'<a href="{shown}" target="_blank" rel="noopener">{shown}</a>' if _URL_RE.fullmatch(url) else shown
+    return _render_link(url, url) if _URL_RE.fullmatch(url) else escape(url)
 
 
 def _copy_button(text: str) -> str:
@@ -203,7 +225,31 @@ def _copy_button(text: str) -> str:
 
 def _render_step(text: str) -> str:
     do, arrow, expected = text.partition("→")
-    return escape(do.strip()) + (f' <span class="exp">→ {escape(expected.strip())}</span>' if arrow else "")
+    return _render_text(do.strip()) + (f' <span class="exp">→ {_render_text(expected.strip())}</span>' if arrow else "")
+
+
+def _render_text(text: str) -> str:
+    """The line as HTML, its marked links and bare addresses clickable."""
+    out: list[str] = []
+    end = 0
+    for link in _MARKED_LINK_RE.finditer(text):
+        out += [_render_bare_urls(text[end : link.start()]), _render_link(link.group(1), link.group(2))]
+        end = link.end()
+    return "".join(out) + _render_bare_urls(text[end:])
+
+
+def _render_bare_urls(text: str) -> str:
+    out: list[str] = []
+    end = 0
+    text = _MARKS_RE.sub("", text)
+    for url in _BARE_URL_RE.finditer(text):
+        out += [escape(text[end : url.start()]), _render_link(url.group(), url.group())]
+        end = url.end()
+    return "".join(out) + escape(text[end:])
+
+
+def _render_link(href: str, shown: str) -> str:
+    return f'<a href="{escape(href)}" target="_blank" rel="noopener">{escape(shown)}</a>'
 
 
 def _render_how_to_test(lines: Sequence[tuple[str, bool]] | None) -> str:
@@ -215,7 +261,7 @@ def _render_how_to_test(lines: Sequence[tuple[str, bool]] | None) -> str:
         if is_step:
             out.append("<ol>" + "".join(f"<li>{_render_step(t)}</li>" for t in texts) + "</ol>")
         else:
-            out.extend(f"<p>{escape(t)}</p>" for t in texts)
+            out.extend(f"<p>{_render_text(t)}</p>" for t in texts)
     return "".join(out)
 
 
@@ -349,14 +395,29 @@ DOC_PROBE_MAX_DEAD = 3
 DOC_PROBE_BUDGET_S = 15.0
 
 
+def convert_app_link_to_card_link(url: str, config: Config) -> str | None:
+    """The sandbox card's address (logins and test steps) for a link to a sandbox's bare front page; None for a link
+    to a page inside it, or to anything else."""
+    parts = urlsplit(url)
+    host_form = _build_sandbox_host_form(config)
+    match = re.fullmatch(host_form, (parts.hostname or "").lower()) if host_form else None
+    if not match or not config.sandbox_repos or parts.path.strip("/") or parts.query or parts.fragment:
+        return None
+    return f"http://127.0.0.1:{DEFAULT_PORT}/reviews/{config.sandbox_repos[0]}/{match.group(1)}/sandbox"
+
+
+def _build_sandbox_host_form(config: Config) -> str | None:
+    host = urlsplit(config.sandbox_app_url).hostname or ""
+    return re.escape(host).replace(r"\{number\}", r"(\d+)") if "{number}" in host else None
+
+
 def find_dead_sandbox_claims(page: str, config: Config) -> tuple[list[str], int, int]:
     """(dead app addresses, probed, cited) for the sandboxes the doc cites (host in the sandbox_app_url form), one
     probe per PR number at its app address, as the PRs table does. Probing stops at DOC_PROBE_MAX_DEAD dead or
     DOC_PROBE_BUDGET_S spent. Nothing is checked when the pattern is unset or its host has no {number}."""
-    host = urlsplit(config.sandbox_app_url).hostname or ""
-    if "{number}" not in host:
+    host_form = _build_sandbox_host_form(config)
+    if host_form is None:
         return [], 0, 0
-    host_form = re.escape(host).replace(r"\{number\}", r"(\d+)")
     numbers: dict[str, None] = {}
     for url in find_sandbox_urls(page):
         match = re.fullmatch(host_form, (urlsplit(url.strip()).hostname or "").lower())

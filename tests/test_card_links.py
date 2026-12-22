@@ -221,6 +221,21 @@ def test_a_post_naming_a_page_needs_its_link(
     assert len(rows) == 7
 
 
+def test_a_post_linking_a_bare_sandbox_is_refused_with_its_cards_link(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    with open(bridge_env.env["BRIDGE_CONFIG"], "a", encoding="utf-8") as config:
+        config.write('\nsandbox_repos = ["org/app"]\nsandbox_app_url = "https://pr-{number}.sandbox.example.test"\n')
+    team = Team(bridge_env, spawn_process)
+    team.enroll()
+    card = "http://127.0.0.1:8765/reviews/org/app/12/sandbox"
+    bare = "Sandbox=https://pr-12.sandbox.example.test"
+
+    refused = bridge_env.cli("post", "done", "The sandbox is up", "--link", bare, pid=team.b)
+    assert refused.returncode != 0 and f"--link {card}" in refused.stderr
+    assert bridge_env.cli("post", "done", "The sandbox is up", "--link", f"Sandbox={card}", pid=team.b).returncode == 0
+
+
 def test_a_draft_to_the_assistant_is_checked_and_keeps_the_pages_link(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
 ) -> None:

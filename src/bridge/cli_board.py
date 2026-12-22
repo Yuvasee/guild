@@ -75,6 +75,7 @@ from bridge.review_doc_check import (
     map_estimates_to_problem,
     map_owner_words_to_refusal,
 )
+from bridge.sandbox_card import convert_app_link_to_card_link
 from bridge.watcher import (
     find_assistant_recipients,
     find_conversation_tab,
@@ -534,6 +535,9 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
     except MessageStateError as exc:
         raise UsageError(str(exc)) from exc
     urls = [link.url for link in links]
+    for url in urls:
+        if card := convert_app_link_to_card_link(url, config):
+            raise UsageError(f"{url} opens a login page with no login: link the sandbox's card instead, --link {card}")
     if args.kind == "done":
         attached = [*([f"ask #{args.ask}"] if args.ask is not None else []), *urls]
         rest = "\n".join([body, args.what or "", args.why or ""])

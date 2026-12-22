@@ -1,3 +1,4 @@
+import re
 import threading
 import time
 import urllib.error
@@ -130,6 +131,32 @@ def test_the_card_shows_links_logins_with_copy_buttons_the_doc_and_the_section(m
         '<li>Click Export; a file downloads. <span class="exp">\u2192 the file lands in Downloads.</span></li>' in page
     )
     assert "<h1>Add export</h1>" in page and "GitHub #7" in page and NO_HOW_TO_TEST not in page
+
+
+def test_links_and_addresses_in_the_steps_are_clickable(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_comment(monkeypatch, COMMENT)
+    doc = (
+        "<h2>How to test</h2><p>Start at https://pr-7.sandbox.example.test. Then the steps.</p><ol>"
+        '<li>Open <a href="https://pr-7.sandbox.example.test/api/docs?a=1&amp;b=2">/api/docs</a> \u2192 a page.</li>'
+        '<li>See <a href="/p/guide">the <b>guide</b></a> (https://docs.example.test/x).</li>'
+        '<li>Not <a href="javascript:alert(1)">this</a>, <a href="//evil.example.test">that</a>, '
+        '<a href="shot.png">shot</a> or 1 &lt; 2.</li>'
+        '<li>Off site <a href="/\\evil.example.test">one</a> <a href="/\t/evil.example.test">two</a>.</li>'
+        "<li>Forged &#xE000;javascript:alert(1)&#xE001;click&#xE002;</li>"
+        '<li>An arrow <a href="/p/in">in \u2192 a link</a>.</li></ol>'
+    )
+    page = build_card("Org/app", 7, "Add export", doc, "/d")
+    new_tab = 'target="_blank" rel="noopener"'
+    front = "https://pr-7.sandbox.example.test"
+    assert f'<p>Start at <a href="{front}" {new_tab}>{front}</a>. Then the steps.</p>' in page
+    assert f'Open <a href="{front}/api/docs?a=1&amp;b=2" {new_tab}>/api/docs</a> <span class="exp">' in page
+    external = "https://docs.example.test/x"
+    assert f'See <a href="/p/guide" {new_tab}>the guide</a> (<a href="{external}" {new_tab}>{external}</a>).' in page
+    assert "<li>Not this, that, shot or 1 &lt; 2.</li>" in page
+    assert "<li>Off site one two.</li>" in page
+    assert "<li>Forged javascript:alert(1)click</li>" in page
+    assert '<li>An arrow in <span class="exp">\u2192 a link.</span></li>' in page
+    assert not re.search("[\ue000-\ue002]", page)
 
 
 def test_the_card_says_so_when_the_doc_has_no_section_or_does_not_exist(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -438,3 +465,21 @@ def test_each_answer_is_stamped_when_it_arrives(tmp_path: Path, monkeypatch: pyt
     assert thread is not None
     thread.join(5)
     assert conn.execute("SELECT sandbox_checked_at FROM review_prs").fetchone()[0] == 1_234_567
+
+
+def test_a_link_to_a_sandboxes_bare_front_page_becomes_its_card() -> None:
+    config = replace(CONFIG, sandbox_repos=("org/app",), sandbox_app_url="https://pr-{number}.sandbox.example.test")
+    card = "http://127.0.0.1:8765/reviews/org/app/12/sandbox"
+    for bare in ("https://pr-12.sandbox.example.test", "https://PR-12.sandbox.example.test/"):
+        assert sandbox_card.convert_app_link_to_card_link(bare, config) == card
+    for kept in (
+        card,
+        "https://pr-12.sandbox.example.test/issues/7",
+        "https://pr-12.sandbox.example.test/?tab=runs",
+        "https://staging.example.test",
+        "https://github.com/org/app/pull/12",
+    ):
+        assert sandbox_card.convert_app_link_to_card_link(kept, config) is None, kept
+    bare = "https://pr-12.sandbox.example.test"
+    for unset in (replace(config, sandbox_app_url=""), replace(config, sandbox_repos=())):
+        assert sandbox_card.convert_app_link_to_card_link(bare, unset) is None
