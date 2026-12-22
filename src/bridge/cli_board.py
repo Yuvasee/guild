@@ -169,7 +169,7 @@ def add_board_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]
         help="done/insight: the earlier answer this one corrects; the dashboard marks both and one OK clears both",
     )
     p.add_argument(
-        "--fyi", action="store_true", help="done/insight: a status line that needs nothing; folded on the dashboard"
+        "--fyi", action="store_true", help="done/insight: a status line that needs nothing; one line on the dashboard"
     )
     p.add_argument(NO_LINK_FLAG, action="store_true", help=NO_LINK_HELP)
     p.set_defaults(func=cmd_post)
@@ -509,7 +509,7 @@ def cmd_post(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
         ).fetchone()
         if asked is not None and asked["owner_prompt_at"] is not None:
             raise UsageError(
-                f"this turn answers {config.owner_name}'s own message, and an answer to them is never folded: drop "
+                f"this turn answers {config.owner_name}'s own message, and an answer to them is never a status line: drop "
                 f"--fyi, and pass --ask N when it answers their question (guild ask add … --question)"
             )
     unclaimed_owner = unclaimed_state = None

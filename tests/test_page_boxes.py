@@ -41,15 +41,19 @@ part(needs, ".body").handlers.scroll();
 eq(part(needs, ".box-more").textContent, "");
 eq(needs.className, "");
 
-const otherPostsRow = Object.assign(new Node("details"), { open: true, className: "other-posts", offsetTop: 300 });
+const otherPostsRow = Object.assign(new Node("div"), { className: "other-posts", offsetTop: 300 });
 const nestedCards = [0, 1, 2].map((i) => Object.assign(new Node("div"), { offsetTop: 300 + i * 150 }));
-otherPostsRow.children.push(new Node("summary"), ...nestedCards);
+otherPostsRow.children.push(new Node("div"), ...nestedCards);
 part(answers, ".body").children = [Object.assign(new Node("div"), { offsetTop: 0 }), otherPostsRow];
 renderBoxes();
-eq(part(answers, ".box-more").textContent, "2 more below", "an open Other posts row counts its cards");
-otherPostsRow.open = false;
+eq(part(answers, ".box-more").textContent, "2 more below", "Other posts counts its cards");
+const statusList = Object.assign(new Node("div"), { className: "fyi", offsetTop: 750 });
+const statusLines = Object.assign(new Node("ul"), { offsetTop: 780 });
+statusLines.children.push(...[780, 800, 820].map((offsetTop) => Object.assign(new Node("li"), { offsetTop })));
+statusList.children.push(new Node("div"), statusLines);
+otherPostsRow.children.push(statusList);
 renderBoxes();
-eq(part(answers, ".box-more").textContent, "");
+eq(part(answers, ".box-more").textContent, "5 more below", "the status list counts its lines");
 console.log("box checks done");
 """
 
