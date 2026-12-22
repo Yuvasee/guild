@@ -291,6 +291,7 @@ class _DocScanner(HTMLParser):
         self.after_html_tag: int | None = None
         self.after_head_tag: int | None = None
         self.has_icon = False
+        self.in_title = False
         self.inert = 0
         self.raw = False
         self.open: _Heading | None = None
@@ -304,9 +305,13 @@ class _DocScanner(HTMLParser):
         anchor = next((value for name, value in attrs if name == "id" and value), None)
         if anchor:
             self.ids.add(anchor)
-        if tag == "head" and self.after_head_tag is None:
+        # Inside these a tag is only text to a browser.
+        is_text = bool(self.inert) or self.in_title
+        if tag == "title":
+            self.in_title = True
+        if tag == "head" and not is_text and self.after_head_tag is None:
             self.after_head_tag = at + len(self.get_starttag_text() or "")
-        elif tag == "link" and not self.inert:
+        elif tag == "link" and not is_text:
             self.has_icon |= any("icon" in (value or "").lower().split() for name, value in attrs if name == "rel")
         elif tag == "html" and self.html_attrs_at is None:
             self.after_html_tag = at + len(self.get_starttag_text() or "")
@@ -323,6 +328,8 @@ class _DocScanner(HTMLParser):
             self.open = _Heading(int(tag[1]), at, anchor, [])
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self.in_title = False
         if tag in _INERT_TAGS and self.inert:
             self.inert -= 1
         elif tag in _RAW_TAGS:
@@ -759,14 +766,12 @@ DOC_ICON = _build_icon_url(
 
 
 def convert_page_to_iconed(page: bytes, icon_url: str) -> bytes:
-    """The page with a tab icon at the start of its head; as is when it declares its own, is too large to scan or
-    cannot be read as HTML."""
-    if len(page) > NAV_MAX_BYTES:
-        return page
+    """The page with a tab icon at the start of its head; as is when it declares its own or cannot be read as HTML."""
     text = page.decode("utf-8", "surrogateescape")
     scanner = _DocScanner(text)
     try:
-        scanner.feed(text)
+        # The head is at the start, so a large page is not scanned whole on every request.
+        scanner.feed(text[:NAV_MAX_BYTES])
         scanner.close()
     except (AssertionError, ValueError):
         return page

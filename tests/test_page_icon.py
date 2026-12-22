@@ -6,7 +6,7 @@ from conftest import BridgeEnv
 from test_page_download import Server, server  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
 from bridge import serve
-from bridge.doc_nav import DOC_ICON, PAGE_ICON, convert_page_to_iconed, remove_injected_parts
+from bridge.doc_nav import DOC_ICON, NAV_MAX_BYTES, PAGE_ICON, convert_page_to_iconed, remove_injected_parts
 from bridge.pages import add_page
 
 ADDED_LINK = f'<link data-bridge-added="icon" rel="icon" href="{PAGE_ICON}">'
@@ -20,6 +20,8 @@ ADDED_LINK = f'<link data-bridge-added="icon" rel="icon" href="{PAGE_ICON}">'
         ("<!DOCTYPE html>", "<title>x</title>"),
         ("", "<p>y"),
         ("\ufeff", "<title>x</title>"),
+        ("", "<textarea><head></head></textarea>"),
+        ("<head>", "<title>a <link rel=icon></title></head>"),
         ("<head>", "<script>'<link rel=icon>'</script><template><link rel=icon></template></head>"),
         ("<head>", '<link rel="apple-touch-icon" href="a.png"></head>'),
     ],
@@ -44,6 +46,12 @@ def test_a_page_with_its_own_icon_gets_nothing(link: str) -> None:
     page = f"<!doctype html><head>{link}</head><body></body>".encode()
 
     assert convert_page_to_iconed(page, PAGE_ICON) == page
+
+
+def test_a_large_page_gets_the_icon_too() -> None:
+    page = b"<head></head><body>" + b"x" * NAV_MAX_BYTES
+
+    assert convert_page_to_iconed(page, PAGE_ICON) == b"<head>" + ADDED_LINK.encode() + page[len(b"<head>") :]
 
 
 def test_bytes_that_are_not_utf8_are_kept() -> None:
