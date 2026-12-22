@@ -122,6 +122,8 @@ start. `guild leads` lists them; `guild lead label <name> "<label>"` renames one
   of the worker host. It runs without Claude in Chrome, Playwright or project `.mcp.json` servers. `NOT started`:
   look at the tab. Model: opus for design, security, cross-service code, review triage; sonnet for a bounded change,
   CI fixes, doc pages; haiku for polling and mechanical edits.
+  The assistant starts none: it gives the task to a lead (`bridge send <lead>`). Only for urgent work when no lead
+  answers: `--urgent-no-lead "<reason>"`, which `guild urgent` lists.
 - `guild worker close <tab>` closes an idle worker (`--force` past a live run; `--to <lead>` hands it over);
   `guild worker closed` lists them; reopen only with `guild worker reopen <id or tab name>`, never by hand.
 - No browser use (Claude in Chrome, Playwright) unless the task says so, and then only in a hidden tab group: the

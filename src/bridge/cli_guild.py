@@ -238,6 +238,7 @@ WAKE_WAIT_S = 120
 MODEL_SWITCH_WAIT_S = 20
 WORKER_START_WAIT_S = 45
 BY_HAND = "by hand: creates a tab with no lead:"
+NO_LEAD_PREFIX = "no lead: "
 HOST_WORKER_START_WAIT_S = 120
 # No Claude in Chrome: it drives the owner's own browser, and their screen is often shared.
 WORKER_CLAUDE_FLAGS = "--dangerously-skip-permissions --no-chrome"
@@ -409,6 +410,12 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
         help="a Claude Code deny rule for this worker only, on top of worker_denied_tools, e.g. Agent or "
         "'Bash(pytest:*)'; repeat; it stays on reopen; Claude workers only",
     )
+    p.add_argument(
+        "--urgent-no-lead",
+        metavar="REASON",
+        help="the assistant only, who otherwise starts no worker: why this urgent work cannot wait for a lead; "
+        "guild urgent lists it",
+    )
     p.set_defaults(func=cmd_worker)
 
     p = sub.add_parser("answer", help="relay the user's answer to a post in the feed (the assistant only)")
@@ -567,7 +574,9 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_priority_show)
 
     p = sub.add_parser(
-        "urgent", help="questions marked urgent and messages sent --now, newest first, to audit against the criteria"
+        "urgent",
+        help="questions marked urgent, messages sent --now and the assistant's own worker starts, newest first, to "
+        "audit against the criteria",
     )
     p.add_argument("--days", type=int, default=14)
     p.set_defaults(func=cmd_urgent)
@@ -942,6 +951,37 @@ def _resets_tool_calls_since_worker(
 @_resets_tool_calls_since_worker
 def cmd_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     me = current_party(conn)
+    no_lead_reason = read_no_lead_reason(args, config, me)
+    code = _start_worker(args, conn, config, me)
+    if no_lead_reason:
+        # Delivered to nobody: it is the record guild urgent lists.
+        body = f"urgent start of the worker {' '.join(str(args.name).split())!r} with no lead"
+        with transaction(conn):
+            send_message(
+                conn, me, [], "info", body, now_ms(), goes_now=True, prod_alarm=NO_LEAD_PREFIX + no_lead_reason
+            )
+    return code
+
+
+def read_no_lead_reason(args: argparse.Namespace, config: Config, me: Party) -> str | None:
+    """The assistant gives work to a lead: it starts a worker itself only with the reason no lead can take it."""
+    assistant = config.assistant_handle
+    if me.handle != assistant:
+        if args.urgent_no_lead is not None:
+            raise UsageError(f"--urgent-no-lead is {assistant}'s only: start your worker without it")
+        return None
+    if args.urgent_no_lead is None:
+        raise UsageError(
+            f'{assistant} starts no workers: give the task to a lead with bridge send <lead> "<task>" (guild leads '
+            'lists them). Only for urgent work when no lead answers, add --urgent-no-lead "<reason>".'
+        )
+    reason = str(args.urgent_no_lead).strip()
+    if not reason:
+        raise UsageError('--urgent-no-lead "<reason>" needs the reason: what is urgent and that no lead answers')
+    return reason
+
+
+def _start_worker(args: argparse.Namespace, conn: sqlite3.Connection, config: Config, me: Party) -> int:
     parent = os.environ.get("AGTERM_SESSION_ID")
     if not parent:
         raise UsageError("guild worker runs from an agterm tab")
@@ -2134,7 +2174,8 @@ def cmd_urgent(args: argparse.Namespace, conn: sqlite3.Connection, config: Confi
         print(f"message #{row['id']} {stamp} {row['from_handle']} → {row['recipients'] or 'nobody'} (sent --now)")
         if row["prod_alarm"]:
             reason = str(row["prod_alarm"])
-            print(f"  {reason}" if reason.startswith(OWNER_SAID_PREFIX) else f"  prod alarm: {reason}")
+            labelled = reason.startswith((OWNER_SAID_PREFIX, NO_LEAD_PREFIX))
+            print(f"  {reason}" if labelled else f"  prod alarm: {reason}")
         print("  " + str(row["body"]).replace("\n", "\n  "))
     return 0
 

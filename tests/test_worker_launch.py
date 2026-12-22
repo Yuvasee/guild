@@ -425,6 +425,67 @@ def test_a_sixth_worker_under_one_lead_is_refused_and_the_five_are_named_oldest_
     assert [line for line in bridge_env.stub_log.read_text().splitlines() if line.startswith("session new")]
 
 
+def _run_as_assistant(
+    bridge_env: BridgeEnv, pid: int, *extra: str, name: str = "Fix export"
+) -> subprocess.CompletedProcess[str]:
+    env = dict(bridge_env.env, CLAUDE_PID=str(pid), AGTERM_SESSION_ID="TAB-A")
+    argv = [*_worker_argv(name, bridge_env.root), *extra]
+    return subprocess.run(argv, env=env, capture_output=True, text=True, timeout=30, check=False)
+
+
+def _session_starts(bridge_env: BridgeEnv) -> list[str]:
+    log = bridge_env.stub_log.read_text() if bridge_env.stub_log.exists() else ""
+    return [line for line in log.splitlines() if line.startswith("session new")]
+
+
+@pytest.mark.parametrize("extra", [(), ("--urgent-no-lead", "  "), ("--urgent-no-lead", "")])
+def test_the_assistant_starts_no_worker_without_a_reason_for_going_past_the_leads(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, extra: tuple[str, ...]
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    assert bridge_env.cli("handle", "aide", pid=team.a).returncode == 0
+
+    done = _run_as_assistant(bridge_env, team.a, *extra)
+
+    assert done.returncode == 2
+    assert "bridge send <lead>" in done.stderr or "needs the reason" in done.stderr, done.stderr
+    assert '--urgent-no-lead "<reason>"' in done.stderr
+    assert _session_starts(bridge_env) == []
+
+
+def test_the_assistant_starts_an_urgent_worker_and_guild_urgent_lists_why(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    assert bridge_env.cli("handle", "aide", pid=team.a).returncode == 0
+    raw = json.loads(bridge_env.stub_tree.read_text())
+    raw["result"]["tree"]["workspaces"][0]["sessions"].append(
+        {"id": "TAB-W", "name": "O Fix export", "status": "active"}
+    )
+    bridge_env.stub_tree.write_text(json.dumps(raw))
+
+    done = _run_as_assistant(bridge_env, team.a, "--urgent-no-lead", "prod is down and no lead answers")
+
+    assert done.returncode == 0, done.stderr
+    assert len(_session_starts(bridge_env)) == 1
+    env = dict(bridge_env.env, CLAUDE_PID=str(team.a))
+    audit = subprocess.run(
+        [str(VENV_BIN / "guild"), "urgent"], env=env, capture_output=True, text=True, timeout=30, check=True
+    ).stdout
+    assert "no lead: prod is down and no lead answers" in audit and "'Fix export'" in audit
+    assert "prod alarm" not in audit
+
+
+def test_only_the_assistant_may_give_the_no_lead_reason(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+
+    done = _run_as_assistant(bridge_env, team.a, "--urgent-no-lead", "urgent")
+
+    assert done.returncode == 2 and "--urgent-no-lead is aide's only" in done.stderr, done.stderr
+    assert _session_starts(bridge_env) == []
+
+
 def test_the_refusal_says_each_workers_age_and_last_state_and_the_cap_comes_from_config() -> None:
     from bridge.workers import LiveWorker, map_workers_to_cap_refusal
 

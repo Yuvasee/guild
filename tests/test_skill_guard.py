@@ -11,6 +11,10 @@ from bridge.install import convert_event_to_command, install_hooks
 REFUSAL = (
     "Leads and the assistant route and review: give this to a worker (guild worker). Allowed here: bridge, agterm, pod."
 )
+ASSISTANT_REFUSAL = (
+    "Leads and the assistant route and review: give this to a lead (bridge send <lead>). "
+    "Allowed here: bridge, agterm, pod."
+)
 
 
 def load(bridge_env: BridgeEnv, pid: int, conv: str, skill: str) -> subprocess.CompletedProcess[str]:
@@ -51,7 +55,7 @@ def test_the_assistant_loads_only_routing_skills_even_in_a_locked_tab(
     with bridge_env.connect() as db:
         db.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('TAB-B', 'TAB-A')")
 
-    assert reason(load(bridge_env, team.a, "conv-a", "simplify")) == REFUSAL
+    assert reason(load(bridge_env, team.a, "conv-a", "simplify")) == ASSISTANT_REFUSAL
     assert decision(load(bridge_env, team.a, "conv-a", "bridge")) == "allow"
     assert decision(load(bridge_env, team.b, "conv-b", "simplify")) == "allow"
 

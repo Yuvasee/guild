@@ -2133,8 +2133,9 @@ def find_lead_skill_refusal(conn: sqlite3.Connection, config: Config, payload: d
     ).fetchone()
     if row is None or (row["handle"] != config.assistant_handle and find_lead_on_surface(conn, row["surface"]) is None):
         return None
+    give_to = "a lead (bridge send <lead>)" if row["handle"] == config.assistant_handle else "a worker (guild worker)"
     return (
-        "Leads and the assistant route and review: give this to a worker (guild worker). "
+        f"Leads and the assistant route and review: give this to {give_to}. "
         f"Allowed here: {', '.join(config.lead_skills)}."
     )
 
