@@ -43,6 +43,8 @@ GATED_EVENTS = ("PostToolUse", "PostToolUseFailure")
 # Only states that carry no mail: a replayed prompt hook would take messages whose text nobody reads.
 REPLAYED_EVENTS = ("Stop", "SessionEnd", "Notification")
 PENDING_FILE = "pending-hook.json"
+OUTBOX_DIR = "outbox"
+SAVED_COMMANDS = ("send", "reply")
 REPLAY_EVERY_S = 20
 REPLAY_FOR_S = 24 * 3600
 UNREACHABLE_EXIT = 75
@@ -111,9 +113,19 @@ LOCAL_GIT_TIMEOUT_S = 3
 # bridge.empty_files: the Mac decides which added empty files a push refuses; this side only runs git.
 EMPTY_BLOB = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+PLAIN_MESSAGE_HINT = (
+    " A gbridge send or reply alone in its command, its text in quotes with no $( ) or backtick the shell would run, "
+    "runs now and is saved for the Mac."
+)
 _PUSH_RE = re.compile(r"\bpush\b")
 PR_CREATE_RE = re.compile(r"\bpr\b.*\b(?:create|new)\b", re.S)
 _PR_BASE_RE = re.compile(r"(?:^|\s)(?:--base|-B)(?:=|\s+)([^\s;|&)]+)")
+
+
+# One gbridge send or reply and nothing else the shell would run: inside "..." no $ or backtick, outside quotes no
+# operator, glob or line break. It cannot push, so it needs no guard when the Mac is away.
+_PLAIN_WORD = r"""(?:[\w.,:/@%+=-]|\\[^\n]|'[^']*'|"(?:[^"\\$`]|\\[\s\S])*")+"""
+_PLAIN_MESSAGE_RE = re.compile(rf"[ \t]*gbridge[ \t]+(?:send|reply)(?:[ \t]+{_PLAIN_WORD})*[ \t\n]*")
 
 
 class GuardDeadline(Exception):
@@ -134,6 +146,9 @@ def main(argv: list[str]) -> int:
         return 0
     if argv == ["_replay"]:
         replay_pending(home)
+        return 0
+    if argv == ["_flush"]:
+        flush_saved_messages(home)
         return 0
     request_id = ""
     if argv[:1] == ["--request-id"] and len(argv) > 1:
@@ -171,7 +186,14 @@ def is_write(argv: list[str]) -> bool:
 
 
 def send_write(home: Path, argv: list[str], stdin: str, request_id: str) -> int:
-    """Every try carries one id, which the Mac runs once: a try that timed out after it arrived is not run again."""
+    """Every try carries one id, which the Mac runs once: a try that timed out after it arrived is not run again.
+    A send or reply the Mac cannot take is saved here and delivered later under the same id."""
+    # A "-" text is on stdin, which is not sent: saved, it could only be refused later.
+    saves = argv[0] in SAVED_COMMANDS and "-" not in argv
+    if saves and list_saved_messages(home):
+        flush_saved_messages(home)
+        if list_saved_messages(home):
+            return keep_message(home, argv, request_id, "earlier saved messages still wait")
     started = time.monotonic()
     deadline = started + WRITE_RETRY_FOR_S
     delays = iter(WRITE_RETRY_DELAYS_S)
@@ -201,6 +223,8 @@ def send_write(home: Path, argv: list[str], stdin: str, request_id: str) -> int:
         signal.signal(signal.SIGALRM, previous)
     if answer is not None:
         return print_answer(answer)
+    if saves:
+        return keep_message(home, argv, request_id, str(error))
     again = shlex.join(["gbridge", "--request-id", request_id, *argv])
     print(
         f"gbridge: delivery not confirmed: no answer from the Mac's bridge for {round(time.monotonic() - started)} s "
@@ -212,11 +236,64 @@ def send_write(home: Path, argv: list[str], stdin: str, request_id: str) -> int:
     return UNREACHABLE_EXIT
 
 
-def post_write(home: Path, argv: list[str], stdin: str, request_id: str, timeout: float) -> dict[str, Any]:
+def keep_message(home: Path, argv: list[str], request_id: str, why: str) -> int:
+    save_message(home, argv, request_id)
+    start_replay(home)
+    print(
+        f"gbridge: the Mac cannot take this now ({why}), so this message is saved here and will be delivered when the "
+        "Mac is back. Do not send it again."
+    )
+    return 0
+
+
+def save_message(home: Path, argv: list[str], request_id: str) -> None:
+    outbox = home / OUTBOX_DIR
+    outbox.mkdir(mode=0o700, exist_ok=True)
+    message = {"worker": (home / "worker").read_text().strip(), "argv": argv, "id": request_id,
+               "written_at": time.time()}  # fmt: skip
+    name = f"{time.time_ns():020d}-{request_id}"
+    tmp = outbox / f".{name}"
+    tmp.write_text(json.dumps(message))
+    tmp.replace(outbox / f"{name}.json")
+
+
+def list_saved_messages(home: Path) -> list[Path]:
+    """Oldest first."""
+    return sorted((home / OUTBOX_DIR).glob("[!.]*.json"))
+
+
+def flush_saved_messages(home: Path) -> None:
+    """Delivers in order and stops at the first one the Mac did not run; one bridge refuses is set aside."""
+    if not list_saved_messages(home):
+        return
+    with (home / "outbox.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for path in list_saved_messages(home):
+            message = json.loads(path.read_text())
+            try:
+                answer = post_write(
+                    home, message["argv"], "", message["id"], CLI_TIMEOUT_S, written_at=message["written_at"]
+                )
+            except OSError:
+                return
+            if answer.get("code") == 0:
+                path.unlink()
+            elif answer.get("code") == 2 and "http_status" not in answer:
+                log(home, f"saved message refused, kept as {path.stem}.refused: {answer.get('stderr')}")
+                path.rename(path.with_suffix(".refused"))
+            else:
+                return
+
+
+def post_write(
+    home: Path, argv: list[str], stdin: str, request_id: str, timeout: float, written_at: float | None = None
+) -> dict[str, Any]:
     """OSError when the command may not have run: no answer, a cut one, or bridge failing on the Mac."""
     import http.client
 
-    body = {"argv": argv, "stdin": stdin, "id": request_id}
+    body: dict[str, Any] = {"argv": argv, "stdin": stdin, "id": request_id}
+    if written_at is not None:
+        body["written_at"] = written_at
     try:
         answer = post(home, "/cli", body, max(1.0, min(CLI_TIMEOUT_S, timeout)))
     except (http.client.HTTPException, ValueError) as exc:
@@ -302,6 +379,9 @@ def run_guard(home: Path) -> None:
                 if globs is not None
                 else None
             )
+            if field == "command" and isinstance(text, str) and _PLAIN_MESSAGE_RE.fullmatch(text):
+                log(home, f"hook PreToolUse: the Mac is away ({exc}); ran a plain gbridge message")
+                return
             if field == "command" and isinstance(text, str) and not scripts and not may_need_guard(refusing, text):
                 log(home, f"hook PreToolUse: the Mac is away ({exc}); ran a command that matched only note globs")
                 return
@@ -320,6 +400,7 @@ def run_guard(home: Path) -> None:
             write_denial(
                 f"bridge's guard on the Mac could not be reached ({exc}), so {scope}. The tab's ssh tunnel is down "
                 "(the Mac may be asleep or offline): retry this once the Mac is back."
+                + (PLAIN_MESSAGE_HINT if isinstance(text, str) and "gbridge " in text else "")
             )
             return
         if expired:
@@ -1277,39 +1358,54 @@ def keep_for_replay(home: Path, body: dict[str, Any]) -> None:
     tmp = home / f".{PENDING_FILE}.{os.getpid()}"
     tmp.write_text(json.dumps({**body, "at_ns": time.time_ns()}))
     tmp.replace(home / PENDING_FILE)
+    start_replay(home)
+
+
+def start_replay(home: Path) -> None:
+    """A process of its own, so delivery needs no further call from the worker."""
     subprocess.Popen(
         [sys.executable, os.path.abspath(__file__), "_replay"],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
+        env={**os.environ, "GBRIDGE_DIR": str(home)},
     )
 
 
 def replay_pending(home: Path) -> None:
-    """One replayer at a time; it ends once the state is sent, superseded, or too old to matter."""
+    """One replayer at a time; it ends once no saved message waits and the state is sent, superseded, or too old
+    to matter. A saved message waits as long as it has to."""
     with (home / "replay.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             return
         deadline = time.monotonic() + REPLAY_FOR_S
-        while time.monotonic() < deadline:
-            try:
-                text = (home / PENDING_FILE).read_text()
-            except OSError:
+        while True:
+            flush_saved_messages(home)
+            state_waits = time.monotonic() < deadline and not send_pending_state(home)
+            if not state_waits and not list_saved_messages(home):
                 return
-            body = json.loads(text)
-            age_ns = time.time_ns() - int(body.pop("at_ns", time.time_ns()))
-            try:
-                post(home, "/hook", {**body, "age_ns": age_ns}, HOOK_TIMEOUT_S)
-            except OSError:
-                time.sleep(REPLAY_EVERY_S)
-                continue
-            with contextlib.suppress(OSError):
-                if (home / PENDING_FILE).read_text() == text:
-                    (home / PENDING_FILE).unlink()
-            return
+            time.sleep(REPLAY_EVERY_S)
+
+
+def send_pending_state(home: Path) -> bool:
+    """False while a state still waits for the Mac."""
+    try:
+        text = (home / PENDING_FILE).read_text()
+    except OSError:
+        return True
+    body = json.loads(text)
+    age_ns = time.time_ns() - int(body.pop("at_ns", time.time_ns()))
+    try:
+        post(home, "/hook", {**body, "age_ns": age_ns}, HOOK_TIMEOUT_S)
+    except OSError:
+        return False
+    with contextlib.suppress(OSError):
+        if (home / PENDING_FILE).read_text() == text:
+            (home / PENDING_FILE).unlink()
+    return True
 
 
 def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:

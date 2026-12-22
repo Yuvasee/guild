@@ -19,6 +19,7 @@ from unittest.mock import Mock
 
 import pytest
 from conftest import BridgeEnv, SpawnProcess
+from test_board import Pair
 
 from bridge import gbridge, host_side, host_workers, worker_api
 from bridge.config import Config, Remote, load_config, map_toml_to_config
@@ -123,6 +124,9 @@ def test_attach_tunnels_to_the_worker_api_only() -> None:
     assert "ExitOnForwardFailure=yes" in command
     assert command[command.index("-R") + 1] == "127.0.0.1:23456:127.0.0.1:8766"
     assert command[-2] == "devbox-alt"
+    assert (
+        "GBRIDGE_DIR=/home/dev/.local/state/gbridge/g-task-ab12 ~/.local/bin/gbridge _flush; exec tmux" in command[-1]
+    )
     assert "attach-session -t '=g-task-ab12'" in command[-1]
     assert "-f /dev/null" in command[-1]
     assert "printf %s 23456 > /home/dev/.local/state/gbridge/g-task-ab12/port" in command[-1]
@@ -794,7 +798,8 @@ def _gbridge_write_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Gbr
     monkeypatch.setenv("GBRIDGE_DIR", str(tmp_path))
     monkeypatch.setattr(sys, "stdin", io.StringIO(""))
     clock = _GbridgeClock()
-    monkeypatch.setattr(gbridge, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep))
+    real = {name: getattr(time, name) for name in ("time", "time_ns", "strftime")}
+    monkeypatch.setattr(gbridge, "time", SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep, **real))
     return clock
 
 
@@ -832,7 +837,7 @@ def test_a_write_not_delivered_in_the_window_says_so_and_its_repeat_runs_once(
     clock = _gbridge_write_home(tmp_path, monkeypatch)
     runs: list[list[str]] = []
 
-    def run_host_cli(record: object, argv: list[str], stdin: str | None) -> dict[str, Any]:
+    def run_host_cli(record: object, argv: list[str], stdin: str | None, written_at: float | None) -> dict[str, Any]:
         runs.append(argv)
         return {"code": 0}
 
@@ -851,17 +856,17 @@ def test_a_write_not_delivered_in_the_window_says_so_and_its_repeat_runs_once(
 
     monkeypatch.setattr(gbridge, "post", post)
 
-    assert gbridge.main(["send", "eli", "the report"]) == gbridge.UNREACHABLE_EXIT
+    assert gbridge.main(["decline", "7"]) == gbridge.UNREACHABLE_EXIT
 
     err = capsys.readouterr().err
     assert "delivery not confirmed: no answer from the Mac's bridge for" in err
     assert "unless the Mac's bridge restarted meanwhile" in err
     assert clock.now <= gbridge.WRITE_RETRY_FOR_S
     again = shlex.split(err.strip().splitlines()[-1])
-    assert again[:2] == ["gbridge", "--request-id"] and again[3:] == ["send", "eli", "the report"]
+    assert again[:2] == ["gbridge", "--request-id"] and again[3:] == ["decline", "7"]
     mac_up = True
     assert gbridge.main(again[1:]) == 0
-    assert runs == [["send", "eli", "the report"]]
+    assert runs == [["decline", "7"]]
     assert gbridge.main(["--request-id", "not hex!", "send", "eli", "x"]) == 2
 
 
@@ -881,10 +886,133 @@ def test_a_write_whose_answer_trickles_in_ends_at_the_window_not_after_it(
     monkeypatch.setattr(gbridge, "post", post)
     started = time.monotonic()
 
-    assert gbridge.main(["send", "eli", "report"]) == gbridge.UNREACHABLE_EXIT
+    assert gbridge.main(["done", "7"]) == gbridge.UNREACHABLE_EXIT
 
     assert time.monotonic() - started < 5
     assert "delivery not confirmed" in capsys.readouterr().err
+
+
+def _saved_messages(home: Path) -> list[dict[str, Any]]:
+    return [json.loads(p.read_text()) for p in sorted((home / "outbox").glob("*.json"))]
+
+
+def test_a_message_the_mac_cannot_take_is_saved_and_delivered_once_in_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _gbridge_write_home(tmp_path, monkeypatch)
+    _write_home_with_the_tunnel_down(tmp_path)
+    replayers: list[Path] = []
+    monkeypatch.setattr(gbridge, "start_replay", replayers.append)
+    mac_up = False
+    received: list[dict[str, Any]] = []
+
+    def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        if not mac_up:
+            raise ConnectionRefusedError("connection refused")
+        received.append(body)
+        return {"code": 0, "stdout": "#7 info \u2192 eli\n"}
+
+    monkeypatch.setattr(gbridge, "post", post)
+
+    assert gbridge.main(["send", "eli", "first"]) == 0
+    assert "is saved here and will be delivered when the Mac is back" in capsys.readouterr().out
+    assert gbridge.main(["reply", "3", "second"]) == 0
+
+    saved = _saved_messages(tmp_path)
+    assert [m["argv"] for m in saved] == [["send", "eli", "first"], ["reply", "3", "second"]]
+    assert saved[0]["worker"] == "g-a-0000" and saved[0]["written_at"] > 0
+    assert all('"t"' not in p.read_text() for p in (tmp_path / "outbox").iterdir()), "no token"
+    assert replayers and received == []
+
+    mac_up = True
+    capsys.readouterr()
+    assert gbridge.main(["send", "eli", "third"]) == 0
+
+    assert [b["argv"][-1] for b in received] == ["first", "second", "third"]
+    assert received[0]["written_at"] == saved[0]["written_at"] and "written_at" not in received[2]
+    assert _saved_messages(tmp_path) == []
+    assert capsys.readouterr().out == "#7 info \u2192 eli\n"
+    assert gbridge.main(["_flush"]) == 0
+    assert len(received) == 3
+
+
+def test_the_replayer_delivers_saved_messages_without_the_worker_and_keeps_what_did_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = _gbridge_write_home(tmp_path, monkeypatch)
+    _write_home_with_the_tunnel_down(tmp_path)
+    for text in ("refused", "kept"):
+        gbridge.save_message(tmp_path, ["send", "eli", text], text)
+    answers: list[dict[str, Any] | Exception] = [
+        ConnectionRefusedError("connection refused"),
+        {"code": 2, "stderr": "no session nobody"},
+        {"code": 1, "stderr": "the worker's tab on the Mac is not running"},
+        {"code": 2, "stderr": "bridge refused (403)", "http_status": 403},
+        {"code": 0},
+    ]
+    sent: list[str] = []
+
+    def post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        sent.append(body["argv"][-1])
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(gbridge, "post", post)
+
+    gbridge.replay_pending(tmp_path)
+
+    assert sent == ["refused", "refused", "kept", "kept", "kept"]
+    assert clock.sleeps == [gbridge.REPLAY_EVERY_S] * 3
+    assert _saved_messages(tmp_path) == []
+    [refused] = (tmp_path / "outbox").glob("*.refused")
+    assert json.loads(refused.read_text())["argv"] == ["send", "eli", "refused"]
+
+
+def test_a_saved_message_arrives_as_the_workers_own_with_when_it_was_written(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pair = Pair(bridge_env, spawn_process)
+    for key, value in bridge_env.env.items():
+        monkeypatch.setenv(key, value)
+    loop = spawn_process()
+    start = process_start_ms(loop)
+    assert start is not None
+    write_record(_record(loop_pid=loop, loop_start_ms=start, pane="PANE-H", agterm_session="TAB-H", tab="TAB-H"))
+    server = start_worker_api(map_toml_to_config({}), port=0)
+    home = tmp_path / "gbridge"
+    home.mkdir()
+    (home / "port").write_text(str(server.server_address[1]))
+    (home / "token").write_text("secret")
+    (home / "worker").write_text("g-task-ab12")
+    conversation = {"session_id": "0b5c2f4e-1d2a-4c3b-9e8f-7a6b5c4d3e2f", "cwd": "/home/dev/app"}
+    gbridge.send_hook(home, "SessionStart", {**conversation, "source": "startup"})
+    gbridge.send_hook(home, "UserPromptSubmit", {**conversation, "prompt": "go"})
+    real = {name: getattr(time, name) for name in ("time_ns", "monotonic", "strftime")}
+    monkeypatch.setattr(gbridge, "time", SimpleNamespace(time=lambda: 0.0, **real))
+    gbridge.save_message(home, ["send", "a", "the report"], "id-1")
+    try:
+        gbridge.flush_saved_messages(home)
+    finally:
+        server.shutdown()
+
+    assert _saved_messages(home) == []
+    inbox = bridge_env.cli("inbox", pid=pair.a).stdout
+    written = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(0))
+    assert f"[written {written}, saved while this Mac was unreachable] the report" in inbox
+
+
+def test_a_write_that_failed_on_the_mac_runs_again_under_its_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers: list[dict[str, object]] = [{"code": 1}, {"code": 0}]
+
+    def run_host_cli(record: HostWorker, argv: list[str], stdin: str, written_at: float | None) -> dict[str, object]:
+        return answers.pop(0)
+
+    monkeypatch.setattr(worker_api, "run_host_cli", run_host_cli)
+    codes = [worker_api.run_host_cli_once(_record(), ["send", "eli", "x"], "", "id-failed")["code"] for _ in range(3)]
+
+    assert codes == [1, 0, 0]
 
 
 def test_the_mac_runs_a_call_id_once_for_a_day_however_many_calls_come_between(
@@ -894,7 +1022,7 @@ def test_the_mac_runs_a_call_id_once_for_a_day_however_many_calls_come_between(
     now = time.monotonic()
     monkeypatch.setattr(worker_api.time, "monotonic", lambda: now)
 
-    def run_host_cli(record: HostWorker, argv: list[str], stdin: str) -> dict[str, object]:
+    def run_host_cli(record: HostWorker, argv: list[str], stdin: str, written_at: float | None) -> dict[str, object]:
         runs.append(argv)
         if argv == ["send", "eli", "fails"] and runs.count(argv) == 1:
             raise OSError("bridge did not start")

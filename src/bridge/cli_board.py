@@ -1,9 +1,11 @@
 import argparse
+import os
 import re
 import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -90,6 +92,7 @@ NOW_HELP = (
 PROD_ALARM_HELP = "what is down in prod; --now needs it or --owner-said, and the owner reads it"
 OWNER_SAID_HELP = "the assistant only: the owner's own words asking for --now, quoted verbatim; the owner reads it"
 OWNER_SAID_PREFIX = "owner said: "
+WRITTEN_AT_ENV = "BRIDGE_WRITTEN_AT"
 NO_LINK_HELP = "the words page, analysis, explainer, write-up or doc here name no page; post without a --link"
 
 
@@ -268,9 +271,18 @@ def find_unknown_kube_contexts(command: str) -> list[str]:
     return [name for name in named if name not in known] if listed.returncode == 0 else []
 
 
+def add_written_note(text: str) -> str:
+    """Says when a host worker wrote a message that reaches bridge only now."""
+    written_at = os.environ.get(WRITTEN_AT_ENV)
+    if not written_at:
+        return text
+    written = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(float(written_at)))
+    return f"[written {written}, saved while this Mac was unreachable] {text}"
+
+
 def cmd_send(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     reject_outside_guild(conn, config)
-    args.text = read_dash_text(str(args.text))
+    args.text = add_written_note(read_dash_text(str(args.text)))
     me = current_party(conn)
     prod_alarm = read_now_reason(args, config, me)
     handles = [h.strip() for h in str(args.to).split(",") if h.strip()]
@@ -321,7 +333,7 @@ def sync_tabs_on_handle_miss(conn: sqlite3.Connection, config: Config, handles: 
 
 
 def cmd_reply(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    args.text = read_dash_text(str(args.text))
+    args.text = add_written_note(read_dash_text(str(args.text)))
     me = current_party(conn)
     prod_alarm = read_now_reason(args, config, me)
     at = now_ms()

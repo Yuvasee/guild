@@ -300,7 +300,9 @@ def build_host_brief_note(config: Config, host: str, worker: str, lead: str, map
         f"do not exist here: ask your lead ({lead}) with gbridge send instead. Paths on the Mac (/Users/...) are not "
         "reachable from here. If gbridge says the Mac is unreachable, keep working and retry later: the Mac may be "
         "asleep, and nothing here stops when it is. A send, reply, ack, done, decline or keep first retries for "
-        "about 100 s; if it says delivery is not confirmed, run the exact command it prints again later. Pushes "
+        "about 100 s; then a send or reply is saved and delivered when the Mac is back, so do not repeat it; for "
+        "the others, run the exact command gbridge prints again later. Pass a send or reply as one command with "
+        "quoted text: that runs even while the guard cannot be reached. Pushes "
         "and merges go through bridge's guard on the Mac; while it cannot be reached they are refused.\n\n"
         f"You work in a git worktree of your own, ~/.local/state/gbridge/worktrees/{worker}, made from the host's "
         "checkout at its HEAD (detached): others use that checkout, so never work in it. Create your branch in your "
@@ -458,13 +460,11 @@ def build_tab_command(worker: str) -> str:
 
 def build_attach_command(record: HostWorker, port: int, api_port: int, shared: bool = False) -> list[str]:
     """The tunnel goes to the worker API only: the dashboard's own port takes actions from anything on localhost."""
-    port_file = (
-        shlex.quote(record.remote_dir + "/port")
-        if record.remote_dir
-        else f"~/.local/state/gbridge/{record.worker}/port"
-    )
+    directory = shlex.quote(record.remote_dir) if record.remote_dir else f"~/.local/state/gbridge/{record.worker}"
+    # Saved messages go before the attach: for an ended session this is the last tunnel before its files are removed.
     remote = (
-        f"printf %s {port} > {port_file} && exec {TMUX} attach-session -t {map_worker_to_exact_target(record.worker)}"
+        f"printf %s {port} > {directory}/port && {{ GBRIDGE_DIR={directory} ~/.local/bin/gbridge _flush; "
+        f"exec {TMUX} attach-session -t {map_worker_to_exact_target(record.worker)}; }}"
     )
     path = make_shared_control_path(record.ssh) if shared else None
     # Past sshd's MaxSessions (10 by default) a tab's session through the master is refused, and ssh's fallback

@@ -1986,3 +1986,61 @@ def test_the_worker_api_refuses_a_command_whose_scripts_push(
 
     assert answer["checked"] is True
     assert "this command runs /h/push.sh, which pushes, merges or closes" in str(answer["output"])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gbridge send eli "pushed with git push; ready for gh pr merge"',
+        "gbridge send eli 'ran `git push` && $(git push) | git push > x; git push'",
+        'gbridge reply 7 "line one, git push\nline two: gh pr merge 3" --done',
+        'gbridge send eli "say \\"git push\\", \\$(git push) and \\`git push\\`"',
+        "gbridge send eli,lead 'it'\\''s a git push' --request --respond-within 2h\n",
+    ],
+)
+def test_with_the_mac_away_a_plain_gbridge_message_runs_however_it_words_a_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    home = _gbridge_home(tmp_path, 1)
+    (home / gbridge.GLOBS_FILE).write_text(json.dumps(list_guard_globs()))
+
+    assert _run_gbridge_guard(home, monkeypatch, capsys, command, "/h") == ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'gbridge send x "a" && git push',
+        'gbridge send x "a"; git push',
+        'gbridge send x "a"\ngit push',
+        'gbridge send x "a" | git push',
+        'gbridge send x "a" & git push',
+        'gbridge send x "git push" > ~/.bashrc',
+        "gbridge send x $(git push)",
+        'gbridge send x "$(git push)"',
+        'gbridge send x "`git push`"',
+        "gbridge send x `git push`",
+        'gbridge send x "\\\\$(git push)"',
+        'gbridge send x "${a[$(git push)]}"',
+        "gbridge send x $'a' 'git push' $'\\'' ; git push #'",
+        "gbridge send x - <<EOF\ngit push\nEOF",
+        "gbridge send x <(git push)",
+        "gbridge send x git push *(e:'git push':)",
+        'gbridge send x "a" #\ngit push',
+        "gbridge send x 'a' \\\\\ngit push",
+        "gbridge send x 'git push",
+        'A=1 gbridge send x "git push"',
+        './gbridge send x "git push"',
+        'gbridge claim x "git push"',
+        'gbridge send-and x "git push"',
+    ],
+)
+def test_with_the_mac_away_nothing_but_a_plain_gbridge_message_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    home = _gbridge_home(tmp_path, 1)
+    (home / gbridge.GLOBS_FILE).write_text(json.dumps(list_guard_globs()))
+
+    out = _run_gbridge_guard(home, monkeypatch, capsys, command, "/h")
+
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"

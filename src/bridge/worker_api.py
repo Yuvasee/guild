@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from bridge.agent_prefix import ARTIFACT_TOOL, is_artifact_publish
+from bridge.cli_board import WRITTEN_AT_ENV
 from bridge.config import Config, db_path
 from bridge.db import HOOK_BUSY_TIMEOUT_MS, connect
 from bridge.errlog import log_error
@@ -227,8 +229,10 @@ def handle_host_pre_tool_use(
     return {"checked": True, "output": convert_bridge_commands_to_gbridge(output), "globs": globs}
 
 
-def run_host_cli(record: HostWorker, argv: list[str], stdin: str) -> dict[str, object]:
-    """The bridge CLI itself, as the worker: it finds the worker's session by the tab's loop process."""
+def run_host_cli(record: HostWorker, argv: list[str], stdin: str, written_at: float | None = None) -> dict[str, object]:
+    """The bridge CLI itself, as the worker: it finds the worker's session by the tab's loop process.
+
+    written_at is when the host saved a message it could not deliver then."""
     if not argv or argv[0] not in WORKER_COMMANDS:
         return {"code": 2, "stdout": "", "stderr": f"gbridge: only {', '.join(sorted(WORKER_COMMANDS))}\n"}
     if map_record_to_caller(record, None) is None:
@@ -240,6 +244,9 @@ def run_host_cli(record: HostWorker, argv: list[str], stdin: str) -> dict[str, o
         "AGTERM_PANE_ID": record.pane,
         "AGTERM_WORKSPACE_ID": record.agterm_workspace,
     }
+    env.pop(WRITTEN_AT_ENV, None)
+    if written_at is not None:
+        env[WRITTEN_AT_ENV] = str(written_at)
     cwd = record.cwd if Path(record.cwd).is_dir() else None
     try:
         done = subprocess.run(
@@ -253,8 +260,12 @@ def run_host_cli(record: HostWorker, argv: list[str], stdin: str) -> dict[str, o
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return {"code": 1, "stdout": "", "stderr": f"gbridge: bridge did not answer in {CLI_TIMEOUT_S}s\n"}
+        stderr = f"gbridge: bridge did not answer in {CLI_TIMEOUT_S}s\n"
+        return {"code": 1, "stdout": "", "stderr": stderr, "timed_out": True}
     stderr = re.sub(r"^bridge: ", "gbridge: ", done.stderr, flags=re.MULTILINE)
+    if written_at is not None and done.returncode == 2:
+        # The worker that wrote it may be idle for good, so this is where its refusal and text are read.
+        log_error("worker api", f"{record.worker}'s saved message was refused: {shlex.join(argv)}\n{stderr}")
     return {
         "code": done.returncode,
         "stdout": convert_bridge_commands_to_gbridge(done.stdout),
@@ -266,12 +277,14 @@ _cli_runs: dict[tuple[str, str], tuple[threading.Event, dict[str, object], float
 _cli_runs_lock = threading.Lock()
 
 
-def run_host_cli_once(record: HostWorker, argv: list[str], stdin: str, request_id: str) -> dict[str, object]:
+def run_host_cli_once(
+    record: HostWorker, argv: list[str], stdin: str, request_id: str, written_at: float | None = None
+) -> dict[str, object]:
     """gbridge sends a call that timed out again with its id; one that had arrived gets the first run's answer.
 
     Kept in memory: a repeat across a restart of serve runs twice."""
     if not request_id:
-        return run_host_cli(record, argv, stdin)
+        return run_host_cli(record, argv, stdin, written_at)
     key = (record.worker, request_id)
     now = time.monotonic()
     with _cli_runs_lock:
@@ -284,13 +297,17 @@ def run_host_cli_once(record: HostWorker, argv: list[str], stdin: str, request_i
     done, answer, _ = run
     if first:
         try:
-            answer.update(run_host_cli(record, argv, stdin))
+            answer.update(run_host_cli(record, argv, stdin, written_at))
         finally:
             if not answer:
                 # It failed before it had an answer; gbridge gets a 500 and its retry runs it again.
                 with _cli_runs_lock:
                     _cli_runs.pop(key, None)
             done.set()
+        # A command that failed left nothing behind, so its id may run again; one that timed out may have.
+        if answer.get("code") == 1 and not answer.get("timed_out"):
+            with _cli_runs_lock:
+                _cli_runs.pop(key, None)
     else:
         done.wait(CLI_TIMEOUT_S + 10)
     if not answer:
@@ -336,7 +353,10 @@ class WorkerApiHandler(BaseHTTPRequestHandler):
                     self._json(400, {"stderr": "expected {argv: [string], stdin: string, id?: string}"})
                     return
                 args = [str(a) for a in cast(list[Any], argv)]
-                self._json(200, run_host_cli_once(record, args, stdin, request_id))
+                written_at = data.get("written_at")
+                if not isinstance(written_at, int | float):
+                    written_at = None
+                self._json(200, run_host_cli_once(record, args, stdin, request_id, written_at))
             else:
                 self._json(404, {"stderr": "not found"})
         except Exception:
