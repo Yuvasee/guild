@@ -18,6 +18,7 @@ from bridge.review_queue import (
     WAITING_FOR_YOU,
     WAITING_LONG_DAYS,
     map_db_to_reviews,
+    map_row_to_posted_ms,
 )
 
 SHOWN_KEY = "waiting-line:"
@@ -48,7 +49,8 @@ def list_long_waiting_prs(conn: sqlite3.Connection, config: Config, now: int) ->
         if is_published:
             is_mergeable = is_approved(row) and row["merge_state"] == "CLEAN"
             waits_on = "approved, not merged" if is_mergeable else "published, not merged"
-            since = int(row["reviewed_at"] or row["post_at"] or row["first_seen_at"])
+            # A post someone else made is recorded when found; its link carries when it went out.
+            since = int(row["reviewed_at"] or map_row_to_posted_ms(row) or row["post_at"] or row["first_seen_at"])
         elif pr["group"] == WAITING_FOR_YOU:
             waits_on = f"waits for {config.owner_name}"
             since = _find_waiting_since(conn, pr)

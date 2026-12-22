@@ -128,3 +128,13 @@ def test_a_published_pr_with_the_owners_comments_open_is_left_out(
         conn.execute("UPDATE review_comments SET ref = 'pr:Org/app#8', verdict = ?", (HIS,))
 
     assert run_day(conn, capsys, NOW) == []
+
+
+def test_a_post_found_late_counts_from_the_time_in_its_link(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    conn = connect(tmp_path / "t.db")
+    add_pr(conn, 9, 30)
+    link = f"https://x.slack.com/archives/C1/p{(NOW - 20 * DAY) // 1000}000000"
+    with transaction(conn):
+        conn.execute("UPDATE review_prs SET post_state = 'external', post_link = ?, post_at = ?", (link, NOW))
+
+    assert run_day(conn, capsys, NOW) == [line(9, 20, "published, not merged")]
