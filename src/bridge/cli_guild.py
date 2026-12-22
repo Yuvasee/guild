@@ -184,6 +184,7 @@ from bridge.review_post import (
     reopen_unsent_post,
 )
 from bridge.review_queue import map_db_to_reviews, map_row_to_reviews_gap
+from bridge.review_waiting import record_waiting_line
 from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc, warn_lost_fixes
 from bridge.sandbox_card import find_dead_sandbox_claims
 from bridge.start_context import CONSTITUTION_PATH
@@ -796,6 +797,10 @@ def cmd_day(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) 
     print(convert_loads_to_team_line(loads))
     for load in loads:
         print(convert_load_to_day_line(load))
+    with transaction(conn):
+        waiting_line = record_waiting_line(conn, config, now_ms())
+    if waiting_line:
+        print(waiting_line)
     if config.codex_usage_homes:
         homes = [Path(home).expanduser() for home in config.codex_usage_homes]
         print(convert_usage_to_day_line(read_codex_usage(homes), now_ms()))

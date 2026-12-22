@@ -1,0 +1,79 @@
+import argparse
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import pytest
+from test_reviews import CONFIG, comment, make_pr, store
+
+from bridge.cli_guild import cmd_day
+from bridge.db import connect, transaction
+from bridge.review_classify import HIS
+from bridge.reviews import store_open_prs
+
+NOW = int(datetime.fromisoformat("2026-11-23T09:00:00+00:00").timestamp() * 1000)
+DAY = 86_400_000
+
+
+def add_pr(conn: Any, number: int, days_ago: int, **changes: Any) -> None:
+    values: dict[str, Any] = {
+        "ref": f"pr:Org/app#{number}",
+        "number": number,
+        "title": f"Change {number}",
+        "url": f"https://github.com/Org/app/pull/{number}",
+        "head": f"dev/{number}",
+        "head_oid": f"a{number}",
+    }
+    pr = make_pr(**{**values, **changes})
+    with transaction(conn):
+        store_open_prs(conn, [pr], NOW - days_ago * DAY)
+
+
+def run_day(conn: Any, capsys: pytest.CaptureFixture[str], now: int) -> list[str]:
+    with (
+        mock.patch("bridge.cli_guild.now_ms", return_value=now),
+        mock.patch("bridge.cli_guild.read_tree", return_value=None),
+        mock.patch("bridge.cli_guild.assess_leads", return_value=[]),
+    ):
+        assert cmd_day(argparse.Namespace(), conn, CONFIG) == 0
+    return [line for line in capsys.readouterr().out.splitlines() if line.startswith("Longest waiting")]
+
+
+def line(number: int, days: int) -> str:
+    return (
+        f'Longest waiting for {CONFIG.owner_name}: app#{number} "Change {number}", {days} days: '
+        f"https://github.com/Org/app/pull/{number}"
+    )
+
+
+def test_the_day_report_names_the_longest_waiting_pr_and_rotates(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = connect(tmp_path / "t.db")
+    add_pr(conn, 1, 30, draft=True)
+    add_pr(conn, 2, 25, title="Do not merge: spike")
+    add_pr(conn, 3, 20)
+    add_pr(conn, 4, 10)
+    add_pr(conn, 5, 7)
+
+    assert run_day(conn, capsys, NOW) == [line(3, 20)]
+    assert run_day(conn, capsys, NOW + 3_600_000) == [line(3, 20)], "a second run that day keeps it"
+    assert run_day(conn, capsys, NOW + DAY) == [line(4, 11)], "the oldest was shown; the next one that is due"
+    assert run_day(conn, capsys, NOW + 2 * DAY) == [line(5, 9)]
+    assert run_day(conn, capsys, NOW + 3 * DAY) == []
+    assert run_day(conn, capsys, NOW + 7 * DAY) == [line(3, 27)]
+
+
+def test_a_pr_back_after_the_owners_comments_counts_from_the_fix(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conn = connect(tmp_path / "t.db")
+    add_pr(conn, 7, 30, commits=(("a7", NOW - 30 * DAY),))
+    store(conn, comment(at=NOW - 20 * DAY))
+    with transaction(conn):
+        conn.execute("UPDATE review_comments SET verdict = ?", (HIS,))
+    assert run_day(conn, capsys, NOW) == [], "his comments are open: it waits on its owner, not on him"
+
+    add_pr(conn, 7, 0, commits=(("a7", NOW - 30 * DAY), ("b7", NOW - 9 * DAY)))
+    assert run_day(conn, capsys, NOW) == [line(7, 9)]
