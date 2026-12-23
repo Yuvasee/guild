@@ -83,7 +83,6 @@ NOTHING_FOR_ME = "nothing for me"
 NOW, DECIDE, CORRECTION, RESULT, FYI = "now", "decide", "correction", "result", "fyi"
 """The message types the dashboard shows, by what the owner has to do: act now, answer, re-read, read, nothing."""
 _SECTION_LABELS = rf"What|Why now|{PICK_LABEL}|Cost|Cost of [\w' -]{{1,40}}|[A-Z][\w'-]*(?: [\w'-]+){{0,2}} cost"
-_ROLLUP_ORDER = ("stuck", "working", "waiting", "unknown", "rest")
 
 
 @dataclass(frozen=True)
@@ -324,16 +323,13 @@ def map_host_worker_to_state(tab: dict[str, object], host: str, evidence: Eviden
 
 
 def map_states_to_rollup(own: dict[str, object], workers: list[dict[str, object]]) -> dict[str, object]:
-    """A lead whose turn ended with workers running is working: the row must say what its team is doing."""
-    states = [str(own["state"]), *[str(w["state"]) for w in workers]]
-    top = next(state for state in _ROLLUP_ORDER if state in states)
-    if top == own["state"]:
+    """A lead whose turn ended with workers running is working: the row must say what its team is doing. Any other
+    state of a worker, such as a dialog open in its tab, shows on that worker only."""
+    working = [w for w in workers if w["state"] == "working"]
+    if own["state"] in ("stuck", "working") or not working:
         return dict(own)
-    matching = [w for w in workers if w["state"] == top]
-    if top == "waiting":
-        return {"state": top, "why": matching[0]["why"]}
-    names = ", ".join(str(w["task"]) for w in matching[:2]) + (f" +{len(matching) - 2}" if len(matching) > 2 else "")
-    return {"state": top, "why": f"{names}: {matching[0]['why']}"}
+    names = ", ".join(str(w["task"]) for w in working[:2]) + (f" +{len(working) - 2}" if len(working) > 2 else "")
+    return {"state": "working", "why": f"{names}: {working[0]['why']}"}
 
 
 def _gather_evidence(

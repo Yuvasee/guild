@@ -334,8 +334,8 @@ def tell_merged(
     text = (
         f"{row['url']} ({row['title']}) is merged as {commit[:7] or 'a commit bridge could not read'}: bridge merged "
         f"it under {config.owner_name}'s standing rule{cited}, as a colleague approved it, CI is green, "
-        f"{config.review_bot_name} cleared its head and no PR it names is open. Merged is not deployed: moving its "
-        "issue, any backport and the deploy follow-ups are yours."
+        f"{config.review_bot_name} cleared its head and no PR it declares as a prerequisite is open. Merged is not "
+        "deployed: moving its issue, any backport and the deploy follow-ups are yours."
     )
     return tell_owner_or_assistant(conn, config, row, text, now)
 

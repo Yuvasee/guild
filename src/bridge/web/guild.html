@@ -2463,15 +2463,6 @@ function renderSubscriptions() {
   tokens.append(table);
 }
 
-function stuckList() {
-  const stuck = [];
-  for (const lead of state.leads) {
-    if (lead.state === "stuck" && !lead.workers.some((worker) => worker.state === "stuck")) stuck.push(lead.display_name);
-    for (const worker of lead.workers) if (worker.state === "stuck") stuck.push(lead.display_name + " / " + worker.task);
-  }
-  return stuck;
-}
-
 // No verdict line: what needs the owner and what is stuck show where they live. The top says only what the page itself
 // cannot be trusted with, and the tab icon and title keep the counts.
 function renderVerdict() {
@@ -2496,7 +2487,7 @@ function renderVerdict() {
   }
   warn.hidden = true;
   const needs = state.needs.filter(isWaitingOnYou).length;
-  const stuck = stuckList();
+  const stuck = state.leads.filter((lead) => lead.state === "stuck").map((lead) => lead.display_name);
   const unknown = unknownList();
   const parts = [];
   if (statusNote) parts.push(statusNote);
@@ -2534,9 +2525,8 @@ function preciseTime(ms) {
 function unknownList() {
   const unknown = [];
   for (const lead of state.leads) {
-    const workers = lead.workers.filter((worker) => worker.state === "unknown");
-    if (lead.state === "unknown" && !workers.length) unknown.push(lead.display_name + ": " + lead.why);
-    for (const worker of workers) unknown.push(lead.display_name + " / " + worker.task + ": " + worker.why);
+    if (lead.state === "unknown") unknown.push(lead.display_name + ": " + lead.why);
+    for (const worker of lead.workers) if (worker.state === "unknown") unknown.push(lead.display_name + " / " + worker.task + ": " + worker.why);
   }
   return unknown;
 }

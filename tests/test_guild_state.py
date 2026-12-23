@@ -78,14 +78,18 @@ def test_state_comes_from_what_is_really_running(changes: dict[str, object], sta
     assert map_evidence_to_state(evidence(**changes))["state"] == state
 
 
-def test_rollup_lifts_a_lead_at_rest_to_what_its_workers_do() -> None:
+def test_only_working_workers_change_what_a_lead_shows() -> None:
     rest: dict[str, object] = {"state": "rest", "why": "turn ended"}
     working: dict[str, object] = {"task": "Load", "state": "working", "why": "running x"}
     stuck: dict[str, object] = {"task": "Build", "state": "stuck", "why": "a dialog"}
 
     assert map_states_to_rollup(rest, [])["state"] == "rest"
     assert map_states_to_rollup(rest, [working]) == {"state": "working", "why": "Load: running x"}
-    assert map_states_to_rollup(rest, [working, stuck])["state"] == "stuck"
+    assert map_states_to_rollup(rest, [stuck]) == rest, "a worker's open dialog shows on that worker only"
+    assert map_states_to_rollup(rest, [{**stuck, "state": "waiting"}]) == rest
+    assert map_states_to_rollup(rest, [stuck, working])["why"] == "Load: running x"
+    down: dict[str, object] = {"state": "stuck", "why": "no live session"}
+    assert map_states_to_rollup(down, [working]) == down
     waits = map_states_to_rollup({"state": "waiting", "why": "waiting for you"}, [working])
     assert waits["state"] == "working"
 

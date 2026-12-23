@@ -237,11 +237,20 @@ def test_the_body_is_read_again_right_before_merging_and_each_pr_it_merges_after
     assert states.call_args.args[0] == ["Org/lib#3"]
 
 
-def test_a_pr_the_body_only_names_is_no_wait_right_before_merging(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Goes with Org/lib#3.",
+        "Chart side of Org/lib#3. **Release this before the application image that contains #3.**",
+    ],
+)
+def test_a_pr_the_body_only_names_is_no_wait_and_the_notice_claims_nothing_about_it(tmp_path: Path, body: str) -> None:
     conn = setup(tmp_path)
     with mock.patch("bridge.auto_merge.fetch_pr_states") as states:
-        assert len(run(conn, live=replace(LIVE, body="Goes with Org/lib#3.")).merges) == 1
+        assert len(run(conn, live=replace(LIVE, body=body)).merges) == 1
     states.assert_not_called()
+    told = str(conn.execute("SELECT body FROM messages").fetchone()[0])
+    assert "no PR it declares as a prerequisite is open" in told and "names" not in told
 
 
 def test_a_merge_precondition_written_since_the_poll_stops_the_merge_and_editing_it_out_lets_it_go(

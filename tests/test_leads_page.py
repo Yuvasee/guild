@@ -47,6 +47,7 @@ globalThis.setInterval = () => 0;
 globalThis.setTimeout = () => 0;
 globalThis.requestAnimationFrame = () => 0;
 globalThis.CSS = { escape: (s) => s };
+globalThis.getComputedStyle = () => ({ getPropertyValue: () => "red" });
 Date.now = () => 1_800_000_000_000;
 const text = (node) => (node.text || "") + (node.textContent || "") + (node.children || []).map(text).join("");
 const all = (node, cls) => [...(node.classList && node.classList.contains(cls) ? [node] : []),
@@ -79,7 +80,26 @@ eq(all(ottar, "worker").map((line) => text(all(line, "task")[0])).join(), "Glaze
 eq(text(all(pella, "word")[0]), "stuck");
 eq(text(all(pella, "quiet")[0]), "No assignments");
 
-const fold = all(ottar, "work")[0];
+// A dialog open in a worker's tab shows on that worker; neither the bar nor the tab's title says stuck for it.
+lastUpdate = Date.now();
+state.needs = [];
+const dialog = { ...worker("Glaze tests", null), state: "stuck", why: "a dialog has been open in its tab for 6 min" };
+const resting = { ...leads(null)[0], state: "rest", why: "turn ended", workers: [dialog] };
+state.leads = [resting];
+renderLeads();
+renderVerdict();
+eq(text(nodes["nav-leads"]), "Leads");
+eq(document.title, "Guild");
+eq(all(list.children[0], "dot").map((mark) => mark.className.includes("stuck")).join(), "false,true");
+state.leads = [resting, leads(null)[1]];
+renderLeads();
+renderVerdict();
+eq(text(nodes["nav-leads"]), "Leads · 1 stuck");
+eq(document.title, "stuck · Guild");
+state.leads = leads("firing the second kiln");
+renderLeads();
+
+const fold = all(list.children[0], "work")[0];
 eq(fold.tag, "details");
 eq(fold.open, false);
 eq(text(fold.children[0]), "3 assignments");
