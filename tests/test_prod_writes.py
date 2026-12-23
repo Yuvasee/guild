@@ -14,7 +14,7 @@ from test_leads import Team
 from bridge import hooks
 from bridge.board import MessageStateError, Party, Recipient, send_message
 from bridge.config import Config, map_toml_to_config
-from bridge.db import connect, transaction
+from bridge.db import connect, map_ms_to_local_time, transaction
 from bridge.feed import (
     COMMAND_OPTIONS,
     TO_ASSISTANT,
@@ -157,6 +157,16 @@ def _decide(conn: sqlite3.Connection, command: str, session: str = "conv-aide") 
     return json.loads(output)["hookSpecificOutput"]["permissionDecision"] if output else "allow"
 
 
+def _read_refusal(conn: sqlite3.Connection, command: str) -> str:
+    payload: dict[str, object] = {
+        "session_id": "conv-aide",
+        "cwd": "/w",
+        "tool_name": "Bash",
+        "tool_input": {"command": command},
+    }
+    return json.loads(handle_pre_tool_use(conn, payload, PROD))["hookSpecificOutput"]["permissionDecisionReason"]
+
+
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     now = [10_000]
@@ -178,6 +188,30 @@ def test_an_approved_command_runs_once_only_in_the_posting_session_and_only_with
     assert _decide(conn, DEPLOY.replace("shop", "billing")) == "deny"
     assert _decide(conn, "  " + DEPLOY.replace(" -n", "   -n")) == "allow"
     assert _decide(conn, DEPLOY) == "deny", "a second run"
+
+
+def test_a_session_that_did_not_ask_is_told_whose_the_approval_is_and_until_when(
+    tmp_path: Path, clock: list[int]
+) -> None:
+    """The assistant carded a lead's command and ran it itself twice: the refusal only repeated the general rule."""
+    conn = connect(tmp_path / "b.db")
+    item = _post(conn)
+    conn.execute("UPDATE user_items SET command_conversation = 'conv-lead' WHERE id = ?", (item,))
+    conn.execute("INSERT INTO surfaces (surface, handle, updated_at) VALUES ('PANE-L', 'lead', 1)")
+    conn.execute(
+        "INSERT INTO instances (instance_id, pid, proc_start_ms, surface, conversation_id, first_seen_at, "
+        "last_observed_at) VALUES ('1@1', 1, 1, 'PANE-L', 'conv-lead', 1, 1)"
+    )
+    assert "approved this command" not in _read_refusal(conn, DEPLOY), "not answered yet"
+    with transaction(conn):
+        reply_on_card(conn, item, "Run it", "sam", clock[0])
+
+    told = _read_refusal(conn, DEPLOY)
+    assert "only for the session that asked for it: lead." in told
+    assert map_ms_to_local_time(clock[0] + WAIVER_MS, "%H:%M:%S") in told
+    assert "approved this command" not in _read_refusal(conn, DEPLOY + " --wait")
+    assert _decide(conn, DEPLOY, session="conv-lead") == "allow", "the refused try left the approval"
+    assert "approved this command" not in _read_refusal(conn, DEPLOY), "it is used up"
 
 
 def test_an_approved_command_another_rule_refuses_is_told_that_rule_and_cannot_be_carded(

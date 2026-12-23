@@ -73,12 +73,20 @@ from bridge.compaction import (
     take_phase,
 )
 from bridge.config import Config, db_path, load_config, state_dir
-from bridge.db import HOOK_BUSY_TIMEOUT_MS, HOOK_RETRY_BUSY_TIMEOUT_MS, connect, now_ms, transaction
+from bridge.db import (
+    HOOK_BUSY_TIMEOUT_MS,
+    HOOK_RETRY_BUSY_TIMEOUT_MS,
+    connect,
+    map_ms_to_local_time,
+    now_ms,
+    transaction,
+)
 from bridge.entry import import_modules
 from bridge.errlog import log_error, log_slow
 from bridge.feed import (
     find_command_waiver,
     find_cut_user_parts,
+    find_waiver_asker,
     is_typed_user_message,
     release_dead_typing_claims,
     resolve_tab,
@@ -798,6 +806,10 @@ _PROD_VERB = (
 _PROD_CARD = (
     "For anything else, send {assistant} the exact command for a card: once {owner} approves the card, the session "
     "that asked for it may run the same command once, within 15 minutes."
+)
+_APPROVED_FOR_ANOTHER = (
+    "bridge: {owner_at_start} approved this command, but only for the session that asked for it: {asker}. Tell it to "
+    "run the command itself, once, exactly as on the card, before {until}. This try did not use the approval up."
 )
 _PROD_OWNER_RUNS = "{owner_at_start} runs anything else there themselves: no card can approve it."
 _PROD_WRITABLE = (
@@ -2249,6 +2261,17 @@ def _is_worker(
     )
 
 
+def _find_approval_of_another(conn: sqlite3.Connection, config: Config, command: str) -> str | None:
+    if (found := find_waiver_asker(conn, command, now_ms())) is None:
+        return None
+    asker, expires_at = found
+    return _APPROVED_FOR_ANOTHER.format(
+        owner_at_start=config.owner_name_at_start,
+        asker=_find_handle(conn, asker) or f"conversation {asker[:8]}",
+        until=map_ms_to_local_time(expires_at, "%H:%M:%S"),
+    )
+
+
 def find_text_denial(
     conn: sqlite3.Connection | None,
     payload: dict[str, object],
@@ -2361,8 +2384,10 @@ def _check_pre_tool_use(
         if other_rule := find_rule_refusal(command, unprotected):
             # An approval lifts only the production rule: say which other one still holds.
             return _deny(other_rule)
-        if config.autonomy_for("prod_writes") == "never" or not find_command_waiver(conn, command, session, now_ms()):
+        if config.autonomy_for("prod_writes") == "never":
             return _deny(rule)
+        if not find_command_waiver(conn, command, session, now_ms()):
+            return _deny(_find_approval_of_another(conn, config, command) or rule)
         # Waived: every other check still runs, and the waiver is spent only if none refuses.
         decision = _check_pre_tool_use(conn, payload, unprotected, host_checkout, env)
         if _is_denial(decision) or not take_command_waiver(conn, command, session, now_ms()):

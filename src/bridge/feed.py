@@ -369,6 +369,20 @@ def find_command_waiver(conn: sqlite3.Connection, command: str, conversation_id:
     return conn.execute(_WAIVER_SQL, params).fetchone() is not None
 
 
+def find_waiver_asker(conn: sqlite3.Connection, command: str, at_ms: int) -> tuple[str, int] | None:
+    """The conversation an unused waiver for this exact command belongs to, and when it expires."""
+    row = conn.execute(
+        """
+        SELECT command_conversation, answered_at FROM user_items
+        WHERE command = ? AND command_run_at IS NULL AND answered_by IS NULL AND answered_at > ? AND answer = ?
+            AND command_conversation IS NOT NULL
+        ORDER BY answered_at DESC LIMIT 1
+        """,
+        (convert_command_to_waiver_text(command), at_ms - WAIVER_MS, COMMAND_OPTIONS[0]),
+    ).fetchone()
+    return (str(row[0]), int(row[1]) + WAIVER_MS) if row else None
+
+
 def take_command_waiver(conn: sqlite3.Connection, command: str, conversation_id: str, at_ms: int) -> bool:
     """Spends that waiver in one statement, so two runs cannot both spend it."""
     params = (at_ms, convert_command_to_waiver_text(command), at_ms - WAIVER_MS, COMMAND_OPTIONS[0], conversation_id)
