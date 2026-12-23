@@ -211,7 +211,8 @@ class Config:
     merge, close or 🤖 (the agent prefix), to refuse one that does it: the guard reads only the command's own text."""
     assistant_result_block: bool = False
     """The assistant's turn that ends with a link or a PR/issue key and posted nothing to the feed is blocked once, to
-    post a result or to `bridge post skip` it; a skip does not end a reply to the owner of more than three lines.
+    post a result or to `bridge post skip` it. Its turn that ends with more than three lines, whatever started the
+    turn, is blocked until it posts, and a skip does not end it.
     Off, it gets a hint at its next prompt."""
     answers_to_you: bool = False
     """The dashboard's Answers shows the assistant's answers to the owner (on an ask of theirs, or in a thread they

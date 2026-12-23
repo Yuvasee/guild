@@ -1111,6 +1111,10 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE review_prs ADD COLUMN created_at TEXT;
     """,
+    # When the running turn that no message of the owner started began; the turn's end clears it.
+    """
+    ALTER TABLE conversations ADD COLUMN mail_turn_at INTEGER;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

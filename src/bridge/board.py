@@ -464,6 +464,14 @@ def record_owner_message(conn: sqlite3.Connection, conversation_id: str, at_ms: 
     )
 
 
+def record_mail_turn(conn: sqlite3.Connection, conversation_id: str, at_ms: int) -> None:
+    """Mail that comes in the middle of a turn keeps the turn's start, so a post made before it still counts."""
+    conn.execute(
+        "UPDATE conversations SET mail_turn_at = coalesce(mail_turn_at, ?) WHERE conversation_id = ?",
+        (at_ms, conversation_id),
+    )
+
+
 def merge_user_messages(*groups: tuple[tuple[int, tuple[Part, ...]], ...]) -> list[Part]:
     """The parts of the user's messages, oldest message first."""
     return [part for _, parts in sorted((m for group in groups for m in group), key=lambda m: m[0]) for part in parts]

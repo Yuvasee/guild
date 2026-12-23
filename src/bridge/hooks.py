@@ -28,6 +28,7 @@ from bridge.board import (
     mark_user_parts_shown,
     merge_user_messages,
     next_hint_epoch,
+    record_mail_turn,
     record_owner_message,
     retarget_open_messages,
     send_message,
@@ -2721,6 +2722,8 @@ def handle_hook(
             # dashboard message bridge typed in.
             if is_typed_user_message(conn, conversation_id, text or ""):
                 record_owner_message(conn, conversation_id, at_ms)
+            else:
+                record_mail_turn(conn, conversation_id, at_ms)
             if observed.current:
                 record_activity(conn, instance_id, "active", event_ns)
             if (text or "").lstrip().startswith(TASK_NOTIFICATION):
@@ -3046,41 +3049,51 @@ def take_answers_reminder(
     reply: str,
     blocked_already: bool,
 ) -> tuple[str | None, bool]:
-    """What the assistant's turn that answered the owner's own message and posted nothing to the feed is told, and
-    whether that stops the turn from ending. A reply with a link: with `assistant_result_block` once, else a line at
-    its next prompt or tool call. A skipped reply over SKIP_REPLY_MAX_LINES: every time, until a post. The message's
-    mark stays until the turn ends for good, so the said-once rule holds."""
+    """What the assistant's turn that posted nothing to the feed is told, and whether that stops the turn from ending.
+    With `assistant_result_block`, a reply over SKIP_REPLY_MAX_LINES, whatever started the turn: every time, until a
+    post. A shorter reply with a link to the owner's own message: with that key once, else a line at its next prompt or
+    tool call. The turn's marks stay until it ends for good, so the said-once rule holds."""
     row = conn.execute(
-        "SELECT owner_prompt_at, owner_reply_lines FROM conversations WHERE conversation_id = ?", (conversation_id,)
+        "SELECT owner_prompt_at, mail_turn_at, owner_reply_lines FROM conversations WHERE conversation_id = ?",
+        (conversation_id,),
     ).fetchone()
-    if row is None or row["owner_prompt_at"] is None:
+    if row is None or (row["owner_prompt_at"] is None and row["mail_turn_at"] is None):
         return None, False
-    asked_at = int(row["owner_prompt_at"])
+    answers_owner = row["owner_prompt_at"] is not None
+    started_at = int(row["owner_prompt_at"] if answers_owner else row["mail_turn_at"])
     # The longest reply counts: after a block, the last message is only what followed the answer.
     reply_lines = max(int(row["owner_reply_lines"] or 0), sum(1 for line in reply.splitlines() if line.strip()))
     mentions_result = _RESULT_LINK_RE.search(reply) or (config.assistant_result_block and _RESULT_KEY_RE.search(reply))
-    unanswered = skip_refused = False
+    unanswered = unposted = False
     if (
         is_assistant_surface(conn, config, surface)
         and not conn.execute(
             "SELECT 1 FROM user_items WHERE from_conversation = ? AND created_at >= ? LIMIT 1",
-            (conversation_id, asked_at),
+            (conversation_id, started_at),
         ).fetchone()
     ):
         skipped = conn.execute(
-            "SELECT 1 FROM result_skips WHERE conversation_id = ? AND at >= ? LIMIT 1", (conversation_id, asked_at)
+            "SELECT 1 FROM result_skips WHERE conversation_id = ? AND at >= ? LIMIT 1", (conversation_id, started_at)
         ).fetchone()
-        skip_refused = bool(skipped) and config.assistant_result_block and reply_lines > SKIP_REPLY_MAX_LINES
-        unanswered = bool(mentions_result) and not skipped
-    blocks = skip_refused or (unanswered and config.assistant_result_block and not blocked_already)
-    conn.execute(
-        "UPDATE conversations SET owner_prompt_at = ?, owner_reply_lines = ? WHERE conversation_id = ?",
-        (asked_at if blocks else None, reply_lines, conversation_id),
-    )
-    if skip_refused:
+        unposted = config.assistant_result_block and reply_lines > SKIP_REPLY_MAX_LINES
+        unanswered = answers_owner and bool(mentions_result) and not skipped
+    blocks = unposted or (unanswered and config.assistant_result_block and not blocked_already)
+    if blocks:
+        conn.execute(
+            "UPDATE conversations SET owner_reply_lines = ? WHERE conversation_id = ?", (reply_lines, conversation_id)
+        )
+    else:
+        conn.execute(
+            "UPDATE conversations SET owner_prompt_at = NULL, mail_turn_at = NULL, owner_reply_lines = 0 "
+            "WHERE conversation_id = ?",
+            (conversation_id,),
+        )
+    if unposted:
+        kind = "" if not config.answers_to_you else " --ask N" if answers_owner else " (--ask N | --fyi)"
         return (
-            f"[bridge] A reply of more than {SKIP_REPLY_MAX_LINES} lines to {config.owner_name} cannot end with "
-            "`bridge post skip`: `bridge post done '<title>' --body - [--link URL]` puts it in their Answers.",
+            f"[bridge] A reply of more than {SKIP_REPLY_MAX_LINES} lines needs a post in the same turn, whatever "
+            f"started the turn, and cannot end with `bridge post skip`: `bridge post done '<title>' --body - "
+            f"[--link URL]{kind}` puts it in {config.owner_name}'s Answers.",
             True,
         )
     if not unanswered or (config.assistant_result_block and blocked_already):

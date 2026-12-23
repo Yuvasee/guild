@@ -293,9 +293,8 @@ def test_a_reply_of_more_than_three_lines_cannot_end_with_skip_a_short_one_can(
     assert stop("Posted.", again=True) == ""
 
     team.prompt(team.b, "conv-b", "and the key one?")
-    assert "block" in stop(long_reply + "\nXYZ-12")
-    skip()
-    assert "cannot end with" in stop("Skipped.", again=True), "the answer's length counts, not the last line's"
+    assert "cannot end with" in stop(long_reply)
+    assert "cannot end with" in stop("Shorter.", again=True), "the answer's length counts, not the last line's"
     bridge_env.cli("post", "done", "The key one", pid=team.b)
     assert stop("Posted.", again=True) == ""
 
@@ -303,9 +302,45 @@ def test_a_reply_of_more_than_three_lines_cannot_end_with_skip_a_short_one_can(
     skip()
     assert stop("yes\nit is") == ""
 
-    team.prompt(team.b, "conv-b", "[bridge] Peer message from somebody: status?")
-    skip()
-    assert stop(long_reply) == "", "not the owner's turn"
+
+def test_a_long_reply_in_a_turn_mail_started_needs_a_post_too(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    """News from the leads came as mail, and the assistant's long replies about it stayed in the chat only."""
+    team = Team(bridge_env, spawn_process)
+    write_assistant(bridge_env, "old-b")
+    config = bridge_env.root / "config.toml"
+    config.write_text(config.read_text() + "assistant_result_block = true\nanswers_to_you = true\n")
+    long_reply = "one\ntwo\n\nthree\nfour"
+    mail = "<task-notification>\n<summary>bridge mail</summary>\n</task-notification>"
+
+    def stop(reply: str, again: bool = False) -> str:
+        return _stop_output(bridge_env, team.b, "PANE-B", "conv-b", reply, again)
+
+    def post(*more: str) -> None:
+        posted = bridge_env.cli("post", "done", "News", "--body", "v", *more, pid=team.b)
+        assert posted.returncode == 0, posted.stderr
+
+    team.prompt(team.b, "conv-b", mail)
+    for reply, again in ((long_reply, False), ("Shorter.", True)):
+        refused = json.loads(stop(reply, again))
+        assert refused["decision"] == "block" and "needs a post in the same turn" in refused["reason"]
+    post("--fyi")
+    assert stop("Posted.", again=True) == ""
+
+    team.prompt(team.b, "conv-b", mail)
+    assert stop("one\ntwo\nsee https://x.example/r/1 and XYZ-12") == "", "three lines about mail stay in the chat"
+
+    team.prompt(team.b, "conv-b", mail)
+    post("--fyi")
+    team.prompt(team.b, "conv-b", mail)
+    assert stop(long_reply) == "", "more mail during the turn: the post before it counts"
+
+    team.prompt(team.b, "conv-b", mail)
+    assert "block" in stop(long_reply), "the last turn's post does not count"
+
+    team.prompt(team.a, "conv-a", mail)
+    assert _stop_output(bridge_env, team.a, "PANE-A", "conv-a", long_reply) == "", "only the assistant"
 
 
 def test_an_owners_dashboard_message_typed_or_given_by_a_hook_is_held_to_the_same_rule(
