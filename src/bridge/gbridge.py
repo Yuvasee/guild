@@ -1259,7 +1259,8 @@ def find_safety_stop_at(transcript_path: str) -> int | None:
         if data["type"] != "user" or data.get("refusalRetry") is not True:
             return None
         try:
-            return int(datetime.fromisoformat(str(data.get("timestamp"))).timestamp() * 1000)
+            # A host may run a Python before 3.11, whose fromisoformat takes no "Z".
+            return int(datetime.fromisoformat(str(data.get("timestamp")).replace("Z", "+00:00")).timestamp() * 1000)
         except ValueError:
             return None
     return None

@@ -963,7 +963,7 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN sandbox_warned_at INTEGER;
     ALTER TABLE review_prs ADD COLUMN sandbox_warned_for TEXT;
     """,
-    # The failure time of the newest cut serve's sweep told the assistant of: one notice per cut, across restarts.
+    # When the newest cut turn serve's sweep told of failed, or safety stop was told: one notice each, across restarts.
     """
     ALTER TABLE conversations ADD COLUMN cut_told_at INTEGER;
     """,

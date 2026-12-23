@@ -134,7 +134,7 @@ def take_safety_stop(
     lead = _find_lead_above(conn, config, conversation_id, surface)
     recipient = lead or _find_assistant(conn, config, conversation_id)
     if recipient is None:
-        add_user_item(conn, bridge, "action", body[:140], at_ms)
+        add_user_item(conn, bridge, "action", f"bridge: {name} {why}"[:140], at_ms)
         return []
     result = send_message(conn, bridge, [recipient], "info", body, at_ms)
     if lead is None:
