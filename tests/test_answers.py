@@ -332,12 +332,16 @@ def test_a_long_reply_in_a_turn_mail_started_needs_a_post_too(
     assert stop("one\ntwo\nsee https://x.example/r/1 and XYZ-12") == "", "three lines about mail stay in the chat"
 
     team.prompt(team.b, "conv-b", mail)
-    post("--fyi")
+    assert "block" in stop(long_reply), "the last turn's post does not count"
+
+    # The owner pressed Esc: no Stop ended that turn.
     team.prompt(team.b, "conv-b", mail)
-    assert stop(long_reply) == "", "more mail during the turn: the post before it counts"
+    assert stop("Noted.") == "", "an interrupted turn's long reply is not this turn's"
 
     team.prompt(team.b, "conv-b", mail)
-    assert "block" in stop(long_reply), "the last turn's post does not count"
+    post("--fyi")
+    team.prompt(team.b, "conv-b", mail)
+    assert "block" in stop(long_reply), "nor is an interrupted turn's post"
 
     team.prompt(team.a, "conv-a", mail)
     assert _stop_output(bridge_env, team.a, "PANE-A", "conv-a", long_reply) == "", "only the assistant"

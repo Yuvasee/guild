@@ -465,9 +465,9 @@ def record_owner_message(conn: sqlite3.Connection, conversation_id: str, at_ms: 
 
 
 def record_mail_turn(conn: sqlite3.Connection, conversation_id: str, at_ms: int) -> None:
-    """Mail that comes in the middle of a turn keeps the turn's start, so a post made before it still counts."""
+    """Overwrites what an interrupted turn, which no Stop ended, left behind."""
     conn.execute(
-        "UPDATE conversations SET mail_turn_at = coalesce(mail_turn_at, ?) WHERE conversation_id = ?",
+        "UPDATE conversations SET mail_turn_at = ?, owner_reply_lines = 0 WHERE conversation_id = ?",
         (at_ms, conversation_id),
     )
 
