@@ -658,12 +658,14 @@ def test_unknown_states_are_listed_with_their_reasons_for_the_header_hover(tmp_p
     const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
     const worker = (task, state, why) => ({ task, state, why });
     state.leads = [
-      { display_name: "Ottar", state: "unknown", why: "no session file for this process", workers: [] },
-      { display_name: "Pella", state: "unknown", why: "rolled up",
+      { display_name: "Ottar", state: "unknown", why: "no session file for this process",
+        workers: [worker("Loom", "unknown", "no process found for this tab")] },
+      { display_name: "Pella", state: "working", why: "Glaze: in a turn",
         workers: [worker("Kiln", "unknown", "agterm is not answering"), worker("Glaze", "working", "in a turn")] },
       { display_name: "Rune", state: "rest", why: "turn ended", workers: [] },
     ];
-    eq(unknownList().join("|"), "Ottar: no session file for this process|Pella / Kiln: agterm is not answering");
+    eq(unknownList().join("|"), "Ottar: no session file for this process|" +
+      "Ottar / Loom: no process found for this tab|Pella / Kiln: agterm is not answering");
     state.leads = [];
     eq(unknownList().length, 0);
     """
