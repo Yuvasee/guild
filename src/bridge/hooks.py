@@ -94,7 +94,7 @@ from bridge.feed import (
     spawn_typed_delivery,
     take_command_waiver,
 )
-from bridge.gbridge import hide_sandbox_logins
+from bridge.gbridge import find_safety_stop_at, hide_sandbox_logins
 from bridge.gh_quota import find_quota_refusal, is_quota_spending
 from bridge.gitinfo import GitInfo, read_git_info, read_repo_facts
 from bridge.guard import (
@@ -191,7 +191,7 @@ from bridge.start_context import (
     take_pending_start,
     write_pending_start,
 )
-from bridge.turncut import take_turn_cut
+from bridge.turncut import take_safety_stop, take_turn_cut
 
 # Loaded late to keep other hooks fast, but with load_main's wait: a guard check must not pass because a reinstall
 # hid a module for a moment.
@@ -2617,6 +2617,12 @@ def handle_hook(
         # Its files are on the host: no session file, git from the host, no transcript to read here.
         pid, proc_start, session_file, nested = caller.pid, caller.proc_start_ms, None, False
         git, surface_seen, transcript_path = caller.git, caller.surface, None
+    safety_stop_at: object = None
+    if event == "Notification":
+        if caller is not None:
+            safety_stop_at = payload.get("safety_stop_at")
+        elif transcript_path:
+            safety_stop_at = find_safety_stop_at(transcript_path)
     pr_repo = config.pr_repo_for(git.repo if git else None)
     # A subagent's hooks carry the parent's session and transcript, but its tool results never reach the main
     # context and nothing injected there reaches the main conversation: no context reading, mail or roles.
@@ -2788,6 +2794,8 @@ def handle_hook(
         elif event == "Notification":
             if observed.current:
                 set_attention(conn, instance_id, "permission", event_ns)
+                if conversation_id and isinstance(safety_stop_at, int):
+                    sent_mail = take_safety_stop(conn, config, conversation_id, surface, safety_stop_at, at_ms)
             # The next tool call must reach Python so the attention flag clears promptly.
             hint_due = 0
         elif event == "SessionEnd" and observed.current and _str(payload, "reason") not in _NON_TERMINAL_END_REASONS:

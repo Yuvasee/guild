@@ -23,6 +23,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, cast
@@ -32,6 +33,8 @@ COMMANDS = (
     "claims",
 )  # fmt: skip
 HOOK_TIMEOUT_S = 10
+# Above what Claude Code wrote after its retry line in the stops seen (51 kB).
+SAFETY_STOP_TAIL_MAX = 1024 * 1024
 CLI_TIMEOUT_S = 60
 TEXT_MAX_CHARS = 65_536
 # Only what the Mac's hook handler reads; a tool result can be megabytes and the tunnel is slow.
@@ -1235,12 +1238,43 @@ def run_hook(home: Path, event: str) -> None:
         sys.stdout.write(output)
 
 
+def find_safety_stop_at(transcript_path: str) -> int | None:
+    """When a safety classifier stopped the main thread's answer, if nothing was said since: only Claude Code's own
+    retry line sets refusalRetry, so a transcript that quotes its text does not count. Run by the Mac's hooks too."""
+    try:
+        with open(transcript_path, "rb") as f:
+            start = max(0, f.seek(0, os.SEEK_END) - SAFETY_STOP_TAIL_MAX)
+            f.seek(start)
+            lines = f.read().split(b"\n")
+    except OSError:
+        return None
+    for raw in reversed(lines[1:] if start else lines):
+        try:
+            entry: Any = json.loads(raw)
+        except ValueError:
+            continue
+        data = cast(dict[str, Any], entry) if isinstance(entry, dict) else {}
+        if data.get("type") not in ("user", "assistant") or data.get("isSidechain"):
+            continue
+        if data["type"] != "user" or data.get("refusalRetry") is not True:
+            return None
+        try:
+            return int(datetime.fromisoformat(str(data.get("timestamp"))).timestamp() * 1000)
+        except ValueError:
+            return None
+    return None
+
+
 def send_hook(home: Path, event: str, payload: dict[str, Any]) -> str:
     """The Mac's reply to the hook: its output, or "" when it has none."""
     trimmed = {k: v for k, v in payload.items() if k in HOOK_FIELDS}
     for key in ("prompt", "last_assistant_message"):
         if isinstance(trimmed.get(key), str):
             trimmed[key] = trimmed[key][:TEXT_MAX_CHARS]
+    transcript_path = payload.get("transcript_path")
+    # The Mac cannot read this host's transcripts, and a dialog is all that fires when the classifier stops a turn.
+    if event == "Notification" and isinstance(transcript_path, str):
+        trimmed["safety_stop_at"] = find_safety_stop_at(transcript_path)
     cwd = trimmed.get("cwd")
     git = read_git_info(cwd) if isinstance(cwd, str) else None
     body = {"event": event, "payload": trimmed, "git": git}

@@ -1,8 +1,10 @@
-"""A turn an API error cut short, as the Mac's sleep does: Claude Code then runs StopFailure instead of Stop, and the
-tab waits idle with nothing to start it again. bridge resumes a lead's or a worker's tab once per cut."""
+"""Turns that ended with nobody told. One an API error cut short, as the Mac's sleep does: Claude Code then runs
+StopFailure instead of Stop, and the tab waits idle; bridge resumes a lead's or a worker's tab once per cut. One a
+safety classifier stopped: the tab waits at a dialog, and bridge only tells the lead or the assistant."""
 
 import socket
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 from bridge.board import (
@@ -19,7 +21,7 @@ from bridge.config import Config
 from bridge.db import map_ms_to_local_time, transaction
 from bridge.errlog import log_error
 from bridge.feed import TO_ASSISTANT, TURN_CUT, convert_cut_to_resume_text, resolve_tab
-from bridge.leads import find_lead_conversations, is_conversation_locked, is_surface_locked
+from bridge.leads import find_lead_conversations, find_lead_of, is_conversation_locked, is_surface_locked
 from bridge.start_context import is_nested_tab
 
 SLEEP_TEXT = "went to sleep"
@@ -105,6 +107,58 @@ def take_turn_cut(
     return [(result.message_id, assistant)]
 
 
+def take_safety_stop(
+    conn: sqlite3.Connection, config: Config, conversation_id: str, surface: str | None, stopped_at: int, at_ms: int
+) -> list[tuple[int, Recipient]]:
+    """The notice to type, once per stop: a worker's to its lead, a lead's own to the assistant. Never a resume."""
+    leads = find_lead_conversations(conn)
+    if surface is None or not _is_lead_or_worker_tab(conn, config, conversation_id, surface, leads):
+        return []
+    told = conn.execute(
+        "SELECT cut_told_at FROM conversations WHERE conversation_id = ?", (conversation_id,)
+    ).fetchone()
+    tab = conn.execute("SELECT handle, agterm_session, tab_name FROM surfaces WHERE surface = ?", (surface,)).fetchone()
+    if tab is None or (told and (told["cut_told_at"] or 0) >= stopped_at):
+        return []
+    conn.execute("UPDATE conversations SET cut_told_at = ? WHERE conversation_id = ?", (stopped_at, conversation_id))
+    name = str(tab["handle"] or "a tab") + (f" ({tab['tab_name']})" if tab["tab_name"] else "")
+    stopped = datetime.fromtimestamp(stopped_at / 1000, UTC).strftime("%H:%MZ")
+    look = (
+        f" Look: agtermctl session text --target {tab['agterm_session']} --pane-id {surface}."
+        if tab["agterm_session"]
+        else ""
+    )
+    why = f"was stopped by a safety filter at {stopped} and waits at a switch-model question"
+    body = f"{name} {why}. Nothing was resumed.{look}"
+    bridge = Party(SYSTEM_CONVERSATION, "bridge")
+    lead = _find_lead_above(conn, config, conversation_id, surface)
+    recipient = lead or _find_assistant(conn, config, conversation_id)
+    if recipient is None:
+        add_user_item(conn, bridge, "action", body[:140], at_ms)
+        return []
+    result = send_message(conn, bridge, [recipient], "info", body, at_ms)
+    if lead is None:
+        conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (TO_ASSISTANT, result.message_id))
+    return [(result.message_id, recipient)]
+
+
+def _find_lead_above(conn: sqlite3.Connection, config: Config, conversation_id: str, surface: str) -> Recipient | None:
+    """A worker's lead; None for a lead's own tab."""
+    if conversation_id in find_lead_conversations(conn):
+        return None
+    lead_surface = find_lead_of(conn, surface)[1]
+    row = conn.execute("SELECT handle FROM surfaces WHERE surface = ?", (lead_surface,)).fetchone()
+    if row is None or not row["handle"]:
+        return None
+    try:
+        lead = resolve_handle(conn, str(row["handle"]))
+    except AddressError:
+        return None
+    if lead.conversation_id == conversation_id or is_conversation_locked(conn, config, lead.conversation_id):
+        return None
+    return lead
+
+
 def _send_resume(
     conn: sqlite3.Connection, conversation_id: str, handle: str, cause: str, cut_at: int, at_ms: int
 ) -> tuple[int, Recipient]:
@@ -182,7 +236,7 @@ def sweep_turn_cuts(
     found: list[tuple[str, str, str, TrailingFailure]] = []
     for row in rows:
         conversation_id, surface, path = str(row["conversation_id"]), str(row["surface"]), str(row["transcript_path"])
-        if not _is_resumable(conn, config, conversation_id, surface, leads):
+        if not _is_lead_or_worker_tab(conn, config, conversation_id, surface, leads):
             continue
         live.add(path)
         version = _stat_version(path)
@@ -240,7 +294,7 @@ def sweep_turn_cuts(
     return sent
 
 
-def _is_resumable(
+def _is_lead_or_worker_tab(
     conn: sqlite3.Connection, config: Config, conversation_id: str, surface: str, leads: set[str]
 ) -> bool:
     if is_conversation_locked(conn, config, conversation_id) or is_surface_locked(conn, config, surface):

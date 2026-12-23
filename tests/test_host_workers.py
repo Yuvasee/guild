@@ -20,6 +20,7 @@ from unittest.mock import Mock
 import pytest
 from conftest import BridgeEnv, SpawnProcess
 from test_board import Pair
+from test_leads import Team
 
 from bridge import gbridge, host_side, host_workers, worker_api
 from bridge.config import Config, Remote, load_config, map_toml_to_config
@@ -633,6 +634,27 @@ def test_host_rule_files_over_the_cap_send_none(tmp_path: Path, monkeypatch: pyt
 
 def test_gbridge_source_is_marked_for_the_installer() -> None:
     assert host_side.GBRIDGE_MARK in Path(gbridge.__file__).read_text()
+
+
+def test_gbridge_tells_the_mac_of_a_safety_stop_with_a_permission_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def fake_post(home: Path, path: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
+        sent.append(body)
+        return {}
+
+    monkeypatch.setattr(gbridge, "post", fake_post)
+    transcript = tmp_path / "t.jsonl"
+    entry = {"type": "user", "timestamp": "2026-01-15T08:00:00.000Z", "refusalRetry": True}
+    transcript.write_text(json.dumps(entry) + "\n")
+
+    gbridge.send_hook(tmp_path, "Notification", {"session_id": "s", "transcript_path": str(transcript)})
+    gbridge.send_hook(tmp_path, "Stop", {"session_id": "s", "transcript_path": str(transcript)})
+
+    assert sent[0]["payload"] == {"session_id": "s", "safety_stop_at": 1_768_464_000_000}
+    assert sent[1]["payload"] == {"session_id": "s"}
 
 
 def test_gbridge_hook_trims_the_payload_and_honours_the_hint(
@@ -1573,3 +1595,40 @@ def test_a_turn_cut_on_a_host_worker_is_resumed_with_gbridge_wording(
     )
     body = conn.execute("SELECT body FROM messages WHERE post_type = 'turn-cut'").fetchone()[0]
     assert "cut by an API error (unknown)" in body and "Read gbridge inbox" in body
+
+
+def test_a_safety_stop_on_a_host_worker_is_told_to_its_lead(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    assert team.enroll().returncode == 0
+    for key, value in bridge_env.env.items():
+        monkeypatch.setenv(key, value)
+    loop = spawn_process()
+    start = process_start_ms(loop)
+    assert start is not None
+    caller = HookCaller(loop, start, Surface("PANE-H", "TAB-H", "WS"), "host:devbox", None)
+    payload: dict[str, object] = {"session_id": "conv-h", "cwd": "/home/dev/app"}
+    conn = connect(bridge_env.db)
+    now = time.time_ns()
+    handle_hook(conn, "SessionStart", {**payload, "source": "startup"}, {}, load_config(), now, caller=caller)
+    conn.execute("UPDATE surfaces SET handle = 'w' WHERE surface = 'PANE-H'")
+    conn.execute("INSERT INTO tab_parents (agterm_session, parent_session) VALUES ('TAB-H', 'TAB-A')")
+    conn.commit()
+
+    handle_hook(
+        conn,
+        "Notification",
+        {**payload, "safety_stop_at": now // 1_000_000},
+        {},
+        load_config(),
+        now + 1_000_000_000,
+        caller=caller,
+    )
+
+    rows = conn.execute(
+        "SELECT r.handle, m.body FROM messages m JOIN message_recipients r ON r.message_id = m.id"
+        " WHERE m.from_handle = 'bridge' AND m.body LIKE '%safety filter%'"
+    ).fetchall()
+    assert [r["handle"] for r in rows] == ["alex"]
+    assert rows[0]["body"].startswith("w")

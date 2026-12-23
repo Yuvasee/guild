@@ -641,3 +641,56 @@ def test_a_resume_the_sweep_tells_of_while_the_undelivered_alert_reads_the_scree
     assert len(alerts) == 2 and f"resume #{resume} could not be typed" in alerts[0]["body"]
     assert alerts[1]["body"].startswith(f"alex's tab (Old A) has not received #{older} for ")
     assert "cut" not in alerts[1]["body"] and f"#{resume}" not in alerts[1]["body"]
+
+
+RETRY_TEXT = "Your response above was stopped by a safety classifier \u2014 this is not a tool or API error."
+
+
+def _retry_line(t_s: int) -> dict[str, object]:
+    message = {"role": "user", "content": RETRY_TEXT}
+    entry = {"type": "user", "timestamp": _at(t_s), "isMeta": True, "isSidechain": False, "refusalRetry": True}
+    return {**entry, "message": message}
+
+
+def _dialog(cut: Cut, t_s: int) -> None:
+    cut.hook("Notification", t_s, notification_type="permission_prompt")
+
+
+def test_a_safety_stop_on_a_leads_tab_is_told_to_the_assistant_once(cut: Cut) -> None:
+    later: dict[str, object] = {"type": "api-request", "timestamp": _at(-9)}
+    _write_transcript(cut.transcript, _answer(-30), _retry_line(-10), later)
+
+    _dialog(cut, 0)
+    _dialog(cut, 60)
+
+    [notice] = cut.messages()
+    stopped = datetime.fromisoformat(_at(-10)).strftime("%H:%MZ")
+    assert (notice["handle"], notice["post_type"]) == ("old-b", "to-assistant")
+    assert f"was stopped by a safety filter at {stopped}" in notice["body"]
+    assert "Nothing was resumed." in notice["body"]
+    assert cut.spawned == [(notice["id"], "old-b")]
+
+
+def test_a_later_safety_stop_is_told_again(cut: Cut) -> None:
+    _write_transcript(cut.transcript, _retry_line(-10))
+    _dialog(cut, 0)
+    _write_transcript(cut.transcript, _retry_line(-10), _answer(10), _retry_line(100))
+    _dialog(cut, 110)
+
+    assert len(cut.messages()) == 2
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        pytest.param((_retry_line(-10), _answer(-5)), id="went-on-working"),
+        pytest.param((_answer(-30), _prompt(-10, RETRY_TEXT)), id="prompt-quotes-it"),
+        pytest.param((_failure(-10, RETRY_TEXT),), id="answer-quotes-it"),
+    ],
+)
+def test_a_dialog_without_a_safety_stop_tells_nobody(cut: Cut, entries: tuple[dict[str, object], ...]) -> None:
+    _write_transcript(cut.transcript, *entries)
+
+    _dialog(cut, 0)
+
+    assert cut.messages() == []
