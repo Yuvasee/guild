@@ -63,19 +63,20 @@ class Watch:
 
 
 def tell_of_stalls(
-    conn: sqlite3.Connection, config: Config, now: int, scan_finished_at: int | None = None
+    conn: sqlite3.Connection, config: Config, now: int, scan_finished_at: int | None = None, counted_from: int = 0
 ) -> list[tuple[int, Recipient]]:
     """Once per PR and state past its limit, the assistant hears why it waits and what unblocks it; whoever hears
     bridge's own failures hears it only when bridge itself failed. One not reachable is tried again next round. A
     state that moves on is forgotten, so its return is told again. scan_finished_at: when serve's transcript scan last
-    finished, 0 for none since serve started, None when not known."""
+    finished, 0 for none since serve started, None when not known. counted_from: the Mac's last wake; the limit runs
+    from there, since no round could act while it slept."""
     told: list[tuple[int, Recipient]] = []
     for watch in WATCHES:
         waiting = watch.find(conn, config, now)
         _forget_moved_on(conn, watch.prefix, {w.key for w in waiting})
         for w in waiting:
             since = w.since if w.since is not None else _read_first_seen(conn, w.key, now)
-            if now - since < watch.limit_ms:
+            if now - max(since, counted_from) < watch.limit_ms:
                 continue
             why, unblock, bridge_failed = watch.reason(conn, config, w, now, scan_finished_at)
             handles = [config.assistant_handle, *([config.auto_merge_failures_to] if bridge_failed else [])]

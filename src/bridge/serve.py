@@ -1386,7 +1386,7 @@ class DashboardState:
         """A failed round never reached the guard in _advance_reviews, or rolled it back with it."""
         try:
             with self._connection() as conn, transaction(conn):
-                told = tell_of_stalls(conn, self.config, now_ms(), self._scan_finished_at())
+                told = tell_of_stalls(conn, self.config, now_ms(), self._scan_finished_at(), self._wake.counted_from())
         except (sqlite3.Error, OSError, ValueError, TypeError, KeyError, MessageStateError) as exc:
             print(f"review stall guard failed: {exc}", flush=True)
             return
@@ -1454,7 +1454,8 @@ class DashboardState:
             told = [*told, *ask_for_usage_sections(conn, self.config, now_ms())]
             told = [*told, *ask_for_doc_updates(conn, self.config, now_ms())]
             told = [*told, *tell_assistant_of_stale_docs(conn, self.config, now_ms())]
-            told = [*told, *tell_of_stalls(conn, self.config, now_ms(), self._scan_finished_at())]
+            counted_from = self._wake.counted_from()
+            told = [*told, *tell_of_stalls(conn, self.config, now_ms(), self._scan_finished_at(), counted_from)]
             told = [*told, *ask_to_clean_up(conn, self.config, now_ms())]
             told = [*told, *ask_to_mark_drafts_ready(conn, self.config, now_ms())]
             told = [*told, *ask_to_resolve_conflicts(conn, self.config, now_ms())]

@@ -307,6 +307,29 @@ def test_a_comment_without_a_verdict_names_when_the_transcript_scan_last_finishe
     assert "the transcript scan last finished at 01-01 00:10" in last_body(conn)
 
 
+def test_hours_the_mac_slept_do_not_make_a_comment_stalled(tmp_path: Path) -> None:
+    """The Mac slept 16 minutes after three PRs got comments: the first round awake called them stuck, and the next
+    one, 90 s later, delivered them."""
+    conn = guarded(tmp_path)
+    store(conn, comment("p1", at=1000))
+    woke = 1000 + SETTLE_MS + 16 * 60_000
+    with transaction(conn):
+        assert tell_of_stalls(conn, GUARDED, woke + 10_000, counted_from=woke) == []
+        assert tell_of_stalls(conn, GUARDED, woke + COMMENT_STALL_AFTER_MS, counted_from=woke), "still stuck awake"
+
+
+def test_the_serve_loop_gives_the_stall_guard_the_last_wake(tmp_path: Path) -> None:
+    with (
+        mock.patch("bridge.serve.db_path", return_value=tmp_path / "t.db"),
+        mock.patch("bridge.serve.poll_review_queue", side_effect=sqlite3.OperationalError("locked")),
+        mock.patch("bridge.serve.WakeWatch") as watch,
+        mock.patch("bridge.serve.tell_of_stalls", return_value=[]) as told,
+    ):
+        watch.return_value.counted_from.return_value = 777
+        DashboardState(GUARDED).poll_reviews_once()
+    assert told.call_args.args[-1] == 777
+
+
 def test_no_transcript_scan_since_serve_started_is_named_as_such(tmp_path: Path) -> None:
     conn = guarded(tmp_path)
     store(conn, comment("p1", at=1000))
