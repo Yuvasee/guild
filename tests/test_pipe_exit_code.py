@@ -139,7 +139,9 @@ def test_the_status_note_shows_every_time_not_once_per_session(tmp_path: Path) -
     assert "permissionDecision" not in json.loads(first)["hookSpecificOutput"]
 
 
-def test_a_checker_pipe_with_a_status_read_gets_one_note(tmp_path: Path) -> None:
+def test_a_checker_pipe_with_a_status_read_gets_one_note(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A busy machine, such as one running this suite, gets a second note about its load.
+    monkeypatch.setattr(os, "getloadavg", lambda: (0.0, 0.0, 0.0))
     payload: dict[str, object] = {
         "session_id": "c",
         "tool_name": "Bash",
