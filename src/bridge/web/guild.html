@@ -2521,7 +2521,6 @@ function preciseTime(ms) {
   return new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 }
 
-// A lead counts only when none of its workers does, since a lead's state rolls up its workers'.
 function unknownList() {
   const unknown = [];
   for (const lead of state.leads) {
