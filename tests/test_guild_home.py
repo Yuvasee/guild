@@ -186,6 +186,43 @@ print(json.dumps([first, again, json.loads(settings.read_text())["hooks"]]))
     assert [c for c in commands if c.count(carrier) < max(c.count(hook), "bridge-rewake.sh" in c)] == []
 
 
+def test_with_only_the_guild_home_set_the_claude_folder_is_the_guilds_own(home: Path, tmp_path: Path) -> None:
+    guild = home / ".guild-demo"
+
+    places = run_in_guild(READ_PLACES, home, GUILD_HOME=str(guild))
+    read_installed_hooks(home, tmp_path / "out", GUILD_HOME=str(guild))
+
+    assert {key: places[key] for key in ("sessions", "projects", "settings", "claude_json", "usage_projects")} == {
+        "sessions": f"{guild}/claude/sessions",
+        "projects": f"{guild}/claude/projects",
+        "settings": f"{guild}/claude/settings.json",
+        "claude_json": f"{guild}/claude/.claude.json",
+        "usage_projects": f"{guild}/claude/projects",
+    }
+    assert places["review_doc_spec"] == f"{guild}/claude/skills/bridge/review-doc.md"
+    assert places["plist_env"]["CLAUDE_CONFIG_DIR"] == f"{guild}/claude"
+    waiter = (guild / "state/bin/bridge-rewake.sh").read_text()
+    assert f"${{CLAUDE_CONFIG_DIR:-{guild}/claude}}/sessions" in waiter
+
+
+def test_hooks_installed_by_hand_with_only_the_guild_home_leave_the_first_guilds_settings_alone(home: Path) -> None:
+    first = home / ".claude/settings.json"
+    first.parent.mkdir()
+    first.write_text('{"hooks":   {}}')
+    guild = home / ".guild-demo"
+    (guild / "claude").mkdir(parents=True)
+    # Relative, as typed in the home folder: the hooks must still name the whole path.
+    env = {"HOME": str(home), "PATH": f"{VENV_BIN}:/usr/bin:/bin", "GUILD_HOME": ".guild-demo"}
+
+    done = subprocess.run(
+        [VENV_BIN / "bridge", "install-hooks"], cwd=home, env=env, capture_output=True, text=True, check=False
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert first.read_text() == '{"hooks":   {}}'
+    assert f"env GUILD_HOME={guild} " in (guild / "claude/settings.json").read_text()
+
+
 def test_the_state_and_config_variables_still_win_over_the_guild_home(home: Path, tmp_path: Path) -> None:
     own = {"BRIDGE_STATE_DIR": str(tmp_path / "state"), "BRIDGE_CONFIG": str(tmp_path / "own.toml")}
 
@@ -201,6 +238,7 @@ def test_a_guild_home_that_reads_the_accounts_own_claude_folder_is_still_a_scrat
     monkeypatch.delenv("BRIDGE_CLAUDE_SESSIONS_DIR", raising=False)
     monkeypatch.setenv("HOME", pwd.getpwuid(os.getuid()).pw_dir)
     monkeypatch.setenv("GUILD_HOME", str(tmp_path / "shop"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude"))
     on_live_tabs = is_scratch_state_on_live_sessions()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
 

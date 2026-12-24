@@ -285,7 +285,9 @@ def add_worktree(worker: str, cwd: str) -> tuple[str, str] | str:
 
 
 def claude_json_path() -> str:
-    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~"), ".claude.json")
+    guild = os.environ.get("GUILD_HOME")
+    default = os.path.join(guild, "claude") if guild else os.path.expanduser("~")
+    return os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or default, ".claude.json")
 
 
 def set_worktree_trust(worktree: str, trusted: bool) -> str | None:

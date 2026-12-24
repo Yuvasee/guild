@@ -20,7 +20,7 @@ from bridge.agent_prefix import CLAUDE_PREFIX
 from bridge.asks import send_from_bridge
 from bridge.backport import is_backport_base
 from bridge.board import BODY_MAX_CHARS, Recipient, convert_item_id_to_question_ref
-from bridge.config import Config, read_overlay, state_dir
+from bridge.config import Config, claude_command, read_overlay, state_dir
 from bridge.db import now_ms, transaction
 from bridge.feed import WITHDRAWN
 from bridge.leads import REVIEW_DOC_SPEC, find_internal_names, find_lead_of, list_internal_names
@@ -846,7 +846,7 @@ def build_send_command(tool: str, tool_input: dict[str, object]) -> list[str]:
     gate = {"type": "command", "command": f"{shlex.quote(sys.executable)} -m bridge.send_gate"}
     settings = {"hooks": {"PreToolUse": [{"matcher": tool, "hooks": [gate]}]}}
     return [
-        shutil.which("claude") or "claude", "-p", prompt,
+        shutil.which(claude_command()) or claude_command(), "-p", prompt,
         "--model", REVIEW_POST_MODEL,
         "--setting-sources", "",
         "--settings", json.dumps(settings),

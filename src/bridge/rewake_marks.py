@@ -6,7 +6,7 @@ from typing import Literal
 
 from bridge.board import HINT_SENT, write_hint
 from bridge.claude import read_session_file
-from bridge.config import convert_shell_to_guild_state, state_dir
+from bridge.config import convert_shell_to_guild_folders, state_dir
 from bridge.errlog import log_error
 from bridge.procinfo import pid_alive
 
@@ -36,7 +36,7 @@ def install_waiter_script(directory: Path | None = None) -> Path:
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / WAITER_SCRIPT
     tmp = target.with_name(f".{WAITER_SCRIPT}.{os.getpid()}.tmp")
-    tmp.write_text(convert_shell_to_guild_state(Path(__file__).with_name("rewake.sh").read_text()))
+    tmp.write_text(convert_shell_to_guild_folders(Path(__file__).with_name("rewake.sh").read_text()))
     tmp.replace(target)
     return target
 

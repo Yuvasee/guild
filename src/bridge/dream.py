@@ -30,7 +30,7 @@ from bridge.board import (
     send_message,
 )
 from bridge.compaction import load_keep
-from bridge.config import NIGHT_ENDS_HOUR, Config, state_dir
+from bridge.config import NIGHT_ENDS_HOUR, Config, claude_command, state_dir
 from bridge.db import now_ms, transaction
 from bridge.leads import (
     Lead,
@@ -487,7 +487,7 @@ def run_dream(
             run.transcripts = [str(p) for p in day.transcripts]
             prompt = convert_dreamer_to_prompt(dreamer, config)
             result = call_claude(
-                claude or shutil.which("claude") or "claude",
+                claude or shutil.which(claude_command()) or claude_command(),
                 config.dream_model,
                 prompt,
                 day.text,

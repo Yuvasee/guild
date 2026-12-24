@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
-from bridge.config import Config, map_path_to_shown, slack_token_path, state_dir
+from bridge.config import Config, claude_command, map_path_to_shown, slack_token_path, state_dir
 from bridge.db import now_ms, transaction
 from bridge.review_merge import store_merge_blocks
 from bridge.review_post import (
@@ -218,7 +218,7 @@ def build_search_command(request: dict[str, Any], tool: str = READ_TOOL) -> list
         + json.dumps(request, ensure_ascii=False)
     )
     return [
-        shutil.which("claude") or "claude", "-p", prompt,
+        shutil.which(claude_command()) or claude_command(), "-p", prompt,
         "--model", REVIEW_POST_MODEL,
         "--setting-sources", "user",
         "--settings", '{"disableAllHooks":true}',

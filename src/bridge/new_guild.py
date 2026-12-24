@@ -44,7 +44,7 @@ def _write_home(home: Path, name: str, config: Config) -> list[str]:
         (home / folder).mkdir(parents=True, mode=0o700)
     settings = {
         "guild_workspace": f"\U0001f441 {name.upper()}",
-        "dashboard_port": find_free_port(),
+        "dashboard_port": find_free_port(config.dashboard_port),
         "assistant_handle": config.assistant_handle,
         "agtermctl": config.agtermctl,
         "pages_dir": str(home / "pages"),
@@ -64,9 +64,7 @@ def _write_home(home: Path, name: str, config: Config) -> list[str]:
     (home / "claude/settings.json").write_text(json.dumps({"hooks": hooks}, indent=2, ensure_ascii=False) + "\n")
     skill = claude_config_dir() / "skills/bridge"
     if skill.is_dir():
-        shutil.copytree(skill, home / "claude/skills/bridge", ignore=_list_first_guilds_own_files)
-        # In a checkout this one is a link out of the folder, so it was left out.
-        shutil.copyfile(review_doc_check.__file__, home / "claude/skills/bridge/review_doc_check.py")
+        copy_skill(skill, home)
     else:
         notes.append(f"no bridge skill in {skill}: copy agent/skills/bridge into {home / 'claude/skills'}")
 
@@ -86,6 +84,14 @@ def _convert_to_toml(values: dict[str, Any]) -> str:
     return "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
 
 
+def copy_skill(source: Path, home: Path) -> None:
+    """Over the copy there, if any, whose house.md stays: deploy.sh runs it too, so the skill follows the code."""
+    target = home / "claude/skills/bridge"
+    shutil.copytree(source, target, ignore=_list_first_guilds_own_files, dirs_exist_ok=True)
+    # In a checkout this one is a link out of the folder, so it was left out.
+    shutil.copyfile(review_doc_check.__file__, target / "review_doc_check.py")
+
+
 def _list_first_guilds_own_files(folder: str, names: list[str]) -> set[str]:
     """house.md holds the first Guild's own rules, and a link out of the folder may lead to any private file."""
     root = Path(folder).resolve()
@@ -93,9 +99,9 @@ def _list_first_guilds_own_files(folder: str, names: list[str]) -> set[str]:
     return linked_outside | {name for name in names if name == "house.md" or name.startswith(".")}
 
 
-def find_free_port() -> int:
+def find_free_port(first_guilds_port: int) -> int:
     # A Guild whose service is stopped holds no socket, only its config's number.
-    taken = {_read_port(config) for config in Path.home().glob(".guild-*/config.toml")}
+    taken = {first_guilds_port} | {_read_port(config) for config in Path.home().glob(".guild-*/config.toml")}
     for port in range(FIRST_PORT, FIRST_PORT + 100):
         if port in taken:
             continue

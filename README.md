@@ -604,6 +604,8 @@ Claude, because there is no login yet; log in before the next deploy, which runs
 
 Both Guilds still share the macOS user and its files, the GitHub login with its rate limit, and the agterm app. Only
 one Guild per Mac can use a worker host, and Codex workers aren't supported in a second Guild yet.
+The nightly copy (`scripts/backup.sh`) doesn't include the second Guild. A folder its workers start in must be trusted
+once in its own Claude, even when the first Guild's Claude already trusts it.
 
 To remove it, first give its tabs back as in [Uninstall](#uninstall), with its own commands, and close them. Then:
 

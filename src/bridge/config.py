@@ -470,7 +470,8 @@ class Config:
 def guild_home() -> Path | None:
     """The folder that holds all of this Guild; None for the Guild at the default paths."""
     folder = os.environ.get("GUILD_HOME")
-    return Path(folder) if folder else None
+    # Hooks and the launchd service keep it and run in other folders.
+    return Path(folder).absolute() if folder else None
 
 
 def map_guild_home_to_name(home: Path) -> str:
@@ -488,12 +489,13 @@ def state_dir() -> Path:
     return Path(os.environ.get("BRIDGE_STATE_DIR") or (home / "state" if home else Path.home() / ".local/state/bridge"))
 
 
-def convert_shell_to_guild_state(shell_text: str) -> str:
-    """Shell written for the default state folder, reading this Guild's own instead."""
+def convert_shell_to_guild_folders(shell_text: str) -> str:
+    """Shell written for the default state and Claude folders, reading this Guild's own instead."""
     home = guild_home()
     if home is None:
         return shell_text
-    return shell_text.replace("$HOME/.local/state/bridge", re.sub(r'([\\"$`}])', r"\\\1", str(home / "state")))
+    own = re.sub(r'([\\"$`}])', r"\\\1", str(home))
+    return shell_text.replace("$HOME/.local/state/bridge", f"{own}/state").replace("$HOME/.claude", f"{own}/claude")
 
 
 def db_path() -> Path:
@@ -510,7 +512,8 @@ def usage_log_path() -> Path:
 
 
 def claude_config_dir() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    home = guild_home()
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or (home / "claude" if home else Path.home() / ".claude"))
 
 
 def slack_token_path() -> Path:

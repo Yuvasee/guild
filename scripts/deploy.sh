@@ -21,7 +21,12 @@ previous=$root/previous
 bin=$HOME/.local/bin
 deploy_command=$repo/scripts/deploy.sh
 if [ -n "${GUILD_HOME:-}" ]; then
-  [ -f "$GUILD_HOME/config.toml" ] || { echo "deploy: no $GUILD_HOME/config.toml; make the home with guild new" >&2; exit 1; }
+  GUILD_HOME=${GUILD_HOME%/}
+  name=${GUILD_HOME##*/}
+  if [ "${GUILD_HOME#/}" = "$GUILD_HOME" ] || [ "${name#.guild-}" = "$name" ] || [ ! -f "$GUILD_HOME/config.toml" ]; then
+    echo "deploy: GUILD_HOME must be the full path of a .guild-<name> folder made by guild new, not '$GUILD_HOME'" >&2
+    exit 1
+  fi
   state=${BRIDGE_STATE_DIR:-$GUILD_HOME/state}
   root=$GUILD_HOME
   releases=$root/releases
@@ -31,8 +36,10 @@ if [ -n "${GUILD_HOME:-}" ]; then
   deploy_command="GUILD_HOME=$(printf %q "$GUILD_HOME") $deploy_command"
   export GUILD_HOME CLAUDE_CONFIG_DIR=$GUILD_HOME/claude
 fi
+# Made before a home's first swap, gone once that deploy is through: its retry is a first deploy too.
+unfinished=$root/first-deploy-unfinished
 first_in_home=
-[ -z "${GUILD_HOME:-}" ] || [ -L "$current" ] || first_in_home=1
+[ -z "${GUILD_HOME:-}" ] || { [ -L "$current" ] && [ ! -e "$unfinished" ]; } || first_in_home=1
 keep=5
 keep_db_copies=20
 pinpoint_ref=a96619cde6e64fc01a681831265d32c2012863ec
@@ -213,7 +220,7 @@ else
 fi
 
 step="swap $current to $venv (was ${was:-nothing})"
-[ -n "$first_in_home" ] || point "$previous" "$was"
+if [ -n "$first_in_home" ]; then touch "$unfinished"; else point "$previous" "$was"; fi
 point "$current" "$venv"
 swapped=1
 link_entry_points
@@ -223,10 +230,16 @@ else
   echo "deploy: $sha is live (was $was); to go back: $deploy_command rollback"
 fi
 
+if [ -n "${GUILD_HOME:-}" ]; then
+  step="refresh the bridge skill"
+  "$venv/bin/python" -I -c 'import sys; from pathlib import Path; from bridge.new_guild import copy_skill
+copy_skill(Path(sys.argv[1]), Path(sys.argv[2]))' "$repo/agent/skills/bridge" "$GUILD_HOME"
+fi
 restart_and_hook
 
 step="deploy-check after"
 if [ -n "$first_in_home" ]; then
+  rm -f "$unfinished"
   # The check starts a Claude, which has no login in a new home yet.
   echo "deploy: deploy-check not run: log in to this Guild's Claude first; the next deploy runs it"
 else

@@ -4,7 +4,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from bridge.config import guild_home, map_guild_home_to_name, state_dir
+from bridge.config import claude_config_dir, guild_home, map_guild_home_to_name, state_dir
 
 _GUILD_HOME = guild_home()
 LABEL = "dev.bridge.serve" + (f".{map_guild_home_to_name(_GUILD_HOME)}" if _GUILD_HOME else "")
@@ -46,7 +46,10 @@ def install_service(port: int) -> Path:
 
 
 def map_port_to_plist(executable: str, port: int, log: Path, path: str) -> dict[str, object]:
-    guild_env = {name: value for name in ("GUILD_HOME", "CLAUDE_CONFIG_DIR") if (value := os.environ.get(name))}
+    home = guild_home()
+    guild_env = {"GUILD_HOME": str(home)} if home else {}
+    if home or os.environ.get("CLAUDE_CONFIG_DIR"):
+        guild_env["CLAUDE_CONFIG_DIR"] = str(claude_config_dir())
     return {
         "Label": LABEL,
         "ProgramArguments": [executable, "serve", "--port", str(port)],

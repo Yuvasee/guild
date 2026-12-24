@@ -173,15 +173,16 @@ def test_a_port_in_use_or_named_by_a_stopped_guild_is_passed_over(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
-    first = find_free_port()
+    first = find_free_port(8765)
+    assert find_free_port(first) > first, "the first Guild's own port"
     stopped = tmp_path / ".guild-stopped/config.toml"
     stopped.parent.mkdir()
     stopped.write_text(f"dashboard_port = {first}\n")
-    assert find_free_port() > first
+    assert find_free_port(8765) > first
     stopped.unlink()
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", first))
-        assert find_free_port() > first
+        assert find_free_port(8765) > first
 
 
 BUILD_WORKER_COMMANDS = """
@@ -224,3 +225,11 @@ def test_the_live_release_named_in_a_claim_is_the_guilds_own(tmp_path: Path) -> 
 
     assert run_in_guild(code, tmp_path, GUILD_HOME=str(home)) == "f895d42fd63c"
     assert run_in_guild(code, tmp_path) is None
+    code = """
+import json
+from bridge.claim_check import live_release_link
+from bridge.config import map_path_to_shown
+print(json.dumps(map_path_to_shown(live_release_link())))
+"""
+    assert run_in_guild(code, tmp_path, GUILD_HOME=str(home)) == "~/.guild-demo/current"
+    assert run_in_guild(code, tmp_path) == "~/.local/share/bridge/current"

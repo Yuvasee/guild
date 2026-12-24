@@ -11,7 +11,7 @@ from bridge.agent_prefix import LINEAR_WRITE_TOOLS, ROBOT
 from bridge.artifacts import ARTIFACT_TOOL, DRIVE_CREATE_TOOL
 from bridge.codex import CODEX_INTERRUPT
 from bridge.command_rules import list_command_rule_globs
-from bridge.config import convert_shell_to_guild_state, guild_home, state_dir
+from bridge.config import convert_shell_to_guild_folders, guild_home, state_dir
 from bridge.guard import DEFAULT_TRIGGERS, PUSH_TRIGGER, convert_trigger_to_glob
 from bridge.hooks import ARTIFACT_HOOK, FILE_HISTORY_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
 from bridge.rewake_marks import WAITER_SCRIPT
@@ -196,7 +196,7 @@ def map_waiter_to_hook_groups(waiter_script: Path, executable: str) -> dict[str,
     }
     groups["UserPromptSubmit"] = {
         "hooks": [
-            {"type": "command", "command": convert_shell_to_guild_state(BUSY_MARK_COMMAND), "timeout": HOOK_TIMEOUT_S}
+            {"type": "command", "command": convert_shell_to_guild_folders(BUSY_MARK_COMMAND), "timeout": HOOK_TIMEOUT_S}
         ]
     }
     return groups
@@ -243,7 +243,7 @@ def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str
             _ROBOT_GLOBS, _ARTIFACT_GLOBS, _SKILL_GLOBS, _SEND_MESSAGE_GLOBS, _LINEAR_GLOBS, push, *_PYTHON_GLOBS,
             *secret,
         ])  # fmt: skip
-        return convert_shell_to_guild_state(
+        return convert_shell_to_guild_folders(
             f'p=$(cat); case "$p" in {always}) {run} esac; '
             '[ -f "${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/claims-active" ] || exit 0; '
             f'case "$p" in {cases}) {run} esac; exit 0'
@@ -251,7 +251,7 @@ def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str
     if event not in _GUARDED_EVENTS:
         return direct
     # Tool hooks fire constantly; a shell test of the hint file keeps the common case to a few ms.
-    due = convert_shell_to_guild_state(
+    due = convert_shell_to_guild_folders(
         'h="${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/hints/$CLAUDE_PID"; '
         '{ [ ! -f "$h" ] || { read -r due < "$h"; [ "$(date +%s)" -ge "${due:-0}" ]; }; }'
     )

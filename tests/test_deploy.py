@@ -475,11 +475,18 @@ def test_a_second_guild_is_deployed_updated_and_rolled_back_without_touching_the
     before = read_checksums(deploy.home, but=second_guild)
     plist = deploy.home / "Library/LaunchAgents/dev.bridge.serve.demo.plist"
 
+    skill = second_guild / "claude/skills/bridge"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("old rules")
+    (skill / "house.md").write_text("its owner's rules")
+
     result = deploy.run(check="no-such-command")
 
     assert result.returncode == 0, result.stderr
     assert "deploy-check not run: log in to this Guild's Claude first" in result.stdout
     assert "rollback" not in result.stdout
+    assert (skill / "SKILL.md").read_text() == (deploy.checkout / "agent/skills/bridge/SKILL.md").read_text()
+    assert (skill / "house.md").read_text() == "its owner's rules"
     first = os.readlink(second_guild / "current")
     assert Path(first).parent.parent == second_guild / "releases"
     assert not (second_guild / "previous").exists()
@@ -536,11 +543,36 @@ def test_a_second_guilds_deploy_skips_the_suite_only_when_the_first_guilds_log_s
     assert path.read_text() == log
 
 
-def test_a_home_nobody_made_is_not_deployed_to(deploy: Deploy, tmp_path: Path) -> None:
-    deploy.env["GUILD_HOME"] = str(tmp_path / ".guild-typo")
+def test_a_first_deploy_that_failed_after_the_swap_is_retried_without_a_login_and_the_next_one_checks(
+    deploy: Deploy, second_guild: Path
+) -> None:
+    launchctl = Path(deploy.env["PATH"].split(os.pathsep)[0], "launchctl")
+    working = launchctl.read_text()
+    launchctl.write_text("#!/bin/sh\nexit 1\n")
+
+    failed = deploy.run(check="no-such-command")
+
+    assert "stopped at 'bridge install-service'" in failed.stderr
+    assert (second_guild / "current").is_symlink()
+    launchctl.write_text(working)
+    retried = deploy.run(check="no-such-command")
+    assert retried.returncode == 0, retried.stderr
+    assert "deploy-check not run" in retried.stdout
+    checked = deploy.run(check="no-such-command")
+    assert "stopped at 'deploy-check before'" in checked.stderr
+
+
+@pytest.mark.parametrize("folder", [".guild-typo", "shop", "relative"])
+def test_a_guild_home_that_guild_new_did_not_make_is_refused(deploy: Deploy, tmp_path: Path, folder: str) -> None:
+    (tmp_path / "shop").mkdir()
+    (tmp_path / "shop/config.toml").write_text("")
+    deploy.env["GUILD_HOME"] = ".guild-demo" if folder == "relative" else str(tmp_path / folder)
 
     result = deploy.run()
 
     assert result.returncode == 1
-    assert "make the home with guild new" in result.stderr
+    assert result.stderr.splitlines() == [
+        "deploy: GUILD_HOME must be the full path of a .guild-<name> folder made by guild new, "
+        f"not '{deploy.env['GUILD_HOME']}'"
+    ]
     assert not (tmp_path / ".guild-typo").exists()

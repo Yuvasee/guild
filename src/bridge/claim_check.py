@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from bridge.config import guild_home
+from bridge.config import guild_home, map_path_to_shown
 from bridge.refs import find_ref_spans
 from bridge.review_doc_check import HEDGE_RE, split_sentences
 
@@ -84,7 +84,7 @@ def find_state_claim_problems(
             if live is not None and not _same_commit(shas[0], live):
                 problems.append(
                     f"{shas[0]} is called live or deployed, but the live release is {live} "
-                    "(~/.local/share/bridge/current)"
+                    f"({map_path_to_shown(live_release_link())})"
                 )
         if _APPLIED_RE.search(sentence) and _CHART_RE.search(sentence) and not _names_record(sentence):
             problems.append(
@@ -173,10 +173,14 @@ def read_pr_state_from_gh(repo: str, number: int, timeout_s: float) -> str | Non
         return None
 
 
+def live_release_link() -> Path:
+    return (guild_home() or Path.home() / ".local/share/bridge") / "current"
+
+
 def read_live_sha() -> str | None:
     """The commit of the live release, from the name deploy.sh gives its folder (<time>-<sha>); None without one."""
     try:
-        target = os.readlink((guild_home() or Path.home() / ".local/share/bridge") / "current")
+        target = os.readlink(live_release_link())
     except OSError:
         return None
     sha = Path(target).parent.name.rpartition("-")[2]
