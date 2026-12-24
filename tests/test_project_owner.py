@@ -283,7 +283,7 @@ def test_a_truncated_linear_answer_is_a_linear_error(monkeypatch: pytest.MonkeyP
 def test_overlapping_domains_warn_and_still_save(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0
-    assert team.guild("lead", "add", "Bert", "--tab", "old-b", "--scope", "Search", "--label", "S").returncode == 0
+    assert team.guild("lead", "add", "Bert", "--tab", "old-b", "--scope", "Search").returncode == 0
     assert team.guild("lead", "domains", "alex", "billing", pid=team.a).returncode == 0
     done = team.guild("lead", "domains", "bert", "Billing", "search", pid=team.b)
     assert done.returncode == 0 and "Bert: Billing, search" in done.stdout
@@ -293,7 +293,7 @@ def test_overlapping_domains_warn_and_still_save(bridge_env: BridgeEnv, spawn_pr
 def test_work_set_with_linear_unreachable_still_works(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0
-    assert team.guild("lead", "add", "Bert", "--tab", "old-b", "--scope", "Search", "--label", "S").returncode == 0
+    assert team.guild("lead", "add", "Bert", "--tab", "old-b", "--scope", "Search").returncode == 0
     assert team.guild("lead", "domains", "alex", "billing", pid=team.a).returncode == 0
     done = team.guild("work", "set", "Fix totals", "ABC-7", pid=team.b)
     assert done.returncode == 0 and "Fix totals  [issue:ABC-7]" in done.stdout
@@ -305,7 +305,7 @@ def test_work_set_with_linear_unreachable_still_works(bridge_env: BridgeEnv, spa
 def test_a_leads_issue_claim_is_checked_and_still_claims(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     assert team.enroll().returncode == 0
-    assert team.guild("lead", "add", "Bert", "--tab", "old-b", "--scope", "Search", "--label", "S").returncode == 0
+    assert team.guild("lead", "add", "Bert", "--tab", "old-b", "--scope", "Search").returncode == 0
     assert team.guild("lead", "domains", "alex", "billing", pid=team.a).returncode == 0
     claimed = bridge_env.cli("claim", "issue:ABC-7", pid=team.b)
     assert claimed.returncode == 0 and "claimed issue:ABC-7" in claimed.stdout

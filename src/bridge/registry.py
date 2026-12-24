@@ -370,7 +370,7 @@ def reconcile(conn: sqlite3.Connection, config: Config, at_ms: int) -> None:
 
 def sync_tabs(conn: sqlite3.Connection, config: Config, at_ms: int) -> None:
     tabs = name_tabs_after_sessions(conn, config, read_agterm_tabs(config.agtermctl))
-    tabs = name_lead_tabs_after_labels(conn, config, tabs, at_ms)
+    tabs = name_lead_tabs_after_leads(conn, config, tabs, at_ms)
     tabs = name_assistant_tab_after_title(conn, config, tabs, at_ms)
     with transaction(conn):
         for surface, tab in tabs.items():
@@ -542,12 +542,7 @@ def read_agterm_tabs(agtermctl: str) -> dict[str, AgtermTab]:
 
 
 def map_config_to_assistant_title(config: Config) -> str:
-    return f"{config.assistant_handle.capitalize()} · Right Hand"
-
-
-def list_assistant_tab_handles(config: Config) -> set[str]:
-    """Tab names, as handles, that mark a tab as Right Hand's: its handle, or the title its sync gives it."""
-    return {config.assistant_handle, convert_tab_name_to_handle(map_config_to_assistant_title(config))}
+    return config.assistant_handle.capitalize()
 
 
 def find_assistant_surface(conn: sqlite3.Connection, config: Config) -> sqlite3.Row | None:
@@ -559,13 +554,8 @@ def find_assistant_surface(conn: sqlite3.Connection, config: Config) -> sqlite3.
         "ORDER BY s.handle IS NOT ?, s.surface",
         (config.assistant_handle,),
     ).fetchall()
-    names = list_assistant_tab_handles(config)
     return next(
-        (
-            r
-            for r in rows
-            if r["handle"] == config.assistant_handle or convert_tab_name_to_handle(r["tab_name"] or "") in names
-        ),
+        (r for r in rows if config.assistant_handle in (r["handle"], convert_tab_name_to_handle(r["tab_name"] or ""))),
         None,
     )
 
@@ -587,7 +577,7 @@ def name_tabs_after_sessions(
         """
     ).fetchall()
     renamed = dict(tabs)
-    # A lead's tab is named after its label (name_lead_tabs_after_labels), whoever else runs in a pane of it.
+    # A lead's tab is named after the lead (name_lead_tabs_after_leads), whoever else runs in a pane of it.
     lead_tabs = {
         tabs[str(r[0])].session_id
         for r in conn.execute("SELECT surface FROM leads WHERE retired_at IS NULL AND surface IS NOT NULL")
@@ -596,7 +586,6 @@ def name_tabs_after_sessions(
     # Right Hand is found by its handle, which follows its tab's name unless pinned; a split pane renames the tab too.
     assistant = find_assistant_surface(conn, config)
     assistant_tab = str(assistant["agterm_session"]) if assistant and assistant["agterm_session"] else None
-    assistant_names = list_assistant_tab_handles(config)
     for row in rows:
         surface = str(row["surface"])
         tab = renamed.get(surface)
@@ -604,7 +593,7 @@ def name_tabs_after_sessions(
             continue
         if tab.session_id in lead_tabs or tab.session_id == assistant_tab:
             continue
-        if convert_tab_name_to_handle(tab.tab_name) in assistant_names:
+        if convert_tab_name_to_handle(tab.tab_name) == config.assistant_handle:
             continue
         # A worker's tab is named after its task, and its session's title is only about the brief file.
         if (
@@ -645,26 +634,20 @@ def name_tabs_after_sessions(
 LEAD_TAB_RENAME_EVERY_MS = 10 * 60 * 1000
 
 
-def find_lead_tab_title(conn: sqlite3.Connection, lead: str) -> str:
-    """The one name of a lead's tab, for agterm and the Guild page."""
-    row = conn.execute("SELECT display_name, label FROM leads WHERE name = ?", (lead,)).fetchone()
-    return f"{row['display_name']} · {row['label']}" if row["label"] else str(row["display_name"])
-
-
-def name_lead_tabs_after_labels(
+def name_lead_tabs_after_leads(
     conn: sqlite3.Connection, config: Config, tabs: dict[str, AgtermTab], at_ms: int
 ) -> dict[str, AgtermTab]:
     """Puts a lead's tab renamed by hand back, at most once per 10 minutes per lead: hooks sync too, and a name agterm
     will not take must not cost every hook an agtermctl call."""
     rows = conn.execute(
-        "SELECT name, surface, tab_renamed_at FROM leads WHERE retired_at IS NULL AND surface IS NOT NULL"
+        "SELECT name, display_name, surface FROM leads WHERE retired_at IS NULL AND surface IS NOT NULL"
     ).fetchall()
     renamed = dict(tabs)
     for row in rows:
         tab = renamed.get(str(row["surface"]))
         if tab is None or not tab.session_id or config.hides(tab.tab_name, tab.workspace_name):
             continue
-        name = find_lead_tab_title(conn, str(row["name"]))
+        name = str(row["display_name"])
         if name == tab.tab_name:
             continue
         # The serve loop and hook processes sync at once; the one that takes the slot renames.

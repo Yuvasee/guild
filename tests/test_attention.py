@@ -520,7 +520,7 @@ def render_role(
     lead = Lead(
         name="alex", display_name="Alex", scope="s", linear_refs=(), tint="blue", alias=None, surface=None,
         previous_handle=None, previous_handle_explicit=False, previous_tab_name=None, previous_workspace=None,
-        previous_context=None, created_at=0, retired_at=None, label=None,
+        previous_context=None, created_at=0, retired_at=None,
     )  # fmt: skip
     config = Config(owner_name=owner, assistant_handle="aide", user_alias="sam", overlay_dir=overlay_dir)
     if new_issue is not None:
@@ -546,7 +546,7 @@ def test_no_issue_repos_clause_is_in_the_lead_role_and_worker_rules_within_the_c
     lead = Lead(
         name="alex", display_name="Alex", scope="s", linear_refs=(), tint="blue", alias=None, surface=None,
         previous_handle=None, previous_handle_explicit=False, previous_tab_name=None, previous_workspace=None,
-        previous_context=None, created_at=0, retired_at=None, label=None,
+        previous_context=None, created_at=0, retired_at=None,
     )  # fmt: skip
     assert clause not in convert_lead_to_role(lead, base)
     assert clause not in map_names_to_brief_rules(["Alex"], base)

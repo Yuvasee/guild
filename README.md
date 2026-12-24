@@ -388,7 +388,7 @@ Ask Claude in an agterm tab to run these; each line says what a good answer is a
 | `grep -c bridge-hook ~/.claude/settings.json` | not 0 | `bridge install-hooks`, then restart `claude` in each tab |
 | the dashboard check below | `ok`: it read agterm's tabs in the last 45 s | `agterm not answering`: it can't run `agtermctl`; set its full path, `bridge restart-service` |
 | `bridge sessions` | every session in a tab has a handle, not `pid:<n>` | `pid:<n>`: see below |
-| `agtermctl tree --json \| grep -o '"name":"[^"]*· Right Hand"'` | Right Hand's tab, in `👁 GUILD`, yellow in the sidebar | `guild assistant sync` |
+| `agtermctl tree --json \| grep -io '"name":"<assistant_handle>"'` | Right Hand's tab, in `👁 GUILD`, yellow in the sidebar | `guild assistant sync` |
 
 The dashboard check (the same 45 s the Guild page uses to say agterm is not answering):
 
@@ -474,11 +474,10 @@ Full usage and flags: [docs/commands.md](docs/commands.md), or `<command> --help
 | [`bridge issue-sync`](docs/commands.md#bridge-issue-sync) | move Linear issues forward to match their PRs and live work |
 | [`bridge auto-merge`](docs/commands.md#bridge-auto-merge) | what the auto-merger would do with each open queue PR: merge it, or what blocks it |
 | **`guild` · Setup** | |
-| [`guild assistant sync`](docs/commands.md#guild-assistant-sync) | name Right Hand's tab '<Name> · Right Hand', tint it, move it to 👁 GUILD and pin its handle |
+| [`guild assistant sync`](docs/commands.md#guild-assistant-sync) | name Right Hand's tab after it, tint it, move it to 👁 GUILD and pin its handle |
 | **`guild` · Team leads** | |
 | [`guild leads`](docs/commands.md#guild-leads) | list team leads |
 | [`guild lead add`](docs/commands.md#guild-lead-add) | make a tab a team lead: name, tint, a place in the 👁 GUILD workspace |
-| [`guild lead label`](docs/commands.md#guild-lead-label) | change a lead's specialization label and rename its tab |
 | [`guild lead sync`](docs/commands.md#guild-lead-sync) | apply a lead's tab name, tint and place in 👁 GUILD again |
 | [`guild lead retire`](docs/commands.md#guild-lead-retire) | undo enrollment; the tab goes back, the name is never reused |
 | [`guild lead domains`](docs/commands.md#guild-lead-domains) | the projects a lead takes new work from: priority project names or Linear project refs |

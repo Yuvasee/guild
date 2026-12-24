@@ -70,7 +70,7 @@ class Team:
         )
 
     def enroll(self, name: str = "Alex", tab: str = "old-a", *extra: str) -> subprocess.CompletedProcess[str]:
-        return self.guild("lead", "add", name, "--tab", tab, "--scope", "Data readiness", "--label", "Data", *extra)
+        return self.guild("lead", "add", name, "--tab", tab, "--scope", "Data readiness", *extra)
 
     def log(self) -> str:
         return self.env.stub_log.read_text() if self.env.stub_log.exists() else ""
@@ -95,7 +95,7 @@ def test_enroll_names_and_tints_the_tab_and_moves_it_to_the_team_workspace(
     assert "workspace new \U0001f441 GUILD --json" in log
     assert "workspace tint #e8590c --on icon,name --target WS-NEW" in log
     assert "session move WS-NEW --target TAB-A" in log
-    assert "session rename Alex · Data --target TAB-A" in log
+    assert "session rename Alex --target TAB-A" in log
     assert "session tint blue --on icon,name --target TAB-A" in log
     assert "session context Data readiness --target TAB-A" in log
     assert mentioned.returncode == 0, mentioned.stderr
@@ -131,7 +131,7 @@ def test_sync_is_idempotent_once_the_tab_is_in_the_team_workspace(
     team = Team(bridge_env, spawn_process)
     team.enroll()
     team.enroll("Boris", "old-b")
-    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex · Data", workspace_b="\U0001f441 GUILD")
+    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex", workspace_b="\U0001f441 GUILD")
     bridge_env.stub_log.write_text("")
 
     done = team.guild("lead", "sync", "alex")
@@ -181,7 +181,7 @@ def test_locked_tab_cannot_be_enrolled_and_a_tab_locked_later_is_ignored(
 def test_retired_name_is_never_reused_and_the_tab_goes_back(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     team.enroll()
-    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex · Data")
+    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex")
 
     retired = team.guild("lead", "retire", "alex")
     again = team.enroll("Alex", "old-b")
@@ -223,7 +223,7 @@ def test_lead_names_and_aliases_cannot_be_taken(bridge_env: BridgeEnv, spawn_pro
 def test_retirement_does_not_take_a_handle_that_moved_on(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     team.enroll()
-    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex · Data")
+    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex")
     assert bridge_env.cli("handle", "old-a", pid=team.b).returncode == 0
     assert bridge_env.cli("handle", "other", pid=team.b).returncode == 0
 
@@ -237,7 +237,7 @@ def test_retirement_does_not_take_a_handle_that_moved_on(bridge_env: BridgeEnv, 
 def test_failed_restore_keeps_the_lead_and_retrying_works(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     team.enroll()
-    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex · Data", workspace_b="Other")
+    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex", workspace_b="Other")
 
     gone = team.guild("lead", "retire", "alex")
     still = json.loads(team.guild("leads", "--json").stdout)
@@ -424,7 +424,7 @@ def test_lead_tab_keeps_its_name_while_other_tabs_follow_their_session(
 ) -> None:
     team = Team(bridge_env, spawn_process)
     team.enroll()
-    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex · Data")
+    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex")
     projects = Path(bridge_env.env["BRIDGE_CLAUDE_PROJECTS_DIR"]) / "p"
     projects.mkdir(parents=True)
     title = json.dumps({"type": "custom-title", "customTitle": "Something else"}) + "\n"
@@ -440,22 +440,6 @@ def test_lead_tab_keeps_its_name_while_other_tabs_follow_their_session(
 
     assert "session rename Something else --target TAB-B" in team.log()
     assert "--target TAB-A" not in team.log()
-
-
-def test_label_names_the_tab_and_can_change(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
-    team = Team(bridge_env, spawn_process)
-    team.enroll()
-    team.write_tree(workspace_a="\U0001f441 GUILD", tab_a="Alex · Data")
-    bridge_env.stub_log.write_text("")
-
-    changed = team.guild("lead", "label", "alex", "Scale & Load")
-    greek = team.guild("lead", "label", "alex", "Δεδομένα")
-
-    assert changed.returncode == 0, changed.stderr
-    assert "session rename Alex · Scale & Load --target TAB-A" in team.log()
-    assert "workspace rename" not in team.log()
-    assert greek.returncode == 2
-    assert json.loads(team.guild("leads", "--json").stdout)[0]["label"] == "Scale & Load"
 
 
 def test_a_non_english_session_title_is_not_set_and_the_session_is_asked(

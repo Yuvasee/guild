@@ -66,7 +66,7 @@ def test_user_post_reaches_every_lead_and_a_locked_lead_stays_out(
     http_request(dashboard + "/api/room", post=True, data={"text": "Morning, everyone"})
     time.sleep(1.5)
     typed = "session type" in team.log()
-    team.write_tree(workspace_a="Alex · Data", workspace_b="🔒 Misc")
+    team.write_tree(workspace_a="Alex", workspace_b="🔒 Misc")
     bridge_env.cli("sessions")
     http_request(dashboard + "/api/room", post=True, data={"text": "Second post"})
 
@@ -124,7 +124,7 @@ def test_follow_up_to_a_user_post_wakes_only_a_mention_and_skips_a_locked_lead(
     reached, typed, post = post_in_room("Morning, everyone", None)
     follow_up = post_in_room("One more thing", post)
     mention = post_in_room("@boris yours", post)
-    team.write_tree(workspace_a="Alex · Data", workspace_b="🔒 Misc")
+    team.write_tree(workspace_a="Alex", workspace_b="🔒 Misc")
     bridge_env.cli("sessions")
     locked = post_in_room("Last thing", post)
 
@@ -141,7 +141,7 @@ def test_unnamed_worker_receipt_does_not_read_as_its_lead(bridge_env: BridgeEnv,
     team.prompt(team.b, "conv-b", "next")
     now = int(time.time() * 1000)
     tab: dict[str, object] = {"id": "TAB-B", "name": "Worker brief 1", "parent": "TAB-A", "status": "active"}
-    tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [tab]}]}
+    tree: dict[str, object] = {"workspaces": [{"name": "Alex", "sessions": [tab]}]}
     with bridge_env.connect() as conn:
         room = cast(
             list[dict[str, Any]], map_db_to_guild(conn, Config(), now, lambda ref: "", tree, now, {}, now)["room"]

@@ -34,14 +34,14 @@ def test_sync_names_tints_moves_and_pins_right_hands_tab(bridge_env: BridgeEnv, 
     bridge_env.cli("sessions")
 
     synced = run_guild(bridge_env, "assistant", "sync")
-    write_tab(bridge_env, "TAB-R", "Aide · Right Hand", "PANE-R")
+    write_tab(bridge_env, "TAB-R", "Aide", "PANE-R")
 
     assert synced.returncode == 0, synced.stderr
     log = bridge_env.stub_log.read_text().splitlines()
     assert {
         "workspace new \U0001f441 GUILD --json",
         "session move WS-NEW --target TAB-R",
-        "session rename Aide · Right Hand --target TAB-R",
+        "session rename Aide --target TAB-R",
         "session tint yellow --on icon,name --target TAB-R",
     } <= set(log)
     assert handles(bridge_env) == ["aide"]
@@ -65,7 +65,7 @@ def test_right_hand_reopened_in_a_new_tab_takes_its_pinned_handle_back(
     synced = run_guild(bridge_env, "assistant", "sync")
 
     assert (before, synced.returncode, handles(bridge_env)) == (["aide-2"], 0, ["aide"]), synced.stderr
-    assert "session rename Aide · Right Hand --target TAB-N" in bridge_env.stub_log.read_text()
+    assert "session rename Aide --target TAB-N" in bridge_env.stub_log.read_text()
 
 
 def test_a_second_claude_in_right_hands_tab_does_not_rename_it(
@@ -78,7 +78,7 @@ def test_a_second_claude_in_right_hands_tab_does_not_rename_it(
     write_tab(bridge_env, "TAB-R", "aide", "PANE-R", "PANE-S")
     bridge_env.cli("sessions")
     assert run_guild(bridge_env, "assistant", "sync").returncode == 0
-    write_tab(bridge_env, "TAB-R", "Aide · Right Hand", "PANE-R", "PANE-S")
+    write_tab(bridge_env, "TAB-R", "Aide", "PANE-R", "PANE-S")
     projects = bridge_env.root / "projects" / "-tmp"
     projects.mkdir(parents=True)
     (projects / "conv-s.jsonl").write_text(json.dumps({"type": "ai-title", "aiTitle": "Side quest"}) + "\n")
@@ -115,5 +115,5 @@ def test_right_hands_tab_renamed_by_another_session_gets_its_name_back_once_per_
     bridge_env.cli("sessions")
 
     renames = [line for line in bridge_env.stub_log.read_text().splitlines() if line.startswith("session rename")]
-    assert renames == ["session rename Aide · Right Hand --target TAB-R"]
+    assert renames == ["session rename Aide --target TAB-R"]
     assert handles(bridge_env) == ["aide"]

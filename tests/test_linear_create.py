@@ -164,7 +164,7 @@ def test_the_rule_is_in_the_lead_and_worker_texts_only_with_the_key_on() -> None
     lead = Lead(
         name="web", display_name="Web", scope="the web app", linear_refs=(), tint="", alias=None, surface=None,
         previous_handle=None, previous_handle_explicit=False, previous_tab_name=None, previous_workspace=None,
-        previous_context=None, created_at=0, retired_at=None, label=None,
+        previous_context=None, created_at=0, retired_at=None,
     )  # fmt: skip
     line = "Todo when Theo said to do it, otherwise Backlog"
 

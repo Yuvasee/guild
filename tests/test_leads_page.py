@@ -60,10 +60,10 @@ state.now = Date.now();
 const worker = (task, focus) => ({ task, focus, state: "working", surface: "s-" + task, holds: [] });
 const work = (name, set_at) => ({ lead: "ottar", name, about: "", links: [], set_at, from_queue: false });
 const leads = (focus) => [
-  { name: "ottar", display_name: "Ottar", tab_name: "Ottar · Kilns", state: "working", focus, holds: [],
+  { name: "ottar", display_name: "Ottar", state: "working", focus, holds: [],
     workers: [worker("Glaze tests", "mixing the blue batch"), worker("Shelf fix", null)], worker_count: 2,
     worker_cap: 4, work: [work("Older kiln plan", 100), work("Newest kiln plan", 300), work("Middle plan", 200)] },
-  { name: "pella", display_name: "Pella", tab_name: "Pella", state: "stuck", why: "no live session", focus: null,
+  { name: "pella", display_name: "Pella", state: "stuck", why: "no live session", focus: null,
     holds: [], workers: [], worker_count: 0, worker_cap: 4, work: [] },
 ];
 state.leads = leads("firing the second kiln");

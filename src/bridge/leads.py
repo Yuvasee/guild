@@ -12,8 +12,6 @@ from bridge.config import Config, read_overlay, state_dir
 from bridge.inject import cut_to_last_chars, measure_chars
 from bridge.registry import (
     HandleTakenError,
-    find_lead_tab_title,
-    is_english_name,
     map_config_to_assistant_title,
     protected_lead_handles,
     set_handle,
@@ -34,7 +32,6 @@ CONTEXT_MAX_BYTES = 256
 SCOPE_MAX_CHARS = 500
 REFS_MAX = 10
 REF_MAX_CHARS = 64
-LABEL_MAX_CHARS = 40
 WORK_NAME_MAX_CHARS = 80
 WORK_ABOUT_MAX_CHARS = 200
 DOMAIN_MAX_CHARS = 64
@@ -200,7 +197,6 @@ class Lead:
     previous_context: str | None
     created_at: int
     retired_at: int | None
-    label: str | None
     domains: tuple[str, ...] = ()
 
 
@@ -220,7 +216,6 @@ def map_row_to_lead(row: sqlite3.Row) -> Lead:
         previous_context=row["previous_context"],
         created_at=int(row["created_at"]),
         retired_at=row["retired_at"],
-        label=row["label"],
         domains=tuple(cast(list[str], json.loads(str(row["domains"])))),
     )
 
@@ -498,23 +493,6 @@ def is_lead_tab(conn: sqlite3.Connection, agterm_session: str) -> bool:
     return row is not None
 
 
-def validate_label(label: str | None) -> str | None:
-    if label is None:
-        return None
-    label = " ".join(label.split())
-    if not label or len(label) > LABEL_MAX_CHARS or not is_english_name(label):
-        raise LeadError(f"a label is 1 to {LABEL_MAX_CHARS} chars, in English")
-    return label
-
-
-def set_lead_label(conn: sqlite3.Connection, name: str, label: str) -> Lead:
-    lead = get_lead(conn, name)
-    if lead.retired_at is not None:
-        raise LeadError(f"{lead.display_name} is retired")
-    conn.execute("UPDATE leads SET label = ? WHERE name = ?", (validate_label(label), lead.name))
-    return get_lead(conn, lead.name)
-
-
 def set_lead_domains(conn: sqlite3.Connection, name: str, domains: list[str]) -> Lead:
     """Each a project of the guild priority, by name, or a Linear project ref like P-PROJ-41."""
     lead = get_lead(conn, name)
@@ -538,14 +516,12 @@ def enroll_lead(
     tint: str | None,
     previous_context: str | None,
     at_ms: int,
-    label: str | None = None,
 ) -> Lead:
     """Runs inside the caller's transaction. A name stays with its lead for good, so retired ones are refused too."""
     if not NAME_RE.fullmatch(display_name):
         raise LeadError(f"{display_name!r}: a lead's name is one capitalised word in Latin letters")
     if not scope.strip():
         raise LeadError("a lead needs a scope")
-    label = validate_label(label)
     if len(scope) > SCOPE_MAX_CHARS:
         raise LeadError(f"scope is {len(scope)} chars; keep it under {SCOPE_MAX_CHARS}, it goes into every start")
     if len(linear_refs) > REFS_MAX or any(len(r) > REF_MAX_CHARS for r in linear_refs):
@@ -603,11 +579,11 @@ def enroll_lead(
         """
         INSERT INTO leads (name, display_name, scope, linear_refs, tint, alias, surface, previous_handle,
                            previous_handle_explicit, previous_tab_name, previous_workspace, previous_context,
-                           created_at, label)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (name, display_name, scope.strip(), json.dumps(linear_refs), chosen, alias, surface, row["handle"],
-         int(row["handle_explicit"] or 0), row["tab_name"], row["workspace_name"], previous_context, at_ms, label),
+         int(row["handle_explicit"] or 0), row["tab_name"], row["workspace_name"], previous_context, at_ms),
     )  # fmt: skip
     return get_lead(conn, name)
 
@@ -815,7 +791,7 @@ def append_handover(name: str, from_handle: str, stamp: str, text: str) -> None:
 
 
 def sync_lead_terminal(conn: sqlite3.Connection, config: Config, lead: Lead, agterm_session: str) -> list[str]:
-    return sync_team_tab(config, agterm_session, find_lead_tab_title(conn, lead.name), lead.tint, lead.scope)
+    return sync_team_tab(config, agterm_session, lead.display_name, lead.tint, lead.scope)
 
 
 def sync_assistant_terminal(config: Config, agterm_session: str) -> list[str]:

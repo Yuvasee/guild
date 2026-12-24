@@ -176,7 +176,7 @@ def test_an_unpinned_artifact_stays_unpinned_when_republished(conn: sqlite3.Conn
 
 def test_hook_pins_a_publish_by_the_tabs_handle_and_skips_a_private_tab(bridge_env: BridgeEnv) -> None:
     with bridge_env.connect() as conn:
-        add_tab(conn, "conv-x", "xavi", "Xavi · Right Hand")
+        add_tab(conn, "conv-x", "xavi", "Xavi")
         add_tab(conn, "conv-p", "notes", "notes", workspace="🔒 Private")
     base = {"hook_event_name": "PostToolUse", "tool_name": "Artifact", "tool_input": {"file_path": "/s/gate.html"}}
 
@@ -268,7 +268,7 @@ def test_backfill_pins_dated_publishes_from_known_open_tabs_oldest_first(
         "conv-gone",
         [("Artifact", {}, published(OTHER, "Unknown"), "2026-11-12T08:00:00.000Z")],
     )
-    add_tab(conn, "conv-x", "xavi", "Xavi · Right Hand")
+    add_tab(conn, "conv-x", "xavi", "Xavi")
     add_tab(conn, "conv-p", "notes", "🔒 notes")
 
     scan = scan_transcripts(projects, 0)
@@ -320,7 +320,7 @@ def test_hook_pins_a_drive_file_at_its_view_url_and_builds_one_only_when_the_ans
     bridge_env: BridgeEnv,
 ) -> None:
     with bridge_env.connect() as conn:
-        add_tab(conn, "conv-x", "xavi", "Xavi · Right Hand")
+        add_tab(conn, "conv-x", "xavi", "Xavi")
     form = {
         "id": "f0Zz", "title": "Signup", "mimeType": "application/vnd.google-apps.form",
         "viewUrl": "https://docs.google.com/forms/d/f0Zz/viewform",

@@ -1041,7 +1041,7 @@ def test_tab_taken_out_from_under_its_lead_loses_the_stored_link(
     team.enroll()
     _nest_tab_b_under_tab_a(bridge_env)
     bridge_env.cli("sessions")
-    team.write_tree(workspace_a="TEAM", tab_a="Alex · Data")
+    team.write_tree(workspace_a="TEAM", tab_a="Alex")
     bridge_env.cli("sessions")
     _break_tree(bridge_env)
 
@@ -1057,7 +1057,7 @@ def test_live_read_that_disproves_the_link_outlasts_a_later_failed_read(
     team.enroll()
     _nest_tab_b_under_tab_a(bridge_env)
     bridge_env.cli("sessions")
-    team.write_tree(workspace_a="TEAM", tab_a="Alex · Data")
+    team.write_tree(workspace_a="TEAM", tab_a="Alex")
     first = _send_from_tab(bridge_env, "TAB-A", team.a, "send", "old-b", "fyi")
     _break_tree(bridge_env)
 
@@ -1386,7 +1386,7 @@ def test_lead_row_leaves_out_answered_locked_and_cancelled_requests_and_stale_wo
     tree: dict[str, object] = {
         "workspaces": [
             {
-                "name": "Alex · Data",
+                "name": "Alex",
                 "sessions": [
                     {"id": "W-1", "name": "Recent", "parent": "TAB-A", "status": "completed",
                      "statusChangedAt": (now - 60_000) / 1000},
@@ -1471,7 +1471,7 @@ def test_lead_row_shows_declared_work_with_state_and_names_whom_it_waits_on(
     tree: dict[str, object] = {
         "workspaces": [
             {
-                "name": "Alex · Data",
+                "name": "Alex",
                 "sessions": [
                     {"id": "TAB-A", "name": "Alex", "status": "completed"},
                     {"id": "W-1", "name": "Load test", "parent": "TAB-A", "status": "active"},

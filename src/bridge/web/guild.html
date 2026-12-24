@@ -1625,7 +1625,7 @@ function renderLeadRow(lead) {
   const leadDot = dot(lead);
   if (tint) leadDot.className += " " + tint;
   const who = el("div", "who");
-  const name = el("button", "name " + tint, lead.tab_name);
+  const name = el("button", "name " + tint, lead.display_name);
   name.title = "Go to tab";
   name.onclick = () => jump(lead.surface);
   who.append(leadDot, name);

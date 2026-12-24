@@ -481,7 +481,7 @@ def test_nested_tabs_refuse_even_with_force(worker: Worker, flags: tuple[str, ..
 
 
 def test_a_lead_nested_under_me_is_refused_even_with_force(worker: Worker) -> None:
-    assert worker.team.guild("lead", "add", "Bea", "--tab", "old-b", "--scope", "s", "--label", "L").returncode == 0
+    assert worker.team.guild("lead", "add", "Bea", "--tab", "old-b", "--scope", "s").returncode == 0
     worker.write_tree()
     worker.env.stub_log.write_text("")
 

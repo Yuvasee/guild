@@ -266,7 +266,7 @@ def test_a_working_agent_on_the_host_makes_its_driver_working_and_a_silent_host_
     team.enroll()
     now = int(time.time() * 1000)
     tab: dict[str, object] = {"id": "TAB-A", "name": "Alex", "status": "completed"}
-    tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [tab]}]}
+    tree: dict[str, object] = {"workspaces": [{"name": "Alex", "sessions": [tab]}]}
     activity = {team.a: IDLE}
     agent: dict[str, object] = {"tmux": "load", "tmux_id": "$5", "pane": "0.0", "pid": 7, "state": "working"}
 
@@ -300,7 +300,7 @@ def test_remote_link_outlives_a_day_but_not_a_later_session_and_hides_locked_and
     team.enroll()
     now = int(time.time() * 1000)
     tab: dict[str, object] = {"id": "TAB-A", "name": "Alex", "status": "completed"}
-    tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [tab]}]}
+    tree: dict[str, object] = {"workspaces": [{"name": "Alex", "sessions": [tab]}]}
     activity = {team.a: IDLE}
     linked = now - 3 * 86_400_000
 
@@ -340,7 +340,7 @@ def test_a_live_worker_whose_state_cannot_be_read_stays_however_old_its_tab_stat
         "status": "completed",
         "statusChangedAt": old,
     }
-    tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [worker]}]}
+    tree: dict[str, object] = {"workspaces": [{"name": "Alex", "sessions": [worker]}]}
     with bridge_env.connect() as conn:
         guild = map_db_to_guild(
             conn, Config(), now, lambda ref: "", tree, now, {team.b: SessionActivity(None, (), None)}, now
@@ -359,7 +359,7 @@ def test_an_agent_with_no_session_file_takes_its_state_from_its_hooks(
     worker: dict[str, object] = {
         "id": "TAB-B", "name": "Build", "parent": "TAB-A", "status": "completed", "statusChangedAt": now / 1000
     }  # fmt: skip
-    tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [worker]}]}
+    tree: dict[str, object] = {"workspaces": [{"name": "Alex", "sessions": [worker]}]}
     with bridge_env.connect() as conn:
         conn.execute("UPDATE instances SET agent = 'codex', status = ? WHERE pid = ?", (status, team.b))
         guild = map_db_to_guild(
@@ -448,7 +448,7 @@ def test_author_shows_as_the_lead_or_a_named_task_with_the_handle_kept_for_hover
 
     def who_with_task(task: str) -> tuple[str, str]:
         tab: dict[str, object] = {"id": "TAB-B", "name": task, "parent": "TAB-A", "status": "active"}
-        tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [tab]}]}
+        tree: dict[str, object] = {"workspaces": [{"name": "Alex", "sessions": [tab]}]}
         with bridge_env.connect() as conn:
             state = map_db_to_guild(conn, Config(), now, lambda ref: "", tree, now, {}, now)
         post = cast(list[dict[str, Any]], state["room"])[-1]
@@ -487,7 +487,7 @@ def test_a_worker_and_its_lead_each_show_their_focus_and_the_prs_and_issues_they
     assert bridge_env.cli("focus", "planning the data export", pid=team.a).returncode == 0
     now = int(time.time() * 1000)
     tab: dict[str, object] = {"id": "TAB-B", "name": "Review fixes", "parent": "TAB-A", "status": "active"}
-    tree: dict[str, object] = {"workspaces": [{"name": "Alex · Data", "sessions": [tab]}]}
+    tree: dict[str, object] = {"workspaces": [{"name": "Alex", "sessions": [tab]}]}
     with bridge_env.connect() as conn:
         guild = map_db_to_guild(conn, Config(), now, lambda ref: f"https://example.test/{ref}", tree, now, {}, now)
 
@@ -589,9 +589,7 @@ def test_a_body_without_labels_renders_as_it_is(body: str) -> None:
     assert sections(body) == [(None, body)]
 
 
-def test_a_lead_shows_its_computed_tab_name_and_agterms_tint(
-    bridge_env: BridgeEnv, spawn_process: SpawnProcess
-) -> None:
+def test_a_lead_shows_its_name_and_agterms_tint(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
     team = Team(bridge_env, spawn_process)
     team.enroll()
     conn = bridge_env.connect()
@@ -601,17 +599,16 @@ def test_a_lead_shows_its_computed_tab_name_and_agterms_tint(
 
     def shown(tree: dict[str, object] | None) -> tuple[object, object]:
         lead = cast(list[dict[str, Any]], map_db_to_guild(conn, Config(), now, lambda ref: "", tree, now)["leads"])[0]
-        return lead["tab_name"], lead["tint"]
+        return lead["display_name"], lead["tint"]
 
     def team_with(**fields: object) -> dict[str, object]:
         return {"workspaces": [{"name": "Other"}, {"name": "TEAM", "tint": "red", "sessions": [{**fields, "id": tab}]}]}
 
-    # The page and the tab share one computed name, so a tab renamed by hand does not change the page.
-    assert shown(team_with(name="Alex · Moved", tint="purple")) == ("Alex · Data", "purple")
-    assert shown(team_with(name="Alex · Moved")) == ("Alex · Data", None)
-    assert shown(team_with(name="Alex · Moved", tint="javascript:x")) == ("Alex · Data", None)
-    conn.execute("UPDATE leads SET label = 'Label' WHERE name = 'alex'")
-    assert shown(None) == ("Alex · Label", lead_row["tint"])
+    # A tab renamed by hand does not change the page.
+    assert shown(team_with(name="Alex · Moved", tint="purple")) == ("Alex", "purple")
+    assert shown(team_with(name="Alex · Moved")) == ("Alex", None)
+    assert shown(team_with(name="Alex · Moved", tint="javascript:x")) == ("Alex", None)
+    assert shown(None) == ("Alex", lead_row["tint"])
 
 
 def test_watched_refs_name_one_pr_once_whatever_its_spelling(bridge_env: Any) -> None:

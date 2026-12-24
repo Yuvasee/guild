@@ -106,7 +106,7 @@ bridge post decision "Ship the export worker behind a flag, or wait for the load
 ## Team leads and workers
 
 A tab enrolled with `guild lead add` is a named lead; its role, scope and notes arrive as "[guild]" context at each
-start. `guild leads` lists them; `guild lead label <name> "<label>"` renames one; `guild lead domains <lead>
+start. `guild leads` lists them; `guild lead domains <lead>
 [<project>…]` sets its capacity domains (`guild capacity` is the dry run).
 
 - `guild notes` / `guild notes --write` (stdin): what you own, what is in flight, what you decided.

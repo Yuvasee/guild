@@ -132,7 +132,6 @@ from bridge.leads import (
     restore_tab_after_retirement,
     retire_lead,
     set_lead_domains,
-    set_lead_label,
     set_lead_work,
     sync_assistant_terminal,
     sync_lead_terminal,
@@ -155,7 +154,6 @@ from bridge.registry import (
     WORKER_MODELS,
     HandleTakenError,
     find_assistant_surface,
-    find_lead_tab_title,
     is_english_name,
     list_sessions,
     map_config_to_assistant_title,
@@ -341,14 +339,9 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("--tab", required=True, help="handle of the tab that becomes the lead")
     p.add_argument("--scope", required=True)
     p.add_argument("--ref", action="append", default=[], help="Linear project or issue; repeat")
-    p.add_argument("--label", required=True, help="the lead's specialization; the tab is named '<Name> · <label>'")
     p.add_argument("--alias", help="spelling for dictation, e.g. Sami")
     p.add_argument("--tint")
     p.set_defaults(func=cmd_lead_add)
-    p = lead_sub.add_parser("label", help="change a lead's specialization label and rename its tab")
-    p.add_argument("name")
-    p.add_argument("label")
-    p.set_defaults(func=cmd_lead_label)
     p = lead_sub.add_parser("sync", help="apply a lead's tab name, tint and place in 👁 GUILD again")
     p.add_argument("name")
     p.set_defaults(func=cmd_lead_sync)
@@ -589,7 +582,7 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     assistant = sub.add_parser("assistant", help="Right Hand's tab")
     assistant_sub = assistant.add_subparsers(dest="assistant_command", required=True)
     p = assistant_sub.add_parser(
-        "sync", help="name Right Hand's tab '<Name> · Right Hand', tint it, move it to 👁 GUILD and pin its handle"
+        "sync", help="name Right Hand's tab after it, tint it, move it to 👁 GUILD and pin its handle"
     )
     p.set_defaults(func=cmd_assistant_sync)
 
@@ -675,21 +668,12 @@ def cmd_lead_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
             args.tint,
             previous_context,
             now,
-            args.label,
         )
     nudge_recipients([resolve_handle(conn, lead.name)])
     print(f"{lead.display_name} leads: {lead.scope}")
     status = _sync_terminal(conn, config, lead)
     print(f"If the tab is idle, its role arrives with its next prompt: guild lead wake {lead.name}")
     return status
-
-
-def cmd_lead_label(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    lead = _active_lead(conn, config, str(args.name))
-    with transaction(conn):
-        lead = set_lead_label(conn, lead.name, str(args.label))
-    print(f"tab: {find_lead_tab_title(conn, lead.name)}")
-    return _sync_terminal(conn, config, lead)
 
 
 def cmd_lead_sync(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:

@@ -51,7 +51,7 @@ from bridge.leads import (
 )
 from bridge.pages import find_bare_page_refs, list_pages, map_url_to_page_slug
 from bridge.refs import find_ref_spans, map_ref_to_label
-from bridge.registry import find_lead_tab_title, list_sessions
+from bridge.registry import list_sessions
 from bridge.remote import REMOTE_STALE_AFTER_MS
 from bridge.review_github import CI_BLOCKED_BY_BILLING
 from bridge.signals import CI_STOPPED, STALL, map_enrichment_to_status
@@ -203,7 +203,6 @@ def map_db_to_guild(
             {
                 "name": lead.name,
                 "display_name": lead.display_name,
-                "tab_name": find_lead_tab_title(conn, lead.name),
                 "tint": _find_tint_of_lead(lead, tree, tab_id),
                 "surface": lead.surface,
                 **map_states_to_rollup(own, workers),
