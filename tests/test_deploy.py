@@ -114,7 +114,7 @@ def test_a_first_deploy_moves_the_entry_points_onto_a_release_and_keeps_uvs_venv
     # A process started through `current` names its release's own interpreter, so a later swap cannot reach it.
     hook_script = (release / "bin/bridge-hook").read_text()
     assert str(release / "bin/python") in hook_script and "/current/" not in hook_script
-    settings = json.loads((deploy.home / ".claude/settings.json").read_text())
+    settings = json.loads(Path(deploy.env["CLAUDE_CONFIG_DIR"], "settings.json").read_text())
     assert str(deploy.home / ".local/bin/bridge-hook") in json.dumps(settings["hooks"])
     assert "kickstart -k" in deploy.launchctl_log.read_text()
     sha = subprocess.run(

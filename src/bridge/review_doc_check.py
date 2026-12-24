@@ -1230,7 +1230,8 @@ def find_change_problems(
 def read_install_config() -> dict[str, object] | str:
     """The config file registration reads (its path as bridge.config.config_path gives it); otherwise why it cannot be
     read here."""
-    path = Path(os.environ.get("BRIDGE_CONFIG") or Path.home() / ".config/bridge/config.toml")
+    folder = Path(os.environ.get("GUILD_HOME") or Path.home() / ".config/bridge")
+    path = Path(os.environ.get("BRIDGE_CONFIG") or folder / "config.toml")
     if not path.is_file():
         return "no guild config file here"
     try:

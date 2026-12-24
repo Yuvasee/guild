@@ -1,0 +1,245 @@
+{
+ "settings": {
+  "SessionStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook SessionStart",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "sh <HOME>/.local/state/bridge/bin/bridge-rewake.sh /opt/bin/bridge-hook SessionStart",
+      "asyncRewake": true,
+      "rewakeSummary": "bridge mail",
+      "timeout": 2000000
+     }
+    ]
+   }
+  ],
+  "UserPromptSubmit": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook UserPromptSubmit",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": ": > \"${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/rewake/$CLAUDE_PID.busy\" 2>/dev/null; exit 0",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "Stop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook Stop",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "sh <HOME>/.local/state/bridge/bin/bridge-rewake.sh /opt/bin/bridge-hook Stop",
+      "asyncRewake": true,
+      "rewakeSummary": "bridge mail",
+      "timeout": 2000000
+     }
+    ]
+   }
+  ],
+  "SessionEnd": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook SessionEnd",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "PostToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "p=$(cat); case \"$p\" in *agtermctl*session*type*|*sandbox-logins*|*\"Warning: truncated output\"*) ;; *) h=\"${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/hints/$CLAUDE_PID\"; { [ ! -f \"$h\" ] || { read -r due < \"$h\"; [ \"$(date +%s)\" -ge \"${due:-0}\" ]; }; } || exit 0;; esac; printf '%s' \"$p\" | /opt/bin/bridge-hook PostToolUse; exit 0",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "matcher": "Artifact|mcp__claude_ai_Google_Drive__create_file",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook ArtifactPublish",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "PostToolUseFailure": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "h=\"${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/hints/$CLAUDE_PID\"; { [ ! -f \"$h\" ] || { read -r due < \"$h\"; [ \"$(date +%s)\" -ge \"${due:-0}\" ]; }; } && exec /opt/bin/bridge-hook PostToolUseFailure; exit 0",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "Notification": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook Notification",
+      "timeout": 5
+     }
+    ],
+    "matcher": "permission_prompt"
+   }
+  ],
+  "PreToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "p=$(cat); case \"$p\" in *🤖*|*\\\\ud83e\\\\udd16*|*'\"tool_name\":\"Artifact\"'*|*'\"tool_name\": \"Artifact\"'*|*'\"tool_name\":\"Skill\"'*|*'\"tool_name\": \"Skill\"'*|*'\"tool_name\":\"SendMessage\"'*|*'\"tool_name\": \"SendMessage\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__save_issue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__save_issue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__CreateIssue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__CreateIssue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__UpdateIssue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__UpdateIssue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__BulkUpdateIssue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__BulkUpdateIssue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__save_comment\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__save_comment\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__PostComment\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__PostComment\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__EditComment\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__EditComment\"'*|*git*push*|*gh*label*|*gh*create*-*l*|*gh*new*-*l*|*gh*pr*create*|*gh*pr*new*|*gh*pr*edit*|*gh*pr*comment*|*gh*pr*review*|*gh*api*comments*|*gh*api*reviews*|*gh*api*|*gh*run*|*gh*pr*|*gh*issue*|*gh*repo*|*gh*release*|*gh*search*|*pkill*|*killall*|*pgrep*|*agtermctl*session*|*kubectl*|*kubectx*|*kubens*|*helm*|*k9s*|*codex*exec*|*codex?e?*|*claude[!/-]*logout*|*security*-password*laude*|*agtermctl*logout*|*tmux*send*logout*|*aws*simulate-*|*agtermctl*!*|*tmux*send*!*|*gh*merge*admin*|*gh*admin*merge*|*gh*api*merge*|*gh*api*uleset*|*gh*api*rotection*|*gh*run*watch*|*api/items/*/answer*|*api/items/*/reply*|*sqlite3*user_items*|*user_items*sqlite3*|*pre-commit*|*pytest*|*ruff*|*mypy*|*pyright*|*git*commit*|*npm*|*pnpm*|*yarn*|*go*test*|*cargo*|*jest*|*vitest*|*eslint*|*tsc*|*tox*|*nox*|*make*|*uv*sync*|*docker*build*|*git*checkout*|*git*rebase*|*git*reset*|*git*switch*|*git*pull*|*auth0*|*gh*auth*login*|*aws*sso*login*|*gcloud*auth*login*|*az*login*|*vercel*login*|*npm*login*|*'|'*'$'[?]*|*'|'*'${?}'*|*.sh*|*[hH][eE][lL][mM]*[uU][pP][gG][rR][aA][dD][eE]*|*[hH][eE][lL][mM]*[iI][nN][sS][tT][aA][lL][lL]*|*[gG][iI][tT]*[cC][oO][mM][mM][iI][tT]*--[aA][lL][lL][oO][wW]-[eE][mM][pP][tT][yY]*|*[aA][gG][tT][eE][rR][mM][cC][tT][lL]*[sS][eE][sS][sS][iI][oO][nN]*[rR][eE][sS][tT][aA][rR][tT]*|*[pP][rR][iI][nN][tT][eE][nN][vV]*|*[eE][nN][vV]*|*[eE][xX][pP][oO][rR][tT]*-[pP]*|*[aA][wW][sS]*[sS][eE][cC][rR][eE][tT][sS][mM][aA][nN][aA][gG][eE][rR]*[gG][eE][tT]-[sS][eE][cC][rR][eE][tT]-[vV][aA][lL][uU][eE]*|*[aA][wW][sS]*[sS][eE][cC][rR][eE][tT][sS][mM][aA][nN][aA][gG][eE][rR]*[bB][aA][tT][cC][hH]-[gG][eE][tT]-[sS][eE][cC][rR][eE][tT]-[vV][aA][lL][uU][eE]*|*[aA][wW][sS]*[sS][sS][mM]*[gG][eE][tT]-[pP][aA][rR][aA][mM][eE][tT][eE][rR]*--[wW][iI][tT][hH]-[dD][eE][cC][rR][yY][pP][tT][iI][oO][nN]*|*[aA][wW][sS]*[sS][sS][mM]*[gG][eE][tT]-[pP][aA][rR][aA][mM][eE][tT][eE][rR][sS]*--[wW][iI][tT][hH]-[dD][eE][cC][rR][yY][pP][tT][iI][oO][nN]*|*[aA][wW][sS]*[sS][sS][mM]*[gG][eE][tT]-[pP][aA][rR][aA][mM][eE][tT][eE][rR][sS]-[bB][yY]-[pP][aA][tT][hH]*--[wW][iI][tT][hH]-[dD][eE][cC][rR][yY][pP][tT][iI][oO][nN]*|*[aA][wW][sS]*[cC][oO][nN][fF][iI][gG][uU][rR][eE]*[gG][eE][tT]*[sS][eE][cC][rR][eE][tT]*|*[cC][aA][tT]*.[eE][nN][vV]*|*[lL][eE][sS][sS]*.[eE][nN][vV]*|*[hH][eE][aA][dD]*.[eE][nN][vV]*|*[tT][aA][iI][lL]*.[eE][nN][vV]*|*[cC][aA][tT]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[lL][eE][sS][sS]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[hH][eE][aA][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[tT][aA][iI][lL]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[cC][aA][tT]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[lL][eE][sS][sS]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[hH][eE][aA][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[tT][aA][iI][lL]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[gG][rR][eE][pP]*.[eE][nN][vV]*|*[rR][gG]*.[eE][nN][vV]*|*[sS][eE][dD]*.[eE][nN][vV]*|*[gG][rR][eE][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[rR][gG]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[sS][eE][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[gG][rR][eE][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[rR][gG]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[sS][eE][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[gG][rR][eE][pP]*-[eE]*.[eE][nN][vV]*|*[gG][rR][eE][pP]*--[rR][eE][gG][eE][xX][pP]*.[eE][nN][vV]*|*[gG][rR][eE][pP]*-[eE]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[gG][rR][eE][pP]*--[rR][eE][gG][eE][xX][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[gG][rR][eE][pP]*-[eE]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[gG][rR][eE][pP]*--[rR][eE][gG][eE][xX][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[rR][gG]*-[eE]*.[eE][nN][vV]*|*[rR][gG]*--[rR][eE][gG][eE][xX][pP]*.[eE][nN][vV]*|*[rR][gG]*-[eE]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[rR][gG]*--[rR][eE][gG][eE][xX][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[cC][uU][tT]*-[fF]2*.[eE][nN][vV]*|*[cC][uU][tT]*-[fF]2*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[cC][uU][tT]*-[fF]2*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[aA][wW][sS]*[pP][uU][tT]-*|*[aA][wW][sS]*[cC][rR][eE][aA][tT][eE]-*|*[aA][wW][sS]*[uU][pP][dD][aA][tT][eE]-*|*[aA][wW][sS]*[dD][eE][lL][eE][tT][eE]-*|*[aA][wW][sS]*[mM][oO][dD][iI][fF][yY]-*|*[aA][wW][sS]*[sS][eE][tT]-*|*[aA][wW][sS]*[tT][eE][rR][mM][iI][nN][aA][tT][eE]-*|*[aA][wW][sS]*[rR][eE][bB][oO][oO][tT]-*|*[aA][wW][sS]*[sS][tT][oO][pP]-*|*[aA][wW][sS]*[rR][uU][nN]-*|*[aA][wW][sS]*[aA][uU][tT][hH][oO][rR][iI][zZ][eE]-*|*[aA][wW][sS]*[rR][eE][vV][oO][kK][eE]-*|*[aA][wW][sS]*[aA][tT][tT][aA][cC][hH]-*|*[aA][wW][sS]*[dD][eE][tT][aA][cC][hH]-*|*[aA][wW][sS]*[iI][nN][vV][oO][kK][eE]*|*[aA][wW][sS]*[bB][aA][tT][cC][hH]-[wW][rR][iI][tT][eE]-*|*[aA][wW][sS]*[bB][aA][tT][cC][hH]-[dD][eE][lL][eE][tT][eE]-*|*[aA][wW][sS]*[aA][uU][tT][oO][sS][cC][aA][lL][iI][nN][gG]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[cC][oO][dD][eE][bB][uU][iI][lL][dD]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[cC][oO][dD][eE][pP][iI][pP][eE][lL][iI][nN][eE]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[eE][cC]2*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[eE][cC][sS]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[rR][dD][sS]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[sS][tT][eE][pP][fF][uU][nN][cC][tT][iI][oO][nN][sS]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[sS][sS][mM]*[sS][tT][aA][rR][tT]-[aA][uU][tT][oO][mM][aA][tT][iI][oO][nN]-[eE][xX][eE][cC][uU][tT][iI][oO][nN]*|*[aA][wW][sS]*[sS][sS][mM]*[sS][eE][nN][dD]-[cC][oO][mM][mM][aA][nN][dD]*|*[aA][wW][sS]*[sS]3*[rR][mM]*|*[aA][wW][sS]*[sS]3*[mM][vV]*|*[aA][wW][sS]*[sS]3*[cC][pP]*[sS]3*|*[aA][wW][sS]*[sS]3*[sS][yY][nN][cC]*[sS]3*|*[aA][wW][sS]*[cC][lL][oO][uU][dD][fF][oO][rR][mM][aA][tT][iI][oO][nN]*[dD][eE][pP][lL][oO][yY]*|*[aA][wW][sS]*[cC][lL][oO][uU][dD][fF][oO][rR][mM][aA][tT][iI][oO][nN]*[eE][xX][eE][cC][uU][tT][eE]-[cC][hH][aA][nN][gG][eE]-[sS][eE][tT]*|*[xX][cC][rR][uU][nN]*[sS][iI][mM][cC][tT][lL]*[bB][oO][oO][tT]*|*[oO][pP][eE][nN]*-[aA]*[sS][iI][mM][uU][lL][aA][tT][oO][rR]*|*[eE][xX][pP][oO]*[sS][tT][aA][rR][tT]*|*[nN][pP][xX]*[eE][xX][pP][oO]*[sS][tT][aA][rR][tT]*|*BRIDGE_CONFIRM=*|*.keys*) printf '%s' \"$p\" | /opt/bin/bridge-hook PreToolUse; exit 0;; esac; [ -f \"${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/claims-active\" ] || exit 0; case \"$p\" in *git*push*|*gh*pr*merge*|*gh*pr*close*|*gh*pr*update-branch*|*gh*api*merge*|*gh*api*pulls*|*gh*api*issues*|*gh*api*graphql*|*gh*api*git/refs*) printf '%s' \"$p\" | /opt/bin/bridge-hook PreToolUse; exit 0;; esac; exit 0",
+      "timeout": 5
+     }
+    ],
+    "matcher": "Bash|Artifact|Skill|SendMessage|mcp__claude_ai_Linear__save_issue|mcp__claude_ai_Linear__CreateIssue|mcp__claude_ai_Linear__UpdateIssue|mcp__claude_ai_Linear__BulkUpdateIssue|mcp__claude_ai_Linear__save_comment|mcp__claude_ai_Linear__PostComment|mcp__claude_ai_Linear__EditComment"
+   },
+   {
+    "matcher": "Read|Edit|Write|MultiEdit",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "p=$(cat); s=$(printf '%s' \"$p\" | sed -n 's/.*\"session_id\" *: *\"\\([^\"]*\\)\".*/\\1/p'); f=$(printf '%s' \"$p\" | sed -n 's/.*\"file_path\" *: *\"\\([^\"]*\\)\".*/\\1/p'); m=; [ -n \"$s\" ] && [ -n \"$f\" ] && m=\"${TMPDIR:-/tmp}/bridge-file-history/$(printf '%s\\n%s' \"$s\" \"$f\" | cksum | cut -d' ' -f1)\"; [ -n \"$m\" ] && [ -f \"$m\" ] && exit 0; printf '%s' \"$p\" | BRIDGE_FILE_HISTORY_MARKER=\"$m\" /opt/bin/bridge-hook FileHistory; exit 0",
+      "timeout": 5
+     }
+    ]
+   },
+   {
+    "matcher": "Read|Grep",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "p=$(cat); case \"$p\" in *.keys*) printf '%s' \"$p\" | /opt/bin/bridge-hook PreToolUse;; esac",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "StopFailure": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook StopFailure",
+      "timeout": 5
+     }
+    ]
+   }
+  ]
+ },
+ "hooks": {
+  "SessionStart": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook SessionStart",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "UserPromptSubmit": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook UserPromptSubmit",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "Stop": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook Stop",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "SessionEnd": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook SessionEnd",
+      "timeout": 3
+     }
+    ]
+   }
+  ],
+  "PostToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "p=$(cat); case \"$p\" in *agtermctl*session*type*|*sandbox-logins*|*\"Warning: truncated output\"*) ;; *) h=\"${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/hints/$CLAUDE_PID\"; { [ ! -f \"$h\" ] || { read -r due < \"$h\"; [ \"$(date +%s)\" -ge \"${due:-0}\" ]; }; } || exit 0;; esac; printf '%s' \"$p\" | /opt/bin/bridge-hook PostToolUse; exit 0",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "PreToolUse": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "p=$(cat); case \"$p\" in *🤖*|*\\\\ud83e\\\\udd16*|*'\"tool_name\":\"Artifact\"'*|*'\"tool_name\": \"Artifact\"'*|*'\"tool_name\":\"Skill\"'*|*'\"tool_name\": \"Skill\"'*|*'\"tool_name\":\"SendMessage\"'*|*'\"tool_name\": \"SendMessage\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__save_issue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__save_issue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__CreateIssue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__CreateIssue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__UpdateIssue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__UpdateIssue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__BulkUpdateIssue\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__BulkUpdateIssue\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__save_comment\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__save_comment\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__PostComment\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__PostComment\"'*|*'\"tool_name\":\"mcp__claude_ai_Linear__EditComment\"'*|*'\"tool_name\": \"mcp__claude_ai_Linear__EditComment\"'*|*git*push*|*gh*label*|*gh*create*-*l*|*gh*new*-*l*|*gh*pr*create*|*gh*pr*new*|*gh*pr*edit*|*gh*pr*comment*|*gh*pr*review*|*gh*api*comments*|*gh*api*reviews*|*gh*api*|*gh*run*|*gh*pr*|*gh*issue*|*gh*repo*|*gh*release*|*gh*search*|*pkill*|*killall*|*pgrep*|*agtermctl*session*|*kubectl*|*kubectx*|*kubens*|*helm*|*k9s*|*codex*exec*|*codex?e?*|*claude[!/-]*logout*|*security*-password*laude*|*agtermctl*logout*|*tmux*send*logout*|*aws*simulate-*|*agtermctl*!*|*tmux*send*!*|*gh*merge*admin*|*gh*admin*merge*|*gh*api*merge*|*gh*api*uleset*|*gh*api*rotection*|*gh*run*watch*|*api/items/*/answer*|*api/items/*/reply*|*sqlite3*user_items*|*user_items*sqlite3*|*pre-commit*|*pytest*|*ruff*|*mypy*|*pyright*|*git*commit*|*npm*|*pnpm*|*yarn*|*go*test*|*cargo*|*jest*|*vitest*|*eslint*|*tsc*|*tox*|*nox*|*make*|*uv*sync*|*docker*build*|*git*checkout*|*git*rebase*|*git*reset*|*git*switch*|*git*pull*|*auth0*|*gh*auth*login*|*aws*sso*login*|*gcloud*auth*login*|*az*login*|*vercel*login*|*npm*login*|*'|'*'$'[?]*|*'|'*'${?}'*|*.sh*|*[hH][eE][lL][mM]*[uU][pP][gG][rR][aA][dD][eE]*|*[hH][eE][lL][mM]*[iI][nN][sS][tT][aA][lL][lL]*|*[gG][iI][tT]*[cC][oO][mM][mM][iI][tT]*--[aA][lL][lL][oO][wW]-[eE][mM][pP][tT][yY]*|*[aA][gG][tT][eE][rR][mM][cC][tT][lL]*[sS][eE][sS][sS][iI][oO][nN]*[rR][eE][sS][tT][aA][rR][tT]*|*[pP][rR][iI][nN][tT][eE][nN][vV]*|*[eE][nN][vV]*|*[eE][xX][pP][oO][rR][tT]*-[pP]*|*[aA][wW][sS]*[sS][eE][cC][rR][eE][tT][sS][mM][aA][nN][aA][gG][eE][rR]*[gG][eE][tT]-[sS][eE][cC][rR][eE][tT]-[vV][aA][lL][uU][eE]*|*[aA][wW][sS]*[sS][eE][cC][rR][eE][tT][sS][mM][aA][nN][aA][gG][eE][rR]*[bB][aA][tT][cC][hH]-[gG][eE][tT]-[sS][eE][cC][rR][eE][tT]-[vV][aA][lL][uU][eE]*|*[aA][wW][sS]*[sS][sS][mM]*[gG][eE][tT]-[pP][aA][rR][aA][mM][eE][tT][eE][rR]*--[wW][iI][tT][hH]-[dD][eE][cC][rR][yY][pP][tT][iI][oO][nN]*|*[aA][wW][sS]*[sS][sS][mM]*[gG][eE][tT]-[pP][aA][rR][aA][mM][eE][tT][eE][rR][sS]*--[wW][iI][tT][hH]-[dD][eE][cC][rR][yY][pP][tT][iI][oO][nN]*|*[aA][wW][sS]*[sS][sS][mM]*[gG][eE][tT]-[pP][aA][rR][aA][mM][eE][tT][eE][rR][sS]-[bB][yY]-[pP][aA][tT][hH]*--[wW][iI][tT][hH]-[dD][eE][cC][rR][yY][pP][tT][iI][oO][nN]*|*[aA][wW][sS]*[cC][oO][nN][fF][iI][gG][uU][rR][eE]*[gG][eE][tT]*[sS][eE][cC][rR][eE][tT]*|*[cC][aA][tT]*.[eE][nN][vV]*|*[lL][eE][sS][sS]*.[eE][nN][vV]*|*[hH][eE][aA][dD]*.[eE][nN][vV]*|*[tT][aA][iI][lL]*.[eE][nN][vV]*|*[cC][aA][tT]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[lL][eE][sS][sS]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[hH][eE][aA][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[tT][aA][iI][lL]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[cC][aA][tT]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[lL][eE][sS][sS]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[hH][eE][aA][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[tT][aA][iI][lL]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[gG][rR][eE][pP]*.[eE][nN][vV]*|*[rR][gG]*.[eE][nN][vV]*|*[sS][eE][dD]*.[eE][nN][vV]*|*[gG][rR][eE][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[rR][gG]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[sS][eE][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[gG][rR][eE][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[rR][gG]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[sS][eE][dD]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[gG][rR][eE][pP]*-[eE]*.[eE][nN][vV]*|*[gG][rR][eE][pP]*--[rR][eE][gG][eE][xX][pP]*.[eE][nN][vV]*|*[gG][rR][eE][pP]*-[eE]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[gG][rR][eE][pP]*--[rR][eE][gG][eE][xX][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[gG][rR][eE][pP]*-[eE]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[gG][rR][eE][pP]*--[rR][eE][gG][eE][xX][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[rR][gG]*-[eE]*.[eE][nN][vV]*|*[rR][gG]*--[rR][eE][gG][eE][xX][pP]*.[eE][nN][vV]*|*[rR][gG]*-[eE]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[rR][gG]*--[rR][eE][gG][eE][xX][pP]*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[cC][uU][tT]*-[fF]2*.[eE][nN][vV]*|*[cC][uU][tT]*-[fF]2*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]*|*[cC][uU][tT]*-[fF]2*[cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS].[jJ][sS][oO][nN]*|*[aA][wW][sS]*[pP][uU][tT]-*|*[aA][wW][sS]*[cC][rR][eE][aA][tT][eE]-*|*[aA][wW][sS]*[uU][pP][dD][aA][tT][eE]-*|*[aA][wW][sS]*[dD][eE][lL][eE][tT][eE]-*|*[aA][wW][sS]*[mM][oO][dD][iI][fF][yY]-*|*[aA][wW][sS]*[sS][eE][tT]-*|*[aA][wW][sS]*[tT][eE][rR][mM][iI][nN][aA][tT][eE]-*|*[aA][wW][sS]*[rR][eE][bB][oO][oO][tT]-*|*[aA][wW][sS]*[sS][tT][oO][pP]-*|*[aA][wW][sS]*[rR][uU][nN]-*|*[aA][wW][sS]*[aA][uU][tT][hH][oO][rR][iI][zZ][eE]-*|*[aA][wW][sS]*[rR][eE][vV][oO][kK][eE]-*|*[aA][wW][sS]*[aA][tT][tT][aA][cC][hH]-*|*[aA][wW][sS]*[dD][eE][tT][aA][cC][hH]-*|*[aA][wW][sS]*[iI][nN][vV][oO][kK][eE]*|*[aA][wW][sS]*[bB][aA][tT][cC][hH]-[wW][rR][iI][tT][eE]-*|*[aA][wW][sS]*[bB][aA][tT][cC][hH]-[dD][eE][lL][eE][tT][eE]-*|*[aA][wW][sS]*[aA][uU][tT][oO][sS][cC][aA][lL][iI][nN][gG]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[cC][oO][dD][eE][bB][uU][iI][lL][dD]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[cC][oO][dD][eE][pP][iI][pP][eE][lL][iI][nN][eE]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[eE][cC]2*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[eE][cC][sS]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[rR][dD][sS]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[sS][tT][eE][pP][fF][uU][nN][cC][tT][iI][oO][nN][sS]*[sS][tT][aA][rR][tT]-*|*[aA][wW][sS]*[sS][sS][mM]*[sS][tT][aA][rR][tT]-[aA][uU][tT][oO][mM][aA][tT][iI][oO][nN]-[eE][xX][eE][cC][uU][tT][iI][oO][nN]*|*[aA][wW][sS]*[sS][sS][mM]*[sS][eE][nN][dD]-[cC][oO][mM][mM][aA][nN][dD]*|*[aA][wW][sS]*[sS]3*[rR][mM]*|*[aA][wW][sS]*[sS]3*[mM][vV]*|*[aA][wW][sS]*[sS]3*[cC][pP]*[sS]3*|*[aA][wW][sS]*[sS]3*[sS][yY][nN][cC]*[sS]3*|*[aA][wW][sS]*[cC][lL][oO][uU][dD][fF][oO][rR][mM][aA][tT][iI][oO][nN]*[dD][eE][pP][lL][oO][yY]*|*[aA][wW][sS]*[cC][lL][oO][uU][dD][fF][oO][rR][mM][aA][tT][iI][oO][nN]*[eE][xX][eE][cC][uU][tT][eE]-[cC][hH][aA][nN][gG][eE]-[sS][eE][tT]*|*[xX][cC][rR][uU][nN]*[sS][iI][mM][cC][tT][lL]*[bB][oO][oO][tT]*|*[oO][pP][eE][nN]*-[aA]*[sS][iI][mM][uU][lL][aA][tT][oO][rR]*|*[eE][xX][pP][oO]*[sS][tT][aA][rR][tT]*|*[nN][pP][xX]*[eE][xX][pP][oO]*[sS][tT][aA][rR][tT]*|*BRIDGE_CONFIRM=*|*.keys*) printf '%s' \"$p\" | /opt/bin/bridge-hook PreToolUse; exit 0;; esac; [ -f \"${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/claims-active\" ] || exit 0; case \"$p\" in *git*push*|*gh*pr*merge*|*gh*pr*close*|*gh*pr*update-branch*|*gh*api*merge*|*gh*api*pulls*|*gh*api*issues*|*gh*api*graphql*|*gh*api*git/refs*) printf '%s' \"$p\" | /opt/bin/bridge-hook PreToolUse; exit 0;; esac; exit 0",
+      "timeout": 5
+     }
+    ]
+   }
+  ],
+  "Interrupt": [
+   {
+    "hooks": [
+     {
+      "type": "command",
+      "command": "/opt/bin/bridge-hook Interrupt",
+      "timeout": 3
+     }
+    ]
+   }
+  ]
+ }
+}

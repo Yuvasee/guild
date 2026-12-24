@@ -422,8 +422,9 @@ def test_a_host_worker_reopens_like_a_fresh_one_with_gbridge_under_its_lead(
     worker: Worker, spawn_process: SpawnProcess, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = worker.env.root / "home"
-    (home / ".claude/skills/bridge").mkdir(parents=True)
-    (home / ".claude/skills/bridge/review-doc.md").write_text("spec\n")
+    skill = Path(worker.env.env["CLAUDE_CONFIG_DIR"]) / "skills/bridge"
+    skill.mkdir(parents=True)
+    (skill / "review-doc.md").write_text("spec\n")
     (home / ".team/overlay").mkdir(parents=True)
     (home / ".team/overlay/reader-profile.md").write_text("reader\n")
     (home / ".team/overlay/reader-profile.md.bak-1").write_text("old\n")

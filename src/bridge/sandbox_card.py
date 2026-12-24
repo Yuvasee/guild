@@ -19,7 +19,6 @@ from urllib.parse import urlsplit
 from bridge.config import Config
 from bridge.db import now_ms, transaction
 from bridge.errlog import log_error
-from bridge.pages import DEFAULT_PORT
 from bridge.review_doc_check import find_sandbox_urls
 from bridge.review_github import GitHubError, run_gh
 
@@ -403,7 +402,7 @@ def convert_app_link_to_card_link(url: str, config: Config) -> str | None:
     match = re.fullmatch(host_form, (parts.hostname or "").lower()) if host_form else None
     if not match or not config.sandbox_repos or parts.path.strip("/") or parts.query or parts.fragment:
         return None
-    return f"http://127.0.0.1:{DEFAULT_PORT}/reviews/{config.sandbox_repos[0]}/{match.group(1)}/sandbox"
+    return f"http://127.0.0.1:{config.dashboard_port}/reviews/{config.sandbox_repos[0]}/{match.group(1)}/sandbox"
 
 
 def _build_sandbox_host_form(config: Config) -> str | None:

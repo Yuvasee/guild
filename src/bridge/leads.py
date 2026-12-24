@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import cast
 
 from bridge.agent_prefix import CLAUDE_PREFIX
-from bridge.config import Config, read_overlay, state_dir
+from bridge.config import Config, claude_config_dir, map_path_to_shown, read_overlay, state_dir
 from bridge.inject import cut_to_last_chars, measure_chars
 from bridge.registry import (
     HandleTakenError,
@@ -20,7 +20,6 @@ from bridge.tabinput import run_agterm
 
 NAME_RE = re.compile(r"[A-Z][a-z]{1,31}")
 ALIAS_RE = re.compile(r"[^\W\d_]{2,32}")
-GUILD_WORKSPACE = "\U0001f441 GUILD"
 # Earlier names, renamed in place so an install never gets a second workspace.
 OLD_GUILD_WORKSPACES = ("GUILD", "TEAM")
 # The orange of Guild's eye (docs/images/eye.svg); a hex tint needs agterm 0.41.0.
@@ -81,7 +80,7 @@ def say_no_issue_repos(config: Config) -> str:
     return f" (PRs in {', '.join(config.no_issue_repos)}: no issue id)" if config.no_issue_repos else ""
 
 
-REVIEW_DOC_SPEC = "~/.claude/skills/bridge/review-doc.md"
+REVIEW_DOC_SPEC = map_path_to_shown(claude_config_dir() / "skills/bridge/review-doc.md")
 ROLE_TEMPLATE = "\n".join(
     (
         "[guild] You are {display}, a team lead under {owner}; `{assistant}` is the assistant.",
@@ -812,18 +811,18 @@ def _sync_team_tab(config: Config, agterm_session: str, title: str, tint: str, c
     workspaces = _read_workspaces(config)
     if workspaces is None:
         return ["agterm is not reachable"]
-    workspace = next((w for w in workspaces if _is_named_guild(w.name)), None)
+    workspace = next((w for w in workspaces if _is_guild_workspace(config, w.name)), None)
     if workspace is None:
         workspace = _rename_old_guild_workspace(config, workspaces) or _create_guild_workspace(config)
         if workspace is None:
-            return [f"could not create workspace {GUILD_WORKSPACE}"]
+            return [f"could not create workspace {config.guild_workspace}"]
     problems: list[str] = []
     tinted = ["workspace", "tint", GUILD_WORKSPACE_TINT, "--on", "icon,name", "--target", workspace.id]
     if run_agterm(config, tinted) is None:
-        problems.append(f"could not tint workspace {GUILD_WORKSPACE}")
+        problems.append(f"could not tint workspace {config.guild_workspace}")
     in_place = agterm_session in workspace.sessions
     if not in_place and run_agterm(config, ["session", "move", workspace.id, "--target", agterm_session]) is None:
-        problems.append(f"could not move the tab to workspace {GUILD_WORKSPACE}")
+        problems.append(f"could not move the tab to workspace {config.guild_workspace}")
     if run_agterm(config, ["session", "rename", title, "--target", agterm_session]) is None:
         problems.append("could not rename the tab")
     if run_agterm(config, ["session", "tint", tint, "--on", "icon,name", "--target", agterm_session]) is None:
@@ -874,24 +873,26 @@ class _Workspace:
     contexts: dict[str, str]
 
 
-def _is_named_guild(name: str) -> bool:
+def _is_guild_workspace(config: Config, name: str) -> bool:
     # The eye may come back with an emoji variation selector after it.
-    return name.replace("\ufe0f", "") == GUILD_WORKSPACE
+    return name.replace("\ufe0f", "") == config.guild_workspace.replace("\ufe0f", "")
 
 
 def _rename_old_guild_workspace(config: Config, workspaces: list[_Workspace]) -> _Workspace | None:
-    old = next((w for w in workspaces if w.name in OLD_GUILD_WORKSPACES), None)
-    if old is None or run_agterm(config, ["workspace", "rename", GUILD_WORKSPACE, "--target", old.id]) is None:
+    if config.guild_workspace != Config.guild_workspace:
         return None
-    return replace(old, name=GUILD_WORKSPACE)
+    old = next((w for w in workspaces if w.name in OLD_GUILD_WORKSPACES), None)
+    if old is None or run_agterm(config, ["workspace", "rename", config.guild_workspace, "--target", old.id]) is None:
+        return None
+    return replace(old, name=config.guild_workspace)
 
 
 def _create_guild_workspace(config: Config) -> _Workspace | None:
-    output = run_agterm(config, ["workspace", "new", GUILD_WORKSPACE, "--json"])
+    output = run_agterm(config, ["workspace", "new", config.guild_workspace, "--json"])
     if output is None:
         return None
     try:
-        return _Workspace(str(json.loads(output)["result"]["id"]), GUILD_WORKSPACE, (), {})
+        return _Workspace(str(json.loads(output)["result"]["id"]), config.guild_workspace, (), {})
     except (ValueError, KeyError, TypeError):
         return None
 

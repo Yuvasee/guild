@@ -4,9 +4,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from bridge.config import state_dir
+from bridge.config import guild_home, state_dir
 
-LABEL = "dev.bridge.serve"
+_GUILD_HOME = guild_home()
+LABEL = "dev.bridge.serve" + (f".{_GUILD_HOME.name.removeprefix('.guild-')}" if _GUILD_HOME else "")
 
 
 def plist_path() -> Path:
@@ -45,6 +46,7 @@ def install_service(port: int) -> Path:
 
 
 def map_port_to_plist(executable: str, port: int, log: Path, path: str) -> dict[str, object]:
+    guild_env = {name: value for name in ("GUILD_HOME", "CLAUDE_CONFIG_DIR") if (value := os.environ.get(name))}
     return {
         "Label": LABEL,
         "ProgramArguments": [executable, "serve", "--port", str(port)],
@@ -56,7 +58,7 @@ def map_port_to_plist(executable: str, port: int, log: Path, path: str) -> dict[
         "ProcessType": "Interactive",
         "StandardOutPath": str(log),
         "StandardErrorPath": str(log),
-        "EnvironmentVariables": {"PATH": path, "HOME": str(Path.home())},
+        "EnvironmentVariables": {"PATH": path, "HOME": str(Path.home()), **guild_env},
     }
 
 

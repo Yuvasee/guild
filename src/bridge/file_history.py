@@ -8,7 +8,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from bridge.config import Config
+from bridge.config import Config, claude_config_dir
 from bridge.review_doc_check import REVIEW_LOCKFILES
 
 FILE_HISTORY_TOOLS = frozenset({"Read", "Edit", "Write", "MultiEdit"})
@@ -83,7 +83,7 @@ def _list_refs(subjects: list[str], config: Config) -> list[str]:
 
 
 def _is_skipped(path: Path, config: Config) -> bool:
-    if path.is_relative_to(Path.home() / ".claude"):
+    if path.is_relative_to(claude_config_dir()):
         return True
     if _SKIPPED_DIRECTORIES.intersection(path.parts):
         return True

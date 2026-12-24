@@ -6,7 +6,7 @@ from pathlib import Path
 
 from bridge.artifacts import backfill_artifact_publishes, scan_transcripts
 from bridge.cli_asks import convert_ms_to_age
-from bridge.config import Config
+from bridge.config import Config, claude_config_dir
 from bridge.db import map_ms_to_local_time, now_ms, transaction
 from bridge.identity import current_party
 from bridge.pins import add_pin, archive_pin, get_pin, list_pins
@@ -39,7 +39,7 @@ def add_pin_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]")
 
     p = sub.add_parser("_backfill-artifacts", help=argparse.SUPPRESS)
     p.add_argument("--days", type=int, default=7)
-    p.add_argument("--projects", default=str(Path.home() / ".claude" / "projects"), help="Claude Code transcripts")
+    p.add_argument("--projects", default=str(claude_config_dir() / "projects"), help="Claude Code transcripts")
     p.set_defaults(func=cmd_backfill_artifacts)
 
 

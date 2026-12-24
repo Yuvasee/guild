@@ -10,11 +10,10 @@ from datetime import datetime
 from importlib.resources import files
 from pathlib import Path
 
+from bridge.config import dashboard_url
 from bridge.doc_nav import DOC_STYLE_ID, convert_page_to_styled, remove_injected_parts
 from bridge.errors import UsageError
 
-DEFAULT_PORT = 8765
-PAGES_BASE_URL = f"http://127.0.0.1:{DEFAULT_PORT}/p/"
 SLUG_MAX_CHARS = 60
 TITLE_MAX_CHARS = 200
 _SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?")
@@ -233,14 +232,21 @@ def get_live_page(conn: sqlite3.Connection, slug: str) -> Page:
     return page
 
 
-_LOCAL_ORIGIN = rf"https?://(?:127\.0\.0\.1|localhost):{DEFAULT_PORT}"
-_OTHER_URL = re.compile(rf"(?!{_LOCAL_ORIGIN}/)https?://\S+")
-_LOCAL_CITATION = re.compile(rf"(?:{_LOCAL_ORIGIN}|(?<![\w.:/-]))/p/([a-z0-9-]{{1,{SLUG_MAX_CHARS}}})(?![\w-])")
+def pages_base_url() -> str:
+    return f"{dashboard_url()}/p/"
+
+
+def _dashboard_port() -> int | None:
+    return urllib.parse.urlsplit(dashboard_url()).port
+
+
+def _build_local_origin_pattern() -> str:
+    return rf"https?://(?:127\.0\.0\.1|localhost):{_dashboard_port()}"
 
 
 def remove_other_urls(text: str) -> str:
     """The text without other sites' URLs: a /p/ path, slug or title in one, query and fragment too, is theirs."""
-    return _OTHER_URL.sub(" ", text)
+    return re.sub(rf"(?!{_build_local_origin_pattern()}/)https?://\S+", " ", text)
 
 
 _BARE_PAGE_REF = re.compile(rf"(?<![\w.:/-])/p/([a-z0-9-]{{1,{SLUG_MAX_CHARS}}})(?:#[\w-]{{1,100}})?(?![\w-])")
@@ -253,7 +259,9 @@ def find_bare_page_refs(text: str) -> list[tuple[str, str]]:
 
 def find_local_citations(text: str) -> list[str]:
     """The slugs a text cites on this dashboard: /p/<slug> on its own or on the dashboard's address."""
-    return list(dict.fromkeys(_LOCAL_CITATION.findall(remove_other_urls(text))))
+    origin = _build_local_origin_pattern()
+    citation = rf"(?:{origin}|(?<![\w.:/-]))/p/([a-z0-9-]{{1,{SLUG_MAX_CHARS}}})(?![\w-])"
+    return list(dict.fromkeys(re.findall(citation, remove_other_urls(text))))
 
 
 def find_unready_citations(conn: sqlite3.Connection, text: str) -> list[str]:
@@ -295,7 +303,7 @@ def map_url_to_page_slug(url: str) -> str | None:
         port = parts.port
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or parts.hostname not in _LOOPBACK_HOSTS or port != DEFAULT_PORT:
+    if parts.scheme not in ("http", "https") or parts.hostname not in _LOOPBACK_HOSTS or port != _dashboard_port():
         return None
     return map_request_path_to_slug(parts.path) or None
 
@@ -316,7 +324,7 @@ def find_unlinked_page_mention(
     for slug in find_local_citations(text):
         if slug not in linked:
             return (
-                f"the post names /p/{slug} but no --link opens it; add --link 'Title={PAGES_BASE_URL}{slug}' "
+                f"the post names /p/{slug} but no --link opens it; add --link 'Title={pages_base_url()}{slug}' "
                 "so the owner's card shows the page as a link"
             )
     if no_link:
@@ -332,12 +340,12 @@ def find_unlinked_page_mention(
         if by_slug or by_title:
             return (
                 f"the post names the page {page.title!r} but carries no link to it; add "
-                f"--link '{page.title}={PAGES_BASE_URL}{page.slug}'{escape}"
+                f"--link '{page.title}={pages_base_url()}{page.slug}'{escape}"
             )
     if not link_urls and not clickable and (word := _PAGE_WORDS.search(text)):
         return (
             f"the post says {word.group(0)!r} but carries no link; add --link 'Title=https://…' (a page of ours: "
-            f"--link 'Title={PAGES_BASE_URL}<slug>', `bridge pages` lists them){escape}"
+            f"--link 'Title={pages_base_url()}<slug>', `bridge pages` lists them){escape}"
         )
     return None
 

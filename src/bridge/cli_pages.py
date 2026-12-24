@@ -8,7 +8,6 @@ from bridge.db import now_ms, transaction
 from bridge.identity import current_party
 from bridge.page_check import check_page
 from bridge.pages import (
-    PAGES_BASE_URL,
     Page,
     PageError,
     add_doc_style_to_page,
@@ -18,6 +17,7 @@ from bridge.pages import (
     find_html_file,
     get_live_page,
     list_pages,
+    pages_base_url,
     set_page_url,
     share_page,
 )
@@ -82,11 +82,11 @@ def cmd_page_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
         print(styled)
     html_file = find_html_file(Path(page.source_dir).expanduser())
     if html_file is not None:
-        print(f"{PAGES_BASE_URL}{page.slug} → {html_file}")
+        print(f"{pages_base_url()}{page.slug} → {html_file}")
         _print_check(html_file, "warning: ")
     else:
         print(
-            f"{PAGES_BASE_URL}{page.slug} → no index.html in {page.source_dir} yet. The link opens nothing until it "
+            f"{pages_base_url()}{page.slug} → no index.html in {page.source_dir} yet. The link opens nothing until it "
             "is there; bridge refuses messages, posts and pins citing it before then."
         )
     return 0
@@ -129,7 +129,7 @@ def _print_check(html_file: Path, prefix: str) -> tuple[list[str], str | None]:
 def cmd_page_set_url(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
     with transaction(conn):
         page = set_page_url(conn, str(args.slug), str(args.url), now_ms())
-    print(f"{PAGES_BASE_URL}{page.slug} → {page.artifact_url}")
+    print(f"{pages_base_url()}{page.slug} → {page.artifact_url}")
     return 0
 
 

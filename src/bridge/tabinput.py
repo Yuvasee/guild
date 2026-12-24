@@ -1,6 +1,5 @@
 import fcntl
 import json
-import os
 import re
 import subprocess
 import threading
@@ -23,8 +22,9 @@ from bridge.compaction import (
     map_screen_to_vim_insert,
     map_screen_to_vim_normal,
 )
-from bridge.config import Config, state_dir
+from bridge.config import Config, claude_config_dir, state_dir
 from bridge.errlog import log_error, log_slow
+from bridge.host_side import claude_json_path
 from bridge.outage import AGTERM_SILENT_NOTICE_AFTER_MS
 
 TYPE_WAIT_S = 600
@@ -104,8 +104,7 @@ def map_box_to_quote(box: str) -> str:
 
 def is_claude_vim() -> bool:
     """Claude Code's editorMode: settings.json's when it sets one, else the global config's."""
-    home = os.environ.get("CLAUDE_CONFIG_DIR")
-    for path in (Path(home or Path.home() / ".claude") / "settings.json", Path(home or Path.home()) / ".claude.json"):
+    for path in (claude_config_dir() / "settings.json", Path(claude_json_path())):
         try:
             mode = json.loads(path.read_text()).get("editorMode")
         except (OSError, ValueError, AttributeError):

@@ -16,7 +16,7 @@ from typing import cast
 
 from bridge.board import HINT_SENT
 from bridge.compaction import map_screen_to_busy, map_screen_to_draft, map_screen_to_transcript
-from bridge.config import Config, state_dir
+from bridge.config import Config, claude_config_dir, state_dir
 from bridge.feed import convert_user_message_to_typed_text
 from bridge.install import REWAKE_SUMMARY, map_waiter_to_hook_groups
 from bridge.procinfo import process_args
@@ -234,11 +234,14 @@ def _write_check_files(root: Path, work: Path, state: Path, claude: str) -> Path
     settings = root / "settings.json"
     settings.write_text(json.dumps({"hooks": {event: [group] for event, group in groups.items()}}, indent=2))
     launcher = root / "run.sh"
+    own_claude = os.environ.get("CLAUDE_CONFIG_DIR")
+    export_own_claude = f"export CLAUDE_CONFIG_DIR={shlex.quote(own_claude)}\n" if own_claude else ""
     # No user or project settings: none of the user's hooks, bridge's included, run in it.
     launcher.write_text(
         "#!/bin/sh\n"
         f"cd {shlex.quote(str(work))} || exit 1\n"
         f"export BRIDGE_STATE_DIR={shlex.quote(str(state))}\n"
+        f"{export_own_claude}"
         "unset BRIDGE_CLAUDE_SESSIONS_DIR\n"
         f"echo $$ > {shlex.quote(str(state / CLAUDE_PID_FILE))}\n"
         f"exec {shlex.quote(claude)} --model haiku --setting-sources '' --settings {shlex.quote(str(settings))}"
@@ -306,7 +309,7 @@ def _describe_session_record(state: Path) -> str:
     except (OSError, ValueError):
         return "no Claude pid"
     try:
-        entrypoint = json.loads((Path.home() / ".claude/sessions" / f"{pid}.json").read_text()).get("entrypoint")
+        entrypoint = json.loads((claude_config_dir() / "sessions" / f"{pid}.json").read_text()).get("entrypoint")
     except (OSError, ValueError, AttributeError):
         return f"Claude {pid} has no readable session record"
     return f"Claude {pid}'s session record says entrypoint {entrypoint!r}"

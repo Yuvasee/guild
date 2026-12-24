@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, cast
 
-from bridge.config import Config, state_dir
+from bridge.config import Config, map_path_to_shown, slack_token_path, state_dir
 from bridge.db import now_ms, transaction
 from bridge.review_merge import store_merge_blocks
 from bridge.review_post import (
@@ -97,8 +97,7 @@ class ReadState:
     finished_at: int | None = None
 
 
-def token_path() -> Path:
-    return Path.home() / ".secrets" / "slack"
+TOKEN_FILE = map_path_to_shown(slack_token_path())
 
 
 def read_token(path: Path) -> str | None:
@@ -108,10 +107,10 @@ def read_token(path: Path) -> str | None:
     except FileNotFoundError:
         return None
     if mode & 0o077:
-        raise SlackError("~/.secrets/slack must be mode 600")
+        raise SlackError(f"{TOKEN_FILE} must be mode 600")
     token = path.read_text().strip()
     if not token:
-        raise SlackError("~/.secrets/slack is empty")
+        raise SlackError(f"{TOKEN_FILE} is empty")
     return token
 
 
@@ -642,7 +641,7 @@ def read_slack_once(
     """A token read every call when ~/.secrets/slack holds one; else a detached connector search when one is due.
     Returns the workspace URL to keep for the next call."""
     try:
-        token = read_token(token_path())
+        token = read_token(slack_token_path())
         if token is not None:
             return read_with_token(conn, config, token, team_url, now)
     except SlackError as exc:

@@ -64,6 +64,9 @@ review_channel_name = "#reviews"          # how texts name it
 review_post_dry_run = false               # true (the default) writes review-posts.log in the state dir and posts nothing
 ```
 
+A second Guild on the same Mac, one started with `GUILD_HOME` set, reads its token from `$GUILD_HOME/secrets/slack`.
+Two Guilds on one Mac cannot both have a `worker_host` yet: the port its workers call back on is fixed.
+
 Posts go through the Slack connector of claude.ai (`claude -p` with only the send tool). Bridge also reads the
 channel back, with a token in `~/.secrets/slack` or else through the connector: a post with a PR's link, by anyone,
 marks the PR published. `review_mention_people` (in the people file, below) maps names to Slack member ids.
@@ -297,6 +300,8 @@ grooming_bot = "groomer"                  # the tracker user that asks grooming 
 grooming_questions_re = '^(\d+) open questions?'  # start of its asking comment; group 1 counts them
 review_generated_files = ["api-client.ts"]  # left out of a PR's line count, besides lockfiles
 review_python_paths = ["lib/python"]      # extra Python roots for review worktrees' editor and services
+dashboard_port = 8765                     # the dashboard's port, also in the page links agents get (the default)
+guild_workspace = "👁 GUILD"              # the agterm workspace of the leads' tabs (the default)
 pages_dir = "~/pages"                     # where published pages' sources live (the default)
 disk_folders = ["~/code/worktrees"]       # measured hourly; Right Hand hears when the disk runs low
 spend_file = "~/.guild/spend.json"        # token spend written by your own job; the page's Spend this week block (empty: hidden)

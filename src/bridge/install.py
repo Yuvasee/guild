@@ -11,7 +11,7 @@ from bridge.agent_prefix import LINEAR_WRITE_TOOLS, ROBOT
 from bridge.artifacts import ARTIFACT_TOOL, DRIVE_CREATE_TOOL
 from bridge.codex import CODEX_INTERRUPT
 from bridge.command_rules import list_command_rule_globs
-from bridge.config import state_dir
+from bridge.config import convert_shell_to_guild_state, guild_home, state_dir
 from bridge.guard import DEFAULT_TRIGGERS, PUSH_TRIGGER, convert_trigger_to_glob
 from bridge.hooks import ARTIFACT_HOOK, FILE_HISTORY_HOOK, HOOK_EVENTS, SEND_MESSAGE_TOOL, SKILL_TOOL
 from bridge.rewake_marks import WAITER_SCRIPT
@@ -22,9 +22,10 @@ HOOK_TIMEOUT_S = 5
 REWAKE_TIMEOUT_S = 2_000_000
 REWAKE_SUMMARY = "bridge mail"
 REWAKE_EVENTS = ("SessionStart", "Stop")
-BUSY_MARK_COMMAND = ': > "${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/rewake/$CLAUDE_PID.busy" 2>/dev/null; exit 0'
+_BUSY_MARK_END = '/rewake/$CLAUDE_PID.busy" 2>/dev/null; exit 0'
+BUSY_MARK_COMMAND = ': > "${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}' + _BUSY_MARK_END
 _OURS_RE = re.compile(
-    r"bridge-hook['\"]?\s+[A-Za-z]+|" + "|".join(re.escape(mark) for mark in (WAITER_SCRIPT, BUSY_MARK_COMMAND))
+    r"bridge-hook['\"]?\s+[A-Za-z]+|" + "|".join(re.escape(mark) for mark in (WAITER_SCRIPT, _BUSY_MARK_END))
 )
 _GUARDED_EVENTS = frozenset({"PostToolUse", "PostToolUseFailure"})
 _MATCHERS = {
@@ -119,7 +120,11 @@ def install_hooks(
     artifact: JsonObject = {
         "matcher": f"{ARTIFACT_TOOL}|{DRIVE_CREATE_TOOL}",
         "hooks": [
-            {"type": "command", "command": f"{shlex.quote(executable)} {ARTIFACT_HOOK}", "timeout": HOOK_TIMEOUT_S}
+            {
+                "type": "command",
+                "command": f"{_quote_hook(executable)} {ARTIFACT_HOOK}",
+                "timeout": HOOK_TIMEOUT_S,
+            }
         ],
     }
     hooks["PostToolUse"] = [*_groups(hooks, "PostToolUse"), artifact]
@@ -135,7 +140,7 @@ def install_hooks(
     if secret_dirs:
         # Its own group: the shell gate's globs would start Python for many plain reads.
         cases = "|".join(list_secret_dir_globs(secret_dirs, quote=True))
-        read = f"""p=$(cat); case "$p" in {cases}) printf '%s' "$p" | {shlex.quote(executable)} PreToolUse;; esac"""
+        read = f"""p=$(cat); case "$p" in {cases}) printf '%s' "$p" | {_quote_hook(executable)} PreToolUse;; esac"""
         entry: JsonObject = {"type": "command", "command": read, "timeout": HOOK_TIMEOUT_S}
         hooks["PreToolUse"] = [*_groups(hooks, "PreToolUse"), {"matcher": "Read|Grep", "hooks": [entry]}]
     if waiter_script is not None:
@@ -174,12 +179,13 @@ def install_codex_hooks(codex_home: Path, executable: str, secret_dirs: tuple[st
 
 def map_waiter_to_hook_groups(waiter_script: Path, executable: str) -> dict[str, JsonObject]:
     """A waiter starts with the session and at each turn's end; a prompt marks the tab busy, in the shell alone."""
+    wait = f"{_build_guild_home_env()}sh {shlex.quote(str(waiter_script))} {shlex.quote(executable)}"
     groups: dict[str, JsonObject] = {
         event: {
             "hooks": [
                 {
                     "type": "command",
-                    "command": f"sh {shlex.quote(str(waiter_script))} {shlex.quote(executable)} {event}",
+                    "command": f"{wait} {event}",
                     "asyncRewake": True,
                     "rewakeSummary": REWAKE_SUMMARY,
                     "timeout": REWAKE_TIMEOUT_S,
@@ -189,9 +195,21 @@ def map_waiter_to_hook_groups(waiter_script: Path, executable: str) -> dict[str,
         for event in REWAKE_EVENTS
     }
     groups["UserPromptSubmit"] = {
-        "hooks": [{"type": "command", "command": BUSY_MARK_COMMAND, "timeout": HOOK_TIMEOUT_S}]
+        "hooks": [
+            {"type": "command", "command": convert_shell_to_guild_state(BUSY_MARK_COMMAND), "timeout": HOOK_TIMEOUT_S}
+        ]
     }
     return groups
+
+
+def _build_guild_home_env() -> str:
+    """So a Claude started without GUILD_HOME still writes to the Guild whose hooks it runs."""
+    home = guild_home()
+    return f"env GUILD_HOME={shlex.quote(str(home))} " if home else ""
+
+
+def _quote_hook(executable: str) -> str:
+    return f"{_build_guild_home_env()}{shlex.quote(executable)}"
 
 
 def convert_file_history_to_command(executable: str) -> str:
@@ -207,12 +225,12 @@ def convert_file_history_to_command(executable: str) -> str:
         '[ -n "$s" ] && [ -n "$f" ] && '
         """m="${TMPDIR:-/tmp}/bridge-file-history/$(printf '%s\\n%s' "$s" "$f" | cksum | cut -d' ' -f1)"; """
         '[ -n "$m" ] && [ -f "$m" ] && exit 0; '
-        f"""printf '%s' "$p" | BRIDGE_FILE_HISTORY_MARKER="$m" {shlex.quote(executable)} {FILE_HISTORY_HOOK}; exit 0"""
+        f"""printf '%s' "$p" | BRIDGE_FILE_HISTORY_MARKER="$m" {_quote_hook(executable)} {FILE_HISTORY_HOOK}; exit 0"""
     )
 
 
 def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str, ...] = ()) -> str:
-    direct = f"{shlex.quote(executable)} {event}"
+    direct = f"{_quote_hook(executable)} {event}"
     if event == "PreToolUse":
         # Every shell command passes through here; Python starts only for a robot (a title to check), a push (an empty
         # file to refuse) or, if a claim exists, for text that could match a trigger.
@@ -225,7 +243,7 @@ def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str
             _ROBOT_GLOBS, _ARTIFACT_GLOBS, _SKILL_GLOBS, _SEND_MESSAGE_GLOBS, _LINEAR_GLOBS, push, *_PYTHON_GLOBS,
             *secret,
         ])  # fmt: skip
-        return (
+        return convert_shell_to_guild_state(
             f'p=$(cat); case "$p" in {always}) {run} esac; '
             '[ -f "${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/claims-active" ] || exit 0; '
             f'case "$p" in {cases}) {run} esac; exit 0'
@@ -233,7 +251,7 @@ def convert_event_to_command(executable: str, event: str, secret_dirs: tuple[str
     if event not in _GUARDED_EVENTS:
         return direct
     # Tool hooks fire constantly; a shell test of the hint file keeps the common case to a few ms.
-    due = (
+    due = convert_shell_to_guild_state(
         'h="${BRIDGE_STATE_DIR:-$HOME/.local/state/bridge}/hints/$CLAUDE_PID"; '
         '{ [ ! -f "$h" ] || { read -r due < "$h"; [ "$(date +%s)" -ge "${due:-0}" ]; }; }'
     )

@@ -21,7 +21,7 @@ from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-from bridge.config import Config, Remote, db_path, load_config, read_overlay, state_dir
+from bridge.config import Config, Remote, claude_config_dir, db_path, load_config, read_overlay, state_dir
 from bridge.db import connect, transaction
 from bridge.errors import UsageError
 from bridge.gitinfo import GitInfo
@@ -43,7 +43,7 @@ HOST_WORKER_RE = re.compile(r"g-[a-z0-9][a-z0-9-]{0,48}")
 _CONVERSATION_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _SLUG_MAX_CHARS = 32
 # Kept for the tab's processes: a test serve and its state run beside the live one.
-_PASSED_ENV = ("BRIDGE_STATE_DIR", "BRIDGE_CONFIG")
+_PASSED_ENV = ("BRIDGE_STATE_DIR", "BRIDGE_CONFIG", "GUILD_HOME", "CLAUDE_CONFIG_DIR")
 CLAUDE_EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 BRIDGE_SKILL_DIR = "~/.claude/skills/bridge"
 # Every launch carries them over ssh's stdin; ours come to about 300 KB.
@@ -221,7 +221,7 @@ def authenticate(worker: str, token: str) -> HostWorker | None:
 def read_local_model_flags(claude_dir: Path | None = None, model_override: str = "") -> str:
     """--model and --effort as a Claude started on this Mac gets them from its user settings (no model there: the
     account's default model), for a host whose own Claude settings may name another; model_override wins."""
-    directory = claude_dir or Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    directory = claude_dir or claude_config_dir()
     try:
         raw: Any = json.loads((directory / "settings.json").read_text())
     except (OSError, ValueError):
@@ -323,7 +323,8 @@ def read_host_rule_files(config: Config) -> tuple[list[dict[str, Any]], list[str
     Top-level text files only. Over RULE_FILES_MAX_BYTES none is sent: half a set would mix old rules with new.
     """
     home = Path.home()
-    folders = [(Path(BRIDGE_SKILL_DIR).expanduser(), 0o644, False)]
+    skill_dir = claude_config_dir() / "skills/bridge"
+    folders = [(skill_dir, 0o644, False)]
     if config.overlay_dir:
         folders.append((Path(config.overlay_dir).expanduser(), 0o600, False))
     folders += [(Path(d).expanduser(), 0o644, True) for d in config.host_sync_dirs]
@@ -335,7 +336,7 @@ def read_host_rule_files(config: Config) -> tuple[list[dict[str, Any]], list[str
     for folder, mode, nested in folders:
         if not folder.is_dir():
             continue
-        if not folder.is_relative_to(home):
+        if folder != skill_dir and not folder.is_relative_to(home):
             notes.append(f"{folder} is not under {home}, so it has no path on the host")
             continue
         try:
@@ -361,7 +362,8 @@ def read_host_rule_files(config: Config) -> tuple[list[dict[str, Any]], list[str
                 continue
             if "\0" in text:
                 continue
-            relative = folder.relative_to(home) / path.relative_to(folder)
+            host_folder = Path(BRIDGE_SKILL_DIR.removeprefix("~/")) if folder == skill_dir else folder.relative_to(home)
+            relative = host_folder / path.relative_to(folder)
             rule_files.append({"path": relative.as_posix(), "text": text, "mode": mode})
     path = PurePosixPath(BRIDGE_SKILL_DIR.removeprefix("~/"), REVIEW_DOC_CHECKER)
     rule_files.append({"path": path.as_posix(), "text": checker, "mode": 0o644})

@@ -46,7 +46,7 @@ from bridge.compaction import (
     take_phase,
     take_told_once,
 )
-from bridge.config import Config, db_path, load_config, state_dir
+from bridge.config import Config, claude_config_dir, db_path, load_config, state_dir
 from bridge.context_watch import ContextTab, find_alert_recipients, list_context_tabs
 from bridge.db import connect, now_ms, run_typed_command, transaction
 from bridge.deploycheck import check_long_message, check_rewake, check_typing, close_stale_check_tabs
@@ -79,7 +79,6 @@ from bridge.install import (
     uninstall_hooks,
 )
 from bridge.issue_sync import map_report_to_lines, run_issue_sync
-from bridge.pages import DEFAULT_PORT
 from bridge.procinfo import process_args, process_start_ms
 from bridge.registry import (
     FOCUS_MAX_CHARS,
@@ -106,7 +105,7 @@ from bridge.tabinput import is_tab_selected, map_box_to_quote, type_when_idle
 from bridge.watcher import read_tree
 from bridge.worker_api import WORKER_API_PORT, convert_bridge_commands_to_gbridge
 
-DEFAULT_SETTINGS = Path.home() / ".claude/settings.json"
+DEFAULT_SETTINGS = claude_config_dir() / "settings.json"
 PIN_SESSION_FILE_RETRIES = 10
 _DRIVE_HELD = {
     "draft": "its input box holds text that is not stray keys, which may be the owner's draft",
@@ -207,11 +206,11 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_shadow_report)
 
     p = sub.add_parser("serve", help="run the dashboard web server")
-    p.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--port", type=int, default=config.dashboard_port)
     p.set_defaults(func=cmd_serve)
 
     p = sub.add_parser("install-service", help="run the dashboard permanently under launchd")
-    p.add_argument("--port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--port", type=int, default=config.dashboard_port)
     p.set_defaults(func=cmd_install_service)
 
     p = sub.add_parser("uninstall-service", help="stop and remove the launchd dashboard service")

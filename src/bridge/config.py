@@ -5,6 +5,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from functools import cache
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 from typing import cast
@@ -357,6 +358,10 @@ class Config:
     grooming_questions_re: str = ""
     """Matches the start of the grooming bot's comment that asks questions; its group 1 captures how many.
     Empty leaves its comments unread."""
+    dashboard_port: int = 8765
+    """The dashboard's port on this Mac, also in the page links agents are given."""
+    guild_workspace: str = "\U0001f441 GUILD"
+    """The agterm workspace that holds the leads' tabs and the assistant's."""
     pages_dir: str = "~/pages"
     """Where published pages' sources live, one folder per slug."""
     disk_folders: tuple[str, ...] = ()
@@ -462,8 +467,23 @@ class Config:
         return self.pr_repo_aliases.get(repo, repo) if repo else None
 
 
+def guild_home() -> Path | None:
+    """The folder that holds all of this Guild; None for the Guild at the default paths."""
+    folder = os.environ.get("GUILD_HOME")
+    return Path(folder) if folder else None
+
+
 def state_dir() -> Path:
-    return Path(os.environ.get("BRIDGE_STATE_DIR") or Path.home() / ".local/state/bridge")
+    home = guild_home()
+    return Path(os.environ.get("BRIDGE_STATE_DIR") or (home / "state" if home else Path.home() / ".local/state/bridge"))
+
+
+def convert_shell_to_guild_state(shell_text: str) -> str:
+    """Shell written for the default state folder, reading this Guild's own instead."""
+    home = guild_home()
+    if home is None:
+        return shell_text
+    return shell_text.replace("$HOME/.local/state/bridge", re.sub(r'([\\"$`}])', r"\\\1", str(home / "state")))
 
 
 def db_path() -> Path:
@@ -471,11 +491,31 @@ def db_path() -> Path:
 
 
 def config_path() -> Path:
-    return Path(os.environ.get("BRIDGE_CONFIG") or Path.home() / ".config/bridge/config.toml")
+    default = (guild_home() or Path.home() / ".config/bridge") / "config.toml"
+    return Path(os.environ.get("BRIDGE_CONFIG") or default)
+
+
+def usage_log_path() -> Path:
+    return (guild_home() or Path.home() / ".guild") / "usage-by-tab.tsv"
+
+
+def claude_config_dir() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def slack_token_path() -> Path:
+    home = guild_home()
+    return home / "secrets/slack" if home else Path.home() / ".secrets/slack"
+
+
+def map_path_to_shown(path: Path) -> str:
+    """With ~ for the home folder, as texts for people and agents name a path."""
+    home = Path.home()
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
 
 
 def claude_sessions_dir() -> Path:
-    return Path(os.environ.get("BRIDGE_CLAUDE_SESSIONS_DIR") or Path.home() / ".claude/sessions")
+    return Path(os.environ.get("BRIDGE_CLAUDE_SESSIONS_DIR") or claude_config_dir() / "sessions")
 
 
 def is_scratch_state_on_live_sessions() -> bool:
@@ -486,7 +526,7 @@ def is_scratch_state_on_live_sessions() -> bool:
 
 
 def claude_projects_dir() -> Path:
-    return Path(os.environ.get("BRIDGE_CLAUDE_PROJECTS_DIR") or Path.home() / ".claude/projects")
+    return Path(os.environ.get("BRIDGE_CLAUDE_PROJECTS_DIR") or claude_config_dir() / "projects")
 
 
 PEOPLE_KEYS = ("owner_name", "user_alias", "review_author", "review_owner_slack_id", "review_mention_people")
@@ -500,6 +540,16 @@ def load_config() -> Config:
     with path.open("rb") as f:
         raw = tomllib.load(f)
     return map_toml_to_config(merge_people_file(raw))
+
+
+@cache
+def _read_dashboard_url(path: Path) -> str:
+    return f"http://127.0.0.1:{load_config().dashboard_port}"
+
+
+def dashboard_url() -> str:
+    """Read once per process: page links are matched in every message, far from any Config."""
+    return _read_dashboard_url(config_path())
 
 
 def merge_people_file(raw: dict[str, object]) -> dict[str, object]:
@@ -653,6 +703,8 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         ready_handoff_days=_positive(raw, "ready_handoff_days", defaults.ready_handoff_days),
         grooming_bot=_str(raw, "grooming_bot", defaults.grooming_bot).strip(),
         grooming_questions_re=_questions_regex(raw, "grooming_questions_re", defaults.grooming_questions_re),
+        dashboard_port=_int(raw, "dashboard_port", defaults.dashboard_port),
+        guild_workspace=_str(raw, "guild_workspace", defaults.guild_workspace),
         pages_dir=_str(raw, "pages_dir", defaults.pages_dir),
         disk_folders=_str_list(raw, "disk_folders", defaults.disk_folders),
         spend_file=_str(raw, "spend_file", defaults.spend_file),

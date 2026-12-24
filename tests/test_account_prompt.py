@@ -1,8 +1,11 @@
+import json
+
 import pytest
 
-from bridge import watcher
+from bridge import serve, watcher
 from bridge.compaction import map_screen_to_account_prompt
-from bridge.config import Config
+from bridge.config import Config, db_path
+from bridge.db import connect
 from bridge.watcher import answer_account_prompt
 
 ACCOUNT_PROMPT = (
@@ -90,3 +93,28 @@ def test_logs_each_answer(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
     monkeypatch.setattr(watcher, "run_agterm", Typed())
     answer_account_prompt(Config(), "s1", "my tab", ACCOUNT_PROMPT, {}, 0)
     assert "account prompt answered Continue in s1 (my tab)" in capsys.readouterr().out
+
+
+def test_only_a_tab_this_guild_knows_itself_or_by_its_parent_is_answered(monkeypatch: pytest.MonkeyPatch) -> None:
+    typed = Typed()
+    parents = {"ours": None, "our-new-worker": "our-lead", "other-guilds": None, "other-guilds-worker": "other-lead"}
+    tabs = [{"id": tab, "name": tab, "status": "blocked", "parent": parent} for tab, parent in parents.items()]
+    tree = json.dumps({"result": {"tree": {"workspaces": [{"id": "W-1", "name": "Work", "sessions": tabs}]}}})
+
+    def answer(config: Config, args: list[str]) -> str | None:
+        return tree if args[0] == "tree" else typed(config, args)
+
+    def show_prompt(config: Config, session: str) -> str:
+        return ACCOUNT_PROMPT
+
+    monkeypatch.setattr(watcher, "run_agterm", answer)
+    monkeypatch.setattr(serve, "read_screen", show_prompt)
+    with connect(db_path()) as conn:
+        conn.execute(
+            "INSERT INTO surfaces (surface, agterm_session, updated_at) "
+            "VALUES ('PANE-1', 'ours', 1), ('PANE-2', 'our-lead', 1)"
+        )
+
+    serve.DashboardState(Config()).watch_blocked_tabs_once()
+
+    assert [call[3] for call in typed.calls] == ["ours", "ours", "our-new-worker", "our-new-worker"]

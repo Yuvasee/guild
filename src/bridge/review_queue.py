@@ -10,7 +10,7 @@ from typing import Any
 
 from bridge.backport import is_backport_base
 from bridge.board import convert_item_id_to_question_ref
-from bridge.config import Config
+from bridge.config import Config, map_path_to_shown, slack_token_path
 from bridge.domains import read_cached_projects
 from bridge.guard import (
     BLOCKED_ON_GITHUB,
@@ -256,7 +256,7 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "5,000 points an hour, plus REST reads of comments and a 2-point read of review threads "
             "only for PRs whose time or open threads changed.",
             f"{convert_to_sentence_start(config.review_channel_name)} is read every minute with a Slack token in "
-            "~/.secrets/slack, else every 5 minutes through "
+            f"{map_path_to_shown(slack_token_path())}, else every 5 minutes through "
             "the Slack connector. Any post there with a PR's link, by anyone, publishes the PR."
             " Nobody is told to request reviewers: the owner names who reviews.",
             "Numbers 1 to 3 run across questions and PRs: first PRs where only your own answered threads block the "

@@ -68,7 +68,9 @@ def _forget_package(package: str) -> None:
 def _log_error(module: str, detail: str) -> None:
     # bridge.errlog may be the very module that is missing; this is its path and format.
     try:
-        directory = Path(os.environ.get("BRIDGE_STATE_DIR") or Path.home() / ".local/state/bridge")
+        home = os.environ.get("GUILD_HOME")
+        default = Path(home) / "state" if home else Path.home() / ".local/state/bridge"
+        directory = Path(os.environ.get("BRIDGE_STATE_DIR") or default)
         directory.mkdir(parents=True, exist_ok=True)
         with (directory / "errors.log").open("a") as f:
             f.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} import {module}\n{detail}\n")

@@ -905,7 +905,11 @@ class DashboardState:
             return
         blocked = map_tree_to_blocked_tabs(tree, self.config)
         screens = {tab.session_id: read_screen(self.config, tab.session_id) for tab in blocked}
-        for tab in blocked:
+        with self._connection() as conn:
+            known = {str(row[0]) for row in conn.execute("SELECT agterm_session FROM surfaces")}
+        # Two Guilds typing into one tab could send the owner's draft with the second Enter. A new worker's tab is known
+        # by its lead's until its first hook runs.
+        for tab in (tab for tab in blocked if tab.session_id in known or tab.parent in known):
             answer_account_prompt(
                 self.config, tab.session_id, tab.name, screens[tab.session_id], self._account_prompt_answers, now_ms()
             )

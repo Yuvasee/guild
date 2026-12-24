@@ -1319,7 +1319,7 @@ def test_guild_worker_stores_the_parent_link_before_any_reconcile(
     assert "No browser use" not in brief
     assert "Pages are local, never claude.ai" in brief and "bridge page add <slug>" in brief
     assert "OBSERVED (as the constitution defines it)" in brief and "say who would hit it and when" in brief
-    assert "review doc follows ~/.claude/skills/bridge/review-doc.md" in brief
+    assert f"review doc follows {bridge_env.env['CLAUDE_CONFIG_DIR']}/skills/bridge/review-doc.md" in brief
     assert brief.startswith("# The Guild constitution") and "## 4. Signal hygiene" in brief
     assert brief.index("# Your task") > brief.index("## 4. Signal hygiene")
 

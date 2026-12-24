@@ -2140,7 +2140,7 @@ def _find_handle(conn: sqlite3.Connection, conversation_id: str | None) -> str |
 
 ARTIFACT_REFUSAL = (
     "Pages are local: write _pages/<slug>/index.html, `bridge page add <slug>`, and link "
-    "http://127.0.0.1:8765/p/<slug>. The team never publishes to claude.ai."
+    "{pages_base_url}<slug>. The team never publishes to claude.ai."
 )
 
 
@@ -2364,7 +2364,7 @@ def _check_pre_tool_use(
     if is_artifact_publish(payload) and is_team_conversation(
         conn, config, str(payload.get("session_id") or ""), (env or {}).get("AGTERM_PANE_ID")
     ):
-        return _deny(ARTIFACT_REFUSAL)
+        return _deny(ARTIFACT_REFUSAL.format(pages_base_url=f"http://127.0.0.1:{config.dashboard_port}/p/"))
     if payload.get("tool_name") == SKILL_TOOL:
         refusal = find_lead_skill_refusal(conn, config, payload)
         return _deny(refusal) if refusal else ""

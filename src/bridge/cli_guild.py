@@ -106,7 +106,6 @@ from bridge.inject import measure_chars
 from bridge.install import list_guard_globs
 from bridge.leads import (
     BRIDGE_RULE,
-    GUILD_WORKSPACE,
     NOTES_INJECT_MAX_CHARS,
     Lead,
     LeadError,
@@ -332,9 +331,10 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("--all", action="store_true", help="include retired leads")
     p.set_defaults(func=cmd_leads)
 
+    workspace = config.guild_workspace.replace("%", "%%")
     lead = sub.add_parser("lead", help="enroll, sync or retire a team lead")
     lead_sub = lead.add_subparsers(dest="lead_command", required=True)
-    p = lead_sub.add_parser("add", help="make a tab a team lead: name, tint, a place in the 👁 GUILD workspace")
+    p = lead_sub.add_parser("add", help=f"make a tab a team lead: name, tint, a place in the {workspace} workspace")
     p.add_argument("name", help="one capitalised word, e.g. Ada")
     p.add_argument("--tab", required=True, help="handle of the tab that becomes the lead")
     p.add_argument("--scope", required=True)
@@ -342,7 +342,7 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("--alias", help="spelling for dictation, e.g. Sami")
     p.add_argument("--tint")
     p.set_defaults(func=cmd_lead_add)
-    p = lead_sub.add_parser("sync", help="apply a lead's tab name, tint and place in 👁 GUILD again")
+    p = lead_sub.add_parser("sync", help=f"apply a lead's tab name, tint and place in {workspace} again")
     p.add_argument("name")
     p.set_defaults(func=cmd_lead_sync)
     p = lead_sub.add_parser("retire", help="undo enrollment; the tab goes back, the name is never reused")
@@ -582,7 +582,7 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     assistant = sub.add_parser("assistant", help="Right Hand's tab")
     assistant_sub = assistant.add_subparsers(dest="assistant_command", required=True)
     p = assistant_sub.add_parser(
-        "sync", help="name Right Hand's tab after it, tint it, move it to 👁 GUILD and pin its handle"
+        "sync", help=f"name Right Hand's tab after it, tint it, move it to {workspace} and pin its handle"
     )
     p.set_defaults(func=cmd_assistant_sync)
 
@@ -610,7 +610,9 @@ def cmd_assistant_sync(args: argparse.Namespace, conn: sqlite3.Connection, confi
         raise UsageError(str(exc)) from exc
     if _report_sync_problems(sync_assistant_terminal(config, str(row["agterm_session"])), "guild assistant sync"):
         return 1
-    print(f"Right Hand: tab {map_config_to_assistant_title(config)!r} in {GUILD_WORKSPACE}, handle {handle} pinned")
+    print(
+        f"Right Hand: tab {map_config_to_assistant_title(config)!r} in {config.guild_workspace}, handle {handle} pinned"
+    )
     return 0
 
 

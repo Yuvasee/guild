@@ -6,14 +6,15 @@ import shlex
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
 from typing import cast
 
-from bridge.config import Config, Remote, state_dir
+from bridge.config import Config, Remote, claude_config_dir, state_dir, usage_log_path
 from bridge.db import transaction
 from bridge.refs import extract_refs
+from bridge.usage_probe import CLAUDE_PROJECTS, USAGE_LOG
 
 SSH_TIMEOUT_S = 45
 TMUX_LIST_TIMEOUT_S = 20
@@ -73,9 +74,13 @@ def collect(remote: Remote) -> Collected:
 USAGE_TIMEOUT_S = 120
 
 
-def _run_usage_probe(command: list[str], count_tokens: bool, extra_lines: str, name: str) -> dict[str, object] | None:
+def _run_usage_probe(
+    command: list[str], count_tokens: bool, extra_lines: str, name: str, own_paths: Mapping[str, str] | None = None
+) -> dict[str, object] | None:
     """The probe's JSON from a child process that reads it on stdin, or None, with the last stderr line logged."""
     probe = f"COUNT_TOKENS = {count_tokens}\n{extra_lines}" + files("bridge").joinpath("usage_probe.py").read_text()
+    for probe_path, own_path in (own_paths or {}).items():
+        probe = probe.replace(json.dumps(probe_path), json.dumps(own_path))
     try:
         done = subprocess.run(
             command,
@@ -111,7 +116,8 @@ def collect_usage(remote: Remote, count_tokens: bool) -> dict[str, object] | Non
 def collect_local_usage(count_tokens: bool, codex_homes: Sequence[str]) -> dict[str, object] | None:
     """The same probe on this machine, in a child process: reading a week of transcripts must not hold up the server."""
     homes = f"CODEX_HOMES_OVERRIDE = {json.dumps(list(codex_homes))}\n" if codex_homes else ""
-    return _run_usage_probe([sys.executable, "-I", "-S", "-"], count_tokens, homes, "this machine")
+    own_paths = {USAGE_LOG: str(usage_log_path()), CLAUDE_PROJECTS: str(claude_config_dir() / "projects")}
+    return _run_usage_probe([sys.executable, "-I", "-S", "-"], count_tokens, homes, "this machine", own_paths)
 
 
 def read_tmux_sessions(remote: Remote | None) -> set[str] | None:

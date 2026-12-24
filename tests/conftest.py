@@ -228,6 +228,7 @@ def virtual_clock(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureReques
 def _no_claude_config_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     """Code that edits Claude Code's own config finds it under HOME, which tests point at tmp_path."""
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("GUILD_HOME", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -378,7 +379,7 @@ def bridge_env(tmp_path: Path) -> BridgeEnv:
     claude_home.mkdir()
     trusted = {"hasTrustDialogAccepted": True}
     (claude_home / ".claude.json").write_text(json.dumps({"projects": {os.path.realpath(tmp_path): trusted}}))
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM_", "CLAUDE", "CODEX_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("AGTERM_", "CLAUDE", "CODEX_", "GUILD_HOME"))}
     env.update(
         PATH=f"{stub_bin}{os.pathsep}{env.get('PATH', '')}",
         CLAUDE_CONFIG_DIR=str(claude_home),

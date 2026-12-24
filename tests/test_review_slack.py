@@ -494,7 +494,7 @@ def test_with_a_token_every_call_reads_and_without_one_a_search_is_spawned_when_
 ) -> None:
     conn = setup_pr(tmp_path)
     config = Config(review_channel_id=CHANNEL)
-    monkeypatch.setattr("bridge.review_slack.token_path", lambda: tmp_path / "slack")
+    monkeypatch.setattr("bridge.review_slack.slack_token_path", lambda: tmp_path / "slack")
     spawned: list[int] = []
     assert read_slack_once(conn, config, None, NOW, spawned.append) is None
     assert read_slack_once(conn, config, None, NOW + 60_000, spawned.append) is None
