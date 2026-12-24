@@ -1,6 +1,7 @@
 import json
 import sqlite3
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, replace
 
 from bridge.backport import is_backport_base
 from bridge.review_deps import map_dependencies_to_quotes, map_sentence_to_quote, map_states_to_blockers
@@ -21,12 +22,18 @@ class Dependencies:
 
 
 def map_prs_to_dependencies(
-    prs: list[OpenPr], states: dict[str, str | None], backport_bases: tuple[str, ...] = ()
+    prs: list[OpenPr],
+    states: dict[str, str | None],
+    backport_bases: tuple[str, ...] = (),
+    waived: Collection[str] = (),
 ) -> dict[str, Dependencies]:
     """Each open PR's waits on the PRs it names. Two that a body says go together, or that each say they merge after
     the other, are siblings: each merges once all are ready, in the order their depends_on gives. Those stacked on a
     PR are left out of its waits: a stack's bottom PR whose body lists the whole stack would otherwise wait for its
-    own children."""
+    own children. A backport in `waived` (its ref: the owner let it merge without review) waits for no PR it only
+    names and is no sibling of a PR that is not a backport; what its body says it merges after still holds."""
+    free = {pr.ref for pr in prs if pr.ref in waived and is_backport_base(backport_bases, pr.base)}
+    prs = [replace(pr, must_merge=tuple(r for r, _ in pr.dependencies)) if pr.ref in free else pr for pr in prs]
     children: dict[str, list[str]] = {}
     for pr in prs:
         if pr.stack_parent:
@@ -41,7 +48,10 @@ def map_prs_to_dependencies(
     said_with = {
         (key, other): said
         for (key, other), said in said_with.items()
-        if other in must and other not in stacked[key] and key not in stacked[other]
+        if other in must
+        and other not in stacked[key]
+        and key not in stacked[other]
+        and not any(refs[a] in free and b not in backports for a, b in ((key, other), (other, key)))
     }
     groups = map_pairs_to_sibling_groups(set(said_with), must, stacked)
     # A sibling reached through a chain quotes a sentence that brought it into the group.

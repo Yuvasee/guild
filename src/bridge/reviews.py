@@ -361,7 +361,13 @@ def read_github(
             if config.stack_parent_merged_notice:
                 merged = [ref for ref, state in gone.items() if state == "MERGED"]
                 record_stack_parent_merges(conn, merged, stacked_before, now)
-            store_dependencies(conn, map_prs_to_dependencies(prs, states, config.backport_bases))
+            waived = {
+                str(r["ref"])
+                for r in conn.execute(
+                    "SELECT ref FROM review_prs WHERE closed_at IS NULL AND approval_waived_at IS NOT NULL"
+                )
+            }
+            store_dependencies(conn, map_prs_to_dependencies(prs, states, config.backport_bases, waived))
         if after_store is not None:
             after_store(conn)
         for pr in list_prs_to_label(conn, config, prs):

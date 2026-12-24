@@ -3604,6 +3604,23 @@ def test_two_backports_that_name_each_other_are_no_cycle_and_siblings_only_when_
     )
 
 
+def test_a_waived_backport_waits_only_for_what_its_body_says_it_merges_after() -> None:
+    """The owner let all backports merge without review, and the guard still held one for "copy of #5"."""
+    copy_of_main = make_pr(base="release/1", must_merge=("Org/app#5",), goes_with=GOES_WITH_8)
+    main = make_pr(ref="pr:Org/app#8", number=8)
+    states: dict[str, str | None] = {"Org/app#5": "OPEN"}
+
+    def find(pr: OpenPr, waived: set[str]) -> Dependencies:
+        return map_prs_to_dependencies([pr, main], states, ("release/*",), waived)[REF]
+
+    held = find(copy_of_main, set())
+    assert held.blockers == ("waits for Org/app#5 to merge",) and held.siblings == ("pr:Org/app#8",)
+    assert find(copy_of_main, {REF}) == Dependencies()
+    said = replace(copy_of_main, dependencies=(("Org/app#5", "Merge after #5."),))
+    assert find(said, {REF}).blockers == ('waits for Org/app#5 to merge (its body says: "Merge after #5.")',)
+    assert find(replace(copy_of_main, base="main"), {REF}).siblings == ("pr:Org/app#8",)
+
+
 def test_its_owner_is_told_once_per_fixable_reason_a_pr_has_no_place_in_the_owners_review_order(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path, checks="PENDING", bot_cleared=True)
     with transaction(conn):
