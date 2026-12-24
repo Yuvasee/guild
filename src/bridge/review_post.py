@@ -456,7 +456,8 @@ def map_row_to_published_text(row: sqlite3.Row, owner_at_start: str) -> str:
     where = row["post_link"] or "in the review channel"
     no_request = (
         (f"{owner_at_start} sent it direct: it needs an approval, not a review. " if row["post_direct"] else "")
-        + f"{owner_at_start} names who reviews: request no reviewer and ping nobody without their direct words for this PR."
+        + f"{owner_at_start} names who reviews: request no reviewer and ping nobody without their direct words for "
+        "this PR."
     )
     mark = "mark it ready on GitHub"
     if not row["reviewed_at"]:
