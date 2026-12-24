@@ -5,7 +5,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import dropwhile, pairwise
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -1305,6 +1305,20 @@ def has_force_approval(row: sqlite3.Row) -> bool:
     return row["force_approved_oid"] is not None
 
 
+def is_bot_status_overruled(config: Config, row: sqlite3.Row, head_oid: str | None, deadline: float) -> bool:
+    """The review bot's red status does not stop the merge of the very commit the owner ordered its approval for,
+    while every other check is green. Unread checks stay red."""
+    from bridge.review_github import GitHubError, is_only_review_bot_status_red
+
+    if not head_oid or not row["force_approved_url"] or row["force_approved_oid"] != head_oid:
+        return False
+    left = deadline - time.monotonic()
+    try:
+        return left >= MERGE_FACTS_MIN_S and is_only_review_bot_status_red(config, str(row["repo"]), head_oid, left)
+    except GitHubError:
+        return False
+
+
 def is_approved_row(row: sqlite3.Row) -> bool:
     """A colleague's latest verdict is an approval, or the review bot approved and its latest review is of the head."""
     bot = bool(row["bot_cleared"]) and bool(row["bot_approved"])
@@ -1584,6 +1598,8 @@ def find_merge_blocks(
                 slack_question=facts.slack_question,
                 merge_setting=facts.merge_setting,
             )
+            if checks in _CI_RED_STATES and is_bot_status_overruled(config, row, head_oid, deadline):
+                facts = replace(facts, checks="SUCCESS")
         waits = list_merge_waits(facts)
         if restricted := find_live_restricted_block(conn, config, row, read_body):
             waits = (*waits, restricted)

@@ -80,11 +80,12 @@ query($owner: String!, $name: String!, $oid: GitObjectID!) {
   repository(owner: $owner, name: $name) { object(oid: $oid) { ... on Commit {
     statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage }
     nodes { __typename ... on CheckRun { conclusion annotations(first: 5) { nodes { message } } }
-      ... on StatusContext { state } }
+      ... on StatusContext { context state } }
   } } } } }
 }
 """
 _CHECK_FAILED = frozenset({"FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"})
+_CHECK_GREEN = frozenset({"SUCCESS", "NEUTRAL", "SKIPPED"})
 _STATUS_RUNNING = frozenset({"PENDING", "EXPECTED"})
 # GitHub Actions' own annotation on a job it refused to start, e.g. when the account's payments failed.
 _NOT_STARTED = "the job was not started because"
@@ -595,20 +596,38 @@ def read_live_merge_facts(
 
 def fetch_ci_blocked_by(repo: str, oid: str) -> str | None:
     """Why GitHub itself kept CI from running at this commit, or None. Raises ChecksRunning."""
+    nodes, more = _fetch_head_checks(repo, oid)
+    # A real failure may sit past the first page; the button then stays hidden as for any red CI.
+    return None if more else map_checks_to_ci_blocked_by(nodes)
+
+
+def is_only_review_bot_status_red(config: Config, repo: str, oid: str, timeout_s: float) -> bool:
+    """Whether the review bot's own status is the one red check of this commit and every other check is done and
+    green. False when the commit has more checks than one read returns."""
+    nodes, more = _fetch_head_checks(repo, oid, timeout_s)
+    bot = config.review_bot_name.casefold()
+    if more or not bot or not all(isinstance(n, dict) for n in nodes):
+        return False
+    is_bot_red = [str(n.get("context") or "").casefold() == bot and n.get("state") in _CHECK_FAILED for n in nodes]
+    return any(is_bot_red) and all(
+        red or (n.get("conclusion") or n.get("state")) in _CHECK_GREEN for n, red in zip(nodes, is_bot_red, strict=True)
+    )
+
+
+def _fetch_head_checks(repo: str, oid: str, timeout_s: float = _GH_TIMEOUT_S) -> tuple[list[Any], bool]:
+    """(the commit's checks, whether GitHub has more of them than were read)."""
     owner, _, name = repo.partition("/")
     args = ["api", "graphql", "-f", f"query={_HEAD_CHECKS_QUERY}", "-f", f"owner={owner}", "-f", f"name={name}"]
     try:
-        raw: Any = json.loads(run_gh([*args, "-f", f"oid={oid}"]))
+        raw: Any = json.loads(run_gh([*args, "-f", f"oid={oid}"], timeout_s))
         commit: Any = raw["data"]["repository"]["object"] or {}
         rollup: Any = commit.get("statusCheckRollup") or {}
         contexts: Any = rollup.get("contexts") or {}
         nodes: list[Any] = contexts.get("nodes") or []
         page: Any = contexts.get("pageInfo") or {}
-        more = bool(page.get("hasNextPage"))
+        return nodes, bool(page.get("hasNextPage"))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise GitHubError(f"unexpected answer from GitHub: {type(exc).__name__}") from exc
-    # A real failure may sit past the first page; the button then stays hidden as for any red CI.
-    return None if more else map_checks_to_ci_blocked_by(nodes)
 
 
 def map_checks_to_ci_blocked_by(nodes: list[Any]) -> str | None:

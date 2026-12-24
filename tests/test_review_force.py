@@ -17,6 +17,7 @@ from bridge.cli_guild import cmd_review_force_approve
 from bridge.config import Config
 from bridge.db import transaction
 from bridge.errors import UsageError
+from bridge.guard import Target, find_merge_blocks
 from bridge.review_merge import map_row_to_approval_words
 
 FORCE = replace(CONFIG, assistant_handle="aide", owner_name="Theo", review_bot_ssh="bot-host")
@@ -144,3 +145,44 @@ def test_a_pr_outside_the_queue_is_refused(tmp_path: Path) -> None:
         conn.execute("UPDATE review_prs SET closed_at = 600")
     with pytest.raises(UsageError, match="not an open PR"):
         run_command(conn)
+
+
+BOT_RED = {"__typename": "StatusContext", "context": "ReviewBot", "state": "FAILURE"}
+GREEN = {"__typename": "CheckRun", "conclusion": "SUCCESS"}
+
+
+@pytest.mark.parametrize(
+    ("checks", "more", "live_head", "rollup", "waits"),
+    [
+        ([BOT_RED, GREEN, {"__typename": "CheckRun", "conclusion": "SKIPPED"}], False, "a1", "FAILURE", ()),
+        ([BOT_RED, {"__typename": "CheckRun", "conclusion": "FAILURE"}], False, "a1", "FAILURE", ("CI red",)),
+        ([BOT_RED, {"__typename": "CheckRun", "conclusion": None}], False, "a1", "FAILURE", ("CI red",)),
+        ([{**BOT_RED, "context": "deploy"}, GREEN], False, "a1", "FAILURE", ("CI red",)),
+        ([BOT_RED, GREEN], True, "a1", "FAILURE", ("CI red",)),
+        ([BOT_RED, GREEN], False, "b2", "FAILURE", ("CI red",)),
+        ([BOT_RED, GREEN], False, "a1", "PENDING", ("CI pending",)),
+        ([{**BOT_RED, "state": "PENDING"}, GREEN], False, "a1", "FAILURE", ("CI red",)),
+        ([None, GREEN], False, "a1", "FAILURE", ("CI red",)),
+        (None, False, "a1", "FAILURE", ("CI red",)),
+    ],
+    ids=["only the bot", "a real failure", "still running", "another status", "more checks", "new head", "bot reviews",
+         "bot starts again", "hidden check", "unread"],
+)  # fmt: skip
+def test_the_bots_red_status_does_not_stop_the_commit_the_owner_ordered_approved(
+    tmp_path: Path, checks: list[Any] | None, more: bool, live_head: str, rollup: str, waits: tuple[str, ...]
+) -> None:
+    conn = setup_pr(tmp_path, checks="FAILURE", merge_state="UNSTABLE")
+    conn.execute("UPDATE review_prs SET reviewed_at = 1")
+    target = Target(REF, "gh pr merge")
+    head = {"statusCheckRollup": {"contexts": {"pageInfo": {"hasNextPage": more}, "nodes": checks}}}
+    answer = "not json" if checks is None else json.dumps({"data": {"repository": {"object": head}}})
+    live = (False, True, rollup, "UNSTABLE", 0, live_head, (), ())
+    with (
+        mock.patch("bridge.review_github.fetch_merge_facts", return_value=live),
+        mock.patch("bridge.review_github.run_gh", return_value=answer) as read,
+    ):
+        [before] = find_merge_blocks(conn, FORCE, [target], 2000)
+        assert "CI" in before.waits[0] and not read.called
+        run_command(conn)
+        after = find_merge_blocks(conn, FORCE, [target], 2000)
+    assert (after[0].waits if after else ()) == waits
