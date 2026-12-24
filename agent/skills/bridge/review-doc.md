@@ -15,7 +15,7 @@ and open the rest only to check something. If the first screen does not tell the
 | # | Section (`h2`) | Shown | Holds |
 |---|---|---|---|
 | 1 | First screen, no heading | visible | Four labelled lines, a fifth only for a real question, at most 170 words (a small table not counted). For a UI change, the before and after screenshots right under it |
-| 2 | How it works | visible | Right after the first screen, when a diagram shows the change: before and after, then a few short lines |
+| 2 | How it works | visible | Right after the first screen, when a diagram shows the change: before and after, or the architecture diagram, then a few short lines |
 | 3 | What else could break | visible | At most 3 bullets: who notices what. The rest in one fold |
 | 4 | How to test | visible | What a person does and sees in the product UI, numbered, each step with `→` what you see |
 | 4a | Sandbox | visible | Only when it can be used: link, what to do, what you should see |
@@ -63,6 +63,18 @@ UI change with fewer than two visible screenshots.
 When a diagram shows the change, it is a visible section, the first `h2`, right after the first screen. Show before
 and after, side by side or one above the other. Text in the diagram is 14 px or larger. Under it at most a few short
 lines; longer detail stays in one fold. A change with no diagram gets no How it works.
+
+**Architecture diagram:** when the PR adds or changes a data flow, or touches two or more services or stores, the
+diagram shows the whole path in one picture. A change inside one service gets none.
+
+- Boxes, left to right: who calls, the services, their databases and stores. Arrows show what moves, each with a one
+  or two word label: read, write, +1.
+- Colour says what this PR does to a part: green is new, amber is changed, grey is as before. A new refusal is a red
+  dashed arrow back to the caller with its code, such as 429. A legend at the top names them.
+- The service that changes shows its new steps inside its box, numbered in the order they run.
+- One line under the picture says who is not affected.
+- Read every box and arrow from the code, not from memory. Look at the rendered picture in light and dark, and at
+  390 px wide: no text cut, no arrow through a label.
 
 ## 3. What else could break
 
