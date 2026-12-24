@@ -238,8 +238,9 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "merge setting is alone); its lead merges it and is told once. Published: "
             "you pressed Publish, or a post is on record. In progress: drafts on GitHub, whose owners are "
             "asked once to mark them ready there when they are, and PRs not yet past their gates (CI, review bot, "
-            "missing reviews), and PRs an open ask of the owner's names in its refs, until the ask waits on anyone "
-            "or is done. A draft open for more than 14 days that names nothing it waits for is raised with its lead, "
+            "missing reviews), and PRs an open ask of the owner's changes (its ref is a comment on the PR or "
+            "its URL with #rework), until the ask waits on anyone or is done. "
+            "A draft open for more than 14 days that names nothing it waits for is raised with its lead, "
             "again every 7 days.",
             *(
                 [

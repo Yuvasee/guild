@@ -1276,7 +1276,7 @@ options:
   --summary SUMMARY  one plain sentence of what the ask is about, shown in the owner's asks list (required for a lead
                      or the assistant)
   --from N           quote message N's body as the words
-  --ref REF          a PR, issue or page URL; repeat
+  --ref REF          a PR, issue or page URL; a PR this ask changes: its URL with #rework; repeat
   --question         the owner asked it as a question; kept in the ledger
   --again            a real second ask, though an open one has the same words or ref
 ```
@@ -1336,7 +1336,7 @@ positional arguments:
 
 options:
   -h, --help         show this help message and exit
-  --ref REF          a PR, issue or page URL to add; repeat
+  --ref REF          a PR, issue or page URL to add; a PR this ask changes: its URL with #rework; repeat
   --drop-ref URL     a ref to remove; repeat
   --summary SUMMARY  set or fix its one-sentence summary; not an update
 ```

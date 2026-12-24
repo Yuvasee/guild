@@ -127,7 +127,7 @@ def test_a_lead_records_an_ask_only_with_a_summary_and_can_fix_it_later(
         assert get_ask(db, 1).summary == "Make the weekly export finish"
 
 
-def test_an_ask_naming_a_queued_pr_without_a_ref_is_told_to_add_one(
+def test_an_ask_naming_a_queued_pr_is_told_how_to_say_it_changes_it(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
     """A rework ask recorded with the PR only in its words left the PR in the owner's Open block."""
@@ -144,5 +144,10 @@ def test_an_ask_naming_a_queued_pr_without_a_ref_is_told_to_add_one(
         assert done.returncode == 0, done.stderr
         return done.stdout
 
-    assert "rework? add --ref https://github.com/Acme/Web/pull/12" in add()
-    assert "rework?" not in add("--ref", "https://github.com/Acme/Web/pull/12")
+    url = "https://github.com/Acme/Web/pull/12"
+    assert f"--ref {url}#rework" in add()
+    assert f"--ref {url}#rework" in add("--ref", url)
+    assert "#rework" not in add("--ref", f"{url}#rework")
+    second = team.guild("ask", "add", "alex", "--words", "other", "--summary", "Other", "--ref", f"{url}#rework",
+                        pid=team.b)  # fmt: skip
+    assert second.returncode != 0 and "is open with the same words or ref" in second.stderr

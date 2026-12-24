@@ -64,7 +64,12 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
         "assistant)",
     )
     p.add_argument("--from", dest="from_id", type=int, metavar="N", help="quote message N's body as the words")
-    p.add_argument("--ref", action="append", default=[], help="a PR, issue or page URL; repeat")
+    p.add_argument(
+        "--ref",
+        action="append",
+        default=[],
+        help="a PR, issue or page URL; a PR this ask changes: its URL with #rework; repeat",
+    )
     p.add_argument("--question", action="store_true", help="the owner asked it as a question; kept in the ledger")
     p.add_argument(
         "--again", action="store_true", help="a real second ask, though an open one has the same words or ref"
@@ -88,7 +93,12 @@ def add_ask_commands(sub: "argparse._SubParsersAction[argparse.ArgumentParser]",
     )
     p.add_argument("id", type=int)
     p.add_argument("text", nargs="?")
-    p.add_argument("--ref", action="append", default=[], help="a PR, issue or page URL to add; repeat")
+    p.add_argument(
+        "--ref",
+        action="append",
+        default=[],
+        help="a PR, issue or page URL to add; a PR this ask changes: its URL with #rework; repeat",
+    )
     p.add_argument("--drop-ref", action="append", default=[], metavar="URL", help="a ref to remove; repeat")
     p.add_argument("--summary", help="set or fix its one-sentence summary; not an update")
     p.set_defaults(func=cmd_ask_note)
@@ -213,9 +223,12 @@ def cmd_ask_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Conf
             )
         ask = add_ask(conn, owner, me.handle, words, source, refs, now_ms(), bool(args.question), args.summary)
     print(f"#{ask.id} open, owner {ask.owner}")
-    if not refs:
-        for url in list_queued_pr_urls(conn, config, " ".join(filter(None, [words, args.summary]))):
-            print(f"rework? add --ref {url} (guild ask note {ask.id} --ref …) so it leaves Open")
+    for url in list_queued_pr_urls(conn, config, " ".join(filter(None, [words, args.summary, *refs]))):
+        if not any(ref.startswith(f"{url}#") for ref in refs):
+            print(
+                f"only if this ask changes the PR: guild ask note {ask.id} --ref {url}#rework, so it leaves Open "
+                "while you work on it"
+            )
     return 0
 
 

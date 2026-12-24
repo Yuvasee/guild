@@ -252,10 +252,11 @@ def find_open_duplicate(conn: sqlite3.Connection, words: str, refs: list[str]) -
     """An open ask with the same words (case, spacing and surrounding quotes aside), a shared ref or a shared brief."""
     wanted = _normalize_words(words)
     briefs = set(_BRIEF_PATH.findall(words))
+    wanted_refs = {ref.removesuffix("#rework") for ref in refs}
     for ask in list_asks(conn):
         if (
             _normalize_words(ask.words) == wanted
-            or set(ask.refs) & set(refs)
+            or {ref.removesuffix("#rework") for ref in ask.refs} & wanted_refs
             or briefs & set(_BRIEF_PATH.findall(ask.words))
         ):
             return ask
@@ -1345,14 +1346,15 @@ def map_asks_to_waited_prs(conn: sqlite3.Connection, config: Config) -> dict[str
 
 
 def map_asks_to_reworked_prs(conn: sqlite3.Connection, config: Config) -> dict[str, list[int]]:
-    """Per open review PR ref in lower case, the asks being worked on, waiting on nobody, that name it in their refs.
-    Refs only: words that name a PR mostly ask to merge or approve it, not to rework it."""
+    """Per open review PR ref in lower case, the asks being worked on, waiting on nobody, that change it: a ref of
+    theirs is a comment on the PR or its URL with #rework. A plain PR ref or a PR named in words is context only."""
     open_prs = [str(r[0]).lower() for r in conn.execute("SELECT ref FROM review_prs WHERE closed_at IS NULL")]
     reworked: dict[str, list[int]] = {}
     for row in conn.execute(
         "SELECT id, refs FROM asks WHERE state IN ('open', 'in_progress') AND wait_on IS NULL ORDER BY id"
     ):
-        for ref in sorted(find_named_prs(" ".join(json.loads(row["refs"])), open_prs, config.review_org)):
+        rework_refs = [ref for ref in json.loads(row["refs"]) if "#" in ref]
+        for ref in sorted(find_named_prs(" ".join(rework_refs), open_prs, config.review_org)):
             reworked.setdefault(ref, []).append(int(row["id"]))
     return reworked
 

@@ -2361,12 +2361,23 @@ def ready_view(conn: Any, now: int = 200_000) -> tuple[dict[str, Any], list[Any]
     return prs[0], sent
 
 
-def test_a_ready_pr_named_in_the_refs_of_an_ask_in_progress_is_in_progress_until_the_ask_waits_on_the_owner(
-    tmp_path: Path,
+def test_a_ready_pr_an_ask_only_names_stays_in_open(tmp_path: Path) -> None:
+    """An ask to build a sandbox on top of a PR kept that PR, ready for review, under In progress."""
+    conn = setup_pr(tmp_path)
+    with transaction(conn):
+        ask = add_ask(conn, "alex", "alex", "Sandbox", "chat", ["https://github.com/Org/app/pull/7"], 1000)
+        start_ask(conn, ask.id, Actor("alex", "conv-l", "lead"), 1100)
+
+    assert ready_view(conn)[0]["group"] == "waiting"
+
+
+@pytest.mark.parametrize("comment", ["discussion_r12", "rework"])
+def test_a_ready_pr_an_ask_in_progress_changes_is_in_progress_until_the_ask_waits_on_the_owner(
+    tmp_path: Path, comment: str
 ) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
-        url = "https://github.com/Org/app/pull/7#discussion_r12"
+        url = f"https://github.com/Org/app/pull/7#{comment}"
         ask = add_ask(conn, "alex", "alex", "Fix this", "chat", [url], 1000)
         start_ask(conn, ask.id, Actor("alex", "conv-l", "lead"), 1100)
 
