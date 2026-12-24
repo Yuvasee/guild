@@ -59,6 +59,7 @@ fail() {
   [ -z "$swapped" ] || [ -n "$first_in_home" ] || echo "deploy: the new release is live; to go back: $deploy_command rollback" >&2
   exit 1
 }
+# bash 3.2 runs it inside $(...) too, so a lookup that may find nothing is allowed to fail in there.
 trap 'fail $?' ERR
 
 point() {
@@ -71,7 +72,7 @@ point() {
 link_entry_points() {
   local name
   for name in bridge bridge-hook guild; do
-    [ "$(readlink "$bin/$name" 2>/dev/null)" = "$current/bin/$name" ] || point "$bin/$name" "$current/bin/$name"
+    [ "$(readlink "$bin/$name" 2>/dev/null || true)" = "$current/bin/$name" ] || point "$bin/$name" "$current/bin/$name"
   done
 }
 
@@ -118,7 +119,7 @@ mkdir -p "$logs" "$state/backups" "$releases"
 # A release is named <stamp>-<sha12>; uv's own venv, live before the first deploy or after rolling back to it, has no
 # commit to keep.
 step="keep the live commit"
-live=$(readlink "$current" 2>/dev/null) || live=
+live=$(readlink "$current" 2>/dev/null || true)
 if [ -z "$replace_live" ] && [ "${live#"$releases"/}" != "$live" ]; then
   live=$(basename "$(dirname "$live")")
   live=${live#*-}
@@ -128,8 +129,8 @@ fi
 
 # What the push would refuse must not go live first: the clone's pre-push hook, if any, over origin/main..HEAD.
 step="pre-push hook"
-base=$(git -C "$repo" rev-parse -q --verify origin/main) || base=0000000000000000000000000000000000000000
-url=$(git -C "$repo" remote get-url --push origin 2>/dev/null) || url=
+base=$(git -C "$repo" rev-parse -q --verify origin/main || echo 0000000000000000000000000000000000000000)
+url=$(git -C "$repo" remote get-url --push origin 2>/dev/null || true)
 # Run by path, not `git hook run`, whose --to-stdin needs git 2.40; --git-path follows core.hooksPath.
 (
   cd "$repo"
@@ -146,7 +147,7 @@ passed_before() {
   local log=$HOME/.local/state/bridge/deploys/$sha-tests.txt
   [ -n "${GUILD_HOME:-}" ] && [ -f "$log" ] && [ "$(tail -n 1 "$log")" = "host-suite: pyright clean" ] || return 1
   # The last pytest summary: a serial rerun's, when flaky tests had one.
-  case $(grep -E ' in [0-9.]+s' "$log" | tail -n 1) in *failed* | *error*) return 1 ;; *passed*) return 0 ;; esac
+  case $(grep -E ' in [0-9.]+s' "$log" | tail -n 1 || true) in *failed* | *error*) return 1 ;; *passed*) return 0 ;; esac
   return 1
 }
 if passed_before; then

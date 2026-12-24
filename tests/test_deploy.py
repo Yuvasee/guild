@@ -111,6 +111,7 @@ def test_a_first_deploy_moves_the_entry_points_onto_a_release_and_keeps_uvs_venv
     result = deploy.run()
 
     assert result.returncode == 0, result.stderr
+    assert "stopped at" not in result.stderr
     release = deploy.link("current")
     assert release.parent.parent == deploy.root / "releases"
     assert deploy.link("previous") == deploy.home / ".local/share/uv/tools/bridge"
@@ -483,6 +484,7 @@ def test_a_second_guild_is_deployed_updated_and_rolled_back_without_touching_the
     result = deploy.run(check="no-such-command")
 
     assert result.returncode == 0, result.stderr
+    assert "stopped at" not in result.stderr
     assert "deploy-check not run: log in to this Guild's Claude first" in result.stdout
     assert "rollback" not in result.stdout
     shipped = (deploy.checkout / "agent/skills/bridge/SKILL.md").read_text()
