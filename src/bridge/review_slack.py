@@ -474,7 +474,7 @@ def apply_seen_posts(conn: sqlite3.Connection, config: Config, now: int, refresh
 
 
 def record_seen_post(conn: sqlite3.Connection, ref: str, link: str | None, now: int) -> bool:
-    """A post found in the channel, whoever made it, publishes the PR, and its owner is not told to request reviewers.
+    """A post found in the channel, whoever made it, publishes the PR, and its owner is told nothing.
     A send in flight is left to its sender, whose own post this may be, and its own post keeps bridge's usual steps;
     a sent post with no link gets this one. Any send still to come ends."""
     row = conn.execute("SELECT post_state, post_link FROM review_prs WHERE ref = ?", (ref,)).fetchone()

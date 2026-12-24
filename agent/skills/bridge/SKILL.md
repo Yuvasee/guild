@@ -204,8 +204,8 @@ press Publish there. They comment on GitHub; bridge types the comments into the 
   (`gh pr ready --undo`) with a comment naming its replacement.
 - `guild review hold <pr> "why"` when the owner wants to review it themselves: no pushes, no merge until they comment,
   review or Publish; `guild review unhold <pr>` lifts it.
-- The owner's Publish is the permission to do what its message names, not before. A ` - direct` post needs no
-  requested reviewers.
+- The owner's Publish is the permission to do what its message names, not before. It is none to request a review or
+  ping a colleague: that needs the owner's direct words for that PR. A ` - direct` post asks for an approval only.
 - Colleagues' comments are the owner's to answer: a small one you handle, then `guild comment small <link> "what you
   did"`; a substantive one (unsure = substantive) gets no reply and no push: `guild comment draft <link> --reply-file
   <path> --plan "…"`. `guild comment list` shows what waits. Run `gh` replies in plain sight in Bash, not a script.

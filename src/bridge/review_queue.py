@@ -257,8 +257,8 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             "only for PRs whose time or open threads changed.",
             f"{convert_to_sentence_start(config.review_channel_name)} is read every minute with a Slack token in "
             "~/.secrets/slack, else every 5 minutes through "
-            "the Slack connector. Any post there with a PR's link, by anyone, publishes the PR, and nobody is told to "
-            "request reviewers for it.",
+            "the Slack connector. Any post there with a PR's link, by anyone, publishes the PR."
+            " Nobody is told to request reviewers: the owner names who reviews.",
             "Numbers 1 to 3 run across questions and PRs: first PRs where only your own answered threads block the "
             "merge, so resolving them is all that is left; then urgent questions, other questions oldest first, PRs "
             "with fixes after your comments, then other PRs waiting for you by project priority, stacked parents "

@@ -381,16 +381,15 @@ def advance_posts(conn: sqlite3.Connection, config: Config, now: int) -> tuple[l
             and row["reviewers_told_at"] is None
             and row["others_reviewed"] is not None
             and row["post_seen_at"] is None
-            and (row["draft"] or needs_reviewers(row) or row["post_direct"])
+            and (row["draft"] or has_no_reviewers(row) or row["post_direct"])
         ):
-            told.extend(_tell_to_request_reviewers(conn, config, row, now))
+            told.extend(_tell_published(conn, config, row, now))
     return to_send, told
 
 
-def needs_reviewers(row: sqlite3.Row) -> bool:
-    """A person who reviewed may have asked to hold, and GitHub no longer lists them as requested. A post the owner sent
-    direct goes to nobody in particular, so it needs none."""
-    return not row["post_direct"] and not row["requested"] and not row["others_reviewed"]
+def has_no_reviewers(row: sqlite3.Row) -> bool:
+    """A person who reviewed is no longer listed as requested on GitHub."""
+    return not row["requested"] and not row["others_reviewed"]
 
 
 def map_row_to_post_step(conn: sqlite3.Connection, config: Config, row: sqlite3.Row) -> str:
@@ -440,7 +439,7 @@ def _ask_for_sentence(
     return [tell_owner(conn, owner, text, now)]
 
 
-def _tell_to_request_reviewers(
+def _tell_published(
     conn: sqlite3.Connection, config: Config, row: sqlite3.Row, now: int
 ) -> list[tuple[int, Recipient]]:
     owner = find_owner(conn, config, str(row["ref"]), str(row["repo"]), str(row["head"]))
@@ -452,32 +451,27 @@ def _tell_to_request_reviewers(
 
 def map_row_to_published_text(row: sqlite3.Row, owner_at_start: str) -> str:
     """Workers hold marking a PR ready as needing the owner's permission, so the message must say their click gave
-    it."""
+    it. It gives none to request a review: the owner names who reviews."""
     url = row["url"]
-    mark = "mark it ready on GitHub" if row["draft"] else ""
-    request = "request its reviewers" if needs_reviewers(row) else ""
-    steps = " and ".join(step for step in (mark, request) if step)
     where = row["post_link"] or "in the review channel"
-    direct = (
-        f" {owner_at_start} sent it direct: it needs no requested reviewers, so request none and do not ask."
-        if row["post_direct"]
-        else ""
+    no_request = (
+        (f"{owner_at_start} sent it direct: it needs an approval, not a review. " if row["post_direct"] else "")
+        + f"{owner_at_start} names who reviews: request no reviewer and ping nobody without their direct words for this PR."
     )
+    mark = "mark it ready on GitHub"
     if not row["reviewed_at"]:
-        return f"{url} is published ({where}). Now {steps}, right away, because the post already links there."
-    if row["post_state"] == DRY_RUN:
-        head = f"{owner_at_start} pressed Publish on {url}. This was a dry run: nothing went to Slack."
-        return (
-            head
-            + (f" {owner_at_start}'s click is the permission to {steps}, so do not stop to ask again." if steps else "")
-            + direct
-        )
-    head = f"{owner_at_start} pressed Publish on {url} and the Slack post is out ({where})."
-    if not steps:
-        return head + direct
+        ready = f" Now {mark}, right away, because the post already links there." if row["draft"] else ""
+        return f"{url} is published ({where}).{ready} {no_request}"
+    dry_run = row["post_state"] == DRY_RUN
+    head = f"{owner_at_start} pressed Publish on {url}" + (
+        ". This was a dry run: nothing went to Slack." if dry_run else f" and the Slack post is out ({where})."
+    )
+    if not row["draft"]:
+        return f"{head} {no_request}"
+    right_away = "" if dry_run else ": do it right away, because the post already links there"
     return (
-        f"{head} {owner_at_start}'s click is the permission to {steps}, so do not stop to ask again: do it right away, "
-        f"because the post already links there.{direct}"
+        f"{head} {owner_at_start}'s click is the permission to {mark}, so do not stop to ask again{right_away}. "
+        f"{no_request}"
     )
 
 

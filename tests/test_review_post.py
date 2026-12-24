@@ -382,34 +382,37 @@ def told_text(tmp_path: Path, name: str, published: str, direct: bool = False, *
     return str(conn.execute("SELECT body FROM messages").fetchone()[0])
 
 
+REQUEST_NOBODY = (
+    "The owner names who reviews: request no reviewer and ping nobody without their direct words for this PR."
+)
+
+
 def test_the_lead_hears_that_the_owners_click_is_permission_to_act_right_away(tmp_path: Path) -> None:
     text = told_text(tmp_path, "live", POSTED, draft=True)
     assert "The owner pressed Publish" in text and "https://acme.slack.com/archives/C/p1" in text
-    assert "The owner's click is the permission to mark it ready on GitHub and request its reviewers" in text
+    assert "The owner's click is the permission to mark it ready on GitHub, so" in text
+    assert REQUEST_NOBODY in text
     assert "do not stop to ask again" in text and "right away, because the post already links there" in text
 
 
 def test_dry_run_wording_claims_no_post(tmp_path: Path) -> None:
     text = told_text(tmp_path, "dry", DRY_RUN, draft=True)
-    assert "nothing went to Slack" in text and "mark it ready on GitHub and request its reviewers" in text
+    assert "nothing went to Slack" in text and "mark it ready on GitHub, so" in text and REQUEST_NOBODY in text
     assert "The owner's click is the permission" in text and "right away" not in text
     assert "the Slack post is out" not in text and "already links" not in text and "slack.com" not in text
 
 
 def test_steps_follow_what_the_pr_still_needs(tmp_path: Path) -> None:
     undrafted = told_text(tmp_path, "open", POSTED)
-    assert "permission to request its reviewers" in undrafted and "mark it ready" not in undrafted
+    assert "permission" not in undrafted and "mark it ready" not in undrafted and REQUEST_NOBODY in undrafted
     requested = told_text(tmp_path, "asked", POSTED, draft=True, requested=1)
-    assert "permission to mark it ready on GitHub," in requested and "request its reviewers" not in requested
+    assert "permission to mark it ready on GitHub," in requested and REQUEST_NOBODY in requested
 
 
-def test_a_direct_post_asks_for_no_reviewers_and_says_none_are_needed(tmp_path: Path) -> None:
+def test_a_direct_post_says_it_needs_an_approval_only(tmp_path: Path) -> None:
     for name, published, changes in (("open", POSTED, {}), ("draft", POSTED, {"draft": True}), ("dry", DRY_RUN, {})):
         text = told_text(tmp_path, name, published, direct=True, **changes)
-        assert "request its reviewers" not in text, name
-        assert "The owner sent it direct: it needs no requested reviewers, so request none and do not ask." in text, (
-            name
-        )
+        assert f"The owner sent it direct: it needs an approval, not a review. {REQUEST_NOBODY}" in text, name
         assert "The owner's click is the permission to" not in text or "mark it ready on GitHub," in text, name
     assert "permission to mark it ready on GitHub, so do not stop" in told_text(
         tmp_path, "draft2", POSTED, direct=True, draft=True
@@ -418,7 +421,7 @@ def test_a_direct_post_asks_for_no_reviewers_and_says_none_are_needed(tmp_path: 
 
 def test_a_post_by_hand_claims_no_click_of_owners(tmp_path: Path) -> None:
     text = told_text(tmp_path, "hand", "by hand")
-    assert "request its reviewers" in text and "slack.com" in text and "already links there" in text
+    assert REQUEST_NOBODY in text and "slack.com" in text and "mark it ready" not in text
     assert "permission" not in text and "pressed Publish" not in text
 
 
@@ -669,7 +672,7 @@ def test_a_dry_run_post_can_go_for_real_once_sending_is_on(tmp_path: Path) -> No
         assert advance_posts(conn, CONFIG, 5000)[0] == [REF]
 
 
-def test_a_post_recorded_by_hand_also_tells_the_owner_to_request_reviewers(tmp_path: Path) -> None:
+def test_a_post_recorded_by_hand_also_tells_the_owner_to_request_nobody(tmp_path: Path) -> None:
     conn = setup_pr(tmp_path)
     with transaction(conn):
         add_session(conn, "c1", "worker", branch="dev/x")
@@ -677,7 +680,7 @@ def test_a_post_recorded_by_hand_also_tells_the_owner_to_request_reviewers(tmp_p
         told = advance_posts(conn, CONFIG, 2000)[1]
         assert len(told) == 1
         assert advance_posts(conn, CONFIG, 3000)[1] == []
-    assert "request its reviewers" in conn.execute("SELECT body FROM messages").fetchone()[0]
+    assert REQUEST_NOBODY in conn.execute("SELECT body FROM messages").fetchone()[0]
 
 
 def test_no_reviewers_are_asked_for_once_someone_reviewed_as_on_47(tmp_path: Path) -> None:
@@ -694,7 +697,7 @@ def test_no_reviewers_are_asked_for_once_someone_reviewed_as_on_47(tmp_path: Pat
 
 def test_a_reviewed_draft_is_told_to_mark_ready_only(tmp_path: Path) -> None:
     text = told_text(tmp_path, "draft", POSTED, draft=True, others_reviewed=True)
-    assert "permission to mark it ready on GitHub," in text and "request its reviewers" not in text
+    assert "permission to mark it ready on GitHub," in text and REQUEST_NOBODY in text
 
 
 def test_a_post_on_a_row_not_yet_polled_since_the_upgrade_waits_for_the_poll(tmp_path: Path) -> None:
@@ -736,7 +739,7 @@ def test_dry_run_writes_the_log_sends_nothing_and_tells_the_owner(tmp_path: Path
         told = advance_posts(conn, CONFIG, 2000)[1]
     assert len(told) == 1
     body = conn.execute("SELECT body FROM messages").fetchone()[0]
-    assert "request its reviewers" in body and "dry run" in body
+    assert REQUEST_NOBODY in body and "dry run" in body
     with transaction(conn):
         assert advance_posts(conn, CONFIG, 3000)[1] == []
 
