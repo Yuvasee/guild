@@ -58,7 +58,7 @@ from bridge.colleague_comments import (
     record_draft,
     record_small_call,
 )
-from bridge.config import Config, Remote, config_path, db_path, load_config, read_overlay, state_dir
+from bridge.config import Config, Remote, claude_command, config_path, db_path, load_config, read_overlay, state_dir
 from bridge.context_watch import map_screen_to_model_pct
 from bridge.db import map_ms_to_local_time, now_ms, run_typed_command, transaction
 from bridge.doc_screen import screen_doc_for_warnings
@@ -144,6 +144,7 @@ from bridge.leftovers import (
     stop_processes,
 )
 from bridge.linear_cli import add_linear_commands
+from bridge.new_guild import create_guild
 from bridge.owner_stats import map_json_to_day_tokens, record_daily_tokens
 from bridge.page_check import check_review_doc
 from bridge.procinfo import read_process_table
@@ -528,6 +529,10 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_dream)
 
+    p = sub.add_parser("new", help="make a second Guild on this Mac, whole in ~/.guild-<name>")
+    p.add_argument("name", help="lowercase letters, digits and dashes, up to 21")
+    p.set_defaults(func=cmd_new)
+
     p = sub.add_parser(
         "capacity", help="a dry run of the capacity signal: who has room for planned work now, why, what to suggest"
     )
@@ -590,6 +595,18 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("lead")
     p.set_defaults(func=cmd_handover)
     return parser
+
+
+def cmd_new(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    home, notes = create_guild(str(args.name), config)
+    print(f"made {home}")
+    for note in notes:
+        print(f"note: {note}")
+    print(
+        f"1. In the Guild checkout: GUILD_HOME={shlex.quote(str(home))} scripts/deploy.sh\n"
+        f"2. Start claude-{args.name} in a new agterm tab and log in once"
+    )
+    return 0
 
 
 def cmd_assistant_sync(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
@@ -1274,7 +1291,7 @@ def build_worker_claude_command(
 ) -> str:
     settings = write_worker_settings_file(map_cwd_to_worker_settings(cwd, denied_mcp_servers, denied_tools))
     flags = f"{WORKER_CLAUDE_FLAGS} --model {shlex.quote(model)}" if model else WORKER_CLAUDE_FLAGS
-    return f"claude {flags} --settings {shlex.quote(settings)} {shlex.quote(first_prompt)}"
+    return f"{shlex.quote(claude_command())} {flags} --settings {shlex.quote(settings)} {shlex.quote(first_prompt)}"
 
 
 def write_worker_settings_file(settings_json: str) -> str:

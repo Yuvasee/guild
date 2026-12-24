@@ -4,10 +4,10 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from bridge.config import guild_home, state_dir
+from bridge.config import guild_home, map_guild_home_to_name, state_dir
 
 _GUILD_HOME = guild_home()
-LABEL = "dev.bridge.serve" + (f".{_GUILD_HOME.name.removeprefix('.guild-')}" if _GUILD_HOME else "")
+LABEL = "dev.bridge.serve" + (f".{map_guild_home_to_name(_GUILD_HOME)}" if _GUILD_HOME else "")
 
 
 def plist_path() -> Path:

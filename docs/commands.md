@@ -1720,3 +1720,22 @@ options:
 ```
 
 </details>
+
+<details>
+<summary><b>A second Guild</b>: <code>new</code></summary>
+
+### guild new
+
+make a second Guild on this Mac, whole in ~/.guild-<name>
+
+```text
+usage: guild new [-h] name
+
+positional arguments:
+  name        lowercase letters, digits and dashes, up to 21
+
+options:
+  -h, --help  show this help message and exit
+```
+
+</details>

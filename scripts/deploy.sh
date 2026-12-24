@@ -7,6 +7,9 @@
 #   scripts/deploy.sh                 deploy HEAD (a clean tree only), stopping at the first failed step
 #   scripts/deploy.sh --replace-live  the same, also when HEAD does not contain the live release's commit
 #   scripts/deploy.sh rollback        point `current` back at the release before it, re-install its hooks, restart serve
+#
+# With GUILD_HOME set to a home that `guild new` made, all of it (releases, links, state, hooks, service) is that
+# Guild's own, inside the home.
 set -Eeuo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -16,6 +19,20 @@ releases=$root/releases
 current=$root/current
 previous=$root/previous
 bin=$HOME/.local/bin
+deploy_command=$repo/scripts/deploy.sh
+if [ -n "${GUILD_HOME:-}" ]; then
+  [ -f "$GUILD_HOME/config.toml" ] || { echo "deploy: no $GUILD_HOME/config.toml; make the home with guild new" >&2; exit 1; }
+  state=${BRIDGE_STATE_DIR:-$GUILD_HOME/state}
+  root=$GUILD_HOME
+  releases=$root/releases
+  current=$root/current
+  previous=$root/previous
+  bin=$GUILD_HOME/bin
+  deploy_command="GUILD_HOME=$(printf %q "$GUILD_HOME") $deploy_command"
+  export GUILD_HOME CLAUDE_CONFIG_DIR=$GUILD_HOME/claude
+fi
+first_in_home=
+[ -z "${GUILD_HOME:-}" ] || [ -L "$current" ] || first_in_home=1
 keep=5
 keep_db_copies=20
 pinpoint_ref=a96619cde6e64fc01a681831265d32c2012863ec
@@ -32,7 +49,7 @@ step=start
 swapped=
 fail() {
   echo "deploy: stopped at '$step' (exit $1)${2:+: $2}" >&2
-  [ -z "$swapped" ] || echo "deploy: the new release is live; to go back: $repo/scripts/deploy.sh rollback" >&2
+  [ -z "$swapped" ] || [ -n "$first_in_home" ] || echo "deploy: the new release is live; to go back: $deploy_command rollback" >&2
   exit 1
 }
 trap 'fail $?' ERR
@@ -55,7 +72,13 @@ restart_and_hook() {
   step="bridge install-hooks"
   bridge install-hooks
   step="bridge restart-service"
-  bridge restart-service
+  if [ -z "${GUILD_HOME:-}" ]; then
+    bridge restart-service
+  elif ! bridge restart-service 2>/dev/null; then
+    # Nothing to restart: a home's first deploy, or one after it that failed before the service was there.
+    step="bridge install-service"
+    bridge install-service
+  fi
 }
 
 if [ "${1:-}" = rollback ]; then
@@ -69,7 +92,7 @@ if [ "${1:-}" = rollback ]; then
   point "$previous" "$from"
   link_entry_points
   restart_and_hook
-  echo "deploy: rolled back to $to (was $from); scripts/deploy.sh rollback again returns to it"
+  echo "deploy: rolled back to $to (was $from); ${GUILD_HOME:+GUILD_HOME=$GUILD_HOME }scripts/deploy.sh rollback again returns to it"
   exit 0
 fi
 replace_live=
@@ -93,7 +116,7 @@ if [ -z "$replace_live" ] && [ "${live#"$releases"/}" != "$live" ]; then
   live=$(basename "$(dirname "$live")")
   live=${live#*-}
   git -C "$repo" merge-base --is-ancestor "$live" HEAD 2>/dev/null \
-    || fail 1 "the live release is $live, which $sha does not contain (unpushed, or from another clone): rebase onto it or push it first; scripts/deploy.sh --replace-live drops it, scripts/deploy.sh rollback goes back one release"
+    || fail 1 "the live release is $live, which $sha does not contain (unpushed, or from another clone): rebase onto it or push it first; ${GUILD_HOME:+GUILD_HOME=$GUILD_HOME }scripts/deploy.sh --replace-live drops it, ${GUILD_HOME:+GUILD_HOME=$GUILD_HOME }scripts/deploy.sh rollback goes back one release"
 fi
 
 # What the push would refuse must not go live first: the clone's pre-push hook, if any, over origin/main..HEAD.
@@ -112,7 +135,20 @@ step="pyright"
 step="tests"
 # The full suite against this commit, on the worker host if one is set; tests set one that runs nothing. With the host
 # down, BRIDGE_DEPLOY_TESTS='env GUILD_TESTS_ON_MAC=1 uv run --frozen pytest -q -n auto' runs it on this Mac instead.
-if [ -n "${BRIDGE_DEPLOY_TESTS:-}" ]; then
+passed_before() {
+  local log=$HOME/.local/state/bridge/deploys/$sha-tests.txt
+  [ -n "${GUILD_HOME:-}" ] && [ -f "$log" ] && [ "$(tail -n 1 "$log")" = "host-suite: pyright clean" ] || return 1
+  # The last pytest summary: a serial rerun's, when flaky tests had one.
+  case $(grep -E ' in [0-9.]+s' "$log" | tail -n 1) in *failed* | *error*) return 1 ;; *passed*) return 0 ;; esac
+  return 1
+}
+if passed_before; then
+  tests_already_passed=1
+  echo "deploy: tests not run again: this commit passed them, see $HOME/.local/state/bridge/deploys/$sha-tests.txt"
+fi
+if [ -n "${tests_already_passed:-}" ]; then
+  :
+elif [ -n "${BRIDGE_DEPLOY_TESTS:-}" ]; then
   (cd "$repo" && $BRIDGE_DEPLOY_TESTS)
 else
   "$repo/scripts/host-suite.sh" "$sha"
@@ -122,26 +158,29 @@ if grep -q '^host-suite: FLAKY' "$logs/$sha-tests.txt"; then
   echo "deploy: flaky tests (failed in parallel, passed alone), fix them:" >&2
   grep -h '^FAILED' "$logs/$sha-tests.txt" | sort -u >&2 || true
 fi
-step="find the installed bridge"
-command -v bridge >/dev/null || fail 1 "no bridge on PATH; install it once with uv tool install (README)"
+was=
+if [ -z "$first_in_home" ]; then
+  step="find the installed bridge"
+  command -v bridge >/dev/null || fail 1 "no bridge on PATH; install it once with uv tool install (README)"
 
-step="find the release to roll back to"
-if [ -L "$current" ]; then
-  was=$(readlink "$current")
-else
-  # The first deploy moves off uv's own tool venv; it stays where it is, as the release to roll back to.
-  running=$(readlink -f "$bin/bridge")
-  was=$(dirname "$(dirname "$running")")
+  step="find the release to roll back to"
+  if [ -L "$current" ]; then
+    was=$(readlink "$current")
+  else
+    # The first deploy moves off uv's own tool venv; it stays where it is, as the release to roll back to.
+    running=$(readlink -f "$bin/bridge")
+    was=$(dirname "$(dirname "$running")")
+  fi
+  [ -f "$was/pyvenv.cfg" ] && [ -x "$was/bin/bridge" ] || fail 1 "$was is not a bridge venv"
+
+  step="deploy-check before"
+  bridge "$check" >"$logs/$sha-check-before.txt" 2>&1 || fail $? "see $logs/$sha-check-before.txt"
+
+  step="back up bridge.db"
+  # Pruned to one fewer before the new copy is made, so the new copy is never among those deleted.
+  "$repo/scripts/prune-old-files.sh" "$state/backups" 'bridge-pre-*.db' $((keep_db_copies - 1)) >>"$logs/pruned-db-copies.txt"
+  sqlite3 -cmd ".timeout 15000" "$state/bridge.db" ".backup '$state/backups/bridge-pre-$sha.db'"
 fi
-[ -f "$was/pyvenv.cfg" ] && [ -x "$was/bin/bridge" ] || fail 1 "$was is not a bridge venv"
-
-step="deploy-check before"
-bridge "$check" >"$logs/$sha-check-before.txt" 2>&1 || fail $? "see $logs/$sha-check-before.txt"
-
-step="back up bridge.db"
-# Pruned to one fewer before the new copy is made, so the new copy is never among those deleted.
-"$repo/scripts/prune-old-files.sh" "$state/backups" 'bridge-pre-*.db' $((keep_db_copies - 1)) >>"$logs/pruned-db-copies.txt"
-sqlite3 -cmd ".timeout 15000" "$state/bridge.db" ".backup '$state/backups/bridge-pre-$sha.db'"
 
 step="install $sha into $release"
 # The bin links uv makes go into the release, so uv never touches ~/.local/bin.
@@ -173,17 +212,26 @@ else
   echo "deploy: warning: no pinpoint on the pages, its bundle could not be fetched: see $logs/$sha-pinpoint.txt" >&2
 fi
 
-step="swap $current to $venv (was $was)"
-point "$previous" "$was"
+step="swap $current to $venv (was ${was:-nothing})"
+[ -n "$first_in_home" ] || point "$previous" "$was"
 point "$current" "$venv"
 swapped=1
 link_entry_points
-echo "deploy: $sha is live (was $was); to go back: $repo/scripts/deploy.sh rollback"
+if [ -n "$first_in_home" ]; then
+  echo "deploy: $sha is live in $GUILD_HOME, its first release"
+else
+  echo "deploy: $sha is live (was $was); to go back: $deploy_command rollback"
+fi
 
 restart_and_hook
 
 step="deploy-check after"
-bridge "$check" >"$logs/$sha-check-after.txt" 2>&1 || fail $? "see $logs/$sha-check-after.txt"
+if [ -n "$first_in_home" ]; then
+  # The check starts a Claude, which has no login in a new home yet.
+  echo "deploy: deploy-check not run: log in to this Guild's Claude first; the next deploy runs it"
+else
+  bridge "$check" >"$logs/$sha-check-after.txt" 2>&1 || fail $? "see $logs/$sha-check-after.txt"
+fi
 
 # A host worker reads the skill and overlay from its host's copy, which otherwise changes only when one starts there.
 step="sync rules to remotes"
@@ -192,7 +240,8 @@ bridge sync-rules >"$logs/$sha-sync-rules.txt" 2>&1 \
 
 step="prune old releases"
 keep_now=$(dirname "$(readlink "$current")")
-keep_prev=$(dirname "$(readlink "$previous")")
+keep_prev=
+[ ! -L "$previous" ] || keep_prev=$(dirname "$(readlink "$previous")")
 # A remote host tab or a night's dream can outlive several deploys and still read its release's files.
 in_use=$(ps -axww -o command=)
 find "$releases" -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +$((keep + 1)) | while read -r old; do
@@ -200,4 +249,5 @@ find "$releases" -mindepth 1 -maxdepth 1 -type d | sort -r | tail -n +$((keep + 
   [ "$old" = "$keep_now" ] || [ "$old" = "$keep_prev" ] || rm -rf "$old"
 done
 
+[ -z "$first_in_home" ] || { echo "deploy: done; logs in $logs"; exit 0; }
 echo "deploy: done; checks in $logs/$sha-check-{before,after}.txt, database copy in $state/backups/bridge-pre-$sha.db"

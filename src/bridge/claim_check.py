@@ -16,6 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from bridge.config import guild_home
 from bridge.refs import find_ref_spans
 from bridge.review_doc_check import HEDGE_RE, split_sentences
 
@@ -175,7 +176,7 @@ def read_pr_state_from_gh(repo: str, number: int, timeout_s: float) -> str | Non
 def read_live_sha() -> str | None:
     """The commit of the live release, from the name deploy.sh gives its folder (<time>-<sha>); None without one."""
     try:
-        target = os.readlink(Path.home() / ".local/share/bridge/current")
+        target = os.readlink((guild_home() or Path.home() / ".local/share/bridge") / "current")
     except OSError:
         return None
     sha = Path(target).parent.name.rpartition("-")[2]

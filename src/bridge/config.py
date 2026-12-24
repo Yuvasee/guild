@@ -473,6 +473,16 @@ def guild_home() -> Path | None:
     return Path(folder) if folder else None
 
 
+def map_guild_home_to_name(home: Path) -> str:
+    return home.name.removeprefix(".guild-")
+
+
+def claude_command() -> str:
+    """What starts this Guild's Claude: a new agterm tab has the app's environment, so only its launcher sets it."""
+    home = guild_home()
+    return str(home / "bin" / f"claude-{map_guild_home_to_name(home)}") if home else "claude"
+
+
 def state_dir() -> Path:
     home = guild_home()
     return Path(os.environ.get("BRIDGE_STATE_DIR") or (home / "state" if home else Path.home() / ".local/state/bridge"))

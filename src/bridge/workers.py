@@ -14,7 +14,7 @@ from typing import cast
 
 from bridge.claude import read_session_file
 from bridge.codex import CODEX_UNPINNED_RESUME, map_transcript_to_codex_home
-from bridge.config import Config, Remote, state_dir
+from bridge.config import Config, Remote, claude_command, state_dir
 from bridge.deploycheck import is_check_tab
 from bridge.drivers import (
     map_command_to_links,
@@ -426,7 +426,7 @@ def _build_resume_command(tab: ChildTab, session: TabSession, conversation_id: s
         # Only its launcher's pin gives the identity bridge knows it by; this resumes it unknown to bridge.
         launch = f"CODEX_HOME={shlex.quote(str(codex_home))}{CODEX_UNPINNED_RESUME}{shlex.quote(conversation_id)}"
     else:
-        launch = f"claude --resume {shlex.quote(conversation_id)}"
+        launch = f"{shlex.quote(claude_command())} --resume {shlex.quote(conversation_id)}"
     # Claude looks a conversation up under the directory it started in, which the session file keeps.
     session_file = read_session_file(session.pid) if session.live else None
     cwd = (session_file.cwd if session_file else None) or session.cwd or tab.cwd

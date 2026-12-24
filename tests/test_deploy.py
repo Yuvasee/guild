@@ -2,11 +2,16 @@ import json
 import os
 import shutil
 import subprocess
+import threading
+import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
-from conftest import ON_MAC, BridgeEnv, wait_for
+from conftest import ON_MAC, VENV_BIN, BridgeEnv, wait_for
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -416,3 +421,126 @@ def test_a_deploy_after_rolling_back_to_uvs_own_venv_has_no_live_commit_to_keep(
 
     assert result.returncode == 0, result.stderr
     assert deploy.link("current").parent.parent == deploy.root / "releases"
+
+
+class _AnswerOk(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:
+        pass
+
+
+@pytest.fixture
+def second_guild(deploy: Deploy) -> Iterator[Path]:
+    """A home from `guild new`; `deploy` then deploys to it, with a stand-in for the dashboard launchd would start."""
+    subprocess.run([VENV_BIN / "guild", "new", "demo"], env=deploy.env, check=True, capture_output=True)
+    home = deploy.home / ".guild-demo"
+    # As launchctl does, it can restart only a service that was started.
+    launchctl = Path(deploy.env["PATH"].split(os.pathsep)[0], "launchctl")
+    started = launchctl.with_name("service-started")
+    launchctl.write_text(
+        f'#!/bin/sh\necho "$@" >> "{deploy.launchctl_log}"\ncase $1 in\n'
+        f'  bootstrap) touch "{started}" ;;\n  kickstart) [ -e "{started}" ] || exit 113 ;;\nesac\n'
+    )
+    for name in ("BRIDGE_STATE_DIR", "BRIDGE_CONFIG", "CLAUDE_CONFIG_DIR"):
+        del deploy.env[name]
+    deploy.env["GUILD_HOME"] = str(home)
+    port = tomllib.loads((home / "config.toml").read_text())["dashboard_port"]
+    server = HTTPServer(("127.0.0.1", port), _AnswerOk)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield home
+    server.shutdown()
+    server.server_close()
+
+
+def read_checksums(folder: Path, but: Path) -> dict[str, str]:
+    return {
+        str(path): os.readlink(path) if path.is_symlink() else sha256(path.read_bytes()).hexdigest()
+        for path in folder.rglob("*")
+        if (path.is_symlink() or path.is_file()) and not path.is_relative_to(but)
+    }
+
+
+def read_sha(deploy: Deploy) -> str:
+    return subprocess.run(
+        ["git", "rev-parse", "--short=12", "HEAD"], cwd=deploy.checkout, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def test_a_second_guild_is_deployed_updated_and_rolled_back_without_touching_the_first(
+    deploy: Deploy, second_guild: Path
+) -> None:
+    before = read_checksums(deploy.home, but=second_guild)
+    plist = deploy.home / "Library/LaunchAgents/dev.bridge.serve.demo.plist"
+
+    result = deploy.run(check="no-such-command")
+
+    assert result.returncode == 0, result.stderr
+    assert "deploy-check not run: log in to this Guild's Claude first" in result.stdout
+    assert "rollback" not in result.stdout
+    first = os.readlink(second_guild / "current")
+    assert Path(first).parent.parent == second_guild / "releases"
+    assert not (second_guild / "previous").exists()
+    for name in ("bridge", "bridge-hook", "guild"):
+        assert os.readlink(second_guild / "bin" / name) == f"{second_guild}/current/bin/{name}"
+    hooks = json.dumps(json.loads((second_guild / "claude/settings.json").read_text())["hooks"])
+    assert f"GUILD_HOME={second_guild}" in hooks and f"{second_guild}/bin/bridge-hook" in hooks
+    assert str(second_guild) in plist.read_text()
+
+    deploy.commit("second")
+    result = deploy.run()
+
+    assert result.returncode == 0, result.stderr
+    sha = read_sha(deploy)
+    assert (second_guild / f"state/backups/bridge-pre-{sha}.db").exists()
+    assert (second_guild / f"state/deploys/{sha}-check-after.txt").exists()
+    assert os.readlink(second_guild / "previous") == first
+    assert f"GUILD_HOME={second_guild} " in result.stdout, "the rollback line names the home"
+
+    assert deploy.run("rollback").returncode == 0
+    assert os.readlink(second_guild / "current") == first
+    calls = deploy.launchctl_log.read_text().splitlines()
+    assert calls and all("dev.bridge.serve.demo" in call for call in calls)
+    assert sum(call.startswith("bootstrap") for call in calls) == 1, "later deploys restart it"
+    after = read_checksums(deploy.home, but=second_guild)
+    assert after.pop(str(plist))
+    assert after == before
+
+
+@pytest.mark.parametrize(
+    ("log", "reused"),
+    [
+        ("9 passed in 60.1s\nhost-suite: pyright clean\n", True),
+        ("1 failed, 8 passed in 60.1s\n1 passed in 2.0s\nhost-suite: FLAKY: x\nhost-suite: pyright clean\n", True),
+        ("1 failed, 8 passed in 60.1s\n1 failed in 2.0s\nhost-suite: pyright clean\n", False),
+        ("9 passed in 60.1s\nhost-suite: pyright found type errors\n", False),
+        ("", False),
+    ],
+)
+def test_a_second_guilds_deploy_skips_the_suite_only_when_the_first_guilds_log_says_it_passed(
+    deploy: Deploy, second_guild: Path, log: str, reused: bool
+) -> None:
+    path = deploy.home / ".local/state/bridge/deploys" / f"{read_sha(deploy)}-tests.txt"
+    path.parent.mkdir(parents=True)
+    path.write_text(log)
+
+    # The step after the tests is stopped at, so only the tests' own outcome differs.
+    Path(deploy.env["PATH"].split(os.pathsep)[0], "uv").write_text("#!/bin/sh\nexit 1\n")
+    Path(deploy.env["PATH"].split(os.pathsep)[0], "uv").chmod(0o755)
+    result = deploy.run(tests="false")
+
+    assert ("tests not run again: this commit passed them" in result.stdout) is reused
+    assert ("stopped at 'tests'" in result.stderr) is not reused
+    assert path.read_text() == log
+
+
+def test_a_home_nobody_made_is_not_deployed_to(deploy: Deploy, tmp_path: Path) -> None:
+    deploy.env["GUILD_HOME"] = str(tmp_path / ".guild-typo")
+
+    result = deploy.run()
+
+    assert result.returncode == 1
+    assert "make the home with guild new" in result.stderr
+    assert not (tmp_path / ".guild-typo").exists()

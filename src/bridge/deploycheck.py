@@ -16,7 +16,7 @@ from typing import cast
 
 from bridge.board import HINT_SENT
 from bridge.compaction import map_screen_to_busy, map_screen_to_draft, map_screen_to_transcript
-from bridge.config import Config, claude_config_dir, state_dir
+from bridge.config import Config, claude_command, claude_config_dir, state_dir
 from bridge.feed import convert_user_message_to_typed_text
 from bridge.install import REWAKE_SUMMARY, map_waiter_to_hook_groups
 from bridge.procinfo import process_args
@@ -111,7 +111,7 @@ def _run_in_check_claude(
     tab_name: str,
     run: Callable[[Config, str, Path, Path], CheckResult],
 ) -> CheckResult:
-    claude = claude or shutil.which("claude") or str(Path.home() / ".local/bin/claude")
+    claude = claude or shutil.which(claude_command()) or str(Path.home() / ".local/bin/claude")
     if not os.access(claude, os.X_OK):
         return CheckResult(False, f"no claude executable at {claude}")
     root = state_dir() / folder

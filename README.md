@@ -537,6 +537,8 @@ Full usage and flags: [docs/commands.md](docs/commands.md), or `<command> --help
 | [`guild review repost`](docs/commands.md#guild-review-repost) | send again a post whose sender stopped (look in the channel first) or that a dry run only logged |
 | **`guild` · Dreams** | |
 | [`guild dream`](docs/commands.md#guild-dream) | the night's dreams, in parallel and detached; default: config dream_leads |
+| **`guild` · A second Guild** | |
+| [`guild new`](docs/commands.md#guild-new) | make a second Guild on this Mac, whole in ~/.guild-<name> |
 
 </details>
 <!-- commands:end -->
@@ -584,6 +586,33 @@ The rest, including your team's own rules and the keys that keep people's names 
 Then in agterm: open a tab named after `assistant_handle` and start `claude` there: that is Right Hand. Open a tab in a
 project directory, start `claude`, and ask Right Hand to make it a team lead (`guild lead add`).
 </details>
+
+## A second Guild on the same Mac
+
+A second Guild has its own team, database, dashboard, agterm workspace and Claude login, whole in one folder:
+
+```sh
+guild new demo                                # makes ~/.guild-demo and links ~/.local/bin/claude-demo
+GUILD_HOME=~/.guild-demo scripts/deploy.sh    # in the Guild checkout: its own release, hooks and dashboard
+claude-demo                                   # in a new agterm tab: log in once
+```
+
+Always start its Claude with `claude-demo`: a plain `claude` belongs to the first Guild. Its port is in
+`~/.guild-demo/config.toml`. For its `guild` and `bridge` outside its Claude, name the home:
+`GUILD_HOME=~/.guild-demo ~/.guild-demo/bin/guild leads`. Its first deploy skips the check that types into a real
+Claude, because there is no login yet; log in before the next deploy, which runs it.
+
+Both Guilds still share the macOS user and its files, the GitHub login with its rate limit, and the agterm app. Only
+one Guild per Mac can use a worker host, and Codex workers aren't supported in a second Guild yet.
+
+To remove it, first give its tabs back as in [Uninstall](#uninstall), with its own commands, and close them. Then:
+
+```sh
+export GUILD_HOME=~/.guild-demo
+$GUILD_HOME/bin/bridge uninstall-service
+rm ~/.local/bin/claude-demo
+rm -rf ~/.guild-demo                          # its database, pages, secrets and Claude transcripts too
+```
 
 ## Uninstall
 

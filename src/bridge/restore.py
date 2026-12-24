@@ -5,6 +5,8 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from bridge.config import claude_command, guild_home
+
 _DROP_WITH_VALUE = frozenset({"--session-id"})
 _DROP_WITH_OPTIONAL_VALUE = frozenset({"-r", "--resume", "--from-pr", "--teleport", "--cloud"})
 _DROP_FLAGS = frozenset({"-c", "--continue", "--fork-session", "-p", "--print", "--bg", "--background"})
@@ -51,7 +53,7 @@ def build_restore_command(argv: list[str], conversation_id: str) -> str:
     if not argv:
         raise ValueError("empty argv")
     executable = argv[0] if "/" in argv[0] else (shutil.which(argv[0]) or argv[0])
-    kept: list[str] = [executable]
+    kept: list[str] = [claude_command() if guild_home() else executable]
     args = argv[1:]
     i = 0
     while i < len(args):
