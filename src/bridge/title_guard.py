@@ -582,6 +582,61 @@ def _find_projectless_issue_refusal(config: Config, keys: set[str]) -> str | Non
     )
 
 
+BACKPORT_ORDER_BUDGET_S = 3.5
+"""The hook's own limit is 5 s."""
+
+
+def find_early_backport_refusal(
+    config: Config, command: str, cwd: str | None, read_repo: RepoReader | None = None, read_files: bool = True
+) -> str | None:
+    """Why a gh pr create onto a backport branch, or a gh pr edit that moves a PR there, comes before the PR it
+    copies is merged; None when it is fine or the setting is off."""
+    if not config.backports_after_main or "gh" not in command:
+        return None
+    # Loaded here: only a create or edit onto a backport branch reads GitHub.
+    from bridge.backport import find_backport_order_block, find_queued_backport_order_block, is_backport_base
+
+    deadline = time.monotonic() + BACKPORT_ORDER_BUDGET_S
+    for call in _list_gh_calls(command, cwd, read_repo):
+        found, positional = _scan(call.args, _GH_ISSUE_PR)
+        if positional[:1] != ["pr"] or len(positional) < 2 or positional[1] not in ("create", "new", "edit"):
+            continue
+        values: dict[str, list[str]] = {}
+        for key, value in found:
+            values.setdefault(key, []).append(value)
+        base = _read_value(values.get("base", [])[-1:]).text
+        if not is_backport_base(config.backport_bases, base) or any(a in ("-h", "--help") for a in call.args):
+            continue
+        facts = (read_repo or read_repo_facts)(call.directory) if call.directory else None
+        repo = _read_repo(values.get("repo", [])[-1:] or [call.env.get("GH_REPO", "")], facts)
+        number = 0
+        if positional[1] == "edit":
+            selector = positional[2] if len(positional) > 2 else ""
+            if url := _PR_URL_RE.search(selector):
+                repo, selector = str(url.group(1)), selector.rstrip("/").rpartition("/")[2]
+            number = int(selector) if selector.isascii() and selector.isdigit() else 0
+        title = _read_value(values.get("title"))
+        body = _read_body(values, call.directory, command if read_files else "")
+        head = (values.get("head") or [facts.branch if facts and facts.branch and not call.branch_moved else ""])[-1]
+        if repo is None or (positional[1] == "edit" and not number):
+            block = "the guard cannot tell which PR it is: name it as gh pr edit <number> --repo <owner/repo>"
+        elif number:
+            block = find_queued_backport_order_block(repo, number, config.backport_bases, deadline, onto=base)
+        else:
+            block = find_backport_order_block(
+                repo, 0, title.text, body.text, head, base, config.backport_bases, deadline
+            )
+            if block and not (title.known and body.known):
+                block += ". The title or body could not be read here (a $, a backtick or stdin): give plain text"
+        if block:
+            owner = config.owner_name
+            return (
+                f"bridge: no PR onto {base} yet: {block}. {owner[:1].upper()}{owner[1:]}'s rule: no backport "
+                "branch, PR or merge before the PR it copies is in the default branch, urgent or not."
+            )
+    return None
+
+
 def _check_pr_base(config: Config, repo: str, bases: list[str] | None) -> str | None:
     """A review_org PR targets main, master or a release branch. One that builds on another PR joins a native GitHub
     stack through `gh stack link`, which creates it there, so GitHub retargets it to main once the PR below merges; a

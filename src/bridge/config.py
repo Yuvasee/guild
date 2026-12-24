@@ -153,6 +153,9 @@ class Config:
     review_ui_paths: tuple[str, ...] = ()
     """Globs of UI code: a PR that changes a file there, other than a test, gets a review doc with a screenshot."""
     backport_bases: tuple[str, ...] = ()
+    backports_after_main: bool = False
+    """A PR onto a backport branch is opened and merged only once every PR it copies is merged into the default
+    branch; a PR that reverts one merged into that branch passes."""
     review_ignored_posts: tuple[str, ...] = ()
     """Slack ts of review-channel posts that publish nothing (say, a digest that listed PRs)."""
     agent_prefix_from_ms: int = 0
@@ -560,6 +563,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_bot_logins=_str_list(raw, "review_bot_logins", defaults.review_bot_logins),
         review_ui_paths=_str_list(raw, "review_ui_paths", defaults.review_ui_paths),
         backport_bases=_str_list(raw, "backport_bases", defaults.backport_bases),
+        backports_after_main=_bool(raw, "backports_after_main", defaults.backports_after_main),
         review_excluded_repos=_str_list(raw, "review_excluded_repos", defaults.review_excluded_repos),
         sandbox_repos=_str_list(raw, "sandbox_repos", defaults.sandbox_repos),
         sandbox_app_url=_str(raw, "sandbox_app_url", defaults.sandbox_app_url),

@@ -201,6 +201,8 @@ class OpenPr:
     makes the two siblings, and a sibling's wait quotes the sentence."""
     must_merge: tuple[str, ...] = ()
     """owner/repo#N of the PRs that must be merged first: its dependencies, and a backport's default-branch PRs."""
+    copies: tuple[str, ...] = ()
+    """owner/repo#N of the PRs a backport copies; see find_main_prs."""
     preconditions: tuple[str, ...] = ()
     """A blocker for each sentence of its body that holds its merge without naming a PR ('Merge after X is out')."""
     issue_missing: bool = False
@@ -415,6 +417,7 @@ def map_node_to_open_pr(node: Any, config: Config, known: KnownHeads | None = No
         goes_with=map_markdown_to_goes_with(body, repo, number),
         related_prs=map_markdown_to_related_prs(body, repo, number),
         must_merge=map_pr_to_must_merge(config, repo, number, node, tuple(ref for ref, _ in dependencies)),
+        copies=map_pr_to_copies(config, repo, number, node),
         preconditions=map_markdown_to_preconditions(body, repo, number),
         persist_sandbox=PERSIST_SANDBOX in body,
         issue_missing=needs_issue(config, repo)
@@ -442,6 +445,15 @@ def map_pr_to_must_merge(
         named = find_named_prs(repo, number, str(node["title"]), str(node.get("body") or ""), str(node["headRefName"]))
         must.update(f"{repo}#{n}" for n in named)
     return tuple(sorted(must))
+
+
+def map_pr_to_copies(config: Config, repo: str, number: int, node: Any) -> tuple[str, ...]:
+    from bridge.backport import find_main_prs, is_backport_base
+
+    if not config.backports_after_main or not is_backport_base(config.backport_bases, str(node["baseRefName"])):
+        return ()
+    texts = (str(node["title"]), str(node.get("body") or ""), str(node["headRefName"]))
+    return tuple(f"{repo}#{n}" for n in find_main_prs(repo, number, *texts))
 
 
 def fetch_pr_states(refs: list[str]) -> dict[str, str | None]:

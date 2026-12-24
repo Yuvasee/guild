@@ -31,9 +31,12 @@ def map_prs_to_dependencies(
     the other, are siblings: each merges once all are ready, in the order their depends_on gives. Those stacked on a
     PR are left out of its waits: a stack's bottom PR whose body lists the whole stack would otherwise wait for its
     own children. A backport in `waived` (its ref: the owner let it merge without review) waits for no PR it only
-    names and is no sibling of a PR that is not a backport; what its body says it merges after still holds."""
+    names, except those in its `copies`, and is no sibling of a PR that is not a backport; what its body says it merges
+    after still holds."""
     free = {pr.ref for pr in prs if pr.ref in waived and is_backport_base(backport_bases, pr.base)}
-    prs = [replace(pr, must_merge=tuple(r for r, _ in pr.dependencies)) if pr.ref in free else pr for pr in prs]
+    prs = [
+        replace(pr, must_merge=(*(r for r, _ in pr.dependencies), *pr.copies)) if pr.ref in free else pr for pr in prs
+    ]
     children: dict[str, list[str]] = {}
     for pr in prs:
         if pr.stack_parent:

@@ -4,7 +4,7 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-from bridge.backport import is_backport_base
+from bridge.backport import find_backport_order_block, is_backport_base
 from bridge.board import (
     SYSTEM_CONVERSATION,
     USER_ITEM_MAX_CHARS,
@@ -128,6 +128,11 @@ def find_live_block_alone(conn: sqlite3.Connection, config: Config, row: sqlite3
         return map_refusal_to_reason(refusal, config)
     if restricted := find_pr_restricted_block(conn, config, row, live.body):
         return restricted
+    if config.backports_after_main:
+        text = (live.title, live.body, live.head, live.base or "", config.backport_bases)
+        deadline = time.monotonic() + LIVE_TIMEOUT_S
+        if early := find_backport_order_block(str(row["repo"]), int(row["number"]), *text, deadline):
+            return early
     blockers = find_live_dependency_blockers(conn, config, row, live)
     return blockers[0] if blockers else None
 

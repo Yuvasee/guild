@@ -443,3 +443,19 @@ def test_a_leads_claim_keeps_its_pr_from_merging_and_a_workers_claim_does_not(tm
     assert run(conn).merges == [], "the lead keeps it"
     claim("worker", "c1")
     assert len(run(conn).merges) == 1, "a worker's claim is its work, not a hold"
+
+
+def test_a_backport_merges_by_itself_only_after_the_pr_it_copies(tmp_path: Path) -> None:
+    conn = setup(tmp_path, make_pr(**CLEAN, base="release/1"))
+    config = replace(ON, backport_bases=("release/*",), backports_after_main=True)
+    live = replace(LIVE, base="release/1", title="Fix it (#5)")
+
+    def answer(merged: bool) -> list[str]:
+        node = {"__typename": "PullRequest", "merged": merged, "baseRefName": "main"}
+        return [json.dumps({"data": {"repository": {"n5": node}}}), "main"]
+
+    states = mock.patch("bridge.auto_merge.fetch_pr_states", return_value={"Org/app#5": "MERGED"})
+    with states, mock.patch("bridge.backport.run_gh", side_effect=answer(False)):
+        assert run(conn, config, live).merges == []
+    with states, mock.patch("bridge.backport.run_gh", side_effect=answer(True)):
+        assert len(run(conn, config, live).merges) == 1

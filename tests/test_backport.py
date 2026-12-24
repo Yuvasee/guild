@@ -11,11 +11,20 @@ from unittest import mock
 import pytest
 from test_reviews import CONFIG, make_pr
 
-from bridge.backport import BackportError, check_backport, find_named_prs, map_diff_to_patch_ids
+from bridge.backport import (
+    BackportError,
+    check_backport,
+    find_backport_order_block,
+    find_main_prs,
+    find_named_prs,
+    map_diff_to_patch_ids,
+)
 from bridge.config import map_toml_to_config
 from bridge.db import connect, transaction
 from bridge.guard import find_merge_blocks, map_command_to_targets, map_merge_blocks_to_lines
 from bridge.review_github import GitHubError
+from bridge.review_stacks import map_prs_to_dependencies
+from bridge.title_guard import find_early_backport_refusal
 
 REPO = "Acme/Web"
 BASES = ("release/*",)
@@ -46,6 +55,8 @@ class FakeGitHub:
 
     def __call__(self, args: list[str], timeout_s: float = 3) -> str:
         assert timeout_s <= 3.8
+        if ".default_branch" in args:
+            return "main\n"
         query = next(a for a in args if a.startswith("query="))
         if "pullRequest(number:" in query:
             pr = {"title": "backport to 1.13", "body": self.body, "headRefName": "me/proj-1-backport-1.13",
@@ -268,3 +279,114 @@ def test_backport_bases_are_read_from_config() -> None:
     assert map_toml_to_config({"backport_bases": ["release/*"]}).backport_bases == ("release/*",)
     with pytest.raises(ValueError, match="backport_bases"):
         map_toml_to_config({"backport_bases": "release/*"})
+
+
+def test_a_backport_copies_the_prs_its_title_or_copy_of_line_names_not_every_pr_it_mentions() -> None:
+    def find(title: str = "Fix it", body: str = "", head: str = "me/fix") -> tuple[int, ...]:
+        return find_main_prs(REPO, 9, title, body, head)
+
+    assert find("[1.14.x backport] Fix it (#7)", "See #5.") == (7,)
+    assert find("[1.14.x backport] Fix it (#7)", "Copy of #7 and #8. See #5.") == (7, 8)
+    assert find(body="1.14.x copy of #8, same code. Goes with #5, after #6.") == (8,)
+    assert find(body="Backport of #3, #4 and acme/web#5; #6 is not in it") == (3, 4, 5)
+    assert find(body=f"Cherry-pick of https://github.com/{REPO}/pull/7.") == (7,)
+    assert find(body="See #5.", head="me/backport-12-to-1.14") == (12,)
+    assert find(body="See #5.", head="backport/1.14.x-fix") == ()
+
+
+def order_block(
+    kinds: dict[int, tuple[str, bool, str]], title: str = "Fix it", body: str = "", base: str = "release/1.14.x"
+) -> str | None:
+    github = FakeGitHub("", {}, kinds, base)
+    with mock.patch("bridge.backport.run_gh", github):
+        return find_backport_order_block(REPO, 9, title, body, "me/fix", base, BASES, time.monotonic() + 3)
+
+
+def test_a_backport_comes_after_the_prs_it_copies_are_in_the_default_branch() -> None:
+    merged, still_open = ("PullRequest", True, "main"), ("PullRequest", False, "main")
+    assert order_block({7: merged}, "Fix it (#7)") is None
+    assert "copies #7, which is not merged into main" in str(order_block({7: still_open}, "Fix it (#7)"))
+    # A stacked PR merged into the branch below it is not in main yet.
+    assert "#7" in str(order_block({7: ("PullRequest", True, "me/below")}, "Fix it (#7)"))
+    assert "copies #8" in str(order_block({7: merged, 8: still_open}, body="Copy of #7 and #8"))
+    assert "names no PR it copies" in str(order_block({}, body="See #5."))
+    assert "names no PR it copies" in str(order_block({7: ("Issue", False, "")}, "Fix it (#7)"))
+    # An issue in the title is no PR to wait for.
+    assert order_block({45: ("Issue", False, ""), 7: merged}, "Fix it (#45)", "Backport of #7") is None
+    assert order_block({}, base="main") is None
+
+
+def test_a_revert_of_a_pr_merged_into_the_same_release_branch_passes() -> None:
+    title = 'Revert "Fix it (#7)"'
+    assert order_block({7: ("PullRequest", True, "release/1.14.x")}, title, "Reverts acme/web#7") is None
+    assert order_block({7: ("PullRequest", True, "release/1.14.x")}, "Read settings as before (reverts #7)") is None
+    both = {5: ("PullRequest", True, "release/1.14.x"), 7: ("PullRequest", False, "main")}
+    assert "copies #7" in str(order_block(both, body="Backport of #7. Reverts #5."))
+    for kind in (("PullRequest", True, "main"), ("PullRequest", False, "release/1.14.x")):
+        assert "reverts #7, which is not a PR merged into release/1.14.x" in str(
+            order_block({7: kind}, body="Reverts #7")
+        )
+
+
+def test_an_unread_main_pr_keeps_the_backport_waiting() -> None:
+    with mock.patch("bridge.backport.run_gh", side_effect=GitHubError("gh failed: timeout")):
+        block = find_backport_order_block(
+            REPO, 9, "Fix it (#7)", "", "", "release/1", BASES, time.monotonic() + 3
+        )  # fmt: skip
+    assert "could not be read" in str(block)
+
+
+@pytest.mark.parametrize("after_main", [True, False])
+def test_the_guard_refuses_a_waived_backport_whose_main_pr_is_open(tmp_path: Path, after_main: bool) -> None:
+    """The owner let backports merge without review, and copies reached the release branch days before main."""
+    config = dataclasses.replace(CONFIG, backport_bases=BASES, backports_after_main=after_main)
+    conn = connect(tmp_path / "bridge.db")
+    from bridge.reviews import store_open_prs
+
+    pr = make_pr(ref=f"pr:{REPO}#9", repo=REPO, number=9, base="release/1.14.x", approved_by=("colleague",))
+    with transaction(conn):
+        store_open_prs(conn, [pr], 1)
+        conn.execute("UPDATE review_prs SET reviewed_at = 1, approval_waived_at = 1")
+        conn.execute("UPDATE review_poll SET ok_at = 1 WHERE id = 1")
+    github = FakeGitHub("Copy of #7.", {}, {7: ("PullRequest", False, "main")}, "release/1.14.x")
+    targets = map_command_to_targets(f"gh pr merge 9 --repo {REPO} --squash", str(tmp_path))
+    live = (False, True, "SUCCESS", "CLEAN", 0, pr.head_oid, (), ())
+    with (
+        mock.patch("bridge.backport.run_gh", github),
+        mock.patch("bridge.review_github.fetch_merge_facts", return_value=live),
+    ):
+        refusals = find_merge_blocks(conn, config, targets, 2)
+    lines = map_merge_blocks_to_lines(refusals, "Ann", "Ann")
+    assert ("it copies #7, which is not merged into main yet" in "".join(lines)) is after_main
+
+
+def test_the_hook_refuses_opening_a_backport_before_its_main_pr_is_merged(tmp_path: Path) -> None:
+    config = dataclasses.replace(CONFIG, backport_bases=BASES, backports_after_main=True, owner_name="Ann")
+    body = tmp_path / "body.md"
+    body.write_text("Copy of #7, same code. See #5.\n")
+    create = f"gh pr create --repo {REPO} --base release/1.14.x --head me/fix --title 'Fix it' --body-file {body}"
+
+    def ask(command: str, merged: bool, on: bool = True) -> str | None:
+        github = FakeGitHub("Copy of #7.", {}, {7: ("PullRequest", merged, "main")}, "main")
+        with mock.patch("bridge.backport.run_gh", github):
+            return find_early_backport_refusal(
+                dataclasses.replace(config, backports_after_main=on), command, str(tmp_path)
+            )
+
+    assert "copies #7, which is not merged into main yet. Ann's rule" in str(ask(create, merged=False))
+    assert ask(create, merged=True) is None and ask(create, merged=False, on=False) is None
+    assert ask(create.replace("release/1.14.x", "main"), merged=False) is None
+    for edit in (f"gh pr edit 9 --repo {REPO} --base release/1.14.x",
+                 f"gh pr edit https://github.com/{REPO}/pull/9 --base release/1.14.x"):  # fmt: skip
+        assert "copies #7" in str(ask(edit, merged=False)) and ask(edit, merged=True) is None
+    for unnamed in ("", "²"):
+        assert "cannot tell which PR" in str(ask(f"gh pr edit {unnamed} --base release/1.14.x", merged=True))
+    unread = create.replace(f"--body-file {body}", "--body-file -")
+    assert "could not be read here" in str(ask(unread, merged=True))
+
+
+def test_the_queue_shows_a_waived_backport_waiting_for_the_prs_it_copies_only() -> None:
+    pr = make_pr(base="release/1", must_merge=("Org/app#5", "Org/app#6"), copies=("Org/app#5",))
+    states: dict[str, str | None] = {"Org/app#5": "OPEN", "Org/app#6": "OPEN"}
+    found = map_prs_to_dependencies([pr], states, ("release/*",), {pr.ref})
+    assert found[pr.ref].blockers == ("waits for Org/app#5 to merge",)

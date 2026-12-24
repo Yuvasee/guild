@@ -2372,6 +2372,7 @@ def _check_pre_tool_use(
         return _deny(PEER_WAKE_REFUSAL) if is_message_to_another_session(conn, payload) else ""
     from bridge.title_guard import (  # it loads the review modules, which other hooks never use
         find_colleague_reply_refusal,
+        find_early_backport_refusal,
         find_missing_issue_refusal,
         find_restricted_path_refusal,
     )
@@ -2419,6 +2420,12 @@ def _check_pre_tool_use(
         missing_issue = find_missing_issue_refusal(conn, config, command, cwd, host_checkout, read_files=False)
     if missing_issue:
         return _deny(missing_issue)
+    if host_checkout is None:
+        early_backport = find_early_backport_refusal(config, command, cwd or os.getcwd())
+    else:
+        early_backport = find_early_backport_refusal(config, command, cwd, host_checkout, read_files=False)
+    if early_backport:
+        return _deny(early_backport)
     session = _str(payload, "session_id")
     if host_checkout is None:
         restricted = find_restricted_path_refusal(conn, config, command, cwd or os.getcwd(), session)

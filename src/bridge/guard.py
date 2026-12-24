@@ -1538,7 +1538,7 @@ def find_merge_blocks(
     from GitHub once before it is refused, and a PR whose state cannot be read is refused. A merge not mapped to a
     queued PR passes: this guard only knows the owner's PRs. A backport (base in `backport_bases`) whose diff equals
     the merged default-branch PRs it names needs no approval; `waived` gets a line for each one that passes so."""
-    from bridge.backport import check_backport, is_backport_base
+    from bridge.backport import check_backport, find_queued_backport_order_block, is_backport_base
     from bridge.review_github import GitHubError, fetch_merge_facts
 
     deadline = time.monotonic() + MERGE_CHECK_BUDGET_S
@@ -1603,9 +1603,14 @@ def find_merge_blocks(
         waits = list_merge_waits(facts)
         if restricted := find_live_restricted_block(conn, config, row, read_body):
             waits = (*waits, restricted)
+        is_backport = is_backport_base(config.backport_bases, str(row["base"]))
+        if config.backports_after_main and is_backport:
+            repo, number = str(row["repo"]), int(row["number"])
+            if early := find_queued_backport_order_block(repo, number, config.backport_bases, deadline):
+                waits = (*waits, early)
         backport: str | None = None
         # A backport whose diff equals merged PRs carries their approval, never the owner's word on merging it.
-        if NOT_APPROVED in waits and is_backport_base(config.backport_bases, str(row["base"])):
+        if NOT_APPROVED in waits and is_backport:
             verdict = check_backport(str(row["repo"]), int(row["number"]), config.backport_bases, deadline)
             if verdict is not None and verdict.waived:
                 waits = tuple(w for w in waits if w != NOT_APPROVED)
