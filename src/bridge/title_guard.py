@@ -587,10 +587,15 @@ BACKPORT_ORDER_BUDGET_S = 3.5
 
 
 def find_early_backport_refusal(
-    config: Config, command: str, cwd: str | None, read_repo: RepoReader | None = None, read_files: bool = True
+    conn: sqlite3.Connection,
+    config: Config,
+    command: str,
+    cwd: str | None,
+    read_repo: RepoReader | None = None,
+    read_files: bool = True,
 ) -> str | None:
     """Why a gh pr create onto a backport branch, or a gh pr edit that moves a PR there, comes before the PR it
-    copies is merged; None when it is fine or the setting is off."""
+    copies is merged or without the owner's order; None when it is fine or the setting is off."""
     if not config.backports_after_main or "gh" not in command:
         return None
     # Loaded here: only a create or edit onto a backport branch reads GitHub.
@@ -621,18 +626,17 @@ def find_early_backport_refusal(
         if repo is None or (positional[1] == "edit" and not number):
             block = "the guard cannot tell which PR it is: name it as gh pr edit <number> --repo <owner/repo>"
         elif number:
-            block = find_queued_backport_order_block(repo, number, config.backport_bases, deadline, onto=base)
+            block = find_queued_backport_order_block(conn, config, repo, number, deadline, onto=base)
         else:
-            block = find_backport_order_block(
-                repo, 0, title.text, body.text, head, base, config.backport_bases, deadline
-            )
+            block = find_backport_order_block(conn, config, repo, 0, title.text, body.text, head, base, deadline)
             if block and not (title.known and body.known):
                 block += ". The title or body could not be read here (a $, a backtick or stdin): give plain text"
         if block:
             owner = config.owner_name
             return (
                 f"bridge: no PR onto {base} yet: {block}. {owner[:1].upper()}{owner[1:]}'s rule: no backport "
-                "branch, PR or merge before the PR it copies is in the default branch, urgent or not."
+                "branch, PR or merge before the PR it copies is in the default branch and without their order for that "
+                "change, urgent or not."
             )
     return None
 

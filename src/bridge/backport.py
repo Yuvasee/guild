@@ -1,6 +1,7 @@
 import fnmatch
 import json
 import re
+import sqlite3
 import subprocess
 import time
 import traceback
@@ -8,6 +9,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from bridge.config import Config
 from bridge.errlog import log_error
 from bridge.review_github import GitHubError, RoundOver, run_gh
 
@@ -24,6 +26,7 @@ _REF_LIST = rf"((?:(?:\s*(?:,|\+|&|\band\b))?\s*{_REF})+)"
 _COPY_OF_RE = re.compile(rf"\b(?:copy|copies|backports?|cherry-?picks?)\s+(?:of|from):?{_REF_LIST}", re.IGNORECASE)
 _REVERTS_RE = re.compile(rf"\breverts?:?{_REF_LIST}", re.IGNORECASE)
 _HUNK_HEADER_RE = re.compile(rb"@@ -\d{1,9}(?:,(\d{1,9}))? \+\d{1,9}(?:,(\d{1,9}))? @@(.*)")
+_ORDER_RE = re.compile(r"^\s*Backport order:\s*Q?#(\d{1,15})\s*$", re.MULTILINE | re.IGNORECASE)
 _NAMED_MAX = 6
 _BACKPORT_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {
@@ -70,12 +73,14 @@ def find_main_prs(repo: str, number: int, title: str, body: str, head: str) -> t
 
 
 def find_backport_order_block(
-    repo: str, number: int, title: str, body: str, head: str, base: str, bases: tuple[str, ...], deadline: float
-) -> str | None:
-    """Why a PR onto a backport branch comes too early: a PR it copies is not merged into the default branch yet, or
-    it names none. A PR that reverts PRs merged into the same branch needs no copied PR; one its body still names is
-    checked. `number`: 0 for a new PR. Fails closed: anything unread is a reason."""
-    if not is_backport_base(bases, base):
+    conn: sqlite3.Connection, config: Config, repo: str, number: int, title: str, body: str, head: str, base: str,
+    deadline: float,
+) -> str | None:  # fmt: skip
+    """Why a PR onto a backport branch may not come yet: a PR it copies is not merged into the default branch, it
+    names none, or the owner did not order this copy. A PR that reverts PRs merged into the same branch needs no
+    copied PR; one its body still names is checked. `number`: 0 for a new PR. Fails closed: anything unread is a
+    reason."""
+    if not is_backport_base(config.backport_bases, base):
         return None
     try:
         reverts = " ".join(m.group(1) for m in _REVERTS_RE.finditer(f"{title}\n{body}"))
@@ -103,11 +108,34 @@ def find_backport_order_block(
     except (GitHubError, BackportError) as exc:
         return f"whether the PR it copies is merged could not be read ({exc}); try again"
     early = [n for n in mains if states[n][1:] != (True, default)]
-    return f"it copies #{early[0]}, which is not merged into {default} yet" if early else None
+    if early:
+        return f"it copies #{early[0]}, which is not merged into {default} yet"
+    if _has_owner_order(conn, repo, body, mains):
+        return None
+    return (
+        f"{config.owner_name} did not order it: its body has no line 'Backport order: Q#N', Q#N their answered "
+        f"decision that names {' and '.join(f'#{n}' for n in mains)}. Do not ask for one: a backport starts only when "
+        "they say so"
+    )
+
+
+def _has_owner_order(conn: sqlite3.Connection, repo: str, body: str, mains: tuple[int, ...]) -> bool:
+    """A 'Backport order: Q#N' line whose decision is answered and names every copied PR, so that a general yes to
+    backports covers none. The answer is not judged: citing a no would be the citer's lie."""
+    for number in _ORDER_RE.findall(body):
+        item = conn.execute(
+            "SELECT text, body, links FROM user_items WHERE id = ? AND kind IN ('decision', 'blocked') "
+            "AND trim(coalesce(answer, '')) != ''",
+            (int(number),),
+        ).fetchone()
+        said = " ".join(str(part or "") for part in item or ())
+        if item and set(mains) <= set(find_named_prs(repo, 0, said, "", "")):
+            return True
+    return False
 
 
 def find_queued_backport_order_block(
-    repo: str, number: int, bases: tuple[str, ...], deadline: float, onto: str | None = None
+    conn: sqlite3.Connection, config: Config, repo: str, number: int, deadline: float, onto: str | None = None
 ) -> str | None:
     """find_backport_order_block for an open PR, its text and base read from GitHub now; `onto`: the base an edit
     is about to give it."""
@@ -119,7 +147,7 @@ def find_queued_backport_order_block(
         title, body, head, base = (str(pr[k] or "") for k in ("title", "body", "headRefName", "baseRefName"))
     except (GitHubError, BackportError, KeyError, TypeError) as exc:
         return f"whether the PR it copies is merged could not be read ({type(exc).__name__}: {exc}); try again"
-    return find_backport_order_block(repo, number, title, body, head, onto or base, bases, deadline)
+    return find_backport_order_block(conn, config, repo, number, title, body, head, onto or base, deadline)
 
 
 def map_diff_to_hunks(diff: bytes) -> list[tuple[bytes, bytes]]:

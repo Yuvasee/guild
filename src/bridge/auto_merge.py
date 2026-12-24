@@ -129,9 +129,9 @@ def find_live_block_alone(conn: sqlite3.Connection, config: Config, row: sqlite3
     if restricted := find_pr_restricted_block(conn, config, row, live.body):
         return restricted
     if config.backports_after_main:
-        text = (live.title, live.body, live.head, live.base or "", config.backport_bases)
+        text = (live.title, live.body, live.head, live.base or "")
         deadline = time.monotonic() + LIVE_TIMEOUT_S
-        if early := find_backport_order_block(str(row["repo"]), int(row["number"]), *text, deadline):
+        if early := find_backport_order_block(conn, config, str(row["repo"]), int(row["number"]), *text, deadline):
             return early
     blockers = find_live_dependency_blockers(conn, config, row, live)
     return blockers[0] if blockers else None

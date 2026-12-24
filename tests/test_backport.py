@@ -1,6 +1,7 @@
 import contextlib
 import dataclasses
 import json
+import sqlite3
 import time
 from collections import Counter
 from collections.abc import Generator
@@ -294,44 +295,84 @@ def test_a_backport_copies_the_prs_its_title_or_copy_of_line_names_not_every_pr_
     assert find(body="See #5.", head="backport/1.14.x-fix") == ()
 
 
+ORDERED = dataclasses.replace(CONFIG, backport_bases=BASES, backports_after_main=True, owner_name="Ann")
+
+
 def order_block(
-    kinds: dict[int, tuple[str, bool, str]], title: str = "Fix it", body: str = "", base: str = "release/1.14.x"
-) -> str | None:
+    conn: sqlite3.Connection, kinds: dict[int, tuple[str, bool, str]], title: str = "Fix it", body: str = "",
+    base: str = "release/1.14.x", order: str = "Backport order: Q#50",
+) -> str | None:  # fmt: skip
     github = FakeGitHub("", {}, kinds, base)
+    body = f"{body}\n\n{order}\n"
     with mock.patch("bridge.backport.run_gh", github):
-        return find_backport_order_block(REPO, 9, title, body, "me/fix", base, BASES, time.monotonic() + 3)
+        return find_backport_order_block(
+            conn, ORDERED, REPO, 9, title, body, "me/fix", base, time.monotonic() + 3
+        )  # fmt: skip
 
 
-def test_a_backport_comes_after_the_prs_it_copies_are_in_the_default_branch() -> None:
+def connect_with_orders(tmp_path: Path) -> sqlite3.Connection:
+    conn = connect(tmp_path / "bridge.db")
+    rows = [(50, "decision", "Copy #7 and #8 to 1.14.x?", "yes"), (51, "decision", "Copy #7 to 1.14.x?", None),
+            (52, "decision", "Merge all backports?", "yes"), (53, "result", "Copied #7", "ok"),
+            (54, "decision", "Copy #71 to 1.14.x?", "yes"),
+            (55, "decision", "Copy acme/other#7, https://github.com/acme/other/pull/7?", "yes"),
+            (56, "decision", f'[{{"url": "https://github.com/{REPO}/pull/7"}}]', "yes")]  # fmt: skip
+    with transaction(conn):
+        conn.executemany(
+            "INSERT INTO user_items (id, created_at, severity, source, kind, text, answer) "
+            "VALUES (?, 1, 'action', 'agent', ?, ?, ?)",
+            rows,
+        )
+    return conn
+
+
+def test_a_backport_needs_the_owners_answered_order_for_the_prs_it_copies(tmp_path: Path) -> None:
+    conn = connect_with_orders(tmp_path)
+    merged = {7: ("PullRequest", True, "main"), 10: ("PullRequest", True, "main")}
+    for item in (50, 56):
+        assert order_block(conn, merged, "Fix it (#7)", order=f"Backport order: Q#{item}") is None
+    # Not answered yet, a general yes, no decision, another PR's, another repo's.
+    for order in ("", *(f"Backport order: Q#{item}" for item in (51, 52, 53, 54, 55))):
+        assert "Ann did not order it" in str(order_block(conn, merged, "Fix it (#7)", order=order)), order
+    assert "names #7 and #10" in str(order_block(conn, merged, body="Copy of #7 and #10"))
+    revert = {7: ("PullRequest", True, "release/1.14.x")}
+    assert order_block(conn, revert, body="Reverts #7", order="") is None
+
+
+def test_a_backport_comes_after_the_prs_it_copies_are_in_the_default_branch(tmp_path: Path) -> None:
+    conn = connect_with_orders(tmp_path)
     merged, still_open = ("PullRequest", True, "main"), ("PullRequest", False, "main")
-    assert order_block({7: merged}, "Fix it (#7)") is None
-    assert "copies #7, which is not merged into main" in str(order_block({7: still_open}, "Fix it (#7)"))
+    assert order_block(conn, {7: merged}, "Fix it (#7)") is None
+    assert "copies #7, which is not merged into main" in str(order_block(conn, {7: still_open}, "Fix it (#7)"))
     # A stacked PR merged into the branch below it is not in main yet.
-    assert "#7" in str(order_block({7: ("PullRequest", True, "me/below")}, "Fix it (#7)"))
-    assert "copies #8" in str(order_block({7: merged, 8: still_open}, body="Copy of #7 and #8"))
-    assert "names no PR it copies" in str(order_block({}, body="See #5."))
-    assert "names no PR it copies" in str(order_block({7: ("Issue", False, "")}, "Fix it (#7)"))
+    assert "#7" in str(order_block(conn, {7: ("PullRequest", True, "me/below")}, "Fix it (#7)"))
+    assert "copies #8" in str(order_block(conn, {7: merged, 8: still_open}, body="Copy of #7 and #8"))
+    assert "names no PR it copies" in str(order_block(conn, {}, body="See #5."))
+    assert "names no PR it copies" in str(order_block(conn, {7: ("Issue", False, "")}, "Fix it (#7)"))
     # An issue in the title is no PR to wait for.
-    assert order_block({45: ("Issue", False, ""), 7: merged}, "Fix it (#45)", "Backport of #7") is None
-    assert order_block({}, base="main") is None
+    assert order_block(conn, {45: ("Issue", False, ""), 7: merged}, "Fix it (#45)", "Backport of #7") is None
+    assert order_block(conn, {}, base="main") is None
 
 
-def test_a_revert_of_a_pr_merged_into_the_same_release_branch_passes() -> None:
+def test_a_revert_of_a_pr_merged_into_the_same_release_branch_passes(tmp_path: Path) -> None:
+    conn = connect_with_orders(tmp_path)
     title = 'Revert "Fix it (#7)"'
-    assert order_block({7: ("PullRequest", True, "release/1.14.x")}, title, "Reverts acme/web#7") is None
-    assert order_block({7: ("PullRequest", True, "release/1.14.x")}, "Read settings as before (reverts #7)") is None
+    assert order_block(conn, {7: ("PullRequest", True, "release/1.14.x")}, title, "Reverts acme/web#7") is None
+    assert (
+        order_block(conn, {7: ("PullRequest", True, "release/1.14.x")}, "Read settings as before (reverts #7)") is None
+    )
     both = {5: ("PullRequest", True, "release/1.14.x"), 7: ("PullRequest", False, "main")}
-    assert "copies #7" in str(order_block(both, body="Backport of #7. Reverts #5."))
+    assert "copies #7" in str(order_block(conn, both, body="Backport of #7. Reverts #5."))
     for kind in (("PullRequest", True, "main"), ("PullRequest", False, "release/1.14.x")):
         assert "reverts #7, which is not a PR merged into release/1.14.x" in str(
-            order_block({7: kind}, body="Reverts #7")
+            order_block(conn, {7: kind}, body="Reverts #7")
         )
 
 
-def test_an_unread_main_pr_keeps_the_backport_waiting() -> None:
+def test_an_unread_main_pr_keeps_the_backport_waiting(tmp_path: Path) -> None:
     with mock.patch("bridge.backport.run_gh", side_effect=GitHubError("gh failed: timeout")):
         block = find_backport_order_block(
-            REPO, 9, "Fix it (#7)", "", "", "release/1", BASES, time.monotonic() + 3
+            connect(tmp_path / "bridge.db"), ORDERED, REPO, 9, "Fix it (#7)", "", "", "release/1", time.monotonic() + 3
         )  # fmt: skip
     assert "could not be read" in str(block)
 
@@ -363,14 +404,15 @@ def test_the_guard_refuses_a_waived_backport_whose_main_pr_is_open(tmp_path: Pat
 def test_the_hook_refuses_opening_a_backport_before_its_main_pr_is_merged(tmp_path: Path) -> None:
     config = dataclasses.replace(CONFIG, backport_bases=BASES, backports_after_main=True, owner_name="Ann")
     body = tmp_path / "body.md"
-    body.write_text("Copy of #7, same code. See #5.\n")
+    body.write_text("Copy of #7, same code. See #5.\n\nBackport order: Q#50\n")
+    conn = connect_with_orders(tmp_path)
     create = f"gh pr create --repo {REPO} --base release/1.14.x --head me/fix --title 'Fix it' --body-file {body}"
 
     def ask(command: str, merged: bool, on: bool = True) -> str | None:
-        github = FakeGitHub("Copy of #7.", {}, {7: ("PullRequest", merged, "main")}, "main")
+        github = FakeGitHub("Copy of #7.\nBackport order: Q#50", {}, {7: ("PullRequest", merged, "main")}, "main")
         with mock.patch("bridge.backport.run_gh", github):
             return find_early_backport_refusal(
-                dataclasses.replace(config, backports_after_main=on), command, str(tmp_path)
+                conn, dataclasses.replace(config, backports_after_main=on), command, str(tmp_path)
             )
 
     assert "copies #7, which is not merged into main yet. Ann's rule" in str(ask(create, merged=False))

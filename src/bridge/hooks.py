@@ -2421,9 +2421,9 @@ def _check_pre_tool_use(
     if missing_issue:
         return _deny(missing_issue)
     if host_checkout is None:
-        early_backport = find_early_backport_refusal(config, command, cwd or os.getcwd())
+        early_backport = find_early_backport_refusal(conn, config, command, cwd or os.getcwd())
     else:
-        early_backport = find_early_backport_refusal(config, command, cwd, host_checkout, read_files=False)
+        early_backport = find_early_backport_refusal(conn, config, command, cwd, host_checkout, read_files=False)
     if early_backport:
         return _deny(early_backport)
     session = _str(payload, "session_id")

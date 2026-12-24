@@ -155,7 +155,8 @@ class Config:
     backport_bases: tuple[str, ...] = ()
     backports_after_main: bool = False
     """A PR onto a backport branch is opened and merged only once every PR it copies is merged into the default
-    branch; a PR that reverts one merged into that branch passes."""
+    branch and the owner ordered that copy (a 'Backport order: Q#N' line); a PR that reverts one merged into that
+    branch passes."""
     review_ignored_posts: tuple[str, ...] = ()
     """Slack ts of review-channel posts that publish nothing (say, a digest that listed PRs)."""
     agent_prefix_from_ms: int = 0

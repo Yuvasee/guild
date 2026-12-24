@@ -1606,7 +1606,7 @@ def find_merge_blocks(
         is_backport = is_backport_base(config.backport_bases, str(row["base"]))
         if config.backports_after_main and is_backport:
             repo, number = str(row["repo"]), int(row["number"])
-            if early := find_queued_backport_order_block(repo, number, config.backport_bases, deadline):
+            if early := find_queued_backport_order_block(conn, config, repo, number, deadline):
                 waits = (*waits, early)
         backport: str | None = None
         # A backport whose diff equals merged PRs carries their approval, never the owner's word on merging it.
