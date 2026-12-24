@@ -738,13 +738,14 @@ def _deliver_as_only_typer(args: argparse.Namespace, conn: sqlite3.Connection, c
 
     def record() -> tuple[bool, tuple[int, Recipient] | None]:
         with transaction(conn):
+            failed_at = now_ms()
             record_failed_delivery(
-                conn, message_id, conversation_id, now_ms(), unproven=result == "unproven", stuck=result == "stuck"
+                conn, message_id, conversation_id, failed_at, unproven=result == "unproven", stuck=result == "stuck"
             )
             if result == "stuck":
-                record_stuck_delivery(conn, message_id, conversation_id, now_ms())
+                record_stuck_delivery(conn, message_id, conversation_id, failed_at)
             # A busy tab, the owner at it, or their draft in the box holds the message by design, and its retry follows.
-            first = result in ("failed", "stuck") and claim_failure_log(conn, message_id, conversation_id, now_ms())
+            first = result in ("failed", "stuck") and claim_failure_log(conn, message_id, conversation_id, failed_at)
             if result == "draft":
                 return first, tell_assistant_of_draft(conn, config, message_id, conversation_id, now_ms())
         return first, None

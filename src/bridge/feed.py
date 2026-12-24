@@ -1573,12 +1573,14 @@ def release_dead_typing_claims(conn: sqlite3.Connection, at_ms: int, conversatio
 
 
 def claim_failure_log(conn: sqlite3.Connection, message_id: int, conversation_id: str, at_ms: int) -> bool:
-    """True for the first failed try of a message to a tab, so the retries that follow log nothing more."""
+    """True once per message and tab: at the first failure when no retry follows, else when a retry fails too. Text
+    left in the box for one try is common under load, and the retry then delivers it."""
     return (
         conn.execute(
             "UPDATE message_recipients SET failure_logged_at = ?"
-            " WHERE message_id = ? AND conversation_id = ? AND failure_logged_at IS NULL",
-            (at_ms, message_id, conversation_id),
+            " WHERE message_id = ? AND conversation_id = ? AND failure_logged_at IS NULL"
+            " AND (delivery_failed_at IS NULL OR delivery_failed_at < ?)",
+            (at_ms, message_id, conversation_id, at_ms),
         ).rowcount
         > 0
     )

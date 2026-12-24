@@ -20,6 +20,7 @@ from bridge.db import transaction
 from bridge.feed import (
     TYPING_CLAIM_BACKSTOP_MS,
     answer_post,
+    claim_failure_log,
     claim_unsent_message,
     record_failed_delivery,
     release_dead_typing_claims,
@@ -708,7 +709,7 @@ def test_failed_typing_is_retried_and_then_delivered_once(bridge_env: BridgeEnv,
         assert conn.execute("SELECT acked_at FROM message_recipients").fetchone()[0] is not None
 
 
-def test_typing_that_keeps_failing_is_logged_once_per_message(
+def test_typing_that_keeps_failing_is_logged_once_when_its_retry_fails_too(
     bridge_env: BridgeEnv, spawn_process: SpawnProcess
 ) -> None:
     team = Team(bridge_env, spawn_process)
@@ -718,11 +719,27 @@ def test_typing_that_keeps_failing_is_logged_once_per_message(
     with bridge_env.connect() as conn:
         conn.execute("UPDATE messages SET post_type = 'to-lead' WHERE id = ?", (message_id,))
 
-    bridge_env.cli("_deliver", str(message_id), "conv-a")
-    bridge_env.cli("_deliver", str(message_id), "conv-a")
+    errors = bridge_env.state_dir / "errors.log"
+    line = f"message #{message_id} to conv-a not typed: failed"
 
-    log = (bridge_env.state_dir / "errors.log").read_text()
-    assert log.count(f"message #{message_id} to conv-a not typed: failed") == 1
+    bridge_env.cli("_deliver", str(message_id), "conv-a")
+    assert not errors.exists() or line not in errors.read_text(), "the retry may still deliver it"
+
+    bridge_env.cli("_deliver", str(message_id), "conv-a")
+    bridge_env.cli("_deliver", str(message_id), "conv-a")
+    assert errors.read_text().count(line) == 1
+
+
+def test_a_message_nothing_retries_is_logged_at_its_first_failure(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    team.enroll()
+    message_id = _queue_for_alex_without_typing(bridge_env, "info", "only one attempt")
+
+    with bridge_env.connect() as conn:
+        assert claim_failure_log(conn, message_id, "conv-a", 1_000)
+        assert not claim_failure_log(conn, message_id, "conv-a", 2_000)
 
 
 def test_a_tab_busy_through_the_wait_is_retried_without_an_error(
