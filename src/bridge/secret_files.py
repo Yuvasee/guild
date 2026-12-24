@@ -7,9 +7,12 @@ import shlex
 from bridge.command_rules import RULE_REFUSED, load_command_rules
 from bridge.guard import SHELLS, is_path_under, list_commands_with_directory, list_input_files, read_short_cluster
 
-_SECRET_DIR_HINT = "{path} is in a secret directory: ls, wc -c, grep -c or -l, and set -a; source pass."
+_SECRET_DIR_HINT = (
+    "{path} is in one of secret_dirs, which hold secrets or another Guild's files: "
+    "ls, wc -c, grep -c or -l, and set -a; source pass."
+)
 _PRINTING_PROGRAMS = frozenset(
-    {"cat", "less", "more", "head", "tail", "sed", "awk", "cut", "xxd", "od", "strings", "base64"}
+    {"cat", "less", "more", "head", "tail", "sed", "awk", "cut", "xxd", "od", "strings", "base64", "sqlite3"}
 )
 _SEARCH_PROGRAMS = {"grep": "clLq", "rg": "clq"}
 """Each search program's short flags that print no matched line; rg -L follows links instead."""
@@ -60,8 +63,9 @@ def _find_secret_print_refusal(
         inputs = list_input_files(redirected)
         # tee prints its stdin; its arguments are files it writes.
         for word in inputs if program == "tee" else [*args, *inputs]:
-            if word and not word.startswith("-") and is_path_under(directory, word, secret_dirs, home):
-                return _map_path_to_refusal(word)
+            path = word.removeprefix("file:") if program == "sqlite3" else word
+            if path and not path.startswith("-") and is_path_under(directory, path, secret_dirs, home):
+                return _map_path_to_refusal(path)
     return None
 
 

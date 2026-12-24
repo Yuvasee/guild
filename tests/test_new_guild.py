@@ -3,12 +3,16 @@ import shlex
 import socket
 import stat
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
 from conftest import VENV_BIN
 from test_guild_home import run_in_guild
 
+from bridge.config import Config, map_toml_to_config
+from bridge.db import connect
+from bridge.hooks import handle_pre_tool_use
 from bridge.new_guild import find_free_port
 
 STATUS_HOOK = {"type": "command", "command": "'/opt/agterm/agent-status/agterm-claude-status.sh' blocked"}
@@ -21,7 +25,7 @@ def mac(tmp_path: Path) -> Path:
     home = tmp_path / "mac"
     claude = home / ".claude"
     (claude / "skills/bridge").mkdir(parents=True)
-    (claude / "skills/bridge/SKILL.md").write_text("the skill")
+    (claude / "skills/bridge/SKILL.md").write_text("run ~/.claude/skills/bridge/review_doc_check.py")
     (claude / "skills/bridge/house.md").write_text("first-guild-only-rule")
     outside = tmp_path / "elsewhere.md"
     outside.write_text("first-guild-only")
@@ -39,7 +43,7 @@ def mac(tmp_path: Path) -> Path:
     config.parent.mkdir(parents=True)
     config.write_text(
         'owner_name = "Mira 👁"\nassistant_handle = "xavi"\nagtermctl = "/opt/agtermctl"\n'
-        'issue_prefixes = ["first-guild-only"]\nsecret_dirs = ["~/first-guild-only-secrets"]\n'
+        'issue_prefixes = ["first-guild-only"]\nsecret_dirs = ["~/.keys"]\n'
     )
     return home
 
@@ -76,6 +80,9 @@ def test_guild_new_makes_a_whole_home_and_one_link(mac: Path) -> None:
     assert stat.S_IMODE(home.stat().st_mode) == stat.S_IMODE((home / "secrets").stat().st_mode) == 0o700
     assert f"GUILD_HOME={home} scripts/deploy.sh" in done.stdout
     assert "Start claude-demo in a new agterm tab and log in once" in done.stdout
+    assert 'add "~/.guild-demo" to secret_dirs in ~/.config/bridge/config.toml' in done.stdout
+    skill = (home / "claude/skills/bridge/SKILL.md").read_text()
+    assert skill == "run ~/.guild-demo/claude/skills/bridge/review_doc_check.py"
 
 
 def test_the_new_config_loads_with_its_own_places_and_the_owners_names(mac: Path) -> None:
@@ -100,8 +107,11 @@ print(json.dumps({k: v for k, v in loaded.items() if v != unset[k]}, default=str
         "pages_dir": str(home / "pages"),
         "overlay_dir": str(home / "overlay"),
         "people_dir": str(home / "people"),
-        "secret_dirs": [str(home / "secrets")],
-    }
+        "secret_dirs": [
+            str(home / "secrets"), str(mac / ".guild"), str(mac / ".local/state/bridge"), str(mac / ".claude"),
+            str(mac / ".config/bridge/config.toml"), "~/.keys",
+        ],
+    }  # fmt: skip
 
 
 def test_only_the_hooks_that_report_a_tabs_status_are_copied(mac: Path) -> None:
@@ -233,3 +243,100 @@ print(json.dumps(map_path_to_shown(live_release_link())))
 """
     assert run_in_guild(code, tmp_path, GUILD_HOME=str(home)) == "~/.guild-demo/current"
     assert run_in_guild(code, tmp_path) == "~/.local/share/bridge/current"
+
+
+def test_each_guilds_agents_are_refused_the_others_files_and_read_their_own(
+    mac: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert run_guild_new(mac, "demo").returncode == 0
+    monkeypatch.setenv("HOME", str(mac))
+    conn = connect(tmp_path / "b.db")
+    second = map_toml_to_config(tomllib.loads((mac / ".guild-demo/config.toml").read_text()))
+    first = map_toml_to_config({"secret_dirs": ["~/.guild-demo"]})
+    first_guilds = [
+        ".config/bridge/config.toml", ".local/state/bridge/bridge.db", ".claude/projects/x/conv.jsonl",
+        ".guild/overlay/skill.md",
+    ]  # fmt: skip
+    second_guilds = [
+        ".guild-demo/config.toml", ".guild-demo/state/bridge.db", ".guild-demo/claude/projects/x/conv.jsonl",
+        ".guild-demo/claude/skills/bridge/SKILL.md",
+    ]  # fmt: skip
+
+    def is_refused(config: Config, tool: str, **tool_input: str) -> bool:
+        payload: dict[str, object] = {
+            "session_id": "c", "cwd": str(tmp_path), "tool_name": tool, "tool_input": tool_input,
+        }  # fmt: skip
+        return "another Guild's files" in handle_pre_tool_use(conn, payload, config)
+
+    for config, others, own in ((second, first_guilds, second_guilds), (first, second_guilds, first_guilds)):
+        for paths, refused in ((others, True), (own, False)):
+            for path in paths:
+                assert is_refused(config, "Read", file_path=str(mac / path)) is refused, path
+                assert is_refused(config, "Bash", command=f"cat ~/{path}") is refused, path
+                assert is_refused(config, "Bash", command=f"sqlite3 ~/{path} 'select 1'") is refused, path
+    for command in (
+        "~/.guild-demo/bin/bridge inbox",
+        "guild leads",
+        "python3 ~/.guild-demo/claude/skills/bridge/review_doc_check.py doc.html",
+    ):
+        assert not is_refused(second, "Bash", command=command)
+
+
+def test_the_installed_hook_of_a_second_guild_refuses_the_first_guilds_database(mac: Path) -> None:
+    assert run_guild_new(mac, "demo").returncode == 0
+    home = mac / ".guild-demo"
+    env = {"HOME": str(mac), "PATH": f"{VENV_BIN}:/usr/bin:/bin"}
+    subprocess.run(
+        [VENV_BIN / "bridge", "install-hooks"], env={**env, "GUILD_HOME": str(home)}, check=True, capture_output=True
+    )
+    groups = json.loads((home / "claude/settings.json").read_text())["hooks"]["PreToolUse"]
+    gate = next(g["hooks"][0]["command"] for g in groups if "Bash" in g["matcher"])
+
+    def run_gate(command: str) -> str:
+        payload = {"session_id": "c", "cwd": str(mac), "tool_name": "Bash", "tool_input": {"command": command}}
+        done = subprocess.run(
+            ["sh", "-c", gate], env=env, input=json.dumps(payload), capture_output=True, text=True, check=False
+        )
+        return done.stdout
+
+    assert "rule R1j" in run_gate("sqlite3 ~/.local/state/bridge/bridge.db .dump")
+    assert "rule R1j" not in run_gate("sqlite3 ~/.guild-demo/state/bridge.db .tables")
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_review_posts_and_review_slack_start_their_guilds_claude(tmp_path: Path, second: bool) -> None:
+    home = tmp_path / ".guild-demo"
+    code = """
+import json
+from bridge.review_post import build_send_command
+from bridge.review_slack import build_search_command
+print(json.dumps([build_send_command("tool", {})[0], build_search_command({})[0]]))
+"""
+    env = {"PATH": "/usr/bin:/bin", **({"GUILD_HOME": str(home)} if second else {})}
+
+    assert run_in_guild(code, tmp_path, **env) == [f"{home}/bin/claude-demo" if second else "claude"] * 2
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_a_dream_starts_its_guilds_claude(tmp_path: Path, second: bool) -> None:
+    home = tmp_path / ".guild-demo"
+    code = """
+import json, sys
+from pathlib import Path
+from bridge import dream
+from bridge.config import Config
+started = []
+def call_claude(claude, *args):
+    started.append(claude)
+    return {"subtype": "success", "structured_output": {"dream": "x"}}
+dream.resolve_dreamer = lambda *args: dream.Dreamer("alex", "Alex", Path(sys.argv[1]), "s-alex", None)
+dream.gather_day = lambda *args: dream.DayMaterial("day", None, [], [])
+dream.call_claude = call_claude
+dream.run_dream(None, Config(), "alex")
+print(json.dumps(started))
+"""
+    env = {"PATH": "/usr/bin:/bin", **({"GUILD_HOME": str(home)} if second else {})}
+
+    started = run_in_guild(code, tmp_path, str(tmp_path / "alex"), **env)
+
+    assert started == [f"{home}/bin/claude-demo" if second else "claude"]

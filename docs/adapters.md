@@ -204,8 +204,8 @@ repo cannot be told, the rerun passes:
 A rerun inside `bash -c` or `ssh` is not read at all. Empty, the default, refuses nothing.
 
 `secret_dirs = ["~/vault"]` names directories of secret files. The guard refuses a shell command that prints a file
-in one, under rule R1j: cat, less, more, head, tail, sed, awk, cut, xxd, od, strings and base64 with the file as an
-argument or on stdin, and grep or rg unless -c, -l, -q (grep also -L) or a long form of them keeps lines out, also
+in one, under rule R1j: cat, less, more, head, tail, sed, awk, cut, xxd, od, strings, base64 and sqlite3 with the file as
+an argument or on stdin, and grep or rg unless -c, -l, -q (grep also -L) or a long form of them keeps lines out, also
 inside `sh -c`. `~`, `$HOME` and a relative path after `cd` are resolved; on a worker host `~` is the host's home.
 ls, stat, wc -c, `test -f`, `source` and `set -a` pass. On this Mac it also refuses the Read tool on such a file and
 the Grep tool printing lines from one; a worker host's Read and Grep are not checked. It is a list of printing

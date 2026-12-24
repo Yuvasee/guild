@@ -359,6 +359,8 @@ CARD_ANSWERS = [
     'sqlite3 "$DB" \'insert or replace into user_items (id, answer) values (12, "Run it")\'',
     "echo 'DELETE FROM user_items WHERE id = 3' | sqlite3 ~/.local/state/bridge/bridge.db",
     "cd ~/.local/state/bridge && sqlite3 bridge.db 'UPDATE user_items SET answer=1'",
+    'sqlite3 "$GUILD_HOME/state/bridge.db" "UPDATE user_items SET answer=1"',
+    "sqlite3 ~/.guild-demo/state/bridge.db 'UPDATE user_items SET answer=1'",
     "wget -qO- --post-data='{}' http://127.0.0.1:8765/api/items/12/answer",
     "http POST :8765/api/items/12/reply text=go",
     "bash -c \"curl -X POST localhost:8765/api/items/12/answer -d '{}'\"",

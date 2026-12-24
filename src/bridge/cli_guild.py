@@ -58,7 +58,17 @@ from bridge.colleague_comments import (
     record_draft,
     record_small_call,
 )
-from bridge.config import Config, Remote, claude_command, config_path, db_path, load_config, read_overlay, state_dir
+from bridge.config import (
+    Config,
+    Remote,
+    claude_command,
+    config_path,
+    db_path,
+    load_config,
+    map_path_to_shown,
+    read_overlay,
+    state_dir,
+)
 from bridge.context_watch import map_screen_to_model_pct
 from bridge.db import map_ms_to_local_time, now_ms, run_typed_command, transaction
 from bridge.doc_screen import screen_doc_for_warnings
@@ -604,7 +614,9 @@ def cmd_new(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) 
         print(f"note: {note}")
     print(
         f"1. In the Guild checkout: GUILD_HOME={shlex.quote(str(home))} scripts/deploy.sh\n"
-        f"2. Start claude-{args.name} in a new agterm tab and log in once"
+        f"2. Start claude-{args.name} in a new agterm tab and log in once\n"
+        f'3. So that this Guild\'s agents stay out of it, add "{map_path_to_shown(home)}" to secret_dirs in '
+        f"{map_path_to_shown(config_path())}, then run bridge install-hooks"
     )
     return 0
 

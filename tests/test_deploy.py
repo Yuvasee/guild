@@ -485,7 +485,8 @@ def test_a_second_guild_is_deployed_updated_and_rolled_back_without_touching_the
     assert result.returncode == 0, result.stderr
     assert "deploy-check not run: log in to this Guild's Claude first" in result.stdout
     assert "rollback" not in result.stdout
-    assert (skill / "SKILL.md").read_text() == (deploy.checkout / "agent/skills/bridge/SKILL.md").read_text()
+    shipped = (deploy.checkout / "agent/skills/bridge/SKILL.md").read_text()
+    assert (skill / "SKILL.md").read_text() == shipped.replace("~/.claude/skills", "~/.guild-demo/claude/skills")
     assert (skill / "house.md").read_text() == "its owner's rules"
     first = os.readlink(second_guild / "current")
     assert Path(first).parent.parent == second_guild / "releases"

@@ -8,7 +8,18 @@ from pathlib import Path
 from typing import Any, cast
 
 from bridge import review_doc_check
-from bridge.config import PEOPLE_FILE, Config, claude_config_dir, guild_home, map_toml_to_config, merge_people_file
+from bridge.config import (
+    PEOPLE_FILE,
+    Config,
+    claude_config_dir,
+    config_path,
+    guild_home,
+    map_path_to_shown,
+    map_toml_to_config,
+    merge_people_file,
+    state_dir,
+    usage_log_path,
+)
 from bridge.errors import UsageError
 
 _NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,20}")
@@ -50,7 +61,7 @@ def _write_home(home: Path, name: str, config: Config) -> list[str]:
         "pages_dir": str(home / "pages"),
         "overlay_dir": str(home / "overlay"),
         "people_dir": str(home / "people"),
-        "secret_dirs": [str(home / "secrets")],
+        "secret_dirs": list(dict.fromkeys([str(home / "secrets"), *list_guild_places(), *config.secret_dirs])),
     }
     (home / "config.toml").write_text(_convert_to_toml(settings), encoding="utf-8")
     # The config refuses people's names beside people_dir.
@@ -79,6 +90,12 @@ def _write_home(home: Path, name: str, config: Config) -> list[str]:
     return notes
 
 
+def list_guild_places() -> list[str]:
+    """Where this Guild keeps its files, which another Guild's agents must not read."""
+    places = (usage_log_path().parent, state_dir(), claude_config_dir(), config_path())
+    return [str(place) for place in places]
+
+
 def _convert_to_toml(values: dict[str, Any]) -> str:
     # TOML reads JSON's strings, numbers and lists of strings, but not its \ud83d-style escapes.
     return "".join(f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in values.items())
@@ -90,6 +107,11 @@ def copy_skill(source: Path, home: Path) -> None:
     shutil.copytree(source, target, ignore=_list_first_guilds_own_files, dirs_exist_ok=True)
     # In a checkout this one is a link out of the folder, so it was left out.
     shutil.copyfile(review_doc_check.__file__, target / "review_doc_check.py")
+    # The texts name the first Guild's folder, which this Guild's agents may not read.
+    for path in target.glob("*.md"):
+        if path.name != "house.md":
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace("~/.claude/skills/bridge", map_path_to_shown(target)), encoding="utf-8")
 
 
 def _list_first_guilds_own_files(folder: str, names: list[str]) -> set[str]:

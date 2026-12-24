@@ -602,6 +602,16 @@ Always start its Claude with `claude-demo`: a plain `claude` belongs to the firs
 `GUILD_HOME=~/.guild-demo ~/.guild-demo/bin/guild leads`. Its first deploy skips the check that types into a real
 Claude, because there is no login yet; log in before the next deploy, which runs it.
 
+Its agents are refused the first Guild's files: `guild new` lists them in the new home's `secret_dirs`. For the other
+way round, add the new home to the first Guild's `secret_dirs` in `~/.config/bridge/config.toml`, next to what is there,
+and run `bridge install-hooks`:
+
+```toml
+secret_dirs = ["~/.guild-demo"]
+```
+
+It stops mistakes, not a deliberate dodge: [docs/adapters.md](docs/adapters.md) says which programs are checked.
+
 Both Guilds still share the macOS user and its files, the GitHub login with its rate limit, and the agterm app. Only
 one Guild per Mac can use a worker host, and Codex workers aren't supported in a second Guild yet.
 The nightly copy (`scripts/backup.sh`) doesn't include the second Guild. A folder its workers start in must be trusted

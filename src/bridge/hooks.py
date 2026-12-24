@@ -383,7 +383,7 @@ CARD_ANSWER_REFUSAL = "bridge: only the owner answers their cards, on the dashbo
 # Read from the raw text: a mistake-stopper for the plain routes, not a parser a deliberate dodge cannot get past.
 _CARD_ANSWER_URL_RE = re.compile(r"/api/items/[^/\s]+/(?:answer|reply)\b")
 _LIVE_STATE_RE = re.compile(
-    r"\.local/state/bridge(?![\w.-])|BRIDGE_STATE_DIR\b|\bdb_path\(\)"
+    r"\.local/state/bridge(?![\w.-])|\.guild-[a-z0-9-]+/state(?![\w.-])|(?:BRIDGE_STATE_DIR|GUILD_HOME)\b|\bdb_path\(\)"
     # A database given as a bare variable may be the live one.
     r"|\bsqlite3\s+(?:-\S+\s+)*[\"']?\$\{?\w+\}?[\"']?(?!\S)"
 )
