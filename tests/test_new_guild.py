@@ -79,8 +79,8 @@ def test_guild_new_makes_a_whole_home_and_one_link(mac: Path) -> None:
     assert "first-guild-only" not in "".join(p.read_text() for p in made)
     assert stat.S_IMODE(home.stat().st_mode) == stat.S_IMODE((home / "secrets").stat().st_mode) == 0o700
     assert f"GUILD_HOME={home} scripts/deploy.sh" in done.stdout
-    assert "Start claude-demo in a new agterm tab and log in once" in done.stdout
-    assert "'Bypass Permissions mode' warning: accept it yourself" in done.stdout
+    assert "Start claude-demo --dangerously-skip-permissions" in done.stdout
+    assert "'Bypass Permissions mode' warning yourself, bridge never does" in done.stdout
     assert 'add "~/.guild-demo" to secret_dirs in ~/.config/bridge/config.toml' in done.stdout
     skill = (home / "claude/skills/bridge/SKILL.md").read_text()
     assert skill == "run ~/.guild-demo/claude/skills/bridge/review_doc_check.py"

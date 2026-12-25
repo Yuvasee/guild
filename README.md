@@ -594,7 +594,7 @@ A second Guild has its own team, database, dashboard, agterm workspace and Claud
 ```sh
 guild new demo                                # makes ~/.guild-demo and links ~/.local/bin/claude-demo
 GUILD_HOME=~/.guild-demo scripts/deploy.sh    # in the Guild checkout: its own release, hooks and dashboard
-claude-demo                                   # in a new agterm tab: log in once
+claude-demo --dangerously-skip-permissions    # in a new agterm tab: log in, accept the warning
 ```
 
 Always start its Claude with `claude-demo`: a plain `claude` belongs to the first Guild. Its port is in
@@ -602,8 +602,8 @@ Always start its Claude with `claude-demo`: a plain `claude` belongs to the firs
 `GUILD_HOME=~/.guild-demo ~/.guild-demo/bin/guild leads`. Its first deploy skips the check that types into a real
 Claude, because there is no login yet; log in before the next deploy, which runs it.
 
-After the login, its first worker stops once at Claude's "Bypass Permissions mode" warning in its tab. Accept it there
-yourself: bridge never does. Claude's note that `~/.claude/CLAUDE.md` no longer loads is expected: a second Guild starts
+That flag is the mode its workers run in. Claude asks once, with its "Bypass Permissions mode" warning, whether you accept
+it: read it and answer it yourself, bridge never does, and until you accept, no worker starts. Claude's note that `~/.claude/CLAUDE.md` no longer loads is expected: a second Guild starts
 without the first one's rules.
 
 Its agents are refused the first Guild's files: `guild new` lists them in the new home's `secret_dirs`. For the other
