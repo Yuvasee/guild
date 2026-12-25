@@ -32,7 +32,8 @@ const stub = () => new Proxy(function () {}, {
   apply: () => stub(),
 });
 const nodes = { "leads-note": new Node("span"), "nav-leads": new Node("a"), "leads-list": new Node("div"),
-                sections: new Node("nav"), laptop: new Node("details") };
+                sections: new Node("nav"), laptop: new Node("details"),
+                "brand-name": new Node("span") };
 nodes.laptop.append(new Node("summary"), new Node("div"));
 globalThis.document = new Proxy({
   createElement: (tag) => new Node(tag),
@@ -96,6 +97,17 @@ renderLeads();
 renderVerdict();
 eq(text(nodes["nav-leads"]), "Leads · 1 stuck");
 eq(document.title, "stuck · Guild");
+eq(text(nodes["brand-name"]), "Guild");
+// A second Guild's page says whose it is, also when its service stops answering.
+state.guild_name = "demo";
+renderVerdict();
+eq(document.title, "stuck · Guild · demo");
+eq(text(nodes["brand-name"]), "Guild · demo");
+offline = true;
+renderVerdict();
+eq(document.title, "Guild · demo");
+offline = false;
+delete state.guild_name;
 state.leads = leads("firing the second kiln");
 renderLeads();
 

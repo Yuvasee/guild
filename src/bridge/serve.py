@@ -79,7 +79,16 @@ from bridge.colleague_comments import (
     settle_unfinished_choices,
 )
 from bridge.compaction import give_up_driving, map_screen_to_draft
-from bridge.config import Config, Remote, config_path, db_path, load_config, state_dir
+from bridge.config import (
+    Config,
+    Remote,
+    config_path,
+    db_path,
+    guild_home,
+    load_config,
+    map_guild_home_to_name,
+    state_dir,
+)
 from bridge.context_watch import CONTEXT_EVERY_S, list_context_tabs, read_pane_screen, record_context_screens
 from bridge.db import CLI_LOCK_WAIT_MS, connect, now_ms, transaction
 from bridge.disk import DISK_EVERY_S, DiskReading, map_reading_to_dict, measure_disk, read_disk, send_disk_notice
@@ -719,6 +728,8 @@ class DashboardState:
             guild["watchers"] = read_watchers(self.config.watchers, now_ms())
             guild["batching"] = map_config_to_batching(self.config)
             guild["page_version"] = GUILD_PAGE_VERSION
+            if home := guild_home():
+                guild["guild_name"] = map_guild_home_to_name(home)
             guild["disk"] = map_reading_to_dict(self._disk) if self._disk else None
             guild["spend"] = map_file_to_spend(self.config.spend_file, now_ms())
             guild["subscriptions"] = map_usage_to_subscriptions(

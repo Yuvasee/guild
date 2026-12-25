@@ -571,7 +571,7 @@ details td.what { color: var(--faint); font-weight: 400; }
 </head>
 <body>
 <main>
-  <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg>Guild<span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="limits"></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
+  <div id="top"><h1 id="brand"><svg class="logo" viewBox="0 0 16 16" aria-hidden="true"><path d="M.5 8Q8 -.5 15.5 8Q8 16.5 .5 8Z" fill="#e8590c"/><circle cx="8" cy="8" r="3.3" fill="#f5a000"/><ellipse cx="8" cy="8" rx="0.9" ry="3" fill="#1b1b1b"/></svg><span id="brand-name">Guild</span><span class="pulse"></span></h1><span id="warn" class="warn">Connecting…</span><span class="end"><span id="batching" class="batching"></span><span id="watchers"></span><span id="limits"></span><span id="fresh"></span><span id="alive" class="alive"></span></span></div>
   <nav id="sections" aria-label="Pages"><a href="/" class="primary" data-page="main">Main</a><a href="/pinned" class="primary">Pinned</a><a href="/asks" class="minor gap" data-page="asks">Asks</a><a href="/leads" class="minor" data-page="leads" id="nav-leads">Leads</a><a href="/chat" class="minor" data-page="chat">Chat</a><a href="/spend" class="minor" data-page="spend">Spend</a><a href="/resources" class="minor" data-page="resources">Resources</a><a href="/dreams" class="minor">Dreams</a><a href="/stats" class="minor">Stats</a><span id="bar-end"><span id="theme-switch" role="group" aria-label="Theme"><button type="button" data-theme-choice="light" title="Light" aria-label="Light">&#x2600;&#xfe0e;</button><button type="button" data-theme-choice="dark" title="Dark" aria-label="Dark">&#x263e;</button><button type="button" data-theme-choice="auto" title="Follow the system">Auto</button></span></span></nav>
 
   <!--
@@ -2468,6 +2468,8 @@ function renderSubscriptions() {
 function renderVerdict() {
   // Timers draw these two outside refresh; under an open pinpoint they wait for the next refresh after it closes.
   if (globalThis.bridgePinpointOpen) return;
+  const guildName = state.guild_name ? "Guild · " + state.guild_name : "Guild";
+  document.getElementById("brand-name").textContent = guildName;
   const warn = document.getElementById("warn");
   const fresh = document.getElementById("fresh");
   const seconds = lastUpdate ? Math.floor((Date.now() - lastUpdate) / 1000) : null;
@@ -2482,7 +2484,7 @@ function renderVerdict() {
         : "Connecting…";
     fresh.textContent = "";
     setFavicon("#888");
-    document.title = "Guild";
+    document.title = guildName;
     return;
   }
   warn.hidden = true;
@@ -2502,7 +2504,7 @@ function renderVerdict() {
   brand.title = [needs ? plural(needs, "question") + " for you" : "", stuck.length ? "stuck: " + stuck.join(", ") : ""]
     .filter(Boolean)
     .join("; ");
-  document.title = (needs ? "(" + needs + ") " : "") + (stuck.length ? "stuck · " : "") + "Guild";
+  document.title = (needs ? "(" + needs + ") " : "") + (stuck.length ? "stuck · " : "") + guildName;
 }
 
 const ALIVE_LATE_S = 20;

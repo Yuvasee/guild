@@ -1,7 +1,8 @@
 import json
 import subprocess
 
-from conftest import BridgeEnv, SpawnProcess, http_request
+import pytest
+from conftest import VENV_BIN, BridgeEnv, SpawnProcess, free_port, http_request, wait_up
 from test_reviews import REF, add_session, make_pr
 
 from bridge.db import transaction
@@ -172,3 +173,18 @@ def test_the_stats_page_carries_its_numbers_and_the_guild_page_links_it(dashboar
         assert "period" not in json.loads(page_html.split("const DATA = ", 1)[1].split(";\n", 1)[0]), (
             "only the recorded page groups"
         )
+
+
+@pytest.mark.parametrize("second", [False, True])
+def test_only_a_second_guilds_page_is_told_its_name(bridge_env: BridgeEnv, second: bool) -> None:
+    env = {**bridge_env.env, **({"GUILD_HOME": str(bridge_env.root / ".guild-demo")} if second else {})}
+    port = free_port()
+    server = subprocess.Popen([str(VENV_BIN / "bridge"), "serve", "--port", str(port)], env=env)
+    try:
+        wait_up(f"http://127.0.0.1:{port}")
+        guild = json.loads(http_request(f"http://127.0.0.1:{port}/api/guild"))
+    finally:
+        server.terminate()
+        server.wait()
+
+    assert {key: guild[key] for key in guild if key == "guild_name"} == ({"guild_name": "demo"} if second else {})
