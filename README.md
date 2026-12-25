@@ -602,6 +602,10 @@ Always start its Claude with `claude-demo`: a plain `claude` belongs to the firs
 `GUILD_HOME=~/.guild-demo ~/.guild-demo/bin/guild leads`. Its first deploy skips the check that types into a real
 Claude, because there is no login yet; log in before the next deploy, which runs it.
 
+After the login, its first worker stops once at Claude's "Bypass Permissions mode" warning in its tab. Accept it there
+yourself: bridge never does. Claude's note that `~/.claude/CLAUDE.md` no longer loads is expected: a second Guild starts
+without the first one's rules.
+
 Its agents are refused the first Guild's files: `guild new` lists them in the new home's `secret_dirs`. For the other
 way round, add the new home to the first Guild's `secret_dirs` in `~/.config/bridge/config.toml`, next to what is there,
 and run `bridge install-hooks`:

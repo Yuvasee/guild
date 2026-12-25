@@ -614,7 +614,10 @@ def cmd_new(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) 
         print(f"note: {note}")
     print(
         f"1. In the Guild checkout: GUILD_HOME={shlex.quote(str(home))} scripts/deploy.sh\n"
-        f"2. Start claude-{args.name} in a new agterm tab and log in once\n"
+        f"2. Start claude-{args.name} in a new agterm tab and log in once. Its first worker then stops once at "
+        "Claude's 'Bypass Permissions mode' warning: accept it yourself in that worker's tab, bridge never does. "
+        "Claude's note that ~/.claude/CLAUDE.md no longer loads is expected: this Guild starts without the "
+        "first one's rules\n"
         f'3. So that this Guild\'s agents stay out of it, add "{map_path_to_shown(home)}" to secret_dirs in '
         f"{map_path_to_shown(config_path())}, then run bridge install-hooks"
     )
