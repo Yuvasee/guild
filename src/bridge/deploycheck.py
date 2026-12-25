@@ -244,8 +244,9 @@ def _write_check_files(root: Path, work: Path, state: Path, claude: str) -> Path
         f"{export_own_claude}"
         "unset BRIDGE_CLAUDE_SESSIONS_DIR\n"
         f"echo $$ > {shlex.quote(str(state / CLAUDE_PID_FILE))}\n"
-        f"exec {shlex.quote(claude)} --model haiku --setting-sources '' --settings {shlex.quote(str(settings))}"
-        " --permission-mode default\n"
+        # Without --no-chrome a new Claude folder's one-time question about the browser hides the input box.
+        f"exec {shlex.quote(claude)} --no-chrome --model haiku --setting-sources ''"
+        f" --settings {shlex.quote(str(settings))} --permission-mode default\n"
     )
     launcher.chmod(0o755)
     return launcher
