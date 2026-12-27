@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess, free_port, http_request, wait_up
@@ -188,3 +189,17 @@ def test_only_a_second_guilds_page_is_told_its_name(bridge_env: BridgeEnv, secon
         server.wait()
 
     assert {key: guild[key] for key in guild if key == "guild_name"} == ({"guild_name": "demo"} if second else {})
+
+
+def test_the_service_raises_a_low_open_file_limit_and_leaves_a_higher_one() -> None:
+    code = """
+import resource
+from bridge.serve import OPEN_FILE_LIMIT, raise_open_file_limit
+hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
+for soft in (256, OPEN_FILE_LIMIT + 1):
+    resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+    raise_open_file_limit()
+    print(resource.getrlimit(resource.RLIMIT_NOFILE)[0] - OPEN_FILE_LIMIT)
+"""
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)
+    assert done.stdout.split() == ["0", "1"]

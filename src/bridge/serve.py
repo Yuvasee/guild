@@ -5,6 +5,7 @@ import json
 import mimetypes
 import os
 import re
+import resource
 import secrets
 import sqlite3
 import subprocess
@@ -372,6 +373,7 @@ def serve(config: Config, port: int) -> None:
     sys.setswitchinterval(GIL_SWITCH_INTERVAL_S)
     sys.stdout = cast(TextIO, StampedLines(sys.stdout))
     sys.stderr = cast(TextIO, StampedLines(sys.stderr))
+    raise_open_file_limit()
     state = DashboardState(config)
     handler = type("BridgeHandler", (DashboardHandler,), {"state": state})
     state.start_loop("maintain_forever", state.maintain_once, MAINTAIN_EVERY_S)
@@ -412,6 +414,14 @@ def serve(config: Config, port: int) -> None:
     server.serve_forever()
 
 
+def raise_open_file_limit() -> None:
+    # launchd allows 256: after the Mac's sleep every host worker's waiting hooks come at once and used them all up.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if soft != resource.RLIM_INFINITY and soft < OPEN_FILE_LIMIT:
+        limit = OPEN_FILE_LIMIT if hard == resource.RLIM_INFINITY else min(OPEN_FILE_LIMIT, hard)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+
+
 def spawn_typers(typers: list[tuple[int, Recipient]], hint: bool = False) -> None:
     """One tab's failed spawn, as when no process can be spawned, must not end maintenance: what it was for comes due
     again on a later round."""
@@ -423,6 +433,8 @@ def spawn_typers(typers: list[tuple[int, Recipient]], hint: bool = False) -> Non
         except OSError:
             log_error("typer spawn", traceback.format_exc())
 
+
+OPEN_FILE_LIMIT = 4096
 
 POLL_FAILING = (
     "bridge: the review-queue poll has failed for {minutes} min, so new PR comments, review notices and auto-merges "
