@@ -1226,7 +1226,7 @@ def find_change_problems(
     found = find_screenshot_problems(page, changed, ui_paths, shots)
     found += find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
     if design_section:
-        found += find_design_problems(page, changed, ui_paths)
+        found += find_design_problems(page, changed, ui_paths, shots)
     unread = (_UNREAD_FILES, _UNREAD_LINE_COUNTS)
     return [p for p in found if p not in unread], [p for p in found if p in unread]
 
@@ -1342,52 +1342,64 @@ def find_screenshot_problems(
     ]
 
 
+_VISIBLE_MARK = "\u2063"
 _COMPONENT_SUFFIXES = (".tsx", ".jsx")
-_HEADING_RE = re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1\s*>", re.I | re.S)
-_DESIGN_HEAD_RE = re.compile(r"^[\W\d]*design\b", re.I)
-_NO_DESIGN_RE = re.compile(r"\bno design:\s*\S+(?:\s+\S+){2,}", re.I)
-_DIFFERENCES_RE = re.compile(r"\bdifferences?:\s*\S+", re.I)
+_SECTION_HEAD_RE = re.compile(r"<h([23])\b[^>]*>(.{0,500}?)</h\1\s*>", re.I | re.S)
+_DESIGN_HEAD_RE = re.compile(
+    r"^[\W\d]*(?:design\s*(?:$|[:\u00b7\u2013\u2014-])|(?:her|his|their) screens? and ours\b)", re.I
+)
+_NO_DESIGN_RE = re.compile(r"\bno design\s*:\s*\w", re.I)
+_DIFFERENCES_RE = re.compile(r"\bdifferences?\s*[:.]\s*\w", re.I)
 DESIGN_SECTION_ASK = (
-    "a 'Design' section: per screen state one <figure> with two pictures, ours and the design's, and a caption naming "
-    "the state, then 'Differences:' with each difference, its reason and who agreed ('Differences: none seen' when "
-    "there are none). Without a design, one line there: 'No design: <why>'"
+    "'Design' section. List every state there (closed, opened, before and after each action, after a reload, empty, "
+    "error): per state one <figure> with two pictures, ours and the design's, and a caption naming the state. Then "
+    "'Differences:' with each difference, its reason and who agreed, or 'Differences: none seen'. Without a design, "
+    "one line there: 'No design: <why>'"
 )
 
 
-def find_design_problems(page: str, changed: list[str] | None, ui_paths: tuple[str, ...]) -> list[str]:
+def find_design_problems(
+    page: str, changed: list[str] | None, ui_paths: tuple[str, ...], shots: list[str]
+) -> list[str]:
     """A PR that changes a component file has a visible Design section: our picture of each state beside the design's,
     and their differences, or the line that says why there is no design. Whether every state is there is for the
     reader: a check cannot know them."""
-    components = [p for p in changed or [] if p.endswith(_COMPONENT_SUFFIXES) and _is_counted_ui_file(p, ui_paths)]
+    components = [
+        path
+        for path in changed or []
+        if path.endswith(_COMPONENT_SUFFIXES)
+        and not _NO_SCREEN_PATH_RE.search(path)
+        and _is_counted_ui_file(path, ui_paths)
+    ]
     if not components:
         return []
-    section = _read_section(page, _DESIGN_HEAD_RE)
+    section = _read_visible_section(page, _DESIGN_HEAD_RE)
     if section is None:
-        return [f"the PR changes screens ({components[0]}) and the doc has no {DESIGN_SECTION_ASK.removeprefix('a ')}"]
-    seen = _read_visible(section)
-    text = " ".join("".join(seen.text).split())
+        return [f"the PR changes screens ({components[0]}) and the doc has no visible {DESIGN_SECTION_ASK}"]
+    text = " ".join(" ".join(section.text).split())
     if _NO_DESIGN_RE.search(text):
         return []
-    missing = [
-        what
-        for what, there in (
-            ("a visible pair of pictures, ours and the design's", len(set(seen.srcs)) >= 2),
-            ("a visible 'Differences:' line", bool(_DIFFERENCES_RE.search(text))),
-        )
-        if not there
-    ]
-    return [f"the Design section lacks {' and '.join(missing)}; it is {DESIGN_SECTION_ASK}"] if missing else []
+    missing: list[str] = []
+    if len(set(section.srcs) & set(shots)) < 2:
+        missing.append("a visible pair of pictures, ours and the design's")
+    if not _DIFFERENCES_RE.search(text):
+        missing.append("a visible 'Differences:' line")
+    return (
+        [f"the Design section lacks {' and '.join(missing)}. The doc needs a {DESIGN_SECTION_ASK}"] if missing else []
+    )
 
 
-def _read_section(page: str, title_re: re.Pattern[str]) -> str | None:
-    """The HTML under the first heading that matches, up to the next heading of its level or above."""
+def _read_visible_section(page: str, title_re: re.Pattern[str]) -> _VisibleImages | None:
+    """What shows under the first visible h2 or h3 that matches, up to the next one of its level or above."""
     page = _HTML_COMMENT_RE.sub(" ", page)
-    headings = list(_HEADING_RE.finditer(page))
+    headings = list(_SECTION_HEAD_RE.finditer(page))
     for index, heading in enumerate(headings):
-        if title_re.match(html.unescape(_TAG_RE.sub(" ", heading.group(2)))):
-            level = int(heading.group(1))
-            end = next((h.start() for h in headings[index + 1 :] if int(h.group(1)) <= level), len(page))
-            return page[heading.end() : end]
+        if not title_re.match(html.unescape(_TAG_RE.sub(" ", heading.group(2)))):
+            continue
+        if not "".join(_read_visible(page[: heading.end(2)] + _VISIBLE_MARK).text).endswith(_VISIBLE_MARK):
+            continue
+        end = next((h.start() for h in headings[index + 1 :] if h.group(1) <= heading.group(1)), len(page))
+        return _read_visible(page[heading.end() : end])
     return None
 
 

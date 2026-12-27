@@ -1026,32 +1026,50 @@ def test_a_pr_that_only_removes_ui_lines_needs_no_screenshot_or_sandbox(tmp_path
 @pytest.mark.parametrize(
     ("section", "lacks"),
     [
-        ("", "has no 'Design' section"),
-        ("<h2>Design</h2><p>No design: small.</p>", "pictures"),
+        ("", "has no visible 'Design' section"),
+        ("<h2>Design</h2><p>No design: </p>", "pictures"),
+        ("<h2>Design</h2><p><b>No design</b>: copy fix</p>", None),
+        ("<h2 hidden>Design</h2><p>No design: copy fix</p>", "has no visible"),
+        ("<details><summary>x</summary><h2>Design</h2><p>No design: copy fix</p></details>", "has no visible"),
+        ("<h2>Design decisions</h2><p>why</p><h2>Design</h2><p>No design: copy fix</p>", None),
+        ("<h2>Design system</h2><p>No design: copy fix</p>", "has no visible"),
         ("<h2>Design</h2><p>No design: the text of one error changed.</p>", None),
         ("<h2>Design</h2><details><summary>x</summary><p>No design: the text of one error.</p></details>", "pictures"),
         ('<h2>Design</h2><figure><img src="ours.png"></figure><p>Differences: none seen</p>', "pictures"),
+        ('<h2>Design</h2><img src="ours.png"><img src="gone.png"><p>Differences: none seen</p>', "pictures"),
+        (
+            '<h2>Design</h2><figure><img src="ours.png"><img src="hers.png"><figcaption>Closed</figcaption></figure>'
+            "<p>Differences: none seen</p>",
+            None,
+        ),
+        (
+            '<h3>Her screen and ours</h3><img src="ours.png"><img src="hers.png"><p>Differences. Not agreed.</p>',
+            None,
+        ),
         ('<h2>Design</h2><figure><img src="ours.png"><img src="hers.png"></figure>', "'Differences:'"),
         (
             '<h3>Design: hers and ours</h3><figure><img src="ours.png"><img src="hers.png"></figure>'
             "<p><b>Differences:</b> none seen</p><h2>Sandbox</h2>",
             None,
         ),
-        ('<h2>Design</h2><p>later</p><h2>Checks</h2><img src="a.png"><img src="b.png"><p>Differences: x</p>', "pict"),
+        (
+            '<h2>Design</h2><p>later</p><h2>Checks</h2><img src="ours.png"><img src="hers.png"><p>Differences: x</p>',
+            "pict",
+        ),
     ],
 )
 def test_a_pr_that_changes_screens_shows_each_state_beside_the_design_or_says_there_is_none(
     section: str, lacks: str | None
 ) -> None:
-    found = review_doc_check.find_design_problems(section, ["web/Button.tsx"], UI)
+    found = review_doc_check.find_design_problems(section, ["web/Button.tsx"], UI, ["ours.png", "hers.png"])
 
     assert bool(found) == (lacks is not None)
     assert lacks is None or (lacks in found[0] and "No design: <why>" in found[0])
 
 
 def test_a_pr_without_a_changed_component_needs_no_design_section() -> None:
-    for changed in (None, [], ["api/run.py"], ["web/Button.test.tsx"], ["web/style.css"]):
-        assert review_doc_check.find_design_problems("", changed, UI) == [], changed
+    for changed in (None, [], ["api/run.py"], ["web/Button.test.tsx"], ["web/style.css"], ["web/fixtures/a.tsx"]):
+        assert review_doc_check.find_design_problems("", changed, UI, []) == [], changed
 
 
 def test_the_design_section_is_asked_for_only_when_the_install_turns_it_on() -> None:
@@ -1060,7 +1078,7 @@ def test_the_design_section_is_asked_for_only_when_the_install_turns_it_on() -> 
     off, _ = review_doc_check.find_change_problems(page, [], None, "main", "HEAD", UI, (), files)
     on, _ = review_doc_check.find_change_problems(page, [], None, "main", "HEAD", UI, (), files, design_section=True)
 
-    assert [p for p in on if p not in off] == review_doc_check.find_design_problems(page, files, UI)
+    assert [p for p in on if p not in off] == review_doc_check.find_design_problems(page, files, UI, [])
 
 
 def test_the_line_that_there_is_no_design_passes_the_other_rules() -> None:
