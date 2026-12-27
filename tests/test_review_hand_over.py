@@ -133,7 +133,7 @@ def test_a_hand_over_needs_the_owners_answer_and_an_open_pr(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node runs the page's own script")
-def test_the_page_lists_it_under_its_own_header_with_the_person_and_the_days() -> None:
+def test_the_page_lists_it_under_its_own_header_with_the_person_and_the_days(tmp_path: Path) -> None:
     script = PAGE.read_text().split("<script>")[-1].split("</script>")[0]
     pr = {"label": "app#7", "url": "u", "title": "T", "to": "Mira", "at": 1, "decision": 5, "days_quiet": 3}
     checks = f"""
@@ -143,5 +143,7 @@ const all = words(body);
 for (const part of ["Handed over", "app#7", "Mira", "last update 3 days ago"])
   if (!all.includes(part)) throw new Error(part + " not in " + all);
 """
-    result = subprocess.run(["node", "-e", DOM + script + checks], capture_output=True, text=True, timeout=30)
+    path = tmp_path / "guild.js"
+    path.write_text(DOM + script + checks)
+    result = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr[-800:]
