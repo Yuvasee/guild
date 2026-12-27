@@ -1111,6 +1111,7 @@ def register_doc(
         config.review_ui_paths,
         config.review_generated_files,
         json.loads(str(row["files"] or "[]")),
+        config.review_design_section,
     )
     problems.extend(change_problems)
     stored_images = list_doc_images(text, source.parent, links=True)

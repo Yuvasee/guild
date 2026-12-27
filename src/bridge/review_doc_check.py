@@ -3,6 +3,7 @@ as it is, `python3 review_doc_check.py <doc.html>`, from the copy bridge puts in
 
 import argparse
 import fnmatch
+import html
 import os
 import re
 import subprocess
@@ -1204,6 +1205,7 @@ def find_change_problems(
     ui_paths: tuple[str, ...],
     generated_files: tuple[str, ...],
     queue_files: list[str] | None = None,
+    design_section: bool = False,
 ) -> tuple[list[str], list[str]]:
     """What registration checks against the PR's changed files in `worktree`: the screenshots and the sandbox link a
     UI change needs. `images` are the doc's image files beside it (list_doc_images). A PR under the large size gets no
@@ -1223,6 +1225,8 @@ def find_change_problems(
         return [], []
     found = find_screenshot_problems(page, changed, ui_paths, shots)
     found += find_sandbox_problems(page, counts, ui_paths, (*REVIEW_LOCKFILES, *generated_files))
+    if design_section:
+        found += find_design_problems(page, changed, ui_paths)
     unread = (_UNREAD_FILES, _UNREAD_LINE_COUNTS)
     return [p for p in found if p not in unread], [p for p in found if p in unread]
 
@@ -1336,6 +1340,55 @@ def find_screenshot_problems(
         "window, save them as png, jpg or webp files beside the doc and show them with "
         '<img src="name.png"> (an svg, a data: image or a missing file does not count)'
     ]
+
+
+_COMPONENT_SUFFIXES = (".tsx", ".jsx")
+_HEADING_RE = re.compile(r"<h([1-6])\b[^>]*>(.*?)</h\1\s*>", re.I | re.S)
+_DESIGN_HEAD_RE = re.compile(r"^[\W\d]*design\b", re.I)
+_NO_DESIGN_RE = re.compile(r"\bno design:\s*\S+(?:\s+\S+){2,}", re.I)
+_DIFFERENCES_RE = re.compile(r"\bdifferences?:\s*\S+", re.I)
+DESIGN_SECTION_ASK = (
+    "a 'Design' section: per screen state one <figure> with two pictures, ours and the design's, and a caption naming "
+    "the state, then 'Differences:' with each difference, its reason and who agreed ('Differences: none seen' when "
+    "there are none). Without a design, one line there: 'No design: <why>'"
+)
+
+
+def find_design_problems(page: str, changed: list[str] | None, ui_paths: tuple[str, ...]) -> list[str]:
+    """A PR that changes a component file has a visible Design section: our picture of each state beside the design's,
+    and their differences, or the line that says why there is no design. Whether every state is there is for the
+    reader: a check cannot know them."""
+    components = [p for p in changed or [] if p.endswith(_COMPONENT_SUFFIXES) and _is_counted_ui_file(p, ui_paths)]
+    if not components:
+        return []
+    section = _read_section(page, _DESIGN_HEAD_RE)
+    if section is None:
+        return [f"the PR changes screens ({components[0]}) and the doc has no {DESIGN_SECTION_ASK.removeprefix('a ')}"]
+    seen = _read_visible(section)
+    text = " ".join("".join(seen.text).split())
+    if _NO_DESIGN_RE.search(text):
+        return []
+    missing = [
+        what
+        for what, there in (
+            ("a visible pair of pictures, ours and the design's", len(set(seen.srcs)) >= 2),
+            ("a visible 'Differences:' line", bool(_DIFFERENCES_RE.search(text))),
+        )
+        if not there
+    ]
+    return [f"the Design section lacks {' and '.join(missing)}; it is {DESIGN_SECTION_ASK}"] if missing else []
+
+
+def _read_section(page: str, title_re: re.Pattern[str]) -> str | None:
+    """The HTML under the first heading that matches, up to the next heading of its level or above."""
+    page = _HTML_COMMENT_RE.sub(" ", page)
+    headings = list(_HEADING_RE.finditer(page))
+    for index, heading in enumerate(headings):
+        if title_re.match(html.unescape(_TAG_RE.sub(" ", heading.group(2)))):
+            level = int(heading.group(1))
+            end = next((h.start() for h in headings[index + 1 :] if int(h.group(1)) <= level), len(page))
+            return page[heading.end() : end]
+    return None
 
 
 MIN_SVG_TEXT_PX = 14
@@ -1889,7 +1942,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         text = page.decode("utf-8", "surrogateescape")
         images = list_doc_images(text, Path(args.file).parent)
-        found, unread = find_change_problems(text, images, Path(args.repo), args.base, commit, *ui_settings)
+        design = isinstance(install_config, dict) and install_config.get("review_design_section") is True
+        found, unread = find_change_problems(
+            text, images, Path(args.repo), args.base, commit, *ui_settings, design_section=design
+        )
         problems.extend(found)
         for warning in unread:
             print(f"warning: {warning}")

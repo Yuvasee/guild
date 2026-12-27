@@ -1021,3 +1021,51 @@ def test_a_pr_that_only_removes_ui_lines_needs_no_screenshot_or_sandbox(tmp_path
 
     assert removed == ([], []) and first
     assert any("screenshot" in problem for problem in added)
+
+
+@pytest.mark.parametrize(
+    ("section", "lacks"),
+    [
+        ("", "has no 'Design' section"),
+        ("<h2>Design</h2><p>No design: small.</p>", "pictures"),
+        ("<h2>Design</h2><p>No design: the text of one error changed.</p>", None),
+        ("<h2>Design</h2><details><summary>x</summary><p>No design: the text of one error.</p></details>", "pictures"),
+        ('<h2>Design</h2><figure><img src="ours.png"></figure><p>Differences: none seen</p>', "pictures"),
+        ('<h2>Design</h2><figure><img src="ours.png"><img src="hers.png"></figure>', "'Differences:'"),
+        (
+            '<h3>Design: hers and ours</h3><figure><img src="ours.png"><img src="hers.png"></figure>'
+            "<p><b>Differences:</b> none seen</p><h2>Sandbox</h2>",
+            None,
+        ),
+        ('<h2>Design</h2><p>later</p><h2>Checks</h2><img src="a.png"><img src="b.png"><p>Differences: x</p>', "pict"),
+    ],
+)
+def test_a_pr_that_changes_screens_shows_each_state_beside_the_design_or_says_there_is_none(
+    section: str, lacks: str | None
+) -> None:
+    found = review_doc_check.find_design_problems(section, ["web/Button.tsx"], UI)
+
+    assert bool(found) == (lacks is not None)
+    assert lacks is None or (lacks in found[0] and "No design: <why>" in found[0])
+
+
+def test_a_pr_without_a_changed_component_needs_no_design_section() -> None:
+    for changed in (None, [], ["api/run.py"], ["web/Button.test.tsx"], ["web/style.css"]):
+        assert review_doc_check.find_design_problems("", changed, UI) == [], changed
+
+
+def test_the_design_section_is_asked_for_only_when_the_install_turns_it_on() -> None:
+    page, files = make_doc().decode(), ["web/Button.tsx"]
+
+    off, _ = review_doc_check.find_change_problems(page, [], None, "main", "HEAD", UI, (), files)
+    on, _ = review_doc_check.find_change_problems(page, [], None, "main", "HEAD", UI, (), files, design_section=True)
+
+    assert [p for p in on if p not in off] == review_doc_check.find_design_problems(page, files, UI)
+
+
+def test_the_line_that_there_is_no_design_passes_the_other_rules() -> None:
+    line = b"<h2>Design</h2><p>No design: the text of one error changed.</p>"
+    plain, added = make_doc(), make_doc().replace(b"<h2>Checks", line + b"<h2>Checks")
+
+    assert added != plain
+    assert find_doc_problems(added, False, "the owner", None) == find_doc_problems(plain, False, "the owner", None)

@@ -153,6 +153,9 @@ class Config:
     """Accounts whose reviews and review requests do not mean a person has seen the PR."""
     review_ui_paths: tuple[str, ...] = ()
     """Globs of UI code: a PR that changes a file there, other than a test, gets a review doc with a screenshot."""
+    review_design_section: bool = False
+    """Whether the review doc of a PR that changes a .tsx or .jsx file under review_ui_paths must have a Design section:
+    each state beside the design's, with the differences, or why there is no design."""
     backport_bases: tuple[str, ...] = ()
     backports_after_main: bool = False
     """A PR onto a backport branch is opened and merged only once every PR it copies is merged into the default
@@ -626,6 +629,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_author=_str(raw, "review_author", defaults.review_author),
         review_bot_logins=_str_list(raw, "review_bot_logins", defaults.review_bot_logins),
         review_ui_paths=_str_list(raw, "review_ui_paths", defaults.review_ui_paths),
+        review_design_section=_bool(raw, "review_design_section", defaults.review_design_section),
         backport_bases=_str_list(raw, "backport_bases", defaults.backport_bases),
         backports_after_main=_bool(raw, "backports_after_main", defaults.backports_after_main),
         review_excluded_repos=_str_list(raw, "review_excluded_repos", defaults.review_excluded_repos),

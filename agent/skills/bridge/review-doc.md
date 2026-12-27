@@ -18,7 +18,8 @@ and open the rest only to check something. If the first screen does not tell the
 | 2 | How it works | visible | Right after the first screen, when a diagram shows the change: always Before and After, for a flow and for the architecture, then a few short lines |
 | 3 | What else could break | visible | At most 3 bullets: who notices what. The rest in one fold |
 | 4 | How to test | visible | What a person does and sees in the product UI, numbered, each step with `→` what you see |
-| 4a | Sandbox | visible | Only when it can be used: link, what to do, what you should see |
+| 4a | Design | visible | Only when screens change: each state, ours beside the design's, and the differences |
+| 4b | Sandbox | visible | Only when it can be used: link, what to do, what you should see |
 | 5 | Checks | visible | One short list, at most 6 items: what passed, what ran live, what is still missing |
 | 6 | Where to look | folded | Files in reading order, one row each |
 | 7 | Fields | folded, last | Only when a contract changes |
@@ -100,8 +101,14 @@ then `→` what the screen shows.
 - No commands, scripts or code blocks. You run technical checks yourself and report them under Checks.
 - A change with nothing to click has no How to test.
 - Walk it yourself as that person, from the start URL, and put the screenshots in the doc.
-- A UI PR built from a designer's screens shows hers and ours side by side, at the same width and data, and lists
-  every difference with who agreed to it.
+
+## Design
+
+For a PR that changes screens. A visible `h2`. List the states first: closed, opened, before and after each action,
+after a reload, empty, error. Per state one `<figure>` with two pictures, ours and the design's, at the same width and
+data, and a caption naming the state. Then `Differences:` with each difference, its reason and who agreed to it. A
+difference left out is a miss. Without a design, one line: `No design: <why>`. The checker refuses a doc without this
+section where the install turned that on (`review_design_section`).
 
 ## Sandbox
 
