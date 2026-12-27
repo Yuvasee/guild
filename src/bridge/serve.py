@@ -214,6 +214,7 @@ from bridge.remote import collect, collect_local_usage, list_remote_sessions
 from bridge.remote import collect_usage as collect_remote_usage
 from bridge.remote import store as store_remote
 from bridge.review_github import GitHubError, run_gh
+from bridge.review_hand_over import map_db_to_handed_over
 from bridge.review_merge import MergeOkRefused, record_merge_ok
 from bridge.review_notices import send_to_handle
 from bridge.review_owner import find_issue_lead, find_owner_of_ref
@@ -722,6 +723,7 @@ class DashboardState:
             )
             reviews = {
                 **map_db_to_reviews(conn, self.config, now_ms()),
+                "handed_over": map_db_to_handed_over(conn, self.config, now_ms()),
                 "slack": map_db_to_slack_freshness(conn, self.config),
             }
             add_queue_prs_to_leads(conn, guild, cast(list[dict[str, object]], reviews["prs"]))

@@ -173,6 +173,7 @@ NO_MERGE = "gh pr merge (merges nothing)"
 _NO_MERGE_FLAGS = frozenset({"--disable-auto", "--help", "-h"})
 READY = "ready"
 HELD = "held"
+HANDED_OVER = "handed over"
 DRAFT = "a draft"
 OWNER_COMMENTS_OPEN = "comments open"
 COLLEAGUE_COMMENTS_OPEN = "colleague's comments open"
@@ -1009,7 +1010,9 @@ def sync_claims_flag(conn: sqlite3.Connection) -> None:
 def _write_claims_flag(conn: sqlite3.Connection) -> None:
     flag = claims_flag_path()
     # Any queued PR keeps the flag: a ready PR's merge must still reach the guard once the queue goes stale.
-    blocked = conn.execute("SELECT 1 FROM review_prs WHERE closed_at IS NULL LIMIT 1").fetchone()
+    blocked = conn.execute(
+        "SELECT 1 FROM review_prs WHERE closed_at IS NULL OR handed_over_at IS NOT NULL LIMIT 1"
+    ).fetchone()
     if blocked or conn.execute("SELECT 1 FROM claims LIMIT 1").fetchone():
         flag.parent.mkdir(parents=True, exist_ok=True)
         flag.touch()
@@ -1508,19 +1511,21 @@ def find_lead_wait_alone(config: Config, row: sqlite3.Row, live: Mapping[str, st
 
 
 def load_merged_rows(conn: sqlite3.Connection, targets: list[Target]) -> dict[str, sqlite3.Row]:
-    """The open queued PRs these merge targets name, by ref."""
+    """The open queued PRs these merge targets name, by ref, and those handed over to a colleague."""
     rows: dict[str, sqlite3.Row] = {}
     for target in targets:
         if target.action != "gh pr merge":
             continue
         if target.key.startswith("pr:"):
             found = conn.execute(
-                "SELECT * FROM review_prs WHERE lower(ref) = ? AND closed_at IS NULL", (target.key.lower(),)
+                "SELECT * FROM review_prs WHERE lower(ref) = ? AND (closed_at IS NULL OR handed_over_at IS NOT NULL)",
+                (target.key.lower(),),
             ).fetchall()
         else:
             repo, _, head = target.key.removeprefix("branch:").partition(":")
             found = conn.execute(
-                "SELECT * FROM review_prs WHERE lower(repo) = ? AND head = ? AND closed_at IS NULL",
+                "SELECT * FROM review_prs WHERE lower(repo) = ? AND head = ? "
+                "AND (closed_at IS NULL OR handed_over_at IS NOT NULL)",
                 (repo.lower(), head),
             ).fetchall()
         rows.update({str(r["ref"]): r for r in found})
@@ -1550,6 +1555,9 @@ def find_merge_blocks(
     refusals: list[MergeRefusal] = []
     read_body = make_body_reader(deadline)
     for ref, row in rows.items():
+        if row["handed_over_at"] is not None:
+            refusals.append(MergeRefusal(ref, (HANDED_OVER,), None, held_why=row["handed_over_to"]))
+            continue
         # Only the owner's review or its lead ends a hold, so GitHub has nothing to confirm.
         if row["held_at"] is not None:
             refusals.append(MergeRefusal(ref, (HELD,), row["merge_block"], held_why=row["held_why"]))
@@ -1813,6 +1821,8 @@ def map_wait_to_reason(wait: str, refusal: MergeRefusal, owner: str) -> str:
         return f"{refusal.ci_blocked_by} (not a code failure; rerun the failed jobs once GitHub runs them again)"
     if wait == CONFLICTS_UNKNOWN:
         return "GitHub has not yet computed whether it conflicts with its base (merge state UNKNOWN); retry in a minute"
+    if wait == HANDED_OVER:
+        return f"handed over to {refusal.held_why}, who merges it; undo: guild review take-back"
     if wait == HELD:
         return (
             f"held for {owner}'s review ({refusal.held_why}); the hold ends once {owner} comments or reviews on "

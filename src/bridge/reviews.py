@@ -42,6 +42,7 @@ from bridge.review_github import (
     fetch_pr_states,
     fetch_review_threads,
 )
+from bridge.review_hand_over import tell_quiet_hand_overs
 from bridge.review_marks import convert_reviews_to_text
 from bridge.review_merge import (
     is_mergeable_but_for_ci,
@@ -119,7 +120,8 @@ def store_open_prs(conn: sqlite3.Connection, prs: list[OpenPr], now: int) -> Non
                 others_reviewed = max(coalesce(others_reviewed, 0), excluded.others_reviewed),
                 merge_state = excluded.merge_state, in_merge_queue = excluded.in_merge_queue,
                 commit_oids = excluded.commit_oids,
-                updated_at = excluded.updated_at, fetched_at = excluded.fetched_at, closed_at = NULL,
+                updated_at = excluded.updated_at, fetched_at = excluded.fetched_at,
+                closed_at = CASE WHEN handed_over_at IS NOT NULL THEN closed_at END,
                 threads_key = excluded.threads_key,
                 ready_at = CASE WHEN excluded.draft THEN ready_at END,
                 ready_by = CASE WHEN excluded.draft THEN ready_by END,
@@ -181,13 +183,17 @@ def read_github_failure(conn: sqlite3.Connection) -> tuple[str, int] | None:
 def list_missing_refs(conn: sqlite3.Connection, prs: list[OpenPr]) -> list[str]:
     seen = {pr.ref for pr in prs}
     return [
-        str(r[0]) for r in conn.execute("SELECT ref FROM review_prs WHERE closed_at IS NULL") if str(r[0]) not in seen
+        str(r[0])
+        for r in conn.execute("SELECT ref FROM review_prs WHERE closed_at IS NULL OR handed_over_at IS NOT NULL")
+        if str(r[0]) not in seen
     ]
 
 
 def mark_closed(conn: sqlite3.Connection, refs: list[str], now: int) -> None:
     conn.executemany(
-        "UPDATE review_prs SET closed_at = ? WHERE ref = ? AND closed_at IS NULL", [(now, r) for r in refs]
+        "UPDATE review_prs SET closed_at = ?, handed_over_at = NULL "
+        "WHERE ref = ? AND (closed_at IS NULL OR handed_over_at IS NOT NULL)",
+        [(now, r) for r in refs],
     )
 
 
@@ -231,7 +237,7 @@ def list_refs_with_new_activity(conn: sqlite3.Connection) -> list[tuple[str, str
     rows = conn.execute(
         """
         SELECT ref, repo, number, updated_at FROM review_prs
-        WHERE closed_at IS NULL
+        WHERE (closed_at IS NULL OR handed_over_at IS NOT NULL)
           AND (comments_read_for IS NULL OR comments_read_for != updated_at OR colleague_comments IS NULL)
         """
     ).fetchall()
@@ -303,6 +309,7 @@ def poll_review_queue(
         ("tell_stale_list", lambda: tell_stale_list(conn, config, now)),
         ("tell_stale_drafts", lambda: tell_stale_drafts(conn, config, now)),
         ("tell_aged_drafts", lambda: tell_aged_drafts(conn, config, now)),
+        ("tell_quiet_hand_overs", lambda: tell_quiet_hand_overs(conn, config, now)),
         ("tell_bot_waits", lambda: tell_bot_waits(conn, config, now)),
         ("tell_issue_missing", lambda: tell_issue_missing(conn, config, now)),
         ("tell_overlaps", lambda: tell_overlaps(conn, config, now)),

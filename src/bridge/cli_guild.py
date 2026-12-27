@@ -180,6 +180,7 @@ from bridge.review_doc_check import (
     map_owner_words_to_refusal,
 )
 from bridge.review_force import force_approve
+from bridge.review_hand_over import clear_hand_over, record_hand_over
 from bridge.review_merge import clear_approval_waiver, record_approval_waiver
 from bridge.review_owner import find_owner
 from bridge.review_post import (
@@ -489,6 +490,18 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = review_sub.add_parser("unwaive", help="take the waiver back: the PR needs a GitHub approval again")
     p.add_argument("pr")
     p.set_defaults(func=cmd_review_unwaive)
+    p = review_sub.add_parser(
+        "hand-over",
+        help=f"a colleague took the PR over, as {config.owner_name} said in an answered decision: the page lists it "
+        "apart, no reminder speaks of it, and it is never merged from here (its lead or the assistant)",
+    )
+    p.add_argument("pr")
+    p.add_argument("to", metavar="name", help="who took it over")
+    p.add_argument("--decision", type=int, required=True, help="the answered decision or blocked post on the page")
+    p.set_defaults(func=cmd_review_hand_over)
+    p = review_sub.add_parser("take-back", help="undo a hand-over: the PR is back in the queue")
+    p.add_argument("pr")
+    p.set_defaults(func=cmd_review_take_back)
     p = review_sub.add_parser(
         "force-approve",
         help=f"post {config.review_bot_name}'s approval without a review, on {config.owner_name}'s direct order "
@@ -1952,6 +1965,33 @@ def cmd_review_waive(args: argparse.Namespace, conn: sqlite3.Connection, config:
         f"{ref}: approval waived by {config.owner_name}'s decision #{args.decision} (answer: {answer!r}); every other "
         "merge condition still applies. Take it back: guild review unwaive " + str(args.pr)
     )
+    return 0
+
+
+def cmd_review_hand_over(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    ref = map_arg_to_ref(conn, str(args.pr))
+    me = _check_may_hold(conn, config, ref)
+    try:
+        with transaction(conn):
+            answer = record_hand_over(conn, ref, str(args.to), int(args.decision), me, now_ms())
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    print(
+        f"{ref}: handed over to {args.to} by {config.owner_name}'s decision #{args.decision} (answer: {answer!r}); the "
+        f"page lists it under Handed over. Take it back: guild review take-back {args.pr}"
+    )
+    return 0
+
+
+def cmd_review_take_back(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    ref = map_arg_to_ref(conn, str(args.pr))
+    _check_may_hold(conn, config, ref)
+    try:
+        with transaction(conn):
+            clear_hand_over(conn, ref)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    print(f"{ref}: taken back; it is in the queue again")
     return 0
 
 

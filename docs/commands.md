@@ -1529,10 +1529,10 @@ the PR review queue on the page
 
 ```text
 usage: guild review [-h]
-                    {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,force-approve,repost} ...
+                    {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,hand-over,take-back,force-approve,repost} ...
 
 positional arguments:
-  {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,force-approve,repost}
+  {list,sentence,doc,published,ready,hold,unhold,waive,unwaive,hand-over,take-back,force-approve,repost}
     list                what the queue shows
     sentence            the one sentence of project context for a PR's Slack post
     doc                 register a large PR's HTML document; the page serves this copy
@@ -1544,6 +1544,10 @@ positional arguments:
     waive               merge without a GitHub approval because the owner said so in an answered
                         decision (its lead or the assistant)
     unwaive             take the waiver back: the PR needs a GitHub approval again
+    hand-over           a colleague took the PR over, as the owner said in an answered decision: the
+                        page lists it apart, no reminder speaks of it, and it is never merged from
+                        here (its lead or the assistant)
+    take-back           undo a hand-over: the PR is back in the queue
     force-approve       post ReviewBot's approval without a review, on the owner's direct order
                         (the assistant only); merges nothing
     repost              send again a post whose sender stopped (look in the channel first) or that
@@ -1661,6 +1665,36 @@ take the waiver back: the PR needs a GitHub approval again
 
 ```text
 usage: guild review unwaive [-h] pr
+
+positional arguments:
+  pr
+
+options:
+  -h, --help  show this help message and exit
+```
+
+### guild review hand-over
+
+a colleague took the PR over, as the owner said in an answered decision: the page lists it apart, no reminder speaks of it, and it is never merged from here (its lead or the assistant)
+
+```text
+usage: guild review hand-over [-h] --decision DECISION pr name
+
+positional arguments:
+  pr
+  name                 who took it over
+
+options:
+  -h, --help           show this help message and exit
+  --decision DECISION  the answered decision or blocked post on the page
+```
+
+### guild review take-back
+
+undo a hand-over: the PR is back in the queue
+
+```text
+usage: guild review take-back [-h] pr
 
 positional arguments:
   pr

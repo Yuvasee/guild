@@ -632,6 +632,7 @@ def ask_to_clean_up(conn: sqlite3.Connection, config: Config, now: int) -> list[
     for row in conn.execute(
         """
         SELECT * FROM review_prs WHERE closed_at IS NOT NULL AND closed_at > ? AND cleanup_told_at IS NULL
+        AND handed_over_at IS NULL
         AND (wt_path IS NULL OR (wt_state IN ('dirty', 'failed', 'no-checkout') AND wt_at >= closed_at))
         """,
         (now - CLEANUP_WITHIN_MS,),

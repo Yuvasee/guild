@@ -1115,6 +1115,13 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE conversations ADD COLUMN mail_turn_at INTEGER;
     """,
+    # A PR a colleague took over: closed_at is set too, so the lanes, notices and merges of the queue pass it by.
+    """
+    ALTER TABLE review_prs ADD COLUMN handed_over_at INTEGER;
+    ALTER TABLE review_prs ADD COLUMN handed_over_by TEXT;
+    ALTER TABLE review_prs ADD COLUMN handed_over_to TEXT;
+    ALTER TABLE review_prs ADD COLUMN handed_over_decision INTEGER;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

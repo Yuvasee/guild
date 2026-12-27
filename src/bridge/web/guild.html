@@ -3362,6 +3362,29 @@ function renderQueueGroup(title, prs, first) {
   return body;
 }
 
+function renderHandedOver(prs) {
+  const body = el("tbody");
+  const head = el("tr");
+  const title = el("th", "group", "Handed over");
+  title.colSpan = QUEUE_COLUMNS.length;
+  title.append(el("span", "note", String(prs.length)));
+  head.append(title);
+  body.append(head);
+  prs.forEach((pr, index) => {
+    const row = el("tr", "prrow gated" + (index % 2 === 0 ? " tint" : ""));
+    queueCell(row, "", "place blank c-place");
+    queueCell(row, "", "project blank c-project");
+    const name = queueCell(row, linkTo(pr.url, pr.label, "ref"), "pr c-pr", pr.title);
+    name.append(" ", el("span", "title", pr.title));
+    queueCell(row, pr.to, "who c-who", "Handed over " + fullTime(pr.at) + " (Q#" + pr.decision + ")");
+    const quiet = pr.days_quiet === 0 ? "updated today" : "last update " + pr.days_quiet + (pr.days_quiet === 1 ? " day ago" : " days ago");
+    const last = queueCell(row, quiet, "c-review", "The newest commit, review or comment by a person, or the hand-over if that is later; bots do not count");
+    last.colSpan = QUEUE_COLUMNS.length - 4;
+    body.append(row);
+  });
+  return body;
+}
+
 function agoWords(ms) {
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) return seconds + " s ago";
@@ -3439,11 +3462,12 @@ function renderQueue() {
   if (on) renderQueueFreshness(queue);
   const attention = state.attention;
   renderPriority(attention.priority);
-  if (!on || !changed("queue", { prs: queue.prs, error: queue.error, dry_run: queue.dry_run, ranking: attention.ranking, sort: queueSort, form: queueForm })) return;
+  if (!on || !changed("queue", { prs: queue.prs, handed_over: queue.handed_over, error: queue.error, dry_run: queue.dry_run, ranking: attention.ranking, sort: queueSort, form: queueForm })) return;
   const previous = box.querySelector(".tablewrap");
   const scrolled = previous ? previous.scrollLeft : 0;
   box.replaceChildren();
-  if (queue.prs.length) {
+  const handed_over = queue.handed_over || [];
+  if (queue.prs.length || handed_over.length) {
     const table = el("table", "pipeline");
     const head = el("tr");
     const columns = el("colgroup");
@@ -3460,6 +3484,7 @@ function renderQueue() {
       const prs = queue.prs.filter((pr) => pr.group === group);
       if (prs.length) table.append(renderQueueGroup(title, sortQueueGroup(prs, queueSort), groups++ === 0));
     }
+    if (handed_over.length) table.append(renderHandedOver(handed_over));
     const wrap = el("div", "tablewrap");
     wrap.append(table);
     box.append(wrap);
