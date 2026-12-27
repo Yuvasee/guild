@@ -194,12 +194,13 @@ def test_only_a_second_guilds_page_is_told_its_name(bridge_env: BridgeEnv, secon
 def test_the_service_raises_a_low_open_file_limit_and_leaves_a_higher_one() -> None:
     code = """
 import resource
-from bridge.serve import OPEN_FILE_LIMIT, raise_open_file_limit
+from bridge import serve
+serve.OPEN_FILE_LIMIT = 300
 hard = resource.getrlimit(resource.RLIMIT_NOFILE)[1]
-for soft in (256, OPEN_FILE_LIMIT + 1):
+for soft in (256, 301):
     resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
-    raise_open_file_limit()
-    print(resource.getrlimit(resource.RLIMIT_NOFILE)[0] - OPEN_FILE_LIMIT)
+    serve.raise_open_file_limit()
+    print(resource.getrlimit(resource.RLIMIT_NOFILE)[0])
 """
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=60)
-    assert done.stdout.split() == ["0", "1"]
+    assert done.stdout.split() == ["300", "301"]
