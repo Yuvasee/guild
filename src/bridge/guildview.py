@@ -1125,7 +1125,8 @@ def _load_answer_thread(conn: sqlite3.Connection, config: Config, thread_id: int
             "id": row["id"],
             "at": row["created_at"],
             "who": row["from_handle"],
-            "body": convert_owner_message_to_own_words(str(row["body"]))
+            "own": row["from_conversation"] == USER_CONVERSATION,
+            "body": convert_owner_message_to_own_words(conn, str(row["body"]))
             if row["from_conversation"] == USER_CONVERSATION
             else row["body"],
         }
@@ -1271,7 +1272,10 @@ def _load_room(
                 "who": who(conversation, handle, owner),
                 "lead": owner,
                 "level": _map_post_to_level(conversation, handle, post_type, authors, lead_names, config),
-                "body": convert_body_to_shown_text(str(row["body"]), (handle, owner)),
+                "own": conversation == USER_CONVERSATION,
+                "body": str(row["body"])
+                if conversation == USER_CONVERSATION
+                else convert_body_to_shown_text(str(row["body"]), (handle, owner)),
                 "post_type": post_type,
                 "thread_key": row["thread_key"],
                 "topic": row["topic"],

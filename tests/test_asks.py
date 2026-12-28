@@ -858,18 +858,18 @@ def test_an_ask_typed_on_the_page_is_recorded_verbatim_and_sent_to_the_assistant
     dashboard = cast(str, request.getfixturevalue("dashboard"))
     words = "Show the export totals on the status page,\nand keep last week's numbers too"
 
-    done = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": f"  {words}\n "}))
+    done = json.loads(http_request(dashboard + "/api/asks", post=True, data={"text": f"\n  \n    {words}\n "}))
 
     assert done == {"ok": True, "detail": "Ask #1 recorded and sent to old-b"}
     conn = bridge_env.connect()
     ask = get_ask(conn, 1)
-    assert (ask.owner, ask.words, ask.state) == ("old-b", words, "open")
+    assert (ask.owner, ask.words, ask.state) == ("old-b", f"    {words}", "open"), "the first line keeps its indent"
     message = conn.execute(
         "SELECT from_conversation, body FROM messages WHERE id = ?", (int(ask.source.removeprefix("#")),)
     ).fetchone()
     assert message["body"] == (
         f"Ask #1, typed on the page, recorded with you as its owner (its one-sentence summary: "
-        f"`guild ask note 1 --summary '…'`): {words}"
+        f"`guild ask note 1 --summary '…'`):     {words}"
     )
     assert ask.summary is None
     assert message["from_conversation"] == "user"

@@ -384,7 +384,7 @@ def is_delivery_owner(conn: sqlite3.Connection, conversation_id: str, instance_i
 
 
 def check_user_words(text: str) -> str:
-    text = text.strip()
+    text = re.sub(r"\A(?:[^\S\n]*\n)+", "", text).rstrip()
     if not text:
         raise MessageStateError("empty text")
     if len(text) > USER_WORDS_MAX_CHARS:
@@ -540,7 +540,7 @@ def take_delivery(
 
 def convert_user_message_to_parts(message_id: int, handle: str, body: str) -> list[Part]:
     """The user's words whole, as typed, in numbered parts when one would not fit a hook's message."""
-    pieces = split_text_to_parts(body.strip(), USER_PART_MAX_CHARS)
+    pieces = split_text_to_parts(body.rstrip(), USER_PART_MAX_CHARS)
     total = len(pieces)
     parts: list[Part] = []
     for number, piece in enumerate(pieces, 1):

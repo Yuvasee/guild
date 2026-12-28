@@ -191,7 +191,7 @@ def add_ask(
     question: bool = False,
     summary: str | None = None,
 ) -> Ask:
-    words = words.strip()
+    words = re.sub(r"\A(?:[^\S\n]*\n)+", "", words).rstrip()
     if not words:
         raise AskError("an ask needs the owner's words")
     if len(words) > WORDS_MAX_CHARS:

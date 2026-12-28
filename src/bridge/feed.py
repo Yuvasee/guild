@@ -499,8 +499,8 @@ _QUESTION_ON_CARD_RE = re.compile(
     r'Question on your (\w+) (Q#\d+) "(.*)", which stays open until .+? chooses: (.*)', re.S
 )
 """The message reply_on_card writes for the owner's question on a card."""
-_REPLY_ON_ANSWER_RE = re.compile(r"Reply on .+?'s \w+ post A#(\d+) \"(.*)\": (.*)", re.S)
-"""The message reply_on_answer writes for the owner's reply on an Answers card."""
+_REPLY_ON_ANSWER_RE = re.compile(r"Reply on .+?'s \w+ post A#(\d+) \"")
+"""The start of the message reply_on_answer writes; the post's title and '": ' follow, then the owner's words."""
 
 
 def add_reply_to_answer_card(conn: sqlite3.Connection, message_id: int, at_ms: int) -> int | None:
@@ -552,12 +552,15 @@ def convert_owner_question_to_card_text(question: str) -> tuple[str, str | None]
     return convert_text_to_preview(question, USER_ITEM_MAX_CHARS), None
 
 
-def convert_owner_message_to_own_words(body: str) -> str:
+def convert_owner_message_to_own_words(conn: sqlite3.Connection, body: str) -> str:
     """The owner's own words in a question or reply bridge wrote for them on a card; any other message as it is."""
     if match := _QUESTION_ON_CARD_RE.fullmatch(body):
         return match[4]
-    if match := _REPLY_ON_ANSWER_RE.fullmatch(body):
-        return match[3]
+    # The title and the words may both hold '": ', so only the stored title says where one ends.
+    if match := _REPLY_ON_ANSWER_RE.match(body):
+        row = conn.execute("SELECT text FROM user_items WHERE id = ?", (int(match[1]),)).fetchone()
+        if row is not None and body.startswith(before := f'{row["text"]}": ', match.end()):
+            return body[match.end() + len(before) :]
     return body
 
 
@@ -1369,7 +1372,8 @@ def convert_cut_to_resume_text(cause: str, at_ms: int) -> str:
 def convert_user_message_to_typed_text(handle: str, text: str, message_id: int) -> str:
     body = " ".join(text.split())
     head = f"[bridge] {handle} on the dashboard (#{message_id}): "
-    if len(body) <= TYPED_USER_MAX_CHARS:
+    # Typed as one line, so for a text with line breaks the hook has to add it as written.
+    if len(body) <= TYPED_USER_MAX_CHARS and "\n" not in text.strip():
         return head + body
     # Claude Code folds a long insert into a "[Pasted text #N]" chip; kept under it, the text shows and gets its Enter.
     # The hook of the prompt this submits adds the whole text: find_cut_user_parts.

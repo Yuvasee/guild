@@ -15,7 +15,7 @@ from test_feed import start
 from test_page_input_errors import DOM
 from test_reviews import add_session
 
-from bridge.board import USER_CONVERSATION, Party, add_ack, send_message
+from bridge.board import USER_CONVERSATION, Party, add_ack, convert_user_message_to_parts, send_message
 from bridge.config import Config
 from bridge.db import MIGRATIONS, connect
 from bridge.feed import (
@@ -248,3 +248,65 @@ def test_an_answer_card_shows_the_last_three_lines_of_its_thread_until_show_all(
     script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
     assert script is not None
     run_node(tmp_path, DOM + script.group(1) + THREAD_CHECKS)
+
+
+PASTED = '{\n    "organization": "org_x1",\n    "emailVerified": true\n}'
+
+
+@pytest.mark.parametrize("title", ["Export fixed", 'Set "kind": "b" in the config'])
+def test_a_pasted_reply_is_stored_and_shown_as_typed_whatever_the_title_holds(
+    conn: sqlite3.Connection, title: str
+) -> None:
+    item = add_post(conn, AIDE, "done", title, "", [], [], 1000)
+
+    sent = reply_on_answer(conn, item, PASTED + "\n", OWNER, "aide", 2000)
+
+    [card] = answer_cards(conn)
+    assert thread_of(card) == [(OWNER, PASTED)]
+    body = str(conn.execute("SELECT body FROM messages WHERE id = ?", (sent.message_id,)).fetchone()[0])
+    assert body.endswith(f'"{title}": {PASTED}')
+    [part] = convert_user_message_to_parts(sent.message_id, OWNER, body)
+    assert PASTED in part.text, "the assistant gets the line breaks"
+
+
+def test_an_old_flattened_reply_shows_whole(conn: sqlite3.Connection) -> None:
+    item = add_post(conn, AIDE, "done", "Export fixed", "", [], [], 1000)
+    flattened = '{     "organization": "org_x1",     "emailVerified": true }'
+
+    reply_on_answer(conn, item, flattened, OWNER, "aide", 2000)
+
+    assert thread_of(answer_cards(conn)[0]) == [(OWNER, flattened)]
+
+
+def test_the_first_lines_indent_is_kept_and_blank_lines_around_go(conn: sqlite3.Connection) -> None:
+    item = add_post(conn, AIDE, "done", "Export fixed", "", [], [], 1000)
+
+    reply_on_answer(conn, item, "\n  \n    indented\n\n", OWNER, "aide", 2000)
+
+    assert thread_of(answer_cards(conn)[0]) == [(OWNER, "    indented")]
+
+
+OWN_WORDS_CHECKS = """
+const eq = (a, b) => { if (a !== b) throw new Error(JSON.stringify(a) + " !== " + JSON.stringify(b)); };
+const words = "    <img src=x onerror=alert(1)>\\n  a_b_c **not bold** `x`\\n- no list";
+const own = renderOwnWords(words);
+eq(own.className, "md own");
+eq(own.children.map((child) => child.text).join(""), words);
+const box = replyBox(() => sent++);
+let sent = 0;
+const press = (more) => box.onkeydown({ key: "Enter", preventDefault() {}, ...more });
+press({ shiftKey: true });
+press({ keyCode: 229 });
+eq(sent, 0);
+press({});
+eq(sent, 1);
+eq(typedWords("\\n\\n    {\\n}  \\n"), "    {\\n}");
+process.exit(0);
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_owners_words_show_as_text_and_shift_enter_does_not_send(tmp_path: Path) -> None:
+    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
+    assert script is not None
+    run_node(tmp_path, DOM + script.group(1) + OWN_WORDS_CHECKS)

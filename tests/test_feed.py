@@ -422,7 +422,10 @@ def test_a_long_user_message_is_typed_as_its_start_and_where_to_read_it_all() ->
         return _convert_message_to_typed_text(row, 7, 0)
 
     short = "Send it.\n\nFinal text:\nfine as it is"
-    assert typed(short) == "[bridge] user on the dashboard (#7): Send it. Final text: fine as it is"
+    assert typed("Send it.") == "[bridge] user on the dashboard (#7): Send it."
+    # Typed as one line, so it is marked for the hook to add the text with its line breaks.
+    assert typed(short).startswith("[bridge] user on the dashboard (#7): Send it. Final text: fine as it is…")
+    assert typed(short).endswith("with bridge show 7 before you act)")
     long = typed("word " * 400)
     assert len(long) < TYPED_USER_MAX_CHARS and long.endswith("with bridge show 7 before you act)")
     assert long.startswith("[bridge] user on the dashboard (#7): word word")

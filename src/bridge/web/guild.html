@@ -244,9 +244,10 @@ header .end { margin-left: auto; }
 .card.answer .thread { margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--line); }
 .card.answer .thread .msg { padding: 5px 0; }
 .card textarea { display: block; width: 100%; min-height: 9em; margin-top: 4px; font: inherit; color: inherit; background: var(--raise); border: 0; border-radius: 10px; padding: 8px 12px; resize: vertical; }
+.card textarea.replybox, .ask textarea.replybox { display: inline-block; width: auto; min-height: 0; max-height: calc(6lh + 14px); margin: 0; resize: none; line-height: 1.5; }
 .card .part.bad .label, .card .part.bad .text { color: var(--stuck); }
 .card .actions button.armed { background: var(--you); color: var(--raise); }
-.card input { flex: 1 1 200px; min-width: 0; font: inherit; color: inherit; background: var(--raise); border: 0; border-radius: 10px; padding: 5px 12px; }
+.card input, .card textarea.replybox { flex: 1 1 200px; min-width: 0; font: inherit; color: inherit; background: var(--raise); border: 0; border-radius: 10px; padding: 5px 12px; }
 .card :focus-visible { outline: 2px solid var(--you); outline-offset: 2px; }
 @media (max-width: 480px) { .card .facts { grid-template-columns: 1fr; gap: 2px; } .card .facts dd { margin-bottom: 6px; } }
 
@@ -303,7 +304,7 @@ header .end { margin-left: auto; }
 .ask .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .ask .actions button { border: 1px solid var(--line); color: var(--soft); border-radius: 8px; padding: 2px 12px; font-size: 13px; }
 .ask .actions button:hover { border-color: var(--soft); color: var(--ink); }
-.ask .actions input { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 13px; color: inherit; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; }
+.ask .actions textarea.replybox { flex: 1 1 160px; min-width: 0; font: inherit; font-size: 13px; color: inherit; background: var(--raise); border: 1px solid var(--line); border-radius: 8px; padding: 2px 10px; }
 .lead .asks { font-size: 12px; color: var(--soft); white-space: nowrap; cursor: help; }
 .lead .asks.late { color: var(--stuck); font-weight: 600; }
 
@@ -460,7 +461,7 @@ table.pipeline { width: 100%; min-width: 1330px; table-layout: fixed; border-col
 .msg .md { overflow-wrap: anywhere; margin-top: 1px; }
 .msg .md p, .msg .md ul, .msg .md ol, .msg .md pre, .msg .md .table-scroll { margin-bottom: 6px; }
 .msg .md > :last-child { margin-bottom: 0; }
-.msg .md p, .msg .md li { white-space: pre-wrap; }
+.msg .md p, .msg .md li, .msg .md.own { white-space: pre-wrap; }
 .msg .link { font-size: 12px; color: var(--soft); overflow-wrap: anywhere; }
 .seen { font-size: 11px; color: var(--faint); }
 .ack { font-size: 12px; color: var(--faint); overflow-wrap: anywhere; }
@@ -795,6 +796,31 @@ function dot(item, tiny) {
   return node;
 }
 
+// What was typed, its indents kept: only blank lines before it and space after it go.
+const typedWords = (value) => value.replace(/^(?:[^\S\n]*\n)+/, "").trimEnd();
+
+// A hidden box has no height to measure, and fitting it would leave a sliver.
+function fitBox(box) {
+  box.style.height = "auto";
+  if (box.scrollHeight) box.style.height = box.scrollHeight + 2 + "px";
+}
+
+// Enter sends and Shift+Enter is a new line; the box grows with its lines up to its CSS max-height.
+function replyBox(send) {
+  const box = el("textarea", "replybox");
+  box.rows = 1;
+  box.addEventListener("input", () => fitBox(box));
+  box.onkeydown = (event) => {
+    // Safari reports the Enter that ends a composition as not composing, with keyCode 229.
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    send();
+  };
+  // Fires when the box first shows and whenever a closed card or section opens.
+  new ResizeObserver(() => requestAnimationFrame(() => fitBox(box))).observe(box);
+  return box;
+}
+
 // Agent text, never HTML: every piece goes in as text, so markup in it shows as typed. Bold, `code`, lists, links,
 // and PR, Q# and A# references as chips; "ask #12" names an ask, not a PR, so it stays text.
 const MD_INLINE = /(`[^`\n]+`)|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?])|\b([QA]#\d+)\b|(\b(?:[\w.-]+\/[\w.-]+|[A-Za-z][\w.-]*)#\d+\b|(?<![\w#&])(?<!\b[Aa]sks? )#\d{2,6}\b)/g;
@@ -1113,7 +1139,7 @@ function renderNeedCard(need) {
     setInputError(errorKey, done.ok ? "" : refusal(done, "not sent"));
     if (done.ok && done.detail === "asked") {
       // The card stays as it was, so its node and box stay too; text typed since sending is not this question.
-      if (input.value.trim() === answer) { input.value = ""; drafts.delete(need.id); }
+      if (typedWords(input.value) === answer) { input.value = ""; drafts.delete(need.id); }
       setStatus("Asked " + need.from + "; " + need.question_ref + " stays open until you choose");
     } else if (done.ok) drafts.delete(need.id);
     refresh();
@@ -1127,17 +1153,14 @@ function renderNeedCard(need) {
       actions.append(button);
     }
   }
-  const input = el("input");
+  const input = replyBox(() => { if (input.value.trim()) send(typedWords(input.value)); });
   input.placeholder = need.card && need.card.options.length ? "Other answer" : "Your answer";
   input.value = drafts.get(need.id) || "";
   input.oninput = () => { drafts.set(need.id, input.value); setInputError(errorKey, ""); };
-  input.onkeydown = (event) => {
-    if (event.key === "Enter" && input.value.trim()) send(input.value.trim());
-  };
   // Enter answers and closes the card; asking back, which keeps it open, is its own button.
   const askBack = el("button", "dismiss", "Ask back");
   askBack.title = "Send this as a question to " + need.from + "; the card stays open until you choose";
-  askBack.onclick = () => { if (input.value.trim()) send(input.value.trim(), true); };
+  askBack.onclick = () => { if (input.value.trim()) send(typedWords(input.value), true); };
   actions.append(input, askBack);
   const dismiss = el("button", "dismiss", "Dismiss");
   dismiss.onclick = async () => {
@@ -1363,24 +1386,23 @@ function renderAnswerCard(answer) {
   };
   actions.append(ok);
   if (answer.can_reply) {
-    const input = el("input");
+    const input = replyBox(() => send());
     input.placeholder = "Reply";
     input.value = drafts.get(key) || "";
     input.oninput = () => { drafts.set(key, input.value); setInputError(key, ""); };
     const send = async () => {
-      const text = input.value.trim();
+      const text = typedWords(input.value);
       if (!text) return;
       const done = await post("/api/items/" + answer.id + "/reply", { text });
       setInputError(key, done.ok ? "" : refusal(done, "not sent"));
       if (done.ok) {
-        if (input.value.trim() === text) { input.value = ""; drafts.delete(key); }
+        if (typedWords(input.value) === text) { input.value = ""; drafts.delete(key); }
         delivered.set(answer.id, "Sent to " + done.to + " as #" + done.message_id);
         for (const line of document.querySelectorAll('.delivered[data-answer="' + answer.id + '"]')) line.textContent = delivered.get(answer.id);
         setStatus("Reply sent; " + answer.ref + " stays until you press OK");
       }
       refresh();
     };
-    input.onkeydown = (event) => { if (event.key === "Enter") send(); };
     const reply = el("button", "dismiss", "Reply");
     reply.onclick = send;
     actions.append(input, reply);
@@ -1875,7 +1897,7 @@ function renderAskCard(ask, verified) {
   const card = el("tbody", "ask" + (askOpen.has(ask.id) ? " open" : "") + (ask.overdue ? " late" : ""));
   card.title = ask.words;
   card.onclick = (event) => {
-    if (event.target.closest("button, input, a")) return;
+    if (event.target.closest("button, input, textarea, a")) return;
     card.classList.toggle("open");
     if (card.classList.contains("open")) askOpen.add(ask.id); else askOpen.delete(ask.id);
   };
@@ -1921,15 +1943,12 @@ function renderAskCard(ask, verified) {
   };
   const close = el("button", "", "Close");
   close.onclick = () => act("close");
-  const reason = el("input");
+  const reason = replyBox(() => reopen.onclick());
   reason.placeholder = "What is still wrong (optional)";
   reason.value = askReasons.get(ask.id) || "";
   reason.oninput = () => { askReasons.set(ask.id, reason.value); setInputError(errorKey, ""); };
   const reopen = el("button", "", "Reopen");
-  reopen.onclick = () => act("reopen", { why: reason.value.trim() });
-  reason.onkeydown = (event) => {
-    if (event.key === "Enter") reopen.onclick();
-  };
+  reopen.onclick = () => act("reopen", { why: typedWords(reason.value) });
   actions.append(close, reason, reopen);
   more.append(actions, errorLine(errorKey));
   return card;
@@ -2074,6 +2093,13 @@ function withUrls(words, refs) {
     .flatMap((part) => /^https?:\/\//.test(part) ? [linkTo(part, shortUrl(part))] : withRefs(part, refs, (w) => [w]));
 }
 
+// The owner's words as typed: no markdown, only addresses become links.
+function renderOwnWords(body) {
+  const box = el("div", "md own");
+  box.append(...withUrls(body));
+  return box;
+}
+
 function renderText(body) {
   const text = el("div", "text");
   text.append(...withUrls(body));
@@ -2101,7 +2127,7 @@ function renderBody(item, parent) {
     meta.append(thread);
   }
   parent.append(meta);
-  parent.append(renderMarkdown(item.body));
+  parent.append(item.own ? renderOwnWords(item.body) : renderMarkdown(item.body));
   if (item.link) {
     const link = linkTo(item.link, shortUrl(item.link), "link");
     link.title = item.link;
@@ -3783,7 +3809,7 @@ function isPageOutdated() {
 document.getElementById("compose").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = document.getElementById("text");
-  const text = input.value.trim();
+  const text = typedWords(input.value);
   if (!text) return;
   const done = await post("/api/room", { text, reply_to: replyTo });
   setInputError("compose", done.ok ? "" : refusal(done, "not sent"));
@@ -3806,16 +3832,12 @@ document.getElementById("text").addEventListener("keydown", (event) => {
 const askText = document.getElementById("ask-text");
 const askRecorded = document.getElementById("ask-recorded");
 
-function fitAskText() {
-  askText.style.height = "auto";
-  askText.style.height = askText.scrollHeight + 2 + "px";
-}
 
 document.getElementById("ask-compose").addEventListener("submit", async (event) => {
   event.preventDefault();
   const send = event.target.querySelector("button");
   const typed = askText.value;
-  const text = typed.trim();
+  const text = typedWords(typed);
   if (!text || send.disabled) return;
   send.disabled = true;
   const done = await post("/api/asks", { text });
@@ -3825,14 +3847,14 @@ document.getElementById("ask-compose").addEventListener("submit", async (event) 
   if (!done.ok) return;
   // Text typed while it was sending is the next ask, not this one.
   if (askText.value === typed) askText.value = "";
-  fitAskText();
+  fitBox(askText);
   refresh();
 });
 
 askText.addEventListener("input", () => {
   setInputError("ask-compose", "");
   askRecorded.textContent = "";
-  fitAskText();
+  fitBox(askText);
 });
 
 askText.addEventListener("keydown", (event) => {

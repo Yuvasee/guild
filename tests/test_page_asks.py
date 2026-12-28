@@ -148,7 +148,7 @@ const text = (node) => node.children.map((c) => c.text ?? c.textContent).join(""
   };
   field.value = "  Keep every word\\n of a long ask  ";
   await submit();
-  eq(JSON.stringify(sent), JSON.stringify(["/api/asks", { text: "Keep every word\\n of a long ask" }]));
+  eq(JSON.stringify(sent), JSON.stringify(["/api/asks", { text: "  Keep every word\\n of a long ask" }]));
   eq(inputErrors.get("ask-compose"), "empty text");
   eq(field.value, "  Keep every word\\n of a long ask  ");
   let accept;

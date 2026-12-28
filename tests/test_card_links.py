@@ -111,6 +111,7 @@ const node = (tag) => ({ tag, children: [], className: "", textContent: "", href
   setAttribute() {} });
 globalThis.document = { createElement: (tag) => node(tag) };
 globalThis.requestAnimationFrame = () => 0;
+globalThis.ResizeObserver = class { observe() {} };
 const texts = (n) => typeof n === "string" ? [n] : [n.textContent, ...n.children.flatMap(texts)];
 const find = (n, test) =>
   typeof n === "string" ? [] : [...(test(n) ? [n] : []), ...n.children.flatMap((k) => find(k, test))];
