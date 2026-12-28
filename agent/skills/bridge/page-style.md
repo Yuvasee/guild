@@ -19,6 +19,9 @@ A few rules are forced over your CSS, so every page reads the same:
   `prefers-color-scheme` rules on or off to match. Key dark colours on either and both work; a page with no
   background of its own gets the chosen theme's canvas.
 
+Questions for the reader come last. The top says only that questions follow at the end; then the context; then each
+question with its own context, picture and options, so it can be answered without looking back.
+
 ## Classes
 
 | Class | What it is |
