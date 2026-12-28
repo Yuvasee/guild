@@ -7,9 +7,9 @@ set -euo pipefail
 repo=$1 pr=$2 out=$3
 umask 077
 rm -f "$out"
-gh api "repos/$repo/issues/$pr/comments" --paginate \
-  --jq '.[] | select(.user.login=="github-actions[bot]" and (.body|contains("**Namespace:**"))) | .body' |
-  python3 -c '
+comments=$(gh api "repos/$repo/issues/$pr/comments" --paginate \
+  --jq '.[] | select(.user.login=="github-actions[bot]" and (.body|contains("**Namespace:**"))) | .body')
+printf '%s\n' "$comments" | python3 -c '
 import re, sys
 lines = []
 for role, user, password in re.findall(r"^- ([^:\n]+): `([^`\n]*)` / `([^`\n]*)`\s*$", sys.stdin.read(), re.M):

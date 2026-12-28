@@ -32,3 +32,14 @@ def test_a_comment_without_logins_yet_fails_and_leaves_no_file(tmp_path: Path) -
     assert done.returncode == 1
     assert "no logins in the Sandbox Ready comment of Org/app#7" in done.stderr
     assert not out.exists()
+
+
+def test_a_failed_read_keeps_ghs_own_error_and_writes_no_logins(tmp_path: Path) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text(f"#!/bin/sh\ncat <<'EOF'\n{COMMENT}EOF\necho 'gh: page 2 failed' >&2\nexit 4\n")
+    gh.chmod(0o755)
+    out = tmp_path / "logins.env"
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    done = subprocess.run([str(SCRIPT), "Org/app", "7", str(out)], capture_output=True, text=True, env=env, timeout=30)
+    assert (done.returncode, done.stderr, done.stdout) == (4, "gh: page 2 failed\n", "")
+    assert not out.exists()
