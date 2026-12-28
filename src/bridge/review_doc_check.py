@@ -790,7 +790,7 @@ def find_section_problems(headings: list[str]) -> list[str]:
     return problems
 
 
-_ASKS_RE = re.compile(r"\?|\bmy pick\b", re.I)
+_ASKS_RE = re.compile(r"\?|\bmy pick\b|\bI (?:recommend|would)\b", re.I)
 _QUESTIONS_FOLLOW_RE = re.compile(r"\bquestions?\b.{0,40}\bat the end\b", re.I)
 _QUESTIONS_HEAD_RE = re.compile(r"^[\W\d]*questions? for you\b", re.I)
 

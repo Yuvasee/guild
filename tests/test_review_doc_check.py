@@ -922,6 +922,7 @@ QUESTIONS = "<h2>Questions for you</h2><h3>1. Who sees the reason?</h3><p>Leads 
             "before the reader",
         ),
         (FIRST_SCREEN.replace("Check that", "My pick: check that"), "", "before the reader"),
+        (FIRST_SCREEN.replace("Check that", "whether to wait. I recommend that"), "", "before the reader"),
         (ANNOUNCED, f"<details><summary>More</summary>{QUESTIONS}</details>", "in a fold"),
         (ANNOUNCED, QUESTIONS + "<h2>Rollout</h2><p>One step.</p>", "'Rollout' comes after"),
     ],
