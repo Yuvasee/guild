@@ -607,7 +607,7 @@ def mark_seen_in_inbox(conn: sqlite3.Connection, conversation_id: str, message_i
         """
         UPDATE message_recipients SET acked_at = ?, offered_at = coalesce(offered_at, ?)
         WHERE conversation_id = ? AND message_id = ? AND acked_at IS NULL
-          AND message_id IN (SELECT id FROM messages WHERE kind != 'request')
+          AND EXISTS (SELECT 1 FROM messages m WHERE m.id = message_recipients.message_id AND m.kind != 'request')
         """,
         [(at_ms, at_ms, conversation_id, message_id) for message_id in message_ids],
     )
