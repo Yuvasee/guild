@@ -13,7 +13,7 @@ from conftest import VENV_BIN, BridgeEnv, SpawnProcess, http_request, wait_for
 from test_leads import Team
 
 from bridge.activity import SessionActivity
-from bridge.board import Party, flag_overdue, resolve_handle, send_message
+from bridge.board import MessageStateError, Party, flag_overdue, resolve_handle, send_message
 from bridge.cli import cmd_deliver
 from bridge.config import Config
 from bridge.db import transaction
@@ -242,9 +242,18 @@ def test_a_signal_that_fails_to_post_is_logged_and_the_next_one_still_goes(
     team = Team(bridge_env, spawn_process)
     team.enroll()
     unsendable: dict[str, object] = {
-        "key": "ci:1", "kind": "CI red", "text": "see /p/never-built", "url": "", "surface": "PANE-A",
+        "key": "ci:1", "kind": "CI red", "text": "web#7", "url": "", "surface": "PANE-A",
     }  # fmt: skip
     fine: dict[str, object] = {"key": "ci:2", "kind": "CI red", "text": "web#8", "url": "", "surface": "PANE-A"}
+
+    def send_unless_web_7(
+        conn: Any, sender: Any, recipients: Any, kind: str, body: str, *rest: Any, **named: Any
+    ) -> Any:
+        if body.startswith("web#7"):
+            raise MessageStateError("refused")
+        return send_message(conn, sender, recipients, kind, body, *rest, **named)
+
+    monkeypatch.setattr("bridge.guildview.send_message", send_unless_web_7)
     with bridge_env.connect() as conn, transaction(conn):
         posted = post_signals_to_leads(conn, Config(), [unsendable, fine], 1000)
     with bridge_env.connect() as conn:
