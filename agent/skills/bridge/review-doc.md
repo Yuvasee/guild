@@ -14,7 +14,7 @@ and open the rest only to check something. If the first screen does not tell the
 
 | # | Section (`h2`) | Shown | Holds |
 |---|---|---|---|
-| 1 | First screen, no heading | visible | Four labelled lines, a fifth only for a real question, at most 170 words (a small table not counted). For a UI change, the before and after screenshots right under it |
+| 1 | First screen, no heading | visible | Four labelled lines, a fifth only when the reader has something to do, at most 170 words (a small table not counted). For a UI change, the before and after screenshots right under it |
 | 2 | How it works | visible | Right after the first screen, when a diagram shows the change: always Before and After, for a flow and for the architecture, then a few short lines |
 | 3 | What else could break | visible | At most 3 bullets: who notices what. The rest in one fold |
 | 4 | How to test | visible | What a person does and sees in the product UI, numbered, each step with `→` what you see |
@@ -22,7 +22,8 @@ and open the rest only to check something. If the first screen does not tell the
 | 4b | Sandbox | visible | Only when it can be used: link, what to do, what you should see |
 | 5 | Checks | visible | One short list, at most 6 items: what passed, what ran live, what is still missing |
 | 6 | Where to look | folded | Files in reading order, one row each |
-| 7 | Fields | folded, last | Only when a contract changes |
+| 7 | Fields | folded | Only when a contract changes |
+| 8 | Questions for you | visible, last | Only for a real question: each with its context, picture, options and your pick |
 
 Rollout only for infra, an enabling flag or a migration. Decisions only for an open
 technical choice; a settled choice gets no section.
@@ -42,11 +43,10 @@ bold label.
 - **Problem today:** one concrete case of what goes wrong or is missing, with its evidence mark.
 - **After:** what they do and see after this PR. Use labels from the screen, a command and its real output, or a
   number. Not a description of the code.
-- **You decide:** only when there is a real question or a specific thing to check. It comes after After. Write the
-  question, each answer as what would happen, then your pick and why, or the one thing to check and who can best
-  judge it: "You decide: check that it only runs locally. Dana can best judge the metrics." A product call (what a
-  user sees or does) is never decided by an agent: quote the owner or give the id of their answer. With nothing to
-  ask, leave the line out.
+- **You decide:** only when there is a real question or a specific thing to check. It comes after After. A question
+  is never asked here, before its context. Write only "You decide: one question, at the end of this page." and ask it
+  under Questions for you. A thing to check stays here, with who can best judge it: "You decide: check that it only
+  runs locally. Dana can best judge the metrics." With nothing to ask, leave the line out.
 - **Size and risk:** `Lines changed: <n> production · <n> tests`, then one line on what could break. Count lines
   added plus removed, as `git diff --numstat` gives them. Tests are files under `test`, `tests`, `__tests__`,
   `e2e`, `__snapshots__` or named as tests. Generated and vendored files, added or deleted, are left out.
@@ -151,6 +151,13 @@ only what this PR needs, last in the doc, in this order.
 - **What history told us:** optional, a few lines, only when a file's git history changed a decision in this PR:
   which file, which earlier commit or PR, what it changed. Leave it out when the history changed nothing.
 - **Decisions:** only an open technical choice, marked `technical`, with the options.
+
+### Questions for you
+
+The last `h2`, visible, one `h3` per question. Each stands alone, so nobody has to look back: the context in two or
+three sentences, a picture when a screen or a flow is meant, each option as what would happen, then your pick and why.
+A product call (what a user sees or does) is never decided by an agent: ask it here, or quote the owner or give the id
+of their answer.
 
 ### Evidence marks
 

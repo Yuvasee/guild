@@ -903,6 +903,40 @@ def test_you_decide_is_optional_and_sits_between_after_and_size_and_risk() -> No
     assert len(problems(make_doc(first_screen=after_size), files=FILES)) == 1
 
 
+ANNOUNCED = FIRST_SCREEN.replace(
+    "Check that only support leads see the reason.", "Two questions, at the end of this page."
+)
+QUESTIONS = "<h2>Questions for you</h2><h3>1. Who sees the reason?</h3><p>Leads only, or everyone? My pick: leads.</p>"
+
+
+@pytest.mark.parametrize(
+    ("first_screen", "last", "lacks"),
+    [
+        (ANNOUNCED, QUESTIONS, None),
+        (ANNOUNCED, "", "has no 'Questions for you' h2"),
+        (FIRST_SCREEN, QUESTIONS, "does not say so"),
+        (FIRST_SCREEN.replace("Check that only support", "Should only support"), "", None),
+        (
+            FIRST_SCREEN.replace("see the reason.</p><p><b>Size", "see the reason?</p><p><b>Size"),
+            "",
+            "before the reader",
+        ),
+        (FIRST_SCREEN.replace("Check that", "My pick: check that"), "", "before the reader"),
+        (ANNOUNCED, f"<details><summary>More</summary>{QUESTIONS}</details>", "in a fold"),
+        (ANNOUNCED, QUESTIONS + "<h2>Rollout</h2><p>One step.</p>", "'Rollout' comes after"),
+    ],
+)
+def test_questions_stand_at_the_end_and_the_first_screen_only_says_so(
+    first_screen: str, last: str, lacks: str | None
+) -> None:
+    found = problems(make_doc(first_screen=first_screen, last=last), files=FILES)
+    assert found == [] if lacks is None else any(lacks in problem for problem in found)
+
+
+def test_changes_since_the_last_review_may_follow_the_questions() -> None:
+    assert problems(make_doc(first_screen=ANNOUNCED, last=QUESTIONS + SINCE), reviewed=True, files=FILES) == []
+
+
 def test_a_line_or_section_that_opens_with_nothing_to_decide_or_none_is_refused() -> None:
     filler = FIRST_SCREEN.replace("Check that only", "Nothing to decide. Check that only")
     (refused,) = problems(make_doc(first_screen=filler), files=FILES)

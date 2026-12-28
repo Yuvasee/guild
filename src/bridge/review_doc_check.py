@@ -36,6 +36,7 @@ _CLOSE_BREAK = "What else could break"
 _CLOSE_BREAK_RE = re.compile(r"^[\W\d]*what else could break\b", re.I)
 FIRST_SCREEN_LABELS = ("For:", "Problem today:", "After:", "Size and risk:")
 DECIDE_LABEL = "You decide:"
+QUESTIONS = "Questions for you"
 FIRST_SCREEN_MAX_WORDS = 170
 _LINES_CHANGED = "Lines changed: <n> production \u00b7 <n> tests"
 _LINES_CHANGED_RE = re.compile(r"Lines changed: \d[\d,]* production \u00b7 \d[\d,]* tests")
@@ -592,7 +593,7 @@ def find_filler_problems(body: DocBody) -> list[str]:
         if label and _FILLER_RE.match(paragraph[label.end() :]):
             problems.append(
                 f"the first screen line '{_shorten(paragraph)}' is filler; leave the line out, or for You decide: "
-                "write only the thing to check or the question"
+                "write only the thing to check"
             )
     for name, text in body.sections.items():
         if _FILLER_RE.match(text):
@@ -786,6 +787,37 @@ def find_section_problems(headings: list[str]) -> list[str]:
         problems.append("it has no 'Where to look' h2: the files in reading order, each with what to check there")
     if not any(_OWN_CHECKS_RE.match(text) for text in headings):
         problems.append(f"it has no '{CHECKS}' h2: one short visible list of what passed, ran live and is missing")
+    return problems
+
+
+_ASKS_RE = re.compile(r"\?|\bmy pick\b", re.I)
+_QUESTIONS_FOLLOW_RE = re.compile(r"\bquestions?\b.{0,40}\bat the end\b", re.I)
+_QUESTIONS_HEAD_RE = re.compile(r"^[\W\d]*questions? for you\b", re.I)
+
+
+def find_question_problems(page: str, body: DocBody, headings: list[str]) -> list[str]:
+    """The first screen only says that questions follow; they stand at the end, after the context they need."""
+    decide = next((paragraph for paragraph in body.intro if paragraph.startswith(DECIDE_LABEL)), "")
+    announced = bool(_QUESTIONS_FOLLOW_RE.search(decide))
+    shape = (
+        f"the first screen says only '{DECIDE_LABEL} one question, at the end of this page.', and a visible "
+        f"'{QUESTIONS}' h2 ends the doc: each question with its context, picture, options and your pick"
+    )
+    if _ASKS_RE.search(decide):
+        return [f"the first screen asks '{_shorten(decide)}' before the reader has the context; {shape}"]
+    at = next((index for index, text in enumerate(headings) if _QUESTIONS_HEAD_RE.match(text)), None)
+    if at is None:
+        return (
+            [f"the first screen says that questions follow, and the doc has no '{QUESTIONS}' h2"] if announced else []
+        )
+    problems: list[str] = []
+    if not announced:
+        problems.append(f"it has '{headings[at]}' and the first screen does not say so; {shape}")
+    if _read_visible_section(page, _QUESTIONS_HEAD_RE) is None:
+        problems.append(f"'{headings[at]}' is hidden or in a fold; it stays visible")
+    after = [text for text in headings[at + 1 :] if not _CHANGES_SINCE_RE.search(text)]
+    if after:
+        problems.append(f"'{after[0]}' comes after '{headings[at]}', which ends the doc")
     return problems
 
 
@@ -1672,6 +1704,7 @@ def find_doc_problems(
     problems.extend(find_section_rule_problems(text))
     problems.extend(find_password_problems(text))
     problems.extend(find_section_problems(headings))
+    problems.extend(find_question_problems(text, body, headings))
     problems.extend(find_fields_problems(text))
     problems.extend(find_small_svg_text_problems(text))
     blocks = read_blocks(text)
