@@ -175,6 +175,8 @@ Pages are local: /p/<slug> serves the source folder, never a hosted copy.
   `bridge page add <slug> --title "…" --source <pages folder>/<slug>`. It writes the shared style into the HTML and
   renders it light and dark to warn of layout faults and sizes in days; `bridge page check <slug>|--all|--file <html>`
   runs that again. Opt-in classes are in [page-style.md](page-style.md).
+  A page whose title or slug says plan has a visible line near the top, **Best place, ignoring ownership:** and one
+  sentence on where the change belongs and whose area that is; the check warns without it.
 - Cite it as `http://127.0.0.1:8765/p/<slug>`. `bridge page share <slug>` marks it shared; `bridge pages` lists
   pages; `bridge page archive <slug>` retires one. `bridge page set-url` and `bridge pages --republish-plan` only
   maintain old claude.ai copies.

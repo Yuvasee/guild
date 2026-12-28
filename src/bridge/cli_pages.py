@@ -83,7 +83,7 @@ def cmd_page_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
     html_file = find_html_file(Path(page.source_dir).expanduser())
     if html_file is not None:
         print(f"{pages_base_url()}{page.slug} → {html_file}")
-        _print_check(html_file, "warning: ")
+        _print_check(html_file, "warning: ", f"{page.slug} {page.title}")
     else:
         print(
             f"{pages_base_url()}{page.slug} → no index.html in {page.source_dir} yet. The link opens nothing until it "
@@ -93,30 +93,30 @@ def cmd_page_add(args: argparse.Namespace, conn: sqlite3.Connection, config: Con
 
 
 def cmd_page_check(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    targets: list[tuple[str, Path | None]] = [(str(path), Path(str(path)).expanduser()) for path in args.file]
-    if args.all:
-        targets += [(page.slug, find_html_file(Path(page.source_dir).expanduser())) for page in list_pages(conn)]
-    for slug in args.slug:
-        page = get_live_page(conn, str(slug))
-        targets.append((page.slug, find_html_file(Path(page.source_dir).expanduser())))
+    targets: list[tuple[str, Path | None, str]] = [(str(path), Path(str(path)).expanduser(), "") for path in args.file]
+    pages = list_pages(conn) if args.all else []
+    pages += [get_live_page(conn, str(slug)) for slug in args.slug]
+    targets += [
+        (page.slug, find_html_file(Path(page.source_dir).expanduser()), f"{page.slug} {page.title}") for page in pages
+    ]
     if not targets:
         raise PageError("name a page, or pass --all or --file")
     failed = 0
-    for name, html_file in targets:
+    for name, html_file, slug_and_title in targets:
         if html_file is None or not html_file.is_file():
             print(f"{name}: no HTML file to check")
             failed += 1
             continue
-        problems, skipped = _print_check(html_file, f"{name}: ")
+        problems, skipped = _print_check(html_file, f"{name}: ", slug_and_title)
         failed += bool(problems)
         if not problems:
             print(f"{name}: nothing found in its words" if skipped else f"{name}: reads well light and dark")
     return 1 if failed else 0
 
 
-def _print_check(html_file: Path, prefix: str) -> tuple[list[str], str | None]:
+def _print_check(html_file: Path, prefix: str, slug_and_title: str) -> tuple[list[str], str | None]:
     try:
-        problems, skipped = check_page(html_file)
+        problems, skipped = check_page(html_file, slug_and_title)
     except OSError as exc:
         problems, skipped = [], f"it could not be read ({exc})"
     for problem in problems:

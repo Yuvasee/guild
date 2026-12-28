@@ -62,6 +62,7 @@ REVIEWS_CONFIG = Config(required_reviews=("Codex", "Claude"))
 TOP = (
     "<p><b>For:</b> a.</p><p><b>Problem today:</b> b.</p><p><b>After:</b> c.</p><p><b>You decide:</b> d.</p>"
     "<p><b>Size and risk:</b> Lines changed: 0 production \u00b7 0 tests.</p>"
+    "<p><b>Best place, ignoring ownership:</b> here, where the code already lives.</p>"
     "<h2>What else could break</h2><h2>Where to look</h2>"
     "<h2>Checks</h2><ul><li>All pass.</li></ul>"
 )

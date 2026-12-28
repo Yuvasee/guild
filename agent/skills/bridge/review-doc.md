@@ -25,6 +25,10 @@ and open the rest only to check something. If the first screen does not tell the
 | 7 | Fields | folded | Only when a contract changes |
 | 8 | Questions for you | visible, last | Only for a real question: each with its context, picture, options and your pick |
 
+Every doc also has one visible line, outside any fold: **Best place, ignoring ownership:** where the change belongs,
+whose area that is and, if the PR is not there, why not and when it will be. It opens How it works, or follows the first
+screen, and does not count toward its 170 words. The checker refuses a doc without it.
+
 Rollout only for infra, an enabling flag or a migration. Decisions only for an open
 technical choice; a settled choice gets no section.
 

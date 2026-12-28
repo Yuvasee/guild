@@ -82,8 +82,9 @@ def find_restricted_block(
             continue
         return (
             f"this PR changes {restricted.path} ({restricted.label}, {restricted.owner}'s team) and {missing}. "
-            f"Ask {assistant} for an OK with a why of at most {WHY_LINES_MAX} lines (what breaks, why it cannot be "
-            f"done outside {restricted.label}), then put it under '{restricted.label}: why' and 'OK: #N' in the body."
+            f"Ask {assistant} for an OK with a why of at most {WHY_LINES_MAX} lines (what it changes, why "
+            f"{restricted.label} is the best place for it), then put it under '{restricted.label}: why' and "
+            "'OK: #N' in the body."
         )
     return None
 

@@ -25,7 +25,7 @@ read top to bottom, is a prompt you can paste into your coding agent.
 | 🤝 **Agents talk** | a shared board and direct messages, so agents answer each other's questions without going through me; |
 | 🔒 **Claims** | a claim before any agent touches a branch, an environment or an issue: a second claimant is refused and told who holds it; |
 | 🧠 **Compaction safety** | a step before each compaction where an agent saves decisions, exact ids, open promises and its next step, and gets them back right after; |
-| 📜 **A constitution** | a constitution of six rules (honesty, customers first, good faith, signal hygiene, simplicity, every mistake improves the system) that every agent loads first, above any role or brief, and again after every compaction; |
+| 📜 **A constitution** | a constitution of seven rules (honesty, customers first, good faith, signal hygiene, simplicity, every mistake improves the system, design first) that every agent loads first, above any role or brief, and again after every compaction; |
 | 🌙 **Dreams** | a nightly dream that turns each lead's day into a short memory it reads at its next start, with any rule a dream proposes checked against the transcripts before I adopt it. |
 
 Or take mine whole. It's below.
@@ -203,7 +203,7 @@ you answer one in chat instead, Right Hand relays it and the question closes.
 whenever anything else in Guild's prompts conflicts with them.
 
 **How:** six short articles: honesty, the best outcome for the company and its customers, good faith, signal hygiene,
-simplicity, and every mistake improves the system. Every team lead, Right Hand and every worker loads the full text at start and again after each compaction,
+simplicity, every mistake improves the system, and design first, ownership second. Every team lead, Right Hand and every worker loads the full text at start and again after each compaction,
 ahead of its role or brief. It lives in [src/bridge/constitution.md](src/bridge/constitution.md); edit it to make it
 yours.
 </details>

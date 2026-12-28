@@ -21,7 +21,14 @@ from pathlib import Path
 from typing import Any, cast
 
 from bridge.doc_nav import convert_doc_to_viewable, convert_page_to_themed, convert_served_page_to_styled
-from bridge.review_doc_check import find_day_estimates, find_small_svg_text_problems, map_estimates_to_problem
+from bridge.review_doc_check import (
+    BEST_PLACE_EXAMPLE,
+    BEST_PLACE_LABEL,
+    find_day_estimates,
+    find_small_svg_text_problems,
+    list_best_place_lines,
+    map_estimates_to_problem,
+)
 
 BROWSER_ENV = "BRIDGE_BROWSER"
 """A headless-capable Chrome or Chromium to render with; set and empty, no page is rendered."""
@@ -46,6 +53,7 @@ _BROWSERS = (
 _CONTENT_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 _PROBE_OUT_RE = re.compile(r'<script type="application/json" id="bridge-probe-out">(.*?)</script>', re.S)
 _BODY_END_RE = re.compile(rb"</body\s*>", re.I)
+_PLAN_WORD_RE = re.compile(r"\bplan\b", re.I)
 
 
 def find_browser() -> str | None:
@@ -99,11 +107,17 @@ def read_visible_text(page: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def find_text_problems(page: bytes) -> list[str]:
+def find_text_problems(page: bytes, slug_and_title: str = "") -> list[str]:
     """What the page's words break, read without rendering it."""
     source = page.decode("utf-8", "replace")
     found = find_day_estimates(read_visible_text(source))
-    return [*([map_estimates_to_problem(found)] if found else []), *find_small_svg_text_problems(source)]
+    problems = [*([map_estimates_to_problem(found)] if found else []), *find_small_svg_text_problems(source)]
+    if _PLAN_WORD_RE.search(slug_and_title) and not list_best_place_lines(source):
+        problems.append(
+            f"its title or slug says plan and it has no visible line that starts '{BEST_PLACE_LABEL}' and goes on "
+            f"with a sentence; put one near the top, for example {BEST_PLACE_EXAMPLE}"
+        )
+    return problems
 
 
 @contextmanager
@@ -317,12 +331,12 @@ def serve_with_theme(served: bytes) -> Callable[[str], bytes]:
     return lambda theme: convert_page_to_themed(served, theme)
 
 
-def check_page(html_file: Path) -> tuple[list[str], str | None]:
+def check_page(html_file: Path, slug_and_title: str = "") -> tuple[list[str], str | None]:
     """A registered page's problems as /p/ serves it, and why it was not rendered, else None."""
     page = html_file.read_bytes()
     served = convert_served_page_to_styled(page)
     problems, skipped = check_rendered(serve_with_theme(served), html_file.parent)
-    return find_text_problems(page) + problems, skipped
+    return find_text_problems(page, slug_and_title) + problems, skipped
 
 
 def check_review_doc(page: bytes) -> tuple[list[str], str | None]:

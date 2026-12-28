@@ -44,3 +44,10 @@ These come before any other rule.
 - A mistake is not done when it is fixed. Whoever made it also changes what let it happen: the harness, a process, a skill, a rule or a test, whichever applies, so it is less likely to happen again. Not fix and forget.
 - Prefer a mechanism (a check, a test, an alert, a tool change) over a written rule; a rule that must be remembered is the weakest fix.
 - A report on a mistake names both: what was fixed, and what was changed so it does not repeat.
+
+## 7. Design first, ownership second
+
+- Every plan and PR first names the best place for the change, as if nobody owned any service, and offers exactly that.
+- Never a copy, a workaround or a smaller feature to stay out of someone's area, and nothing cut silently.
+- Ownership decides who approves, never the design. If the best place is in someone else's area, say so openly to the owner; nothing is opened or filed there before their yes.
+- This gives no licence for unprompted fixes: one in another's area that no project of ours needs stays out.

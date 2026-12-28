@@ -38,6 +38,10 @@ FIRST_SCREEN_LABELS = ("For:", "Problem today:", "After:", "Size and risk:")
 DECIDE_LABEL = "You decide:"
 QUESTIONS = "Questions for you"
 FIRST_SCREEN_MAX_WORDS = 170
+BEST_PLACE_LABEL = "Best place, ignoring ownership:"
+BEST_PLACE_EXAMPLE = f"'{BEST_PLACE_LABEL} here. Sign-in rules already live in this service.'"
+BEST_PLACE_MIN_WORDS = 4
+_LINE_END = "\u2029"
 _LINES_CHANGED = "Lines changed: <n> production \u00b7 <n> tests"
 _LINES_CHANGED_RE = re.compile(r"Lines changed: \d[\d,]* production \u00b7 \d[\d,]* tests")
 _INLINE_TAGS = frozenset(
@@ -544,7 +548,7 @@ def read_doc_body(page: str) -> DocBody:
     return reader.body
 
 
-def find_first_screen_problems(body: DocBody) -> list[str]:
+def find_first_screen_problems(body: DocBody, best_place_lines: list[str]) -> list[str]:
     """Before the first h2, paragraphs that start with the four labels in order, in at most 170 words. A You decide
     paragraph is optional: after After, before Size and risk."""
     positions = {
@@ -566,6 +570,7 @@ def find_first_screen_problems(body: DocBody) -> list[str]:
             f"{DECIDE_LABEL} only when there is a question, between After: and Size and risk:"
         ]
     words = sum(count_words(paragraph) for paragraph in body.intro)
+    words -= sum(count_words(line) for line in best_place_lines if any(line in p for p in body.intro))
     if words > FIRST_SCREEN_MAX_WORDS:
         return [
             f"the first screen has {words} words in its paragraphs, over {FIRST_SCREEN_MAX_WORDS}; keep each label's "
@@ -766,6 +771,19 @@ def find_top_problems(body: DocBody) -> list[str]:
 
 
 _REPLACED_SECTION_RE = re.compile(r"\s*(?:in short|user story)\b", re.IGNORECASE)
+
+
+def list_best_place_lines(page: str) -> list[str]:
+    """The lines shown outside folds that start with the label and go on with a sentence; what it says is not judged."""
+    found: list[str] = []
+    for text in "".join(_read_visible(page).text).split(_LINE_END):
+        line = " ".join(text.split())
+        if not line.casefold().startswith(BEST_PLACE_LABEL.casefold()):
+            continue
+        sentence = line[len(BEST_PLACE_LABEL) :].strip()
+        if count_words(sentence) >= BEST_PLACE_MIN_WORDS and not _FILLER_RE.match(sentence):
+            found.append(line)
+    return found
 
 
 def find_section_problems(headings: list[str]) -> list[str]:
@@ -1046,6 +1064,8 @@ class _VisibleImages(HTMLParser):
             return
         if _is_block(tag):
             self.text_with_folds.append(_BLOCK_BREAK)
+        if (_is_block(tag) or tag == "br") and all(self._details):
+            self.text.append(_LINE_END)
         if "hidden" in values and tag not in _VOID_TAGS:
             self._hidden_el = (tag, 1)
         elif tag in _HIDDEN_TAGS:
@@ -1071,6 +1091,8 @@ class _VisibleImages(HTMLParser):
             return
         if _is_block(tag):
             self.text_with_folds.append(_BLOCK_BREAK)
+            if all(self._details):
+                self.text.append(_LINE_END)
         if tag in _HIDDEN_TAGS:
             self._hidden = max(0, self._hidden - 1)
         elif tag == "details" and self._details:
@@ -1701,7 +1723,14 @@ def find_doc_problems(
     headings = outline.headings
     text = page.decode("utf-8", "replace")
     body = read_doc_body(text)
-    problems.extend(find_first_screen_problems(body))
+    best_place_lines = list_best_place_lines(text)
+    problems.extend(find_first_screen_problems(body, best_place_lines))
+    if not best_place_lines:
+        problems.append(
+            f"it has no visible line that starts '{BEST_PLACE_LABEL}' and goes on with a sentence: where the change "
+            "belongs, whose area that is and, if the PR is not there, why not and when it will be; for example "
+            f"{BEST_PLACE_EXAMPLE}"
+        )
     problems.extend(find_top_problems(body))
     problems.extend(find_filler_problems(body))
     problems.extend(find_section_rule_problems(text))

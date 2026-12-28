@@ -40,6 +40,7 @@ FIRST_SCREEN = (
     "<table><tr><th>Order</th><th>Reason</th></tr><tr><td>1001</td><td>arrived damaged</td></tr></table>"
     "<p><b>You decide:</b> Check that only support leads see the reason.</p>"
     "<p><b>Size and risk:</b> Lines changed: 940 production \u00b7 1,430 tests. The refund API stays as it is.</p>"
+    "<p><b>Best place, ignoring ownership:</b> here. Refund reasons already live in this service.</p>"
 )
 NO_AFTER = FIRST_SCREEN.replace("<b>After:</b>", "<b>Then:</b>")
 OLD_STRIP = '<dl class="verdict"><dt>Type</dt><dd>New feature</dd></dl>'
@@ -1125,3 +1126,32 @@ def test_the_line_that_there_is_no_design_passes_the_other_rules() -> None:
 
     assert added != plain
     assert find_doc_problems(added, False, "the owner", None) == find_doc_problems(plain, False, "the owner", None)
+
+
+BEST_PLACE = "<p><b>Best place, ignoring ownership:</b> here. Refund reasons already live in this service.</p>"
+
+
+def test_the_best_place_line_is_visible_and_goes_on_with_a_sentence() -> None:
+    without = FIRST_SCREEN.replace(BEST_PLACE, "")
+    for extra in (
+        "",
+        f"<details><summary>Where</summary>{BEST_PLACE}</details>",
+        f"<div hidden>{BEST_PLACE}</div>",
+        f"<!--{BEST_PLACE}-->",
+        "<p><b>Best place, ignoring ownership:</b></p><p>It is in this service.</p>",
+        "<p><b>Best place, ignoring ownership:</b> this service.</p>",
+        "<p><b>Best place, ignoring ownership:</b> None, nothing to say here.</p>",
+    ):
+        refused = problems(make_doc(first_screen=without + extra))
+        assert len(refused) == 1 and "no visible line that starts 'Best place" in refused[0], extra
+    for extra in (
+        BEST_PLACE,
+        f"<h2>How it works</h2>{BEST_PLACE}",
+        "<div>Intro<br>Best place, ignoring ownership: the billing service, not this one.</div>",
+    ):
+        assert problems(make_doc(first_screen=without + extra)) == [], extra
+
+
+def test_the_best_place_line_does_not_count_toward_the_first_screens_words() -> None:
+    long_line = BEST_PLACE.replace("</p>", " It is there." * 100 + "</p>")
+    assert problems(make_doc(first_screen=FIRST_SCREEN.replace(BEST_PLACE, long_line))) == []

@@ -99,8 +99,8 @@ def test_a_restricted_path_without_its_why_section_is_refused(tmp_path: Path, ch
     refused = refusal(conn, "gh pr create -t Round -b 'Rounds once'", checkout)
     assert refused == (
         "bridge: this PR changes services/pricing/ (Pricing service, Mira's team) and its body has no section "
-        "'Pricing service: why'. Ask aide for an OK with a why of at most 5 lines (what breaks, why it cannot be done "
-        "outside Pricing service), then put it under 'Pricing service: why' and 'OK: #N' in the body."
+        "'Pricing service: why'. Ask aide for an OK with a why of at most 5 lines (what it changes, why "
+        "Pricing service is the best place for it), then put it under 'Pricing service: why' and 'OK: #N' in the body."
     )
 
 

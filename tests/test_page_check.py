@@ -110,6 +110,15 @@ def reading(**parts: Any) -> dict[str, Any]:
     return base | parts
 
 
+def test_a_page_named_a_plan_is_warned_until_it_shows_the_best_place_line() -> None:
+    line = "<p><b>Best place, ignoring ownership:</b> here, where the export already runs.</p>"
+    for named in ("export-plan Exports", "exports The plan for exports"):
+        [warned] = find_text_problems(page("<p>Steps.</p>"), named)
+        assert "says plan" in warned and "Best place, ignoring ownership:" in warned
+        assert find_text_problems(page(line), named) == []
+    assert find_text_problems(page("<p>Steps.</p>"), "planning-notes Plans and planes") == []
+
+
 def test_a_reading_with_a_full_window_column_a_mismatched_diagram_and_faint_text_is_flagged() -> None:
     area = {
         "label": "Order flow",
