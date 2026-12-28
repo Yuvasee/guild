@@ -790,7 +790,7 @@ def find_section_problems(headings: list[str]) -> list[str]:
     return problems
 
 
-_ASKS_RE = re.compile(r"\?|\bmy pick\b|\bI (?:recommend|would)\b", re.I)
+_ASKS_RE = re.compile(r"\?(?=\W*(?:\s|$))|\bmy pick\b|\bI (?:recommend|would)\b", re.I)
 _QUESTIONS_FOLLOW_RE = re.compile(r"\bquestions?\b.{0,40}\bat the end\b", re.I)
 _QUESTIONS_HEAD_RE = re.compile(r"^[\W\d]*questions? for you\b", re.I)
 
@@ -813,8 +813,11 @@ def find_question_problems(page: str, body: DocBody, headings: list[str]) -> lis
     problems: list[str] = []
     if not announced:
         problems.append(f"it has '{headings[at]}' and the first screen does not say so; {shape}")
-    if _read_visible_section(page, _QUESTIONS_HEAD_RE) is None:
+    section = _read_visible_section(page, _QUESTIONS_HEAD_RE)
+    if section is None:
         problems.append(f"'{headings[at]}' is hidden or in a fold; it stays visible")
+    elif not "".join(section.text).strip():
+        problems.append(f"'{headings[at]}' shows no question; each one stands there, visible")
     after = [text for text in headings[at + 1 :] if not _CHANGES_SINCE_RE.search(text)]
     if after:
         problems.append(f"'{after[0]}' comes after '{headings[at]}', which ends the doc")
@@ -1426,7 +1429,7 @@ def _read_visible_section(page: str, title_re: re.Pattern[str]) -> _VisibleImage
     page = _HTML_COMMENT_RE.sub(" ", page)
     headings = list(_SECTION_HEAD_RE.finditer(page))
     for index, heading in enumerate(headings):
-        if not title_re.match(html.unescape(_TAG_RE.sub(" ", heading.group(2)))):
+        if not title_re.match(" ".join(html.unescape(_TAG_RE.sub(" ", heading.group(2))).split())):
             continue
         if not "".join(_read_visible(page[: heading.end(2)] + _VISIBLE_MARK).text).endswith(_VISIBLE_MARK):
             continue

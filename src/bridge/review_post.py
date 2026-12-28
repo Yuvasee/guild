@@ -749,7 +749,8 @@ def ask_for_docs(conn: sqlite3.Connection, config: Config, now: int) -> list[tup
         text = (
             f"{row['url']} ({TITLE_SLOT}) is large, so {config.owner_name}'s review needs a document. Write a local "
             f"HTML file exactly as {REVIEW_DOC_SPEC} lays it out: essence visible, details folded; it opens with four "
-            "labelled lines (For, Problem today, After, Size and risk; You decide only for a real question) for a "
+            "labelled lines (For, Problem today, After, Size and risk; You decide only for a thing to check or to say "
+            "that questions follow, asked in a last section, Questions for you) for a "
             "reader who never saw this code, then What else could break, Checks and a folded Where to look, plus "
             "How it works (a before and after diagram) and How to test (UI steps) where they apply; "
             "a concrete scenario per change, "

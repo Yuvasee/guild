@@ -134,7 +134,7 @@ may go in a second fold.
 ## 7. Details: folded, only when needed
 
 Each is its own `h2` whose body is one `<details>`. The summary line starts with the point and stands alone. Use
-only what this PR needs, last in the doc, in this order.
+only what this PR needs, after Where to look, in this order.
 
 - **Fields:** only when the PR changes a contract that something outside the PR reads: an API, an event, a stored
   record, a config key. One card per model, one chip per changed field: what it is, who writes it, who reads it,
@@ -154,7 +154,7 @@ only what this PR needs, last in the doc, in this order.
 
 ### Questions for you
 
-The last `h2`, visible, one `h3` per question. Each stands alone, so nobody has to look back: the context in two or
+The last `h2`, visible, one `h3` per question; only Changes since the last review may follow it. Each stands alone, so nobody has to look back: the context in two or
 three sentences, a picture when a screen or a flow is meant, each option as what would happen, then your pick and why.
 A product call (what a user sees or does) is never decided by an agent: ask it here, or quote the owner or give the id
 of their answer.
