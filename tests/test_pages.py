@@ -11,7 +11,8 @@ import pytest
 from conftest import BridgeEnv, SpawnProcess, http_request
 from test_leads import Team
 
-from bridge.db import MIGRATIONS, connect
+from bridge.board import SYSTEM_CONVERSATION, MessageStateError, Party, Recipient, send_message
+from bridge.db import MIGRATIONS, connect, transaction
 from bridge.doc_nav import PAGE_ICON, build_doc_style, convert_page_to_zoomable
 from bridge.pages import (
     PageError,
@@ -459,3 +460,18 @@ def test_a_page_is_served_with_its_star_and_the_star_saved_there_is_the_one_pinn
     ]
     http_request(dashboard + "/api/pinned/page-live/star", post=True, data={"starred": False})
     assert told_off in http_request(dashboard + "/p/live/")
+
+
+def test_an_automatic_senders_message_arrives_whatever_page_it_cites(conn: sqlite3.Connection) -> None:
+    alarm = "[alert-watch] NEW 5 errors; background: /p/incident-that-was-never-published"
+    recipient = Recipient(
+        handle="oncall", conversation_id="c-oncall", pid=1, status="idle", peer_name=None, peer_messaging=False
+    )
+    with transaction(conn):
+        sent = send_message(conn, Party(SYSTEM_CONVERSATION, "alert-watch"), [recipient], "request", alarm, 1000)
+        with pytest.raises(MessageStateError, match="opens nothing"):
+            send_message(conn, Party("c-worker", "worker"), [recipient], "request", alarm, 1000)
+    [row] = conn.execute(
+        "SELECT m.id, m.body, r.handle FROM messages m JOIN message_recipients r ON r.message_id = m.id"
+    )
+    assert tuple(row) == (sent.message_id, alarm, "oncall")

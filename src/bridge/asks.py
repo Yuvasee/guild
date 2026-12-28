@@ -1537,13 +1537,11 @@ def send_bodies_from_bridge(
     text: str,
     now: int,
     refused_raises: bool = False,
-    pages_to_make: frozenset[str] = frozenset(),
     wakes: bool = True,
 ) -> list[tuple[str, int, Recipient]]:
     """Split to fit a message; a message to the assistant is marked so that it is typed into its tab. An unknown
-    recipient or a refused body is skipped, or with refused_raises raised. pages_to_make: /p/ slugs the text may cite
-    before they open, as it asks for them to be made. wakes=False, for a notice that asks nothing: no tab is typed
-    into or woken, and the recipient's next hook gives it."""
+    recipient or a refused body is skipped, or with refused_raises raised. wakes=False, for a notice that asks
+    nothing: no tab is typed into or woken, and the recipient's next hook gives it."""
     try:
         recipient = resolve_handle(conn, to)
     except AddressError:
@@ -1553,9 +1551,7 @@ def send_bodies_from_bridge(
     sent: list[tuple[str, int, Recipient]] = []
     for body in split_text_to_bodies(text, BODY_MAX_CHARS):
         try:
-            result = send_message(
-                conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", body, now, pages_to_make=pages_to_make
-            )
+            result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", body, now)
         except MessageStateError:
             if refused_raises:
                 raise
@@ -1568,7 +1564,8 @@ def send_bodies_from_bridge(
 
 
 def map_words_to_sendable(conn: sqlite3.Connection, words: str) -> str:
-    """A message citing a /p/ page that opens nothing is refused, so the owner's words name it without the link."""
+    """The owner's words name a /p/ page that opens nothing without the link: a dead link helps nobody, and a post with
+    one is refused."""
     for slug in find_unready_citations(conn, words):
         words = re.sub(rf"/p/{re.escape(slug)}(?![a-z0-9-])", f"(page {slug}, no local file)", words)
     return words

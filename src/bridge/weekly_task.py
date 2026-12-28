@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 from bridge.asks import AskError, add_ask, send_bodies_from_bridge
 from bridge.board import AddressError, MessageStateError, Recipient, resolve_handle
 from bridge.config import Config
+from bridge.pages import find_unready_citations, map_unready_citations_to_error
 from bridge.review_post import WORK_HOURS
 
 _PAGE_ADD = re.compile(r"bridge page add ([a-z0-9-]+)")
@@ -54,10 +55,10 @@ def send_weekly_task(
         f"\n\nThis is ask #{ask.id}: `guild ask done {ask.id} --claim '…'` with what you made, and another session "
         f"verifies it; a week with nothing to do is `guild ask drop {ask.id} '…'` with why."
     )
+    if unready := [slug for slug in find_unready_citations(conn, text) if slug not in pages_to_make]:
+        raise WeeklyTaskRefused(f"{refused}: {map_unready_citations_to_error(unready)}")
     try:
-        bodies = send_bodies_from_bridge(
-            conn, config, config.weekly_task_to, text, now, refused_raises=True, pages_to_make=pages_to_make
-        )
+        bodies = send_bodies_from_bridge(conn, config, config.weekly_task_to, text, now, refused_raises=True)
     except (AddressError, MessageStateError) as exc:
         raise WeeklyTaskRefused(f"{refused}: {exc}") from exc
     sent = [(message_id, recipient) for _, message_id, recipient in bodies]
