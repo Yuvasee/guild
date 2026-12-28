@@ -69,6 +69,10 @@ OVERLAP_NAME_MAX_CHARS = 120
 """A path or title in the overlap notice is cut to this, so the notice stays under the board's message limit."""
 GATE_SEEN_KEY = "gate-seen:"
 GATE_TOLD_KEY = "gate-told:"
+GATE_FORMAL_KEY = "gate-formal:"
+GATE_LEAD_KEY = "gate-lead:"
+FORMAL_REMIND_EVERY_MS = 2 * HOUR_MS
+FORMAL_LEAD_AFTER_MS = 4 * HOUR_MS
 GATE_REMIND_AFTER_MS = 4 * HOUR_MS
 GATE_REMIND_EVERY_MS = 24 * HOUR_MS
 GATE_LISTED_AFTER_MS = 24 * HOUR_MS
@@ -690,29 +694,46 @@ def list_gates(
 
 def tell_open_gates(conn: sqlite3.Connection, config: Config, now: int) -> list[tuple[int, Recipient]]:
     """Each gate is timed from the poll that first found it, and forgotten once it clears or changes words; with
-    review_gate_reminders its owner hears of it again after 4 h and then at most once per 24 h."""
+    review_gate_reminders its owner hears of it again after 4 h and then at most once per 24 h. A PR that lacks only
+    lines in its description is timed from when nothing else held it: every 2 h, and its lead once after 4 h."""
     if not (config.review_gate_reminders or config.review_gate_list):
         # Times kept from before a key was off would be wrong once it is on again.
         conn.executemany(
             "DELETE FROM signal_posts WHERE substr(key, 1, ?) = ?",
-            [(len(prefix), prefix) for prefix in (GATE_SEEN_KEY, GATE_TOLD_KEY)],
+            [(len(prefix), prefix) for prefix in (GATE_SEEN_KEY, GATE_TOLD_KEY, GATE_FORMAL_KEY, GATE_LEAD_KEY)],
         )
         return []
     rows = conn.execute("SELECT * FROM review_prs WHERE closed_at IS NULL").fetchall()
     overlaps = map_rows_to_overlaps(rows, config)
     by_ref = {str(r["ref"]): r for r in rows}
-    gates = {f"{ref}|{gate}" for ref, row in by_ref.items() for gate in list_gates(conn, config, row, overlaps)}
+    gates_by_ref = {ref: list_gates(conn, config, row, overlaps) for ref, row in by_ref.items()}
+    gates = {f"{ref}|{gate}" for ref, found in gates_by_ref.items() for gate in found}
+    formal = {
+        ref: found
+        for ref, found in gates_by_ref.items()
+        if found and set(found) <= {map_row_to_usage_gap(by_ref[ref]), map_row_to_related_gap(by_ref[ref], overlaps)}
+    }
     seen = _load_signal_times(conn, GATE_SEEN_KEY)
     told = _load_signal_times(conn, GATE_TOLD_KEY)
+    formal_seen = _load_signal_times(conn, GATE_FORMAL_KEY)
+    lead_told = _load_signal_times(conn, GATE_LEAD_KEY)
     gone = [f"{GATE_SEEN_KEY}{g}" for g in seen.keys() - gates] + [f"{GATE_TOLD_KEY}{g}" for g in told.keys() - gates]
+    gone += [f"{GATE_LEAD_KEY}{g}" for g in lead_told.keys() - gates]
+    gone += [f"{GATE_FORMAL_KEY}{ref}" for ref in formal_seen.keys() - formal.keys()]
     conn.executemany("DELETE FROM signal_posts WHERE key = ?", [(key,) for key in gone])
     conn.executemany(
         "INSERT INTO signal_posts (key, message_id, posted_at) VALUES (?, 0, ?)",
-        [(f"{GATE_SEEN_KEY}{g}", now) for g in gates - seen.keys()],
+        [(f"{GATE_SEEN_KEY}{g}", now) for g in gates - seen.keys()]
+        + [(f"{GATE_FORMAL_KEY}{ref}", now) for ref in formal.keys() - formal_seen.keys()],
     )
     if not config.review_gate_reminders:
         return []
-    return _remind_owners_of_gates(conn, config, by_ref, {g: seen.get(g, now) for g in gates}, told, now)
+    held_since = {g: seen.get(g, now) for g in gates if g.split("|", 1)[0] not in formal}
+    formal_since = {ref: formal_seen.get(ref, now) for ref in formal}
+    return [
+        *_remind_owners_of_gates(conn, config, by_ref, held_since, told, now),
+        *_remind_of_missing_lines(conn, config, by_ref, overlaps, formal, formal_since, told, lead_told, now),
+    ]
 
 
 def _load_signal_times(conn: sqlite3.Connection, prefix: str) -> dict[str, int]:
@@ -760,6 +781,63 @@ def _remind_owners_of_gates(
         for gates, _ in prs[:shown]:
             for gate in gates:
                 record_signal_post(conn, f"{GATE_TOLD_KEY}{gate}", message_id, now)
+    return sent
+
+
+def _remind_of_missing_lines(
+    conn: sqlite3.Connection,
+    config: Config,
+    by_ref: dict[str, sqlite3.Row],
+    overlaps: dict[tuple[str, str], Overlap],
+    formal: dict[str, list[str]],
+    since: dict[str, int],
+    told: dict[str, int],
+    lead_told: dict[str, int],
+    now: int,
+) -> list[tuple[int, Recipient]]:
+    """One message per owner or lead per poll, for the PRs that lack only lines in their description."""
+    due: dict[tuple[str, str, bool], tuple[Owner, list[tuple[list[str], str]]]] = {}
+    for ref, found in formal.items():
+        row = by_ref[ref]
+        gates = [f"{ref}|{gap}" for gap in found]
+        owner_due = now - since[ref] >= FORMAL_REMIND_EVERY_MS and all(
+            now - told.get(gate, 0) >= FORMAL_REMIND_EVERY_MS for gate in gates
+        )
+        unraised = [gate for gate in gates if gate not in lead_told]
+        lead_due = now - since[ref] >= FORMAL_LEAD_AFTER_MS and bool(unraised)
+        if not (owner_due or lead_due):
+            continue
+        owner = find_owner(conn, config, ref, str(row["repo"]), str(row["head"]))
+        if owner is None:
+            continue
+        wanted = [
+            f"'Related: #{n} — independent because …' (or 'Related: #{n} — stacked …')"
+            for n in (other.rpartition("#")[2] for other in list_refs_lacking_related_line(row, overlaps))
+        ]
+        if map_row_to_usage_gap(row):
+            wanted.append("a section headed '## How this will be used'")
+        line = f"- {row['url']} ({_cut_title(str(row['title']))}): add {' and '.join(wanted)}"
+        if owner_due:
+            due.setdefault((owner.handle, owner.conversation_id, False), (owner, []))[1].append((gates, line))
+        lead = find_lead_above(conn, config, owner) if lead_due else None
+        if lead is not None and lead.conversation_id != owner.conversation_id:
+            entry = due.setdefault((lead.handle, lead.conversation_id, True), (lead, []))
+            entry[1].append((unraised, f"{line}; owner {owner.handle}"))
+    sent: list[tuple[int, Recipient]] = []
+    for (_, _, for_lead), (addressee, prs) in due.items():
+        head = (
+            f"Ready in every other way, missing only the text named below for 4 h, so still out of "
+            f"{config.owner_name}'s review order. You are told this once:"
+            if for_lead
+            else f"Ready in every other way: the text named below is the only thing missing from the description, and "
+            f"the PR stays out of {config.owner_name}'s review order until it is there. Reminded every 2 h:"
+        )
+        text, shown = _fit_lines(head, [line for _, line in prs], "more in the next message")
+        message_id, recipient = tell_owner(conn, addressee, text, now)
+        sent.append((message_id, recipient))
+        for gates, _ in prs[:shown]:
+            for gate in gates:
+                record_signal_post(conn, f"{GATE_LEAD_KEY if for_lead else GATE_TOLD_KEY}{gate}", message_id, now)
     return sent
 
 
