@@ -19,3 +19,16 @@ def test_the_logins_go_to_a_private_file_and_only_their_names_are_printed(tmp_pa
     assert "word" not in (done.stdout + done.stderr).replace("PASSWORD", "")
     assert "DT_MEMBER_PASSWORD=other-word" in out.read_text().splitlines()
     assert out.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_comment_without_logins_yet_fails_and_leaves_no_file(tmp_path: Path) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text("#!/bin/sh\necho '**Namespace:** `pr-7`'\n")
+    gh.chmod(0o755)
+    out = tmp_path / "logins.env"
+    out.write_text("DT_ADMIN_USERNAME=old@example.com\n")
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    done = subprocess.run([str(SCRIPT), "Org/app", "7", str(out)], capture_output=True, text=True, env=env, timeout=30)
+    assert done.returncode == 1
+    assert "no logins in the Sandbox Ready comment of Org/app#7" in done.stderr
+    assert not out.exists()
