@@ -14,12 +14,13 @@ from bridge.board import (
     MessageStateError,
     Party,
     SendResult,
+    convert_item_id_to_question_ref,
     send_message,
 )
 from bridge.config import Config
 from bridge.db import transaction
 from bridge.errors import UsageError
-from bridge.feed import FeedLink, add_post, resolve_tab
+from bridge.feed import WITHDRAWN, FeedLink, add_post, resolve_tab
 from bridge.refs import map_ref_to_label
 from bridge.review_classify import AGENT, APPROVED, CHANGES_REQUESTED, COLLEAGUE
 from bridge.review_github import GitHubError
@@ -53,15 +54,18 @@ SENT = "as-is"
 EDITED = "edited"
 HIMSELF = "himself"
 APPROVAL = "approved"
+DECIDED = "decided"
 _OPEN_STATUSES = frozenset({UNDECIDED, SUBSTANTIVE, WAITING, FAILED})
 
 _FEED_SQL = """
     SELECT c.ref, c.comment_id, c.created_at, c.body, c.url, c.author, c.state, c.told_at, c.parent_id, c.review_id,
            p.repo, p.number, p.url AS pr_url, p.title, p.closed_at, p.head,
            k.owner_handle, k.owner_lead, k.call, k.note, k.draft, k.called_at, k.called_by, k.item_id, k.choice,
-           k.reply, k.chosen_at, k.reply_url, k.reply_error, k.pushed_while_held_at, k.replied_while_held_at
+           k.reply, k.chosen_at, k.reply_url, k.reply_error, k.pushed_while_held_at, k.replied_while_held_at,
+           k.decision_id, d.answer AS decision_answer
     FROM review_comments c JOIN review_prs p ON p.ref = c.ref
     LEFT JOIN colleague_calls k ON k.ref = c.ref AND k.comment_id = c.comment_id
+    LEFT JOIN user_items d ON d.id = k.decision_id
 """
 
 
@@ -115,6 +119,7 @@ def record_small_call(conn: sqlite3.Connection, ref: str, comment_id: str, note:
         raise UsageError("a change request is substantive: no reply and no push until the owner chooses")
     if row["call"] == DRAFT:
         raise UsageError("this comment already has a draft reply before the owner; it waits for the owner's choice")
+    _refuse_decided(row)
     conn.execute(
         """
         INSERT INTO colleague_calls (ref, comment_id, call, note, called_at, called_by, called_conversation)
@@ -127,7 +132,65 @@ def record_small_call(conn: sqlite3.Connection, ref: str, comment_id: str, note:
     )
 
 
+def _refuse_decided(row: sqlite3.Row) -> None:
+    if row["decision_id"] is not None:
+        ref = convert_item_id_to_question_ref(int(row["decision_id"]))
+        raise UsageError(f"the owner already decided this comment in {ref}: {row['decision_answer']}")
+
+
+def load_answered_decision(conn: sqlite3.Connection, decision: int) -> sqlite3.Row:
+    ref = convert_item_id_to_question_ref(decision)
+    card = conn.execute(
+        "SELECT id, kind, text, answer, answered_at, answered_by, resolved_why FROM user_items "
+        "WHERE id = ? AND source = 'agent'",
+        (decision,),
+    ).fetchone()
+    if card is None or card["kind"] != "decision":
+        raise UsageError(f"{ref} is not a decision card")
+    if card["resolved_why"] == WITHDRAWN:
+        raise UsageError(f"{ref} was withdrawn")
+    if card["answered_at"] is None or not str(card["answer"] or "").strip():
+        raise UsageError(f"{ref} has no answer from the owner")
+    if conn.execute("SELECT 1 FROM colleague_calls WHERE item_id = ?", (decision,)).fetchone():
+        raise UsageError(f"{ref} is a draft reply to one comment; its choice is recorded on that comment")
+    return card
+
+
+def record_decision(
+    conn: sqlite3.Connection, card: sqlite3.Row, comments: list[tuple[str, str]], by: Party, now: int
+) -> list[tuple[str, str, str]]:
+    """Settles each comment with the owner's answer on this card; (ref, comment id, its status before) of each. One
+    already settled keeps what it has."""
+    results: list[tuple[str, str, str]] = []
+    for ref, comment_id in dict.fromkeys(comments):
+        row = load_colleague_comment(conn, ref, comment_id)
+        status = map_row_to_status(row)
+        results.append((ref, comment_id, status))
+        if status in (WAITING, FAILED):
+            draft = convert_item_id_to_question_ref(int(row["item_id"]))
+            raise UsageError(f"{comment_id} on {ref} has its own draft before the owner, {draft}: it is chosen there")
+        if status not in (UNDECIDED, SUBSTANTIVE):
+            continue
+        if int(row["created_at"]) > int(card["answered_at"]):
+            raise UsageError(f"{comment_id} on {ref} was written after the owner's answer, so it cannot be about it")
+        # The hold on the comment ended when the owner answered, not when this was recorded.
+        conn.execute(
+            """
+            INSERT INTO colleague_calls (ref, comment_id, decision_id, chosen_at, called_at, called_by,
+                                         called_conversation)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (ref, comment_id) DO UPDATE SET decision_id = excluded.decision_id,
+                chosen_at = excluded.chosen_at, called_at = excluded.called_at, called_by = excluded.called_by,
+                called_conversation = excluded.called_conversation
+            """,
+            (ref, comment_id, card["id"], card["answered_at"], now, by.handle, by.conversation_id),
+        )
+    return results
+
+
 def map_row_to_status(row: sqlite3.Row) -> str:
+    if row["decision_id"] is not None:
+        return DECIDED
     if row["choice"] is not None:
         if row["choice"] == HIMSELF:
             return HIMSELF
@@ -202,6 +265,8 @@ def map_row_to_feed_entry(row: sqlite3.Row, current_owner: str | None = None) ->
         "by": row["called_by"],
         "called_at": row["called_at"],
         "chosen_at": row["chosen_at"],
+        "decision_id": row["decision_id"],
+        "decision_answer": row["decision_answer"],
         "breaches": breaches,
     }
 
@@ -424,6 +489,7 @@ def record_draft(
     row = load_colleague_comment(conn, ref, comment_id)
     if row["choice"] is not None:
         raise UsageError(f"{config.owner_name} already chose for this comment ({row['choice']})")
+    _refuse_decided(row)
     if row["item_id"] is not None:
         conn.execute(
             "UPDATE user_items SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL", (now, row["item_id"])

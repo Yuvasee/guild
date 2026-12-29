@@ -219,7 +219,7 @@ press Publish there. They comment on GitHub; bridge types the comments into the 
 - `guild review published <pr> <link>` for a post outside the review channel; `--decision N` when the owner chose to
   publish it on card N, so it counts as their Publish. `guild review list` shows the page.
   `guild digest` shows the channel's published PRs nobody approved; `guild answer N "…"` relays the user's answer
-  (assistant only).
+  and `guild comment decision N <link>…` settles colleague comments with the answer on card N (both assistant only).
 
 ## Other commands
 

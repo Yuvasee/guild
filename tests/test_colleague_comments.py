@@ -1,5 +1,8 @@
 import json
+import re
+import shutil
 import sqlite3
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
@@ -7,7 +10,9 @@ from unittest import mock
 
 import pytest
 from conftest import BridgeEnv, SpawnProcess
+from test_asks import write_assistant
 from test_leads import Team
+from test_page_input_errors import DOM, PAGE
 from test_reviews import CONFIG, REF, add_session, comment, make_pr, store, wake
 
 from bridge.board import MessageStateError, Party
@@ -17,15 +22,18 @@ from bridge.colleague_comments import (
     claim_choice,
     latch_held_breaches,
     list_open_calls,
+    list_unhandled_colleague_comments,
+    load_answered_decision,
     map_arg_to_comment_key,
     map_db_to_colleague_feed,
+    record_decision,
     record_draft,
     record_small_call,
     settle_unfinished_choices,
 )
 from bridge.db import connect, now_ms, transaction
 from bridge.errors import UsageError
-from bridge.feed import answer_post
+from bridge.feed import add_post, answer_post, withdraw_post
 from bridge.guildview import map_db_to_guild
 from bridge.review_github import FetchedComment, GitHubError
 from bridge.reviews import mark_closed, store_open_prs
@@ -550,3 +558,153 @@ def test_a_draft_or_an_edited_reply_with_an_unfilled_slot_is_refused(
     with transaction(conn), pytest.raises(UsageError, match="<sha>"):
         claim_choice(conn, item, "edited", "Fixed in <sha>.", now_ms())
     assert feed(conn)["p1"]["status"] != "edited"
+
+
+def decision_card(conn: Any, answer: str | None = "Send both", at: int = NOW, relayed_by: Party | None = None) -> int:
+    with transaction(conn):
+        card = add_post(conn, LEAD, "decision", "Send both replies?", "", [], ["Send both", "Wait"], 500)
+        if answer:
+            answer_post(conn, card, answer, "user", at, relayed_by=relayed_by)
+    return card
+
+
+def decide(conn: Any, card: int, *comment_ids: str) -> list[tuple[str, str, str]]:
+    with transaction(conn):
+        return record_decision(conn, load_answered_decision(conn, card), [(REF, c) for c in comment_ids], LEAD, NOW + 5)
+
+
+def test_one_answered_decision_settles_several_comments_with_the_owners_answer(tmp_path: Path) -> None:
+    conn = told(
+        tmp_path,
+        comment("r9", author="mira", body="Rework this", state="CHANGES_REQUESTED", commit="a1"),
+        comment("p1", author="mira", body="Split the module", review="r9"),
+        comment("i3", author="mira", body="Which tenant?"),
+    )
+    card = decision_card(conn)
+    assert len(list_unhandled_colleague_comments(conn, REF)) == 3
+    assert decide(conn, card, "r9", "p1", "p1") == [(REF, "r9", "substantive"), (REF, "p1", "undecided")]
+    entries = feed(conn)
+    for comment_id in ("r9", "p1"):
+        entry = entries[comment_id]
+        assert (entry["status"], entry["needs_attention"], entry["stands_out"]) == ("decided", False, False)
+        assert (entry["decision_id"], entry["decision_answer"], entry["chosen_at"]) == (card, "Send both", NOW)
+        assert entry["lead"] == "worker"
+    assert [e["comment_id"] for e in list_unhandled_colleague_comments(conn, REF)] == ["i3"]
+    assert [e["comment_id"] for e in list_open_calls(conn, CONFIG, LEAD, None, True, NOW)] == ["i3"]
+
+
+def test_a_push_after_the_owners_decision_is_no_breach_even_when_it_is_recorded_later(tmp_path: Path) -> None:
+    conn = told(tmp_path, comment("r9", author="mira", body="Rework", state="CHANGES_REQUESTED", commit="a1"))
+    decide(conn, decision_card(conn, at=NOW + 10), "r9")
+    with transaction(conn):
+        conn.execute("INSERT INTO review_heads (ref, oid, committed_at) VALUES (?, 'b2', ?)", (REF, NOW + 20))
+        latch_held_breaches(conn, NOW + 30)
+    assert feed(conn)["r9"]["breaches"] == []
+
+
+def test_a_comment_already_settled_keeps_its_choice_and_is_named(tmp_path: Path) -> None:
+    conn = told(tmp_path, comment("p1", author="mira", body="typo"), comment("p2", author="mira", body="Why?"))
+    with transaction(conn):
+        record_small_call(conn, REF, "p1", "renamed", LEAD, NOW)
+    first, second = decision_card(conn), decision_card(conn, "Wait")
+    assert decide(conn, first, "p1", "p2") == [(REF, "p1", "small"), (REF, "p2", "undecided")]
+    assert decide(conn, second, "p2") == [(REF, "p2", "decided")]
+    entries = feed(conn)
+    assert (entries["p1"]["status"], entries["p1"]["note"]) == ("small", "renamed")
+    assert entries["p2"]["decision_id"] == first
+
+
+def test_a_decided_comment_takes_no_small_call_and_no_draft(tmp_path: Path) -> None:
+    conn = told(tmp_path, comment("p1", author="mira", body="Why?"))
+    card = decision_card(conn)
+    decide(conn, card, "p1")
+    with transaction(conn), pytest.raises(UsageError, match=f"Q#{card}: Send both"):
+        record_small_call(conn, REF, "p1", "renamed", LEAD, NOW)
+    with transaction(conn), pytest.raises(UsageError, match=f"Q#{card}: Send both"):
+        record_draft(conn, CONFIG, REF, "p1", "Because", "nothing", LEAD, NOW)
+
+
+def test_only_a_decision_the_owner_answered_settles_a_comment(tmp_path: Path) -> None:
+    conn = told(tmp_path, comment("p1", author="mira", body="Why?"), comment("p2", author="bot", body="Null?"))
+    unanswered, withdrawn = decision_card(conn, None), decision_card(conn, None)
+    with transaction(conn):
+        withdraw_post(conn, LEAD, withdrawn, NOW)
+        done = add_post(conn, LEAD, "done", "Export fixed", "", [], [], 500)
+    for card, why in (
+        (unanswered, "no answer"),
+        (withdrawn, "withdrawn"),
+        (done, "not a decision"),
+        (999, "not a decision"),
+    ):
+        with pytest.raises(UsageError, match=why):
+            decide(conn, card, "p1")
+    with pytest.raises(UsageError, match="after the owner's answer"):
+        decide(conn, decision_card(conn, at=600), "p1")
+    with pytest.raises(UsageError, match="not a colleague's"):
+        decide(conn, decision_card(conn), "p1", "p2")
+    assert feed(conn)["p1"]["status"] == "undecided"
+
+
+def test_a_comment_with_its_own_draft_is_chosen_on_that_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    conn, _, item = drafted(tmp_path, monkeypatch, comment("p1", author="mira", body="Split this"))
+    with pytest.raises(UsageError, match=f"own draft before the owner, Q#{item}"):
+        decide(conn, decision_card(conn), "p1")
+    with transaction(conn):
+        conn.execute("UPDATE user_items SET answer = 'x', answered_at = ? WHERE id = ?", (NOW, item))
+    with pytest.raises(UsageError, match="draft reply to one comment"):
+        decide(conn, item, "p1")
+
+
+def test_only_the_assistant_records_a_decision_and_sees_the_card_and_each_comment(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess
+) -> None:
+    team = Team(bridge_env, spawn_process)
+    team.enroll()
+    pr = make_pr(ref="pr:acme/web#9", repo="acme/web", number=9, url="https://github.com/acme/web/pull/9")
+    link = "https://github.com/acme/web/pull/9#discussion_r5"
+    with bridge_env.connect() as conn, transaction(conn):
+        store_open_prs(conn, [pr], 1)
+        conn.execute(
+            """
+            INSERT INTO review_comments (ref, comment_id, created_at, body, url, author, verdict, told_at)
+            VALUES ('pr:acme/web#9', 'p5', ?, 'Why async?', ?, 'mira', 'colleague', ?)
+            """,
+            (now_ms() - 2000, link, now_ms() - 1000),
+        )
+    with bridge_env.connect() as conn:
+        card = decision_card(conn, at=now_ms(), relayed_by=Party("c9", "aide"))
+    refused = team.guild("comment", "decision", str(card), link, pid=team.a)
+    assert refused.returncode != 0 and "records the owner's decision" in refused.stderr
+    write_assistant(bridge_env, "old-b")
+    unknown = team.guild("comment", "decision", str(card), link, "p6", pid=team.b)
+    assert unknown.returncode != 0 and "p6" in unknown.stderr
+    done = team.guild("comment", "decision", str(card), link, pid=team.b)
+    assert done.returncode == 0, done.stderr
+    assert f"Q#{card} Send both replies?" in done.stdout and "relayed by aide: Send both" in done.stdout
+    assert "p5 on pr:acme/web#9: decided" in done.stdout
+    again = team.guild("comment", "decision", str(card), link, pid=team.b)
+    assert "p5 on pr:acme/web#9: left as it was: decided" in again.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_page_names_the_decision_and_shows_the_owners_answer(tmp_path: Path) -> None:
+    conn = told(tmp_path, comment("p1", author="mira", body="Why?"))
+    card = decision_card(conn)
+    decide(conn, card, "p1")
+    script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
+    assert script is not None
+    path = tmp_path / "guild.js"
+    path.write_text(
+        DOM
+        + script.group(1)
+        + f"""
+state.now = {NOW};
+const row = renderColleagueRow({json.dumps(feed(conn)["p1"])});
+const texts = (n) => [n.textContent || n.text || "", ...(n.children || []).flatMap(texts)].filter(Boolean);
+console.log(texts(row).join("|"));
+"""
+    )
+    done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
+    assert done.returncode == 0, done.stderr
+    assert f"Decided in Q#{card}|" in done.stdout and "Your answer|Send both" in done.stdout
+    assert "Waiting on" not in done.stdout

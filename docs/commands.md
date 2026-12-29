@@ -1143,17 +1143,19 @@ Anything not well formed is refused whole, with the item and the reason, and not
 your call on a colleague's comment on our PR; the page shows it
 
 ```text
-usage: guild comment [-h] {small,draft,list} ...
+usage: guild comment [-h] {small,draft,decision,list} ...
 
 positional arguments:
-  {small,draft,list}
-    small             a small one (typo, rename, factual question) you handled
-    draft             a substantive one: your draft reply and plan go to the owner, who chooses;
-                      bridge posts after
-    list              colleague comments still waiting on you or on the owner
+  {small,draft,decision,list}
+    small               a small one (typo, rename, factual question) you handled
+    draft               a substantive one: your draft reply and plan go to the owner, who chooses;
+                        bridge posts after
+    decision            settle comments with the owner's answer on one decision card (the
+                        assistant only)
+    list                colleague comments still waiting on you or on the owner
 
 options:
-  -h, --help          show this help message and exit
+  -h, --help            show this help message and exit
 ```
 
 ### guild comment small
@@ -1186,6 +1188,21 @@ options:
   --reply-file REPLY_FILE
                         the draft reply, as it would go on GitHub
   --plan PLAN           what you would do about it
+```
+
+### guild comment decision
+
+settle comments with the owner's answer on one decision card (the assistant only)
+
+```text
+usage: guild comment decision [-h] decision comment [comment ...]
+
+positional arguments:
+  decision    the card's number: 12 for Q#12
+  comment     a comment's link or id
+
+options:
+  -h, --help  show this help message and exit
 ```
 
 ### guild comment list

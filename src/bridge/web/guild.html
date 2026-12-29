@@ -3689,6 +3689,7 @@ const COLLEAGUE_CALLS = {
   "as-is": "Replied as drafted",
   edited: "Replied with your edit",
   himself: "You answer it yourself",
+  decided: "Decided",
   approved: "Approved",
 };
 const COLLEAGUE_REVIEWS = { APPROVED: "approved", CHANGES_REQUESTED: "requested changes", COMMENTED: "reviewed" };
@@ -3713,7 +3714,7 @@ function renderColleagueRow(entry) {
     else colleagueOpen.delete(key);
   };
   const summary = el("summary");
-  summary.append(el("span", "call" + (entry.status === "failed" ? " bad" : ""), COLLEAGUE_CALLS[entry.status] || entry.status));
+  summary.append(el("span", "call" + (entry.status === "failed" ? " bad" : ""), (COLLEAGUE_CALLS[entry.status] || entry.status) + (entry.decision_id ? " in Q#" + entry.decision_id : "")));
   if (entry.breaches.length) summary.append(el("span", "breaches", entry.breaches.join(", ")));
   summary.append(el("span", "who", entry.author));
   const what = el("span", "meta");
@@ -3728,6 +3729,7 @@ function renderColleagueRow(entry) {
   if (entry.quote) summary.append(el("span", "quote", entry.quote));
   row.append(summary);
   if (entry.status === "small" && entry.note) row.append(colleaguePart("What " + (entry.by || "the lead") + " did", entry.note));
+  if (entry.decision_answer) row.append(colleaguePart("Your answer", entry.decision_answer));
   if (entry.draft) row.append(colleaguePart("Draft reply", entry.draft));
   if (entry.status !== "small" && entry.note) row.append(colleaguePart("Plan", entry.note));
   if (entry.reply && ["as-is", "edited", "posting"].includes(entry.status)) row.append(colleaguePart("Sent", entry.reply));

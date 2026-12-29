@@ -27,6 +27,7 @@ from bridge.board import (
     MessageStateError,
     Party,
     add_ack,
+    convert_item_id_to_question_ref,
     resolve_handle,
     send_message,
 )
@@ -52,9 +53,13 @@ from bridge.codex import (
     write_worker_launcher,
 )
 from bridge.colleague_comments import (
+    SUBSTANTIVE,
+    UNDECIDED,
     list_open_calls,
+    load_answered_decision,
     map_arg_to_comment_key,
     map_entry_to_line,
+    record_decision,
     record_draft,
     record_small_call,
 )
@@ -441,6 +446,12 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p.add_argument("--reply-file", required=True, help="the draft reply, as it would go on GitHub")
     p.add_argument("--plan", required=True, help="what you would do about it")
     p.set_defaults(func=cmd_comment_draft)
+    p = comment_sub.add_parser(
+        "decision", help="settle comments with the owner's answer on one decision card (the assistant only)"
+    )
+    p.add_argument("decision", type=int, help="the card's number: 12 for Q#12")
+    p.add_argument("comments", nargs="+", metavar="comment", help="a comment's link or id")
+    p.set_defaults(func=cmd_comment_decision)
     p = comment_sub.add_parser("list", help="colleague comments still waiting on you or on the owner")
     p.add_argument("--all", action="store_true", help="every lead's, not only yours")
     p.set_defaults(func=cmd_comment_list)
@@ -1841,6 +1852,22 @@ def cmd_comment_draft(args: argparse.Namespace, conn: sqlite3.Connection, config
         f"{comment_id} on {ref}: draft #{item_id} waits for {config.owner_name} on the page. Reply and push for it are "
         f"held until {config.owner_name} chooses; the choice and the final text come back to you."
     )
+    return 0
+
+
+def cmd_comment_decision(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
+    me = current_party(conn)
+    if me.handle != config.assistant_handle:
+        raise UsageError(f"only {config.assistant_handle} records the owner's decision on colleague comments")
+    with transaction(conn):
+        card = load_answered_decision(conn, int(args.decision))
+        comments = [map_arg_to_comment_key(conn, str(comment)) for comment in args.comments]
+        results = record_decision(conn, card, comments, me, now_ms())
+    relayed = f", relayed by {card['answered_by']}" if card["answered_by"] else ""
+    print(f"{convert_item_id_to_question_ref(int(card['id']))} {card['text']}\n  answer{relayed}: {card['answer']}")
+    for ref, comment_id, status in results:
+        done = "decided" if status in (UNDECIDED, SUBSTANTIVE) else f"left as it was: {status}"
+        print(f"{comment_id} on {ref}: {done}")
     return 0
 
 

@@ -1127,6 +1127,10 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN doc_has_video INTEGER;
     ALTER TABLE review_prs ADD COLUMN doc_no_video_reason TEXT;
     """,
+    # The owner's decision that settled the comment without a draft of its own; one decision may settle many.
+    """
+    ALTER TABLE colleague_calls ADD COLUMN decision_id INTEGER;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

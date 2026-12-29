@@ -504,6 +504,7 @@ Full usage and flags: [docs/commands.md](docs/commands.md), or `<command> --help
 | **`guild` · Comments on PRs and issues** | |
 | [`guild comment small`](docs/commands.md#guild-comment-small) | a small one (typo, rename, factual question) you handled |
 | [`guild comment draft`](docs/commands.md#guild-comment-draft) | a substantive one: your draft reply and plan go to the owner, who chooses; bridge posts after |
+| [`guild comment decision`](docs/commands.md#guild-comment-decision) | settle comments with the owner's answer on one decision card (the assistant only) |
 | [`guild comment list`](docs/commands.md#guild-comment-list) | colleague comments still waiting on you or on the owner |
 | **`guild` · Your asks** | |
 | [`guild ask add`](docs/commands.md#guild-ask-add) | record an ask in the owner's own words |
