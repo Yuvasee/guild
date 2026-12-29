@@ -307,6 +307,33 @@ def fetch_pr_body(repo: str, number: int, timeout_s: float) -> str:
     return run_gh(["api", f"repos/{repo}/pulls/{number}", "--jq", '.body // ""'], timeout_s)
 
 
+def fetch_stack_merge(repo: str, number: int, deadline: float) -> tuple[str, list[int]]:
+    """(base branch, open PRs bottom up) of what `gh stack merge <number>` merges. As that command reads it, the number
+    is a stack's, else a PR's, whose stack is merged up to it."""
+
+    def read(path: str) -> Any:
+        if (left := deadline - time.monotonic()) <= 0:
+            raise GitHubError("out of time before reading GitHub")
+        return json.loads(run_gh(["api", f"repos/{repo}/{path}"], left))
+
+    try:
+        try:
+            stack, top = read(f"stacks/{number}"), None
+        except GitHubError as exc:
+            if "HTTP 404" not in str(exc):
+                raise
+            found = read(f"stacks?pull_request={number}")
+            if not found:
+                raise GitHubError(f"{number} is neither a stack nor a stacked PR") from exc
+            stack, top = found[0], number
+        prs = [(int(pr["number"]), pr["state"] != "closed") for pr in stack["pull_requests"]]
+        if top is not None:
+            prs = prs[: [n for n, _ in prs].index(top) + 1]
+        return str(stack["base"]["ref"]), [n for n, is_open in prs if is_open]
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise GitHubError(f"unexpected answer from GitHub: {type(exc).__name__}") from exc
+
+
 def fetch_sandbox_kept(repo: str, number: int, timeout_s: float) -> bool | None:
     """Whether the PR is open and its body asks to keep its sandbox; None when GitHub knows no such PR."""
     try:

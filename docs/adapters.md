@@ -87,7 +87,10 @@ What is GitHub-specific:
 - **Claims on PRs** (`claims.py`): `pr:owner/repo#N` and its head branch are one resource, resolved with
   `gh pr view` / `gh pr list`.
 - **The push and merge guard** (`guard.py`): reads `git push`, `gh pr merge`, `gh pr close` and `gh api …/merge`
-  commands, and asks GitHub whether a PR may merge.
+  commands, and asks GitHub whether a PR may merge. `gh stack merge <number>` (the gh-stack extension) is judged as a
+  merge of each open PR it takes, read from `repos/<owner>/<repo>/stacks`; a wait for a PR below in the same merge
+  is no reason to refuse. Refused too: a merge with no number, a stack that cannot be read, and one where some PRs are
+  in the review queue and another open one is not.
 - **The owner's review queue** (`review_github.py`, `reviews.py`, `review_worktree.py`), off unless `review_org`
   is set: a GraphQL search of the org's open PRs, REST reads of comments and review threads, and review worktrees
   cloned with `gh`'s token.

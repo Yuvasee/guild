@@ -72,7 +72,7 @@ _ROBOT = "\U0001f916"
 # bridge.guard.DEFAULT_TRIGGERS as globs: a script whose text matches one goes to the Mac's guard.
 _TRIGGER_GLOBS = (
     "*git*push*", "*gh*pr*merge*", "*gh*pr*close*", "*gh*pr*update-branch*", "*gh*api*merge*", "*gh*api*pulls*",
-    "*gh*api*issues*", "*gh*api*graphql*", "*gh*api*git/refs*",
+    "*gh*api*issues*", "*gh*api*graphql*", "*gh*api*git/refs*", "*gh*stack*merge*",
 )  # fmt: skip
 _ENV_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _SUBSTITUTION_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")

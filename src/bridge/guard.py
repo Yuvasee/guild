@@ -4,7 +4,7 @@ import os
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import dropwhile, pairwise
 from pathlib import Path, PurePosixPath
@@ -26,9 +26,11 @@ if TYPE_CHECKING:
 PUSH_TRIGGER = "git*push"
 DEFAULT_TRIGGERS = (
     PUSH_TRIGGER, "gh*pr*merge", "gh*pr*close", "gh*pr*update-branch", "gh*api*merge", "gh*api*pulls", "gh*api*issues",
-    "gh*api*graphql", "gh*api*git/refs",
+    "gh*api*graphql", "gh*api*git/refs", "gh*stack*merge",
 )  # fmt: skip
 PUSH, MERGE, CLOSE, COMMAND = "push", "merge", "close", "command"
+# Also the action of a target that names a whole stack, until map_stack_targets_to_pr_targets reads its PRs.
+STACK_MERGE = "gh stack merge"
 # A push or merge the guard would judge, written so it cannot: refused, to be written plainly.
 WRAPPED = "wrapped"
 _SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")", "\n", ";;", "|&"})
@@ -133,6 +135,7 @@ _GH_PR_INERT = frozenset(
      "edit", "review", "ready", "reopen", "lock", "unlock", "revert"}
 )  # fmt: skip
 _GH_REPO_INERT = frozenset({"view", "list", "clone", "fork", "create"})
+_GH_STACK_INERT = frozenset({"merge", "view"})
 _GH_MERGE_VALUE_OPTIONS = frozenset(
     {
         "-t",
@@ -148,6 +151,7 @@ _GH_MERGE_VALUE_OPTIONS = frozenset(
         "--comment",
     }
 )
+_GH_STACK_MERGE_VALUE_OPTIONS = frozenset({"--merge-method"})
 # gh pr ready takes none but -R; gh pr edit's that take a value.
 _GH_PR_EDIT_VALUE_OPTIONS = frozenset(
     {"-t", "--title", "-b", "--body", "-F", "--body-file", "-B", "--base", "-m", "--milestone", "--add-assignee",
@@ -168,6 +172,7 @@ MERGE_CHECK_BUDGET_S = 3.8
 MERGE_FACTS_TIMEOUT_S = 3.0
 MERGE_FACTS_MIN_S = 0.3
 BODY_READ_TIMEOUT_S = 1.5
+READ_AHEAD_THREADS = 20
 NO_MERGE = "gh pr merge (merges nothing)"
 """Beside a `gh pr merge` target that only shows help or turns auto-merge off."""
 _NO_MERGE_FLAGS = frozenset({"--disable-auto", "--help", "-h"})
@@ -186,6 +191,7 @@ CONFLICTS = "conflicts"
 CONFLICTS_UNKNOWN = "conflicts not known yet"
 BLOCKED_ON_GITHUB = "blocked on GitHub"
 WAITS_ON_PR = "waits on another PR"
+NOT_QUEUED = "not in the review queue"
 _CI_RED_STATES = ("FAILURE", "ERROR")
 _PUSH_FLAGS = frozenset(
     {"--porcelain", "--follow-tags", "--no-follow-tags", "--signed", "--no-signed", "--atomic", "--no-atomic",
@@ -277,13 +283,17 @@ class Target:
     action: str
     pushed: tuple[str, str] | None = field(default=None, compare=False)
     """A git push's checkout and the local revision it sends there."""
+    merged_before: tuple[str, ...] = field(default=(), compare=False)
+    """The PRs below it in its stack that the same command merges, as lowercase owner/repo#N."""
+    lands_on: str | None = field(default=None, compare=False)
+    """The branch a stack merge brings it to; its own base may be the PR below it."""
 
 
 @dataclass(frozen=True)
 class Unreadable:
     text: str
     kind: str
-    """PUSH, MERGE or CLOSE it may be, or COMMAND: on a worker host, a command the guard cannot read at all."""
+    """PUSH, MERGE, STACK_MERGE or CLOSE it may be, or COMMAND: on a worker host, a command the guard cannot read."""
     refused_on_mac: bool = False
     """Its text hides which PR it merges or closes: a way around the owner's merge rule, refused on the Mac too."""
 
@@ -399,7 +409,7 @@ def map_command_to_targets(
         if current_dir is None:
             kind = _classify(tokens)
             if kind is not None and (kind != COMMAND or strict):
-                note(kind, tokens)
+                note(kind, tokens, refused_on_mac=kind == STACK_MERGE)
         elif (switched := _read_switched_branch(tokens)) is not None:
             branch, branch_sure = switched
             if branch is not None:
@@ -428,6 +438,17 @@ def map_command_to_targets(
                     targets.extend(Target(t.key, NO_MERGE) for t in named)
                 if kind == CLOSE and any(a in ("-d", "--delete-branch") for a in tokens[3:]):
                     targets.extend(Target(t.key, "gh pr close --delete-branch") for t in named)
+            elif _classify(tokens) == STACK_MERGE:
+                # Without a number gh takes the stack its local state file has for the branch: unread, so refused.
+                named, unsure, rewritten = _gh_pr_targets(
+                    "merge", tokens[3:], env, current_dir, read_repo, branch_unknown=True, dir_hidden=dir_hidden,
+                    value_options=_GH_STACK_MERGE_VALUE_OPTIONS, value_shorts=frozenset(),
+                )  # fmt: skip
+                stacks = [Target(t.key, STACK_MERGE) for t in named if t.key.startswith("pr:")]
+                if not stacks or unsure or (strict and rewritten):
+                    note(STACK_MERGE, tokens, refused_on_mac=True)
+                else:
+                    targets.extend(stacks)
             elif tokens[0] == "gh" and tokens[1:2] == ["pr"] and tokens[2:3] in (["ready"], ["edit"]):
                 # Only a claim guards these: a PR it cannot name passes, and no merge rule applies.
                 named, _, _ = _gh_pr_targets(
@@ -458,10 +479,28 @@ def map_command_to_targets(
                 mentioned_as_data = True
             elif verdict == "unknown":
                 unknown_programs.append(tokens)
+    if not strict:
+        # A keyword may also hide a cd before the stack merge, which would then be looked up in another repo.
+        in_keywords = any(tokens and tokens[0] in SHELL_KEYWORDS for tokens, _ in segments)
+        if any(_runs_stack_merge(text) for text in ([command] if in_keywords else substitutions)):
+            note(WRAPPED, [command], refused_on_mac=True)
+            targets = [t for t in targets if t.action != STACK_MERGE]
     if strict and mentioned_as_data and unknown_programs:
         # The trigger's text sits in data (echo, a heredoc) that a program the guard does not know may run.
         note(COMMAND, unknown_programs[0])
     return targets
+
+
+def _runs_stack_merge(text: str, depth: int = 0) -> bool:
+    """Shell text runs a stack merge: plainly, after a keyword, in what it wraps or in a substitution."""
+    substitutions: list[str] = []
+    runs = [tokens for tokens, _ in segment_command(text, [], [], [], [], substitutions)]
+    while runs:
+        run = strip_prefixes(list(dropwhile(lambda word: word in SHELL_KEYWORDS, runs.pop())))
+        if run and _classify(run) == STACK_MERGE:
+            return True
+        runs += list_wrapped_runs(run) if run else []
+    return depth < _SHELL_TEXT_DEPTH and any(_runs_stack_merge(inner, depth + 1) for inner in substitutions)
 
 
 # Shell text inside shell text, deeper than this, is not read: strict mode stays on.
@@ -540,8 +579,8 @@ def _tokens_show_guarded_command(
 
 
 def _names_guarded_command(words: list[str]) -> bool:
-    """git followed by push; gh followed by pr and merge, close or update-branch, or by an api call that may merge,
-    close or write a branch; or git or gh followed by a subcommand the shell fills in. Code such as
+    """git followed by push; gh followed by pr and merge, close or update-branch, by stack merge, or by an api call
+    that may merge, close or write a branch; or git or gh followed by a subcommand the shell fills in. Code such as
     os.system('git push') counts: each word is also split at quotes, brackets and shell signs."""
     pieces: list[tuple[int, str]] = []
     for n, word in enumerate(words):
@@ -563,12 +602,15 @@ def _names_guarded_command(words: list[str]) -> bool:
             j += 2 if rest[j][1] in value_options else 1
         if j < len(rest) and _is_expanded(words[rest[j][0]]):
             return True
-        if name == "gh" and j < len(rest) and rest[j][1] == "pr":
+        if name == "gh" and j < len(rest) and rest[j][1] in ("pr", "stack"):
             k = j + 1
             while k < len(rest) and rest[k][1].startswith("-"):
                 k += 2 if rest[k][1] in value_options else 1
             # Prose such as "`gh pr list` order" ends the word in a backtick; a filled-in action starts with one.
             if k < len(rest) and words[rest[k][0]].lstrip("'\"").startswith(("$", "`")):
+                return True
+            action = [p for _, p in rest[k : k + 2]]
+            if rest[j][1] == "stack" and action[:1] == ["merge"] and action[1:] not in (["--help"], ["-h"]):
                 return True
         later = [p for _, p in rest]
         # git -c alias.p=push p runs a push.
@@ -656,6 +698,8 @@ def _gh_is_read(args: list[str]) -> bool:
         return len(args) < 2 or args[1] in _GH_PR_INERT
     if args[0] == "repo":
         return len(args) < 2 or args[1] in _GH_REPO_INERT
+    if args[0] == "stack":
+        return len(args) < 2 or args[1] in _GH_STACK_INERT
     return args[0] in _GH_INERT_GROUPS
 
 
@@ -786,10 +830,39 @@ def _classify(tokens: list[str]) -> str | None:
             return MERGE if tokens[2] == "merge" else CLOSE
         if tokens[1:2] == ["pr"] and tokens[2:3] == ["update-branch"]:
             return PUSH
+        if tokens[1:3] == ["stack", "merge"]:
+            return None if {"-h", "--help"}.intersection(tokens[3:]) else STACK_MERGE
         if tokens[1:2] == ["api"]:
             return _gh_api_targets(tokens[2:])[1]
         return None
     return PUSH if _is_branch_change(tokens) else None
+
+
+def map_stack_targets_to_pr_targets(targets: list[Target], deadline: float) -> tuple[list[Target], str | None]:
+    """Each stack merge as one `gh pr merge` per open PR it merges, bottom up, read from GitHub; or why a stack could
+    not be read, to refuse the command with."""
+    from bridge.review_github import GitHubError, fetch_stack_merge
+
+    mapped: list[Target] = []
+    for target in targets:
+        if target.action != STACK_MERGE:
+            mapped.append(target)
+            continue
+        repo, _, number = target.key.removeprefix("pr:").partition("#")
+        try:
+            base, numbers = fetch_stack_merge(repo, int(number), deadline)
+        except GitHubError as exc:
+            return [], (
+                f"bridge: which PRs `gh stack merge {number}` would merge in {repo} could not be read from GitHub "
+                f"({exc}), so none of them could be checked. Check that {number} is a stack or a stacked PR of that "
+                "repository, and retry once GitHub answers."
+            )
+        refs = [f"{repo}#{n}" for n in numbers]
+        mapped += [
+            Target(f"pr:{ref}", "gh pr merge", merged_before=tuple(refs[:below]), lands_on=base)
+            for below, ref in enumerate(refs)
+        ]
+    return mapped, None
 
 
 def add_merge_base_targets(conn: sqlite3.Connection, targets: list[Target]) -> list[Target]:
@@ -798,6 +871,9 @@ def add_merge_base_targets(conn: sqlite3.Connection, targets: list[Target]) -> l
     for target in targets:
         if target.action != "gh pr merge":
             continue
+        if target.lands_on is not None:
+            repo = target.key.removeprefix("pr:").split("#")[0]
+            extra.append(Target(f"branch:{repo}:{target.lands_on}", "gh pr merge (base branch)"))
         if target.key.startswith("pr:"):
             row = conn.execute("SELECT data FROM enrichment WHERE lower(ref) = ?", (target.key.lower(),)).fetchone()
             rows = [row] if row else []
@@ -1389,13 +1465,23 @@ def map_logins_to_colleague_block(threads: Sequence[str], comments: Sequence[str
     return f"{', '.join(parts)} ({', '.join(sorted(set([*threads, *comments])))})" if parts else None
 
 
+# Not a cycle's wait, which no order of merging ends.
+_WAIT_FOR_PR_RE = re.compile(
+    r"(?:stacked on|waits for|its body now says it merges after) ([^\s,]++)(?! to merge, which merges after this one)"
+)
+
+
 def map_row_to_dependency_blockers(
-    row: sqlite3.Row, with_siblings: bool = True, live: Mapping[str, str] | None = None
+    row: sqlite3.Row,
+    with_siblings: bool = True,
+    live: Mapping[str, str] | None = None,
+    merged_before: Collection[str] = (),
 ) -> list[str]:
     """Its waits on PRs outside its siblings, then, with_siblings, on the siblings it merges after. `live`: by ref, a
     body just read from GitHub. Its preconditions replace the queue's; a wait on a PR that quotes the queue's body
     holds while this body names that PR in any words, quoting it as it says it now; a PR it now says it merges after
-    that the queue did not read is a wait until the next poll."""
+    that the queue did not read is a wait until the next poll. A wait for a PR in `merged_before` is over: the same
+    command merges that one first."""
     from bridge.review_deps import (
         PRECONDITION_PREFIX,
         find_sentence_naming,
@@ -1434,7 +1520,11 @@ def map_row_to_dependency_blockers(
         ]
         outside = [*map_markdown_to_preconditions(body, repo, number), *map_waits_to_live(outside), *unread]
         order = map_waits_to_live(order)
-    return [*outside, *order] if with_siblings else outside
+    return [
+        wait
+        for wait in ([*outside, *order] if with_siblings else outside)
+        if not ((found := _WAIT_FOR_PR_RE.match(wait)) and found[1].lower() in merged_before)
+    ]
 
 
 def load_open_siblings(conn: sqlite3.Connection, row: sqlite3.Row) -> list[sqlite3.Row]:
@@ -1488,14 +1578,17 @@ def find_dependency_wait(
     why_not: Callable[[sqlite3.Row], str | None] | None = None,
     siblings: Sequence[sqlite3.Row] | None = None,
     live: Mapping[str, str] | None = None,
+    merged_before: Collection[str] = (),
 ) -> str | None:
     """The one dependency rule every merge path reads (the queue's Ready group and its lead's guard, the Merge button,
     the auto-merger): a PR its body names that must merge first and has not, or a sibling (a PR a body says it goes
     with) not ready by `why_not`, the caller's own rule; by default the lead's merge rule. Siblings are judged on the
     queue's last read, so a sibling that just turned ready lets the others through only after the next poll."""
-    if blockers := map_row_to_dependency_blockers(row, live=live):
+    if blockers := map_row_to_dependency_blockers(row, live=live, merged_before=merged_before):
         return blockers[0]
     found = load_open_siblings(conn, row) if siblings is None else siblings
+    # Judged as a PR of the same command, with its own waits on the stack excused.
+    found = [s for s in found if str(s["ref"]).removeprefix("pr:").lower() not in merged_before]
     return map_siblings_to_wait(row, found, why_not or (lambda sibling: find_lead_wait_alone(config, sibling, live)))
 
 
@@ -1538,22 +1631,34 @@ def find_merge_blocks(
     targets: list[Target],
     now: int,
     waived: list[str] | None = None,
+    deadline: float | None = None,
 ) -> list[MergeRefusal]:
     """Merges the owner's rule forbids. A PR the queue's fresh cache finds ready passes on that; any other is read
     from GitHub once before it is refused, and a PR whose state cannot be read is refused. A merge not mapped to a
     queued PR passes: this guard only knows the owner's PRs. A backport (base in `backport_bases`) whose diff equals
     the merged default-branch PRs it names needs no approval; `waived` gets a line for each one that passes so."""
     from bridge.backport import check_backport, find_queued_backport_order_block, is_backport_base
-    from bridge.review_github import GitHubError, fetch_merge_facts
+    from bridge.review_github import GitHubError, fetch_merge_facts, fetch_pr_body
 
-    deadline = time.monotonic() + MERGE_CHECK_BUDGET_S
+    deadline = deadline or time.monotonic() + MERGE_CHECK_BUDGET_S
     rows = load_merged_rows(conn, targets)
     if not rows:
         return []
     poll = conn.execute("SELECT ok_at FROM review_poll WHERE id = 1").fetchone()
     fresh = poll is not None and poll["ok_at"] is not None and now - int(poll["ok_at"]) <= GITHUB_STALE_S * 1000
-    refusals: list[MergeRefusal] = []
-    read_body = make_body_reader(deadline)
+    refusals = _find_unqueued_stack_prs(targets, rows)
+    in_stack = {t.key: t for t in targets if t.lands_on is not None}
+    # Beside a plain merge, which may name one of the stack's PRs and runs alone, no wait is excused.
+    merging_nothing = {t.key for t in targets if t.action == NO_MERGE}
+    has_plain_merge = any(
+        t.action == "gh pr merge" and t.lands_on is None and t.key not in merging_nothing for t in targets
+    )
+    read_body = make_pr_reader(deadline, fetch_pr_body, BODY_READ_TIMEOUT_S)
+    read_facts = make_pr_reader(
+        deadline, lambda repo, number, left: fetch_merge_facts(config, repo, number, left), MERGE_FACTS_TIMEOUT_S
+    )
+    if len(rows) > 1:
+        _read_ahead(config, [*rows.values()], fresh, read_body, read_facts)
     for ref, row in rows.items():
         if row["handed_over_at"] is not None:
             refusals.append(MergeRefusal(ref, (HANDED_OVER,), None, held_why=row["handed_over_to"]))
@@ -1562,19 +1667,17 @@ def find_merge_blocks(
         if row["held_at"] is not None:
             refusals.append(MergeRefusal(ref, (HELD,), row["merge_block"], held_why=row["held_why"]))
             continue
-        facts = map_row_to_merge_facts(
-            config, row, row["merge_block"], find_live_dependency_wait(conn, config, row, read_body)
-        )
+        stacked = in_stack.get(ref.lower())
+        merged_before = stacked.merged_before if stacked and not has_plain_merge else ()
+        wait = find_live_dependency_wait(conn, config, row, read_body, merged_before)
+        facts = map_row_to_merge_facts(config, row, row["merge_block"], wait)
         # A fresh cache may still be one poll behind a CI rerun or an approval, so a refusal is confirmed live first.
         cached_waits = list_merge_waits(facts) if fresh else ()
         head_oid: str | None = row["head_oid"]
         if not fresh or cached_waits:
             try:
-                left = deadline - time.monotonic()
-                if left < MERGE_FACTS_MIN_S:
-                    raise GitHubError("out of time before reading GitHub")
-                draft, approved, checks, merge_state, his, head_oid, threads, comments = fetch_merge_facts(
-                    config, str(row["repo"]), int(row["number"]), min(left, MERGE_FACTS_TIMEOUT_S)
+                draft, approved, checks, merge_state, his, head_oid, threads, comments = read_facts(
+                    str(row["repo"]), int(row["number"])
                 )
             except GitHubError as exc:
                 # A fresh cache's own reasons stand when GitHub can't confirm them.
@@ -1612,9 +1715,10 @@ def find_merge_blocks(
         if restricted := find_live_restricted_block(conn, config, row, read_body):
             waits = (*waits, restricted)
         is_backport = is_backport_base(config.backport_bases, str(row["base"]))
-        if config.backports_after_main and is_backport:
+        lands_on = stacked.lands_on if stacked else None
+        if config.backports_after_main and (is_backport or is_backport_base(config.backport_bases, lands_on or "")):
             repo, number = str(row["repo"]), int(row["number"])
-            if early := find_queued_backport_order_block(conn, config, repo, number, deadline):
+            if early := find_queued_backport_order_block(conn, config, repo, number, deadline, lands_on):
                 waits = (*waits, early)
         backport: str | None = None
         # A backport whose diff equals merged PRs carries their approval, never the owner's word on merging it.
@@ -1641,27 +1745,73 @@ def find_merge_blocks(
     return refusals
 
 
-def make_body_reader(deadline: float) -> Callable[[str, int], str]:
-    """Reads a PR's body from GitHub once per merge check, its failure too: the dependency and restricted-path checks
-    would otherwise read it twice, and a second read that fails would refuse what the first one allowed."""
-    from bridge.review_github import GitHubError, fetch_pr_body
+def _find_unqueued_stack_prs(targets: list[Target], rows: Mapping[str, sqlite3.Row]) -> list[MergeRefusal]:
+    """The PRs a stack merge takes along unnamed that no check here knows, when others of that stack are queued. A
+    stack with none queued passes, as a single merge outside the queue does."""
+    queued = {ref.lower() for ref in rows}
+    stacks: dict[str, list[str]] = {}
+    for target in targets:
+        if target.lands_on is not None:
+            bottom = f"pr:{target.merged_before[0]}" if target.merged_before else target.key
+            stacks.setdefault(bottom, []).append(target.key)
+    return [
+        MergeRefusal(key, (NOT_QUEUED,), None)
+        for keys in stacks.values()
+        if queued.intersection(keys)
+        for key in keys
+        if key not in queued
+    ]
 
-    read: dict[tuple[str, int], str | GitHubError] = {}
 
-    def read_body(repo: str, number: int) -> str:
+def _read_ahead(
+    config: Config,
+    rows: list[sqlite3.Row],
+    fresh: bool,
+    read_body: Callable[[str, int], object],
+    read_facts: Callable[[str, int], object],
+) -> None:
+    """Reads together what the checks of several PRs will ask GitHub: one after another, a stack's do not fit the
+    budget. The readers keep each answer or failure for the checks."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from bridge.restricted import list_touched, map_row_to_files
+    from bridge.review_deps import PRECONDITION_PREFIX
+
+    with ThreadPoolExecutor(READ_AHEAD_THREADS) as pool:
+        for row in rows:
+            if row["handed_over_at"] is not None or row["held_at"] is not None:
+                continue
+            pr = str(row["repo"]), int(row["number"])
+            if not fresh or list_merge_waits(map_row_to_merge_facts(config, row, row["merge_block"])):
+                pool.submit(read_facts, *pr)
+            quoted = any(PRECONDITION_PREFIX in wait for wait in map_row_to_dependency_blockers(row))
+            if quoted or list_touched(config, map_row_to_files(row)):
+                pool.submit(read_body, *pr)
+
+
+def make_pr_reader[T](
+    deadline: float, fetch: Callable[[str, int, float], T], timeout_s: float
+) -> Callable[[str, int], T]:
+    """Reads a PR from GitHub once per merge check, its failure too: the dependency and restricted-path checks would
+    otherwise read its body twice, and a second read that fails would refuse what the first one allowed."""
+    from bridge.review_github import GitHubError
+
+    read: dict[tuple[str, int], T | GitHubError] = {}
+
+    def read_pr(repo: str, number: int) -> T:
         if (repo, number) not in read:
             try:
                 left = deadline - time.monotonic()
                 if left < MERGE_FACTS_MIN_S:
                     raise GitHubError("out of time before reading GitHub")
-                read[repo, number] = fetch_pr_body(repo, number, min(left, BODY_READ_TIMEOUT_S))
+                read[repo, number] = fetch(repo, number, min(left, timeout_s))
             except GitHubError as exc:
                 read[repo, number] = exc
         if isinstance(found := read[repo, number], GitHubError):
             raise found
         return found
 
-    return read_body
+    return read_pr
 
 
 def find_live_restricted_block(
@@ -1686,7 +1836,11 @@ def find_live_restricted_block(
 
 
 def find_live_dependency_wait(
-    conn: sqlite3.Connection, config: Config, row: sqlite3.Row, read_body: Callable[[str, int], str]
+    conn: sqlite3.Connection,
+    config: Config,
+    row: sqlite3.Row,
+    read_body: Callable[[str, int], str],
+    merged_before: Collection[str] = (),
 ) -> str | None:
     """find_dependency_wait, but a wait on a sentence of a PR's body, its own or a sibling's, holds only if the body
     read from GitHub now still says it: the queue's copy has lagged an edit by minutes. A body that cannot be read
@@ -1694,15 +1848,17 @@ def find_live_dependency_wait(
     from bridge.review_deps import PRECONDITION_PREFIX
     from bridge.review_github import GitHubError
 
-    wait = find_dependency_wait(conn, config, row)
-    if wait is None or PRECONDITION_PREFIX not in wait:
+    wait = find_dependency_wait(conn, config, row, merged_before=merged_before)
+    # A quoted wait that `merged_before` ends may be out of date too: the body may now name another PR.
+    excused = merged_before and any(PRECONDITION_PREFIX in w for w in map_row_to_dependency_blockers(row))
+    if not excused and (wait is None or PRECONDITION_PREFIX not in wait):
         return wait
     siblings = load_open_siblings(conn, row)
     live: dict[str, str] = {}
     unread: list[str] = []
     for pr in (row, *siblings):
         # Its own waits come before any sibling's, so a sibling's body is read only when its own leave none.
-        if pr is not row and map_row_to_dependency_blockers(row, live=live):
+        if pr is not row and map_row_to_dependency_blockers(row, live=live, merged_before=merged_before):
             break
         if not any(PRECONDITION_PREFIX in b for b in map_row_to_dependency_blockers(pr, with_siblings=pr is row)):
             continue
@@ -1711,9 +1867,11 @@ def find_live_dependency_wait(
             live[str(pr["ref"])] = read_body(repo, number)
         except GitHubError as exc:
             unread.append(f"{repo}#{number} ({exc})")
-    wait = find_dependency_wait(conn, config, row, siblings=siblings, live=live)
+    wait = find_dependency_wait(conn, config, row, siblings=siblings, live=live, merged_before=merged_before)
     if wait is not None and PRECONDITION_PREFIX in wait and unread:
         return f"{wait}; the body text is as of the queue's last poll: reading {', '.join(unread)} live failed"
+    if wait is None and excused and str(row["ref"]) not in live:
+        return f"whether its body now names another PR it waits for is unknown: reading {', '.join(unread)} live failed"
     return wait
 
 
@@ -1776,23 +1934,28 @@ def map_merge_blocks_to_lines(refusals: list[MergeRefusal], owner: str, owner_at
         f"{owner}'s is open, and every colleague's thread is resolved or answered and their comments answered (an "
         f"approval's text aside); settle {owner}'s comments first (fix or answer, and {owner} resolves the threads)."
     )
-    lines: list[str] = []
+    prs_by_reason: dict[tuple[bool, str], list[str]] = {}
     for refusal in refusals:
-        pr = refusal.ref.removeprefix("pr:")
         if refusal.error:
-            lines.append(
-                f"bridge: {pr} cannot be checked for merging: GitHub could not be read ({refusal.error}), and the "
-                f"review queue's copy is older than {GITHUB_STALE_S // 60} minutes. Retry once GitHub answers. {rule}"
+            reason = (
+                f"cannot be checked for merging: GitHub could not be read ({refusal.error}), and the review queue's "
+                f"copy is older than {GITHUB_STALE_S // 60} minutes. Retry once GitHub answers."
             )
-            continue
-        reasons = [map_wait_to_reason(wait, refusal, owner) for wait in refusal.waits]
-        waived = (
-            f" It needs no approval: {refusal.backport}."
-            if refusal.backport and NOT_APPROVED not in refusal.waits
-            else ""
-        )
-        lines.append(f"bridge: {pr} is not mergeable yet: {'; '.join(reasons)}.{waived} {rule}")
-    return lines
+        else:
+            reasons = [map_wait_to_reason(wait, refusal, owner) for wait in refusal.waits]
+            waived = (
+                f" It needs no approval: {refusal.backport}."
+                if refusal.backport and NOT_APPROVED not in refusal.waits
+                else ""
+            )
+            reason = f"not mergeable yet: {'; '.join(reasons)}.{waived}"
+        prs_by_reason.setdefault((refusal.error is not None, reason), []).append(refusal.ref.removeprefix("pr:"))
+    lines = [
+        f"bridge: {', '.join(prs)} {'' if is_unread else 'are ' if len(prs) > 1 else 'is '}{reason}"
+        for (is_unread, reason), prs in prs_by_reason.items()
+    ]
+    # Said once: a stack may be refused for twenty PRs.
+    return [f"{lines[0]} {rule}"] if len(lines) == 1 else [*lines, *([rule] if lines else [])]
 
 
 def map_wait_to_reason(wait: str, refusal: MergeRefusal, owner: str) -> str:
@@ -1821,6 +1984,11 @@ def map_wait_to_reason(wait: str, refusal: MergeRefusal, owner: str) -> str:
         return f"{refusal.ci_blocked_by} (not a code failure; rerun the failed jobs once GitHub runs them again)"
     if wait == CONFLICTS_UNKNOWN:
         return "GitHub has not yet computed whether it conflicts with its base (merge state UNKNOWN); retry in a minute"
+    if wait == NOT_QUEUED:
+        return (
+            f"not in {owner}'s review queue, so the stack merge would take it along unchecked (a new PR of ours is "
+            "there after the next poll; a colleague's has to land on its own first)"
+        )
     if wait == HANDED_OVER:
         return f"handed over to {refusal.held_why}, who merges it; undo: guild review take-back"
     if wait == HELD:

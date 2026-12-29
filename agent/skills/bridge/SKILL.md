@@ -142,7 +142,8 @@ start. `guild leads` lists them; `guild lead domains <lead>
 - On GitHub each comment and issue description to colleagues starts with '🤖 Claude:', a PR description does not; on
   Linear only replies do; titles and Slack never. None names a lead, the assistant, worker, lead, Guild or bridge.
 - Merge your PR only after bridge tells you it is ready (the owner's Publish or Merge, approved, CI green, no open
-  owner thread); bridge refuses `gh pr merge` otherwise. Deploys need the owner.
+  owner thread); bridge refuses `gh pr merge` otherwise, and `gh stack merge <number>` when any PR it takes is not
+  ready (name the number, from a checkout of the repo). Deploys need the owner.
 
 ## The owner's asks: `guild ask`
 

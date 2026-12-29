@@ -100,10 +100,12 @@ from bridge.gitinfo import GitInfo, read_git_info, read_repo_facts
 from bridge.guard import (
     CLOSE,
     MERGE,
+    MERGE_CHECK_BUDGET_S,
     PUSH,
     REPO_ENV_RE,
     SHELL_KEYWORDS,
     SSH_VALUE_OPTIONS,
+    STACK_MERGE,
     WRAPPED,
     HostRepoReader,
     RepoReader,
@@ -119,6 +121,7 @@ from bridge.guard import (
     map_command_to_targets,
     map_held_writes_to_lines,
     map_merge_blocks_to_lines,
+    map_stack_targets_to_pr_targets,
     parse_gh_api_args,
     read_short_cluster,
     script_runs_push,
@@ -2361,6 +2364,8 @@ def _check_pre_tool_use(
 
     host_checkout is set for a host worker: git facts come from its report, and a merge it names no PR for is refused.
     """
+    # From the start: the checks before the merge's may read GitHub too, and a hook past its limit lets it through.
+    merge_deadline = time.monotonic() + MERGE_CHECK_BUDGET_S
     if is_artifact_publish(payload) and is_team_conversation(
         conn, config, str(payload.get("session_id") or ""), (env or {}).get("AGTERM_PANE_ID")
     ):
@@ -2466,12 +2471,15 @@ def _check_pre_tool_use(
                 else find_host_workflow_lint_errors(targets, host_checkout.checkouts)
             ):
                 return _deny(map_workflow_lint_errors_to_denial(lint_errors))
+    targets, unread_stack = map_stack_targets_to_pr_targets(targets, merge_deadline)
+    if unread_stack:
+        return _deny(unread_stack)
     all_targets = add_merge_base_targets(conn, targets)
     conflicts = find_conflicts(conn, all_targets, _str(payload, "session_id"))
     held = find_held_writes(conn, all_targets)
     waived: list[str] = []
     now = time.time_ns() // 1_000_000
-    blocks = find_merge_blocks(conn, config, targets, now, waived)
+    blocks = find_merge_blocks(conn, config, targets, now, waived, merge_deadline)
     # The Mac sees a host only through the facts of the checkouts its gbridge reported: a push or merge it cannot
     # read could be to any branch or PR. On the Mac only a merge or close whose text hides its PR is refused, and a
     # push or merge written so the guard cannot read it (bash -c or -s, eval, xargs, sudo, find -exec, a url, -c).
@@ -2531,6 +2539,12 @@ def map_unreadable_to_line(unreadable: Unreadable, readable: tuple[str, ...] | N
         return (
             f"bridge: this merge names no PR the guard can identify ({text}).{where} Name the PR plainly, with no "
             "variable or repo-picking environment: `gh pr merge <number> -R <owner>/<repo>` or its URL."
+        )
+    if unreadable.kind == STACK_MERGE:
+        return (
+            f"bridge: this stack merge names no stack the guard can identify ({text}).{where} Give the number of the "
+            "stack, or of its last PR to merge, with no variable, from a checkout of its repository (it takes no -R): "
+            "`cd <checkout> && gh stack merge <number> --squash --yes`."
         )
     if unreadable.kind == CLOSE:
         return (
