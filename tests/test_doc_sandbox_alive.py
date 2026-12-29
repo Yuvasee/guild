@@ -41,7 +41,7 @@ def test_a_cited_sandbox_that_does_not_answer_is_refused_by_address(
         ' and <a href="https://pr-8.sandbox.example.test/">three</a>',
     )
     with pytest.raises(DocError, match=r"pr-7\.sandbox\.example\.test/\. Remove the claim, or bring the sandbox back"):
-        cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc)), setup_pr(tmp_path), CONFIG)
+        cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc), no_video=None), setup_pr(tmp_path), CONFIG)
     assert sorted(probed) == ["https://pr-7.sandbox.example.test/", "https://pr-8.sandbox.example.test/"]
 
 
@@ -62,7 +62,7 @@ def test_probing_stops_after_three_dead_and_says_how_many_were_checked(
     links = "".join(f'<a href="https://pr-{n}.sandbox.example.test/">{n}</a>' for n in range(1, 6))
     doc = write_doc(tmp_path, links)
     with pytest.raises(DocError, match=r"^pr:Org/app#7: .*\(checked 3 of 5 cited sandboxes\)\. Remove the claim"):
-        cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc)), setup_pr(tmp_path), CONFIG)
+        cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc), no_video=None), setup_pr(tmp_path), CONFIG)
     assert len(probed) == 3
 
 
@@ -82,7 +82,8 @@ def test_a_doc_whose_cited_sandbox_answers_is_registered(
     probe_stub(monkeypatch, {"https://pr-7.sandbox.example.test/"})
     doc = tmp_path / "doc.html"
     doc.write_bytes(make_doc_with_extra('<p><a href="https://pr-7.sandbox.example.test/x">sandbox</a></p>'))
-    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc)), setup_pr(tmp_path), CONFIG) == 0
+    args = argparse.Namespace(pr="Org/app#7", file=str(doc), no_video=None)
+    assert cmd_review_doc(args, setup_pr(tmp_path), CONFIG) == 0
     assert "document registered" in capsys.readouterr().out
 
 
@@ -95,5 +96,5 @@ def test_registering_a_large_pr_doc_that_names_no_review_warns_it_stays_out_of_t
     doc = tmp_path / "doc.html"
     doc.write_bytes(make_doc_with_extra(""))
     config = replace(CONFIG, required_reviews=("Codex", "Gemini"))
-    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc)), conn, config) == 0
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(doc), no_video=None), conn, config) == 0
     assert "stays out of" in (err := capsys.readouterr().err) and "Gemini review missing" in err

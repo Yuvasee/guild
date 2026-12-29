@@ -192,7 +192,7 @@ from bridge.review_post import (
     record_unhold,
     reopen_unsent_post,
 )
-from bridge.review_queue import map_db_to_reviews, map_row_to_reviews_gap
+from bridge.review_queue import map_db_to_reviews, map_row_to_reviews_gap, map_row_to_video_gap
 from bridge.review_waiting import record_waiting_line
 from bridge.review_worktree import DocError, refuse_stale_doc_head, register_doc, warn_lost_fixes
 from bridge.sandbox_card import find_dead_sandbox_claims
@@ -456,6 +456,11 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     p = review_sub.add_parser("doc", help="register a large PR's HTML document; the page serves this copy")
     p.add_argument("pr")
     p.add_argument("file")
+    p.add_argument(
+        "--no-video",
+        metavar="REASON",
+        help="why this doc has no video, shown to the owner; kept until a doc with a video is registered",
+    )
     p.set_defaults(func=cmd_review_doc)
     p = review_sub.add_parser("published", help="record a Slack post made by hand, so it is never posted again")
     p.add_argument("pr")
@@ -1883,7 +1888,7 @@ def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: C
             "Remove the claim, or bring the sandbox back"
         )
     with transaction(conn):
-        page, unchecked = register_doc(conn, config, ref, source, now_ms())
+        page, unchecked = register_doc(conn, config, ref, source, now_ms(), args.no_video)
     print(f"{ref}: document registered")
     for warning in [*unchecked, *warn_lost_fixes(conn, ref, page), *screen_doc_for_warnings(page, config)]:
         print(f"warning: {warning}", file=sys.stderr)
@@ -1895,6 +1900,12 @@ def cmd_review_doc(args: argparse.Namespace, conn: sqlite3.Connection, config: C
         print(
             f"warning: {ref} stays out of {config.owner_name}'s queue: {gap}; name each review that ran in the "
             "Checks list and register again",
+            file=sys.stderr,
+        )
+    if row is not None and (gap := map_row_to_video_gap(row, config)):
+        print(
+            f"warning: {ref} stays out of {config.owner_name}'s queue: {gap}; register again with the video in the "
+            "page, or with --no-video '<reason>'",
             file=sys.stderr,
         )
     rendered, skipped = check_review_doc(page)

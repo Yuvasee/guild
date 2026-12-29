@@ -76,6 +76,7 @@ GITHUB_EVERY_S = 90
 COMMENT_MAX_CHARS = 300
 WAITING_LONG_DAYS = 7
 MS_PER_DAY = 86_400_000
+VIDEO_GAP = "its doc has no video yet: the skill's section PR doc video"
 USAGE_GAP = "description lacks How this will be used"
 WAITING_FOR_OWNER = "waiting for you"
 FIXED = "fixed"
@@ -267,6 +268,14 @@ def map_db_to_reviews(conn: sqlite3.Connection, config: Config, now: int) -> dic
             f"A PR of {REVIEW_LARGE_LOC} lines or more is ready for you once its doc has a Checks list"
             f"{convert_reviews_to_naming(config.required_reviews)}; until then it gets no number. Under that, the PR "
             "body lists them.",
+            *(
+                [
+                    "A PR whose doc has no video is in progress until the doc has one, or its lead registers it with "
+                    "a reason for none, shown on its row. Docs first registered before the setting's time are exempt."
+                ]
+                if config.review_doc_video_since is not None
+                else []
+            ),
             "A PR whose title or description says it only enables something (off by default, an opt-in flag, behind a "
             "flag, step N of M, …) is ready for you once its description has a section headed How this will be used; "
             "its owner is told once. A line 'Not an enabling PR: <reason>' turns the check off; drafts are not "
@@ -347,6 +356,17 @@ def map_row_to_reviews_gap(row: sqlite3.Row, config: Config) -> str | None:
     return f"{' / '.join(missing)} review missing" if missing else None
 
 
+def map_row_to_video_gap(row: sqlite3.Row, config: Config) -> str | None:
+    """Why a PR whose doc has no video is not ready for the owner. A doc first registered before the config's time is
+    exempt for good, also when registered again, so the setting takes nothing off their list; a draft hears it too."""
+    since = config.review_doc_video_since
+    if since is None or not row["doc_file"] or row["doc_first_at"] is None or int(row["doc_first_at"]) < since:
+        return None
+    if row["doc_has_video"] != 0 or row["doc_no_video_reason"]:
+        return None
+    return VIDEO_GAP if map_row_to_group(row, config)[0] in (WAITING_FOR_YOU, DRAFTS) else None
+
+
 def map_row_to_usage_gap(row: sqlite3.Row) -> str | None:
     """Why a PR that says it only enables something is not ready for the owner; a draft is not checked yet."""
     return None if row["draft"] or not row["usage_missing"] else USAGE_GAP
@@ -399,6 +419,8 @@ def map_gate_to_hold(config: Config, gate: str) -> str:
         return f"{bot} must-fix open"
     if gate in ("no doc yet", "doc lists no reviews"):
         return "review doc incomplete"
+    if gate == VIDEO_GAP:
+        return "doc has no video"
     if gate == USAGE_GAP:
         return "How-used section missing"
     if gate.startswith("no Related line"):
@@ -571,6 +593,7 @@ def map_row_to_review(
             g
             for g in (
                 map_row_to_reviews_gap(row, config),
+                map_row_to_video_gap(row, config),
                 map_row_to_usage_gap(row),
                 map_row_to_related_gap(row, overlaps or {}),
             )
@@ -707,6 +730,7 @@ def map_row_to_review(
         and (row["post_state"] == "interrupted" or (row["post_state"] == "dry-run" and not config.review_post_dry_run)),
         "has_doc": bool(row["doc_file"]),
         "doc_url": f"/reviews/{row['repo']}/{row['number']}/doc" if row["doc_file"] and group != BACKPORTS else None,
+        "doc_no_video": row["doc_no_video_reason"] if config.review_doc_video_since is not None else None,
         "doc_stale": bool(row["doc_file"]) and not doc_current,
         "doc_at": doc_at[:DOC_SHA_CHARS] if row["doc_file"] else None,
         "pr_at": str(row["head_oid"])[:DOC_SHA_CHARS],

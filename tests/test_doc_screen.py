@@ -123,7 +123,7 @@ def test_registration_goes_through_when_the_screen_fails_and_prints_the_warnings
     conn = setup_pr(tmp_path)
     source = tmp_path / "doc.html"
     source.write_bytes(DOC)
-    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, CONFIG) == 0
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source), no_video=None), conn, CONFIG) == 0
     assert read_registered_doc(conn, "Org/app", 7) == DOC and calls
     out, err = capsys.readouterr()
     assert "document registered" in out
@@ -147,12 +147,12 @@ def test_a_pr_with_a_sandbox_gets_a_warning_for_a_doc_without_how_to_test_never_
     source = tmp_path / "doc.html"
     source.write_bytes(DOC)
     sandbox = replace(CONFIG, sandbox_repos=("org/APP",))
-    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, sandbox) == 0
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source), no_video=None), conn, sandbox) == 0
     assert "warning: the PR has a sandbox but the doc has no 'How to test' section" in capsys.readouterr().err
     source.write_bytes(DOC.replace(b"</body>", b"<h2>How to test</h2><ol><li>Click.</li></ol></body>"))
-    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, sandbox) == 0
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source), no_video=None), conn, sandbox) == 0
     assert "How to test" not in capsys.readouterr().err
-    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, CONFIG) == 0
+    assert cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source), no_video=None), conn, CONFIG) == 0
 
 
 def test_the_standalone_check_finds_a_how_to_test_h2_or_h3_only_when_the_pr_has_a_sandbox() -> None:

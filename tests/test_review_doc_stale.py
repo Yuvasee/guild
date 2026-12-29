@@ -307,7 +307,7 @@ def test_a_doc_whose_pr_head_is_behind_the_code_is_refused_and_one_behind_only_d
     def register_by_command(commit: str) -> int:
         source = tmp_path / "doc.html"
         source.write_text(f'<html><head><meta name="pr-head" content="{commit}"></head><body>{TOP}</body>')
-        return cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source)), conn, REVIEWS_CONFIG)
+        return cmd_review_doc(argparse.Namespace(pr="Org/app#7", file=str(source), no_video=None), conn, REVIEWS_CONFIG)
 
     monkeypatch.setattr("bridge.review_worktree.fetch_doc_diff", compare_with_github)
     with pytest.raises(DocError) as refused:

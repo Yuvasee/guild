@@ -1122,6 +1122,11 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE review_prs ADD COLUMN handed_over_to TEXT;
     ALTER TABLE review_prs ADD COLUMN handed_over_decision INTEGER;
     """,
+    # Whether the registered doc plays a video, and why it has none; both NULL on a doc registered before this.
+    """
+    ALTER TABLE review_prs ADD COLUMN doc_has_video INTEGER;
+    ALTER TABLE review_prs ADD COLUMN doc_no_video_reason TEXT;
+    """,
 )
 
 HOOK_BUSY_TIMEOUT_MS = 200

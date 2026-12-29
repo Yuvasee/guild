@@ -52,6 +52,7 @@ from bridge.review_queue import (
     map_row_to_related_gap,
     map_row_to_reviews_gap,
     map_row_to_usage_gap,
+    map_row_to_video_gap,
     map_rows_to_overlaps,
 )
 from bridge.transcript import map_iso_to_ms
@@ -671,7 +672,8 @@ def list_gates(
     conn: sqlite3.Connection, config: Config, row: sqlite3.Row, overlaps: dict[tuple[str, str], Overlap]
 ) -> list[str]:
     """What keeps a PR ready on GitHub out of the owner's review order, as the queue page holds it there: CI not green,
-    the review bot's block or no review of the head, no doc, a review missing, no How-used section, no Related line."""
+    the review bot's block or no review of the head, no doc, a review missing, no video, no How-used section, no Related
+    line."""
     if map_row_to_group(row, config)[0] != WAITING_FOR_YOU:
         return []
     wait = find_review_wait(conn, config, row)
@@ -679,6 +681,7 @@ def list_gates(
         gap
         for gap in (
             map_row_to_reviews_gap(row, config),
+            map_row_to_video_gap(row, config),
             map_row_to_usage_gap(row),
             map_row_to_related_gap(row, overlaps),
         )

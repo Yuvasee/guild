@@ -281,6 +281,7 @@ wake_fellow_workers = true         # a worker's mail to another worker of the sa
 pr_issue_in_title_or_branch = true # a PR's issue key counts only in its title or branch, not its body (default false)
 review_gate_reminders = true       # a gate holding a ready PR is told to its owner again after 4 h, then daily; a missing description line alone, every 2 h and to its lead after 4 h (default false)
 review_gate_list = true            # one list a day to the assistant of every gate open over 24 h, and of PRs waiting 24 h on a re-review (default false)
+review_doc_video_since = "2026-01-31T09:00:00Z"  # a PR whose review doc was first registered from this time on is not ready for you until the doc has a video inside the page, or `guild review doc --no-video "<reason>"` says why not; a smaller PR with no doc is not held, but its first doc brings it under this too. Set a time after this version is installed (default empty: off)
 review_digest_rereview = true      # the review digest also lists approved PRs still waiting on a colleague to re-review (default false)
 backports_after_main = true  # a PR onto a backport branch is opened and merged only after the PRs it copies are in the default branch, and with a line 'Backport order: Q#N' naming your answered decision about those PRs (default false)
 stack_parent_merged_notice = true  # when a PR others are stacked on merges, their owner is told once to merge its base into them (default false)

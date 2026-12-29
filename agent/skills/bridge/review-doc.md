@@ -114,6 +114,13 @@ data, and a caption naming the state. Then `Differences:` with each difference, 
 difference left out is a miss. Without a design, one line: `No design: <why>`. The checker refuses a doc without this
 section where the install turned that on (`review_design_section`).
 
+## PR doc video
+
+Only when the config sets `review_doc_video_since`: the PR is not ready for the owner until its doc plays a short video
+of the change, from inside the page: `<video controls src="data:video/mp4;base64,…">`. A file beside the doc or a link
+does not count, and the whole page stays under 2 MB. Add it last and register again. A doc that must have none is
+registered with `--no-video "<reason>"`; the owner sees the reason on the PR's row.
+
 ## Sandbox
 
 Left out when the sandbox cannot be used. Otherwise a visible line with its link (`pr-<n>.sandbox.<domain>`), what

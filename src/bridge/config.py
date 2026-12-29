@@ -5,6 +5,7 @@ import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from functools import cache
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -156,6 +157,9 @@ class Config:
     review_design_section: bool = False
     """Whether the review doc of a PR that changes a .tsx or .jsx file under review_ui_paths must have a Design section:
     each state beside the design's, with the differences, or why there is no design."""
+    review_doc_video_since: int | None = None
+    """Epoch ms, written in config as an ISO time with its zone. A PR whose review doc was first registered at or after
+    it is not ready for the owner until the doc has a video or a reason for none. None: no video is asked for."""
     backport_bases: tuple[str, ...] = ()
     backports_after_main: bool = False
     """A PR onto a backport branch is opened and merged only once every PR it copies is merged into the default
@@ -630,6 +634,7 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         review_bot_logins=_str_list(raw, "review_bot_logins", defaults.review_bot_logins),
         review_ui_paths=_str_list(raw, "review_ui_paths", defaults.review_ui_paths),
         review_design_section=_bool(raw, "review_design_section", defaults.review_design_section),
+        review_doc_video_since=_time_or_none(raw, "review_doc_video_since"),
         backport_bases=_str_list(raw, "backport_bases", defaults.backport_bases),
         backports_after_main=_bool(raw, "backports_after_main", defaults.backports_after_main),
         review_excluded_repos=_str_list(raw, "review_excluded_repos", defaults.review_excluded_repos),
@@ -891,6 +896,19 @@ def _str_list(raw: dict[str, object], key: str, default: tuple[str, ...]) -> tup
     if items is None or not all(isinstance(v, str) and v for v in items):
         raise ValueError(f"{key} must be a list of non-empty strings")
     return tuple(str(v) for v in items)
+
+
+def _time_or_none(raw: dict[str, object], key: str) -> int | None:
+    value = _str(raw, key, "")
+    if not value:
+        return None
+    try:
+        at = datetime.fromisoformat(value)
+    except ValueError:
+        at = None
+    if at is None or at.tzinfo is None:
+        raise ValueError(f"{key} must be a time with its zone, like 2026-01-31T09:00:00Z")
+    return int(at.timestamp() * 1000)
 
 
 def _zone(raw: dict[str, object], key: str, default: str) -> str:

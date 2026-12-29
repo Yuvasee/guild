@@ -1193,6 +1193,36 @@ def find_data_image_problems(page: str) -> list[str]:
     ]
 
 
+class _EmbeddedVideo(HTMLParser):
+    """Only a data: source plays: the page serves the images stored beside a doc, never a video file."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._in_video = False
+        self.found = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "video":
+            self._in_video = True
+        if tag == "video" or (tag == "source" and self._in_video):
+            source = (dict(attrs).get("src") or "").strip().lower()
+            self.found = self.found or source.startswith("data:video/")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "video":
+            self._in_video = False
+
+
+def has_embedded_video(page: str) -> bool:
+    reader = _EmbeddedVideo()
+    try:
+        reader.feed(page)
+        reader.close()
+    except (AssertionError, ValueError):
+        pass
+    return reader.found
+
+
 def list_changed_files(worktree: Path, base: str, commit: str) -> list[str] | None:
     """The files the PR changes against its base, from the review worktree's repo; None when they cannot be read."""
     if not worktree.is_dir():

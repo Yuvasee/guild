@@ -34,6 +34,7 @@ from bridge.review_doc_check import (
     find_image_folder_problems,
     find_lost_fixes,
     find_other_pr_problems,
+    has_embedded_video,
     list_doc_image_names,
     list_doc_images,
     read_doc_head,
@@ -1079,12 +1080,16 @@ def register_doc(
     ref: str,
     source: Path,
     now: int,
+    no_video_reason: str | None = None,
 ) -> tuple[bytes, list[str]]:
     """Copied in, so the page serves what was registered and never follows a path it was handed later. A new doc starts
-    the update requests and the assistant's notice over. Returns the page as registered and what was not checked."""
+    the update requests and the assistant's notice over. A reason for no video is about the PR, so it stays until a doc
+    with a video comes. Returns the page as registered and what was not checked."""
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ?", (ref,)).fetchone()
     if row is None:
         raise DocError(f"{ref} is not in the queue")
+    if no_video_reason is not None and not no_video_reason.strip():
+        raise DocError("--no-video needs a reason: the owner reads it beside the PR")
     if source.suffix.lower() not in (".html", ".htm") or not source.is_file():
         raise DocError(f"{source} is not an HTML file")
     if source.stat().st_size > DOC_MAX_BYTES:
@@ -1094,8 +1099,12 @@ def register_doc(
     if len(page) > NAV_MAX_BYTES:
         raise DocError(
             f"{source} is {len(page) / 1_000_000:.1f} MB; over {NAV_MAX_BYTES / 1_000_000:.0f} MB the doc is served "
-            'without the shared style and contents bar. Save inline images as files beside it (<img src="name.png">)'
+            'without the shared style and contents bar. Save inline images as files beside it (<img src="name.png">); '
+            "a video stays in the page, so make it smaller"
         )
+    has_video = has_embedded_video(text)
+    if has_video and no_video_reason is not None:
+        raise DocError(f"{source} has a video: register it without --no-video")
     commit = read_doc_head(page) or str(row["head_oid"])
     files = list_files_at(Path(str(row["wt_path"])), commit) if row["wt_path"] else None
     trial = ref.removeprefix("pr:").lower() in {pr.lower() for pr in config.doc_format_trial_prs}
@@ -1138,7 +1147,7 @@ def register_doc(
         """
         UPDATE review_prs SET doc_file = ?, doc_oid = ?, doc_at = ?, doc_head = ?, doc_reviews = ?,
             doc_first_at = COALESCE(doc_first_at, ?), doc_update_for = NULL, doc_update_first_at = NULL,
-            doc_update_to = NULL, doc_escalated_at = NULL
+            doc_update_to = NULL, doc_escalated_at = NULL, doc_has_video = ?, doc_no_video_reason = ?
         WHERE ref = ?
         """,
         (
@@ -1148,6 +1157,8 @@ def register_doc(
             read_doc_head(page),
             convert_reviews_to_text(map_html_to_reviews(page, config.review_names)),
             now,
+            int(has_video),
+            None if has_video else " ".join((no_video_reason or "").split()) or row["doc_no_video_reason"],
             ref,
         ),
     )

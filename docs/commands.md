@@ -1588,14 +1588,16 @@ options:
 register a large PR's HTML document; the page serves this copy
 
 ```text
-usage: guild review doc [-h] pr file
+usage: guild review doc [-h] [--no-video REASON] pr file
 
 positional arguments:
   pr
   file
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help         show this help message and exit
+  --no-video REASON  why this doc has no video, shown to the owner; kept until
+                     a doc with a video is registered
 ```
 
 ### guild review published

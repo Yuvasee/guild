@@ -3287,6 +3287,11 @@ function renderQueueTableRow(pr) {
     mark.title = "Its branch, title and body (or only branch and title, where the config says so) name no issue key; its CI needs one";
     name.append(mark);
   }
+  if (pr.doc_no_video) {
+    const mark = el("span", "mark", "no video: " + (pr.doc_no_video.length > 60 ? pr.doc_no_video.slice(0, 59) + "…" : pr.doc_no_video));
+    mark.title = "Its lead registered the doc without a video: " + pr.doc_no_video;
+    name.append(mark);
+  }
   for (const restricted of pr.restricted || []) {
     const mark = el("span", "mark", restricted);
     mark.title = "It changes another team's code; its body carries a why and the assistant's OK";
