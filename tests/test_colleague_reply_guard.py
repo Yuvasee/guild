@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_colleague_comments import LEAD, NOW, drafted, told
+from test_colleague_comments import LEAD, NOW, decide, decision_card, drafted, told
 from test_reviews import CONFIG, REF, comment, store, wake
 
 from bridge.colleague_comments import record_small_call
@@ -143,3 +143,9 @@ def test_the_hook_denies_with_the_refusal_and_the_shell_gate_starts_it(
     assert decision["permissionDecision"] == "deny"
     assert decision["permissionDecisionReason"].startswith("bridge: mira's comment https://x/p1 is not handled")
     assert all(may_need_guard(list_guard_globs(), command) for command in ANSWERS)
+
+
+def test_a_decision_card_that_settles_the_comment_frees_the_reply(conn: Any) -> None:
+    assert refusal(conn, "gh pr comment 7 -b Fixed")
+    decide(conn, decision_card(conn), "p1")
+    assert refusal(conn, "gh pr comment 7 -b Fixed") is None

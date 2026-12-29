@@ -53,10 +53,12 @@ from bridge.codex import (
     write_worker_launcher,
 )
 from bridge.colleague_comments import (
+    DECIDED,
     SUBSTANTIVE,
     UNDECIDED,
     list_open_calls,
     load_answered_decision,
+    load_colleague_comment,
     map_arg_to_comment_key,
     map_entry_to_line,
     record_decision,
@@ -1867,6 +1869,9 @@ def cmd_comment_decision(args: argparse.Namespace, conn: sqlite3.Connection, con
     print(f"{convert_item_id_to_question_ref(int(card['id']))} {card['text']}\n  answer{relayed}: {card['answer']}")
     for ref, comment_id, status in results:
         done = "decided" if status in (UNDECIDED, SUBSTANTIVE) else f"left as it was: {status}"
+        if status == DECIDED:
+            earlier = load_colleague_comment(conn, ref, comment_id)["decision_id"]
+            done += f" in {convert_item_id_to_question_ref(int(earlier))}"
         print(f"{comment_id} on {ref}: {done}")
     return 0
 

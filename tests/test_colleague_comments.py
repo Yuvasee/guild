@@ -560,9 +560,16 @@ def test_a_draft_or_an_edited_reply_with_an_unfilled_slot_is_refused(
     assert feed(conn)["p1"]["status"] != "edited"
 
 
-def decision_card(conn: Any, answer: str | None = "Send both", at: int = NOW, relayed_by: Party | None = None) -> int:
+def decision_card(
+    conn: Any,
+    answer: str | None = "Send both",
+    at: int = NOW,
+    relayed_by: Party | None = None,
+    words: str = "Send both replies on #7?",
+    asked_at: int = NOW - 1,
+) -> int:
     with transaction(conn):
-        card = add_post(conn, LEAD, "decision", "Send both replies?", "", [], ["Send both", "Wait"], 500)
+        card = add_post(conn, LEAD, "decision", words, "", [], ["Send both", "Wait"], asked_at)
         if answer:
             answer_post(conn, card, answer, "user", at, relayed_by=relayed_by)
     return card
@@ -602,6 +609,39 @@ def test_a_push_after_the_owners_decision_is_no_breach_even_when_it_is_recorded_
     assert feed(conn)["r9"]["breaches"] == []
 
 
+def test_a_push_or_reply_seen_between_the_answer_and_its_recording_is_no_breach_and_an_earlier_one_stays(
+    tmp_path: Path,
+) -> None:
+    conn = told(
+        tmp_path,
+        comment("r8", author="mira", body="Rework", state="CHANGES_REQUESTED", commit="a1"),
+        comment("r9", author="noa", body="Split", state="CHANGES_REQUESTED", commit="a1"),
+    )
+    card = decision_card(conn, at=NOW + 5000)
+    with transaction(conn):
+        conn.execute("UPDATE colleague_calls SET pushed_while_held_at = ?, replied_while_held_at = ? "
+                     "WHERE comment_id = 'r8'", (NOW + 6000, NOW + 4500))  # fmt: skip
+        conn.execute("UPDATE colleague_calls SET pushed_while_held_at = ?, replied_while_held_at = ? "
+                     "WHERE comment_id = 'r9'", (NOW + 100, NOW + 100))  # fmt: skip
+    decide(conn, card, "r8", "r9")
+    entries = feed(conn)
+    assert entries["r8"]["breaches"] == []
+    assert entries["r9"]["breaches"] == ["pushed while held", "replied while held"]
+
+
+def test_a_review_with_every_thread_answered_counts_them_and_stays_open(tmp_path: Path) -> None:
+    ours = FetchedComment("p4", "me", 1003, "🤖 Claude: Done", "https://x/p4", parent_id="p1", parent_author="mira")
+    review = comment("r9", author="mira", body="Two notes below", state="COMMENTED", commit="a1")
+    first = comment("p1", author="mira", body="Why?", review="r9")
+    conn = told(tmp_path, review, first, comment("p2", author="mira", body="typo", review="r9"), ours)
+    assert feed(conn)["r9"]["answered_threads"] == 0
+    store(conn, replace(ours, comment_id="p5", url="https://x/p5", parent_id="p2"))
+    wake(conn, NOW)
+    entry = feed(conn)["r9"]
+    assert (entry["answered_threads"], entry["status"], entry["needs_attention"]) == (2, "undecided", True)
+    assert [e["comment_id"] for e in list_unhandled_colleague_comments(conn, REF)] == ["r9"]
+
+
 def test_a_comment_already_settled_keeps_its_choice_and_is_named(tmp_path: Path) -> None:
     conn = told(tmp_path, comment("p1", author="mira", body="typo"), comment("p2", author="mira", body="Why?"))
     with transaction(conn):
@@ -638,8 +678,10 @@ def test_only_a_decision_the_owner_answered_settles_a_comment(tmp_path: Path) ->
     ):
         with pytest.raises(UsageError, match=why):
             decide(conn, card, "p1")
-    with pytest.raises(UsageError, match="after the owner's answer"):
-        decide(conn, decision_card(conn, at=600), "p1")
+    with pytest.raises(UsageError, match="was asked"):
+        decide(conn, decision_card(conn, asked_at=600), "p1")
+    with pytest.raises(UsageError, match="does not name"):
+        decide(conn, decision_card(conn, words="Rename the bucket of #71?"), "p1")
     with pytest.raises(UsageError, match="not a colleague's"):
         decide(conn, decision_card(conn), "p1", "p2")
     assert feed(conn)["p1"]["status"] == "undecided"
@@ -672,7 +714,9 @@ def test_only_the_assistant_records_a_decision_and_sees_the_card_and_each_commen
             (now_ms() - 2000, link, now_ms() - 1000),
         )
     with bridge_env.connect() as conn:
-        card = decision_card(conn, at=now_ms(), relayed_by=Party("c9", "aide"))
+        card = decision_card(
+            conn, at=now_ms(), relayed_by=Party("c9", "aide"), words="Send both replies on #9?", asked_at=now_ms()
+        )
     refused = team.guild("comment", "decision", str(card), link, pid=team.a)
     assert refused.returncode != 0 and "records the owner's decision" in refused.stderr
     write_assistant(bridge_env, "old-b")
@@ -680,17 +724,13 @@ def test_only_the_assistant_records_a_decision_and_sees_the_card_and_each_commen
     assert unknown.returncode != 0 and "p6" in unknown.stderr
     done = team.guild("comment", "decision", str(card), link, pid=team.b)
     assert done.returncode == 0, done.stderr
-    assert f"Q#{card} Send both replies?" in done.stdout and "relayed by aide: Send both" in done.stdout
+    assert f"Q#{card} Send both replies on #9?" in done.stdout and "relayed by aide: Send both" in done.stdout
     assert "p5 on pr:acme/web#9: decided" in done.stdout
     again = team.guild("comment", "decision", str(card), link, pid=team.b)
-    assert "p5 on pr:acme/web#9: left as it was: decided" in again.stdout
+    assert f"p5 on pr:acme/web#9: left as it was: decided in Q#{card}" in again.stdout
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
-def test_the_page_names_the_decision_and_shows_the_owners_answer(tmp_path: Path) -> None:
-    conn = told(tmp_path, comment("p1", author="mira", body="Why?"))
-    card = decision_card(conn)
-    decide(conn, card, "p1")
+def render_row(tmp_path: Path, entry: dict[str, Any]) -> str:
     script = re.search(r"<script>(.*)</script>", PAGE.read_text(), re.S)
     assert script is not None
     path = tmp_path / "guild.js"
@@ -699,12 +739,26 @@ def test_the_page_names_the_decision_and_shows_the_owners_answer(tmp_path: Path)
         + script.group(1)
         + f"""
 state.now = {NOW};
-const row = renderColleagueRow({json.dumps(feed(conn)["p1"])});
 const texts = (n) => [n.textContent || n.text || "", ...(n.children || []).flatMap(texts)].filter(Boolean);
-console.log(texts(row).join("|"));
+console.log(texts(renderColleagueRow({json.dumps(entry)})).join("|"));
 """
     )
     done = subprocess.run(["node", str(path)], capture_output=True, text=True, timeout=20, check=False)
     assert done.returncode == 0, done.stderr
-    assert f"Decided in Q#{card}|" in done.stdout and "Your answer|Send both" in done.stdout
-    assert "Waiting on" not in done.stdout
+    return done.stdout
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the page's script")
+def test_the_page_names_the_decision_the_owners_answer_and_answered_threads(tmp_path: Path) -> None:
+    conn = told(tmp_path, comment("p1", author="mira", body="Why?"))
+    card = decision_card(conn)
+    entry = feed(conn)["p1"]
+    assert "Not decided yet|" in render_row(tmp_path, entry)
+    assert "Its 1 thread is answered|" in render_row(tmp_path, {**entry, "answered_threads": 1})
+    assert "Its 3 threads are answered|" in render_row(tmp_path, {**entry, "answered_threads": 3})
+    decide(conn, card, "p1")
+    entry = feed(conn)["p1"]
+    shown = render_row(tmp_path, entry)
+    assert f"Decided in Q#{card}|" in shown and "Your answer|Send both" in shown and "Waiting on" not in shown
+    relayed = render_row(tmp_path, {**entry, "decision_relayed_by": "aide"})
+    assert "Your answer, relayed by aide|Send both" in relayed

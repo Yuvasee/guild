@@ -62,7 +62,7 @@ _FEED_SQL = """
            p.repo, p.number, p.url AS pr_url, p.title, p.closed_at, p.head,
            k.owner_handle, k.owner_lead, k.call, k.note, k.draft, k.called_at, k.called_by, k.item_id, k.choice,
            k.reply, k.chosen_at, k.reply_url, k.reply_error, k.pushed_while_held_at, k.replied_while_held_at,
-           k.decision_id, d.answer AS decision_answer
+           k.decision_id, d.answer AS decision_answer, d.answered_by AS decision_relayed_by
     FROM review_comments c JOIN review_prs p ON p.ref = c.ref
     LEFT JOIN colleague_calls k ON k.ref = c.ref AND k.comment_id = c.comment_id
     LEFT JOIN user_items d ON d.id = k.decision_id
@@ -140,11 +140,7 @@ def _refuse_decided(row: sqlite3.Row) -> None:
 
 def load_answered_decision(conn: sqlite3.Connection, decision: int) -> sqlite3.Row:
     ref = convert_item_id_to_question_ref(decision)
-    card = conn.execute(
-        "SELECT id, kind, text, answer, answered_at, answered_by, resolved_why FROM user_items "
-        "WHERE id = ? AND source = 'agent'",
-        (decision,),
-    ).fetchone()
+    card = conn.execute("SELECT * FROM user_items WHERE id = ? AND source = 'agent'", (decision,)).fetchone()
     if card is None or card["kind"] != "decision":
         raise UsageError(f"{ref} is not a decision card")
     if card["resolved_why"] == WITHDRAWN:
@@ -162,6 +158,8 @@ def record_decision(
     """Settles each comment with the owner's answer on this card; (ref, comment id, its status before) of each. One
     already settled keeps what it has."""
     results: list[tuple[str, str, str]] = []
+    card_ref = convert_item_id_to_question_ref(int(card["id"]))
+    card_words = f"{card['text']}\n{card['body'] or ''}\n{card['links'] or ''}"
     for ref, comment_id in dict.fromkeys(comments):
         row = load_colleague_comment(conn, ref, comment_id)
         status = map_row_to_status(row)
@@ -171,8 +169,10 @@ def record_decision(
             raise UsageError(f"{comment_id} on {ref} has its own draft before the owner, {draft}: it is chosen there")
         if status not in (UNDECIDED, SUBSTANTIVE):
             continue
-        if int(row["created_at"]) > int(card["answered_at"]):
-            raise UsageError(f"{comment_id} on {ref} was written after the owner's answer, so it cannot be about it")
+        if not re.search(rf"(?:#|/pull/){int(row['number'])}\b", card_words):
+            raise UsageError(f"{card_ref} does not name {ref} by number or link: {card['text']}")
+        if int(row["created_at"]) > int(card["created_at"]):
+            raise UsageError(f"{comment_id} on {ref} was written after {card_ref} was asked, so it is not about it")
         # The hold on the comment ended when the owner answered, not when this was recorded.
         conn.execute(
             """
@@ -181,9 +181,13 @@ def record_decision(
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (ref, comment_id) DO UPDATE SET decision_id = excluded.decision_id,
                 chosen_at = excluded.chosen_at, called_at = excluded.called_at, called_by = excluded.called_by,
-                called_conversation = excluded.called_conversation
+                called_conversation = excluded.called_conversation,
+                pushed_while_held_at = CASE WHEN pushed_while_held_at < excluded.chosen_at
+                                            THEN pushed_while_held_at END,
+                replied_while_held_at = CASE WHEN replied_while_held_at < excluded.chosen_at - ?
+                                             THEN replied_while_held_at END
             """,
-            (ref, comment_id, card["id"], card["answered_at"], now, by.handle, by.conversation_id),
+            (ref, comment_id, card["id"], card["answered_at"], now, by.handle, by.conversation_id, CLOCK_SECOND_MS),
         )
     return results
 
@@ -267,6 +271,7 @@ def map_row_to_feed_entry(row: sqlite3.Row, current_owner: str | None = None) ->
         "chosen_at": row["chosen_at"],
         "decision_id": row["decision_id"],
         "decision_answer": row["decision_answer"],
+        "decision_relayed_by": row["decision_relayed_by"],
         "breaches": breaches,
     }
 
@@ -298,6 +303,7 @@ def mark_needs_attention(conn: sqlite3.Connection, entries: list[dict[str, objec
         entry["needs_attention"] = needs
         if str(entry["comment_id"]).startswith("r"):
             reviews.append(entry)
+            entry["answered_threads"] = _count_answered_threads(conn, entry) if entry["status"] == UNDECIDED else 0
         elif entry["review_id"]:
             key = (entry["ref"], entry["review_id"])
             waiting[key] = waiting.get(key, False) or needs
@@ -305,6 +311,18 @@ def mark_needs_attention(conn: sqlite3.Connection, entries: list[dict[str, objec
         key = (review["ref"], review["comment_id"])
         if review["status"] == SUBSTANTIVE and waiting.get(key) is False:
             review["needs_attention"] = False
+
+
+def _count_answered_threads(conn: sqlite3.Connection, review: dict[str, object]) -> int:
+    """How many inline threads the review has when an agent answered every one of them, else 0."""
+    rows = conn.execute(
+        "SELECT ref, comment_id, parent_id, created_at AS at FROM review_comments "
+        "WHERE ref = ? AND review_id = ? AND verdict = ?",
+        (review["ref"], review["comment_id"], COLLEAGUE),
+    ).fetchall()
+    if not all(_is_answered_in_thread(conn, dict(row)) for row in rows):
+        return 0
+    return len({row["parent_id"] or row["comment_id"] for row in rows})
 
 
 def _is_answered_in_thread(conn: sqlite3.Connection, entry: dict[str, object]) -> bool:

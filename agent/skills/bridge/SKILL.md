@@ -211,7 +211,8 @@ press Publish there. They comment on GitHub; bridge types the comments into the 
   ping a colleague: that needs the owner's direct words for that PR. A ` - direct` post asks for an approval only.
 - Colleagues' comments are the owner's to answer: a small one you handle, then `guild comment small <link> "what you
   did"`; a substantive one (unsure = substantive) gets no reply and no push: `guild comment draft <link> --reply-file
-  <path> --plan "…"`. `guild comment list` shows what waits. Run `gh` replies in plain sight in Bash, not a script.
+  <path> --plan "…"`. `guild comment list` shows what waits. A review's own text that asks nothing, with every
+  thread answered, is a small one: `guild comment small <review link> "answered in its threads"`. Run `gh` replies in plain sight in Bash, not a script.
 - Scope beyond the PR goes to a follow-up. Merging main: keep a narrower scope main chose on purpose.
 - Shipped behaviour that departs from what users were promised goes to the owner through the assistant at once.
 - Codex from a script: `timeout 1800 codex exec ... </dev/null` (it waits on stdin without it; a queued run waits
