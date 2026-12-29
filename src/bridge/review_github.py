@@ -326,10 +326,28 @@ def fetch_stack_merge(repo: str, number: int, deadline: float) -> tuple[str, lis
             if not found:
                 raise GitHubError(f"{number} is neither a stack nor a stacked PR") from exc
             stack, top = found[0], number
-        prs = [(int(pr["number"]), pr["state"] != "closed") for pr in stack["pull_requests"]]
+        prs = _map_stack_to_prs(stack)
         if top is not None:
             prs = prs[: [n for n, _ in prs].index(top) + 1]
         return str(stack["base"]["ref"]), [n for n, is_open in prs if is_open]
+    except (ValueError, KeyError, TypeError, IndexError) as exc:
+        raise GitHubError(f"unexpected answer from GitHub: {type(exc).__name__}") from exc
+
+
+def _map_stack_to_prs(stack: Any) -> list[tuple[int, bool]]:
+    """(number, still open) of each of its PRs, bottom up."""
+    return [(int(pr["number"]), pr["state"] != "closed") for pr in stack["pull_requests"]]
+
+
+def fetch_next_open_pr_in_stack(repo: str, number: int, timeout_s: float) -> int | None:
+    """The first open PR above it in its GitHub stack; None too for a PR in no stack, whatever is based on it."""
+    try:
+        found: Any = json.loads(run_gh(["api", f"repos/{repo}/stacks?pull_request={number}"], timeout_s))
+        if not found:
+            return None
+        prs = _map_stack_to_prs(found[0])
+        above = prs[[n for n, _ in prs].index(number) + 1 :]
+        return next((n for n, is_open in above if is_open), None)
     except (ValueError, KeyError, TypeError, IndexError) as exc:
         raise GitHubError(f"unexpected answer from GitHub: {type(exc).__name__}") from exc
 

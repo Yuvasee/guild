@@ -37,6 +37,7 @@ from bridge.review_deps import (
 from bridge.review_github import (
     GitHubError,
     LiveMergeFacts,
+    fetch_next_open_pr_in_stack,
     fetch_pr_states,
     map_pr_to_must_merge,
     read_live_merge_facts,
@@ -44,7 +45,7 @@ from bridge.review_github import (
 )
 from bridge.review_notices import KEPT_SANDBOX_HOLD, send_to_handle, tell_owner
 from bridge.review_owner import find_owner
-from bridge.review_stacks import list_stacked_on
+from bridge.review_stacks import list_approved_prs_stacked_on, list_stacked_on
 
 MERGE_TIMEOUT_S = 120
 LIVE_TIMEOUT_S = 30
@@ -134,7 +135,22 @@ def find_live_block_alone(conn: sqlite3.Connection, config: Config, row: sqlite3
         if early := find_backport_order_block(conn, config, str(row["repo"]), int(row["number"]), *text, deadline):
             return early
     blockers = find_live_dependency_blockers(conn, config, row, live)
-    return blockers[0] if blockers else None
+    return blockers[0] if blockers else find_stack_block(conn, row)
+
+
+def find_stack_block(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    """Once the next PR of its GitHub stack is approved too, a joint landing is near, and a single merge before it
+    makes every PR above be redone. GitHub is asked only when an approved open PR of the queue is stacked on this one,
+    so one based on a PR closed in between is missed."""
+    approved = list_approved_prs_stacked_on(conn, str(row["ref"]))
+    if not approved:
+        return None
+    try:
+        if fetch_next_open_pr_in_stack(str(row["repo"]), int(row["number"]), LIVE_TIMEOUT_S) in approved:
+            return "in a GitHub stack whose next PR is approved too: its lead lands them together"
+    except GitHubError as exc:
+        return f"its GitHub stack could not be read ({exc})"
+    return None
 
 
 def map_refusal_to_reason(refusal: MergeRefusal, config: Config) -> str:

@@ -55,6 +55,7 @@ from bridge.review_queue import (
     map_row_to_video_gap,
     map_rows_to_overlaps,
 )
+from bridge.review_stacks import map_ref_to_stack_note
 from bridge.transcript import map_iso_to_ms
 
 BOT_WAIT_OWNER_MS = 60 * 60 * 1000
@@ -362,6 +363,7 @@ def tell_ready_to_merge(conn: sqlite3.Connection, config: Config, now: int) -> l
         )
         if row["persist_sandbox"]:
             text += f" Bridge does not merge it by itself: it {KEPT_SANDBOX_HOLD}."
+        text += map_ref_to_stack_note(conn, str(row["ref"]))
         sent.append(tell_owner(conn, owner, text, now))
         conn.execute("UPDATE review_prs SET merge_told_at = ? WHERE ref = ?", (now, row["ref"]))
     return sent

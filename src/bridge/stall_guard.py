@@ -22,6 +22,7 @@ from bridge.review_post import (
     map_row_to_post_step,
     map_stalled_post_to_reason,
 )
+from bridge.review_stacks import map_ref_to_stack_note
 from bridge.review_worktree import is_worth_preparing
 from bridge.reviews import read_github_failure
 
@@ -283,7 +284,8 @@ def _reason_ready(
     failed = f"; the automatic merge failed: {pr['auto_merge_error']}" if pr["auto_merge_error"] else ""
     if pr["merge_told_at"] is not None:
         why = f"its owner was told at {_format_at(config, int(pr['merge_told_at']))} and has not merged it{failed}"
-        return why, f"its owner merges it once judged safe, gh pr merge {pr['url']}, or says why it waits", False
+        unblock = f"its owner merges it once judged safe, gh pr merge {pr['url']}, or says why it waits."
+        return why, (unblock + map_ref_to_stack_note(conn, str(pr["ref"]))).removesuffix("."), False
     owner = find_owner(conn, config, str(pr["ref"]), str(pr["repo"]), str(pr["head"]))
     if owner is not None:
         why = f"it is due to be told to {owner.handle}, but no round has sent it{failed}"

@@ -12,8 +12,11 @@ from bridge.config import Config
 from bridge.db import connect, transaction
 from bridge.guard import NOT_OWNER_REVIEWED, find_standing_rule_block
 from bridge.review_github import GitHubError, LiveMergeFacts
+from bridge.review_merge import record_merge_ok
+from bridge.review_notices import tell_ready_to_merge
 from bridge.review_stacks import map_prs_to_dependencies, store_dependencies
 from bridge.reviews import store_open_prs
+from bridge.stall_guard import Waiting, _reason_ready  # pyright: ignore[reportPrivateUsage]
 
 ON = replace(CONFIG, auto_merge="on", auto_merge_decision="Q#41", auto_merge_failures_to="lead-x", owner_name="Theo")
 CLEAN = {"approved_by": ("mira",), "bot_cleared": True, "checks": "SUCCESS", "merge_state": "CLEAN"}
@@ -463,3 +466,77 @@ def test_a_backport_merges_by_itself_only_after_the_pr_it_copies(tmp_path: Path)
         assert run(conn, config, live).merges == []
     with states, mock.patch("bridge.backport.run_gh", side_effect=answer(True)):
         assert len(run(conn, config, live).merges) == 1
+
+
+STACK_BLOCK = "in a GitHub stack whose next PR is approved too: its lead lands them together"
+
+
+def setup_with_child(tmp_path: Path, **child_changes: Any) -> Any:
+    changes = {"approved_by": ("mira",), **child_changes}
+    child = make_pr(ref="pr:Org/app#8", number=8, head="dev/y", base="dev/x", stack_parent=REF, **changes)
+    return setup(tmp_path, make_pr(**CLEAN), child)
+
+
+def stack_of(*prs: tuple[int, str]) -> str:
+    return json.dumps([{"number": 70, "pull_requests": [{"number": n, "state": s} for n, s in prs]}])
+
+
+@pytest.mark.parametrize(
+    ("answer", "block"),
+    [
+        (stack_of((6, "closed"), (7, "open"), (8, "open")), STACK_BLOCK),
+        (stack_of((7, "open"), (9, "open"), (8, "open")), None),
+        (stack_of((7, "open"), (8, "closed")), None),
+        ("[]", None),
+        ("[{}]", "its GitHub stack could not be read (unexpected answer from GitHub: KeyError)"),
+        (stack_of((8, "open")), "its GitHub stack could not be read (unexpected answer from GitHub: ValueError)"),
+        (GitHubError("gh failed: timeout"), "its GitHub stack could not be read (gh failed: timeout)"),
+    ],
+    ids=[
+        "above",
+        "next-is-another",
+        "all-above-closed",
+        "no-stack",
+        "no-prs",
+        "not-in-it",
+        "unreadable",
+    ],
+)
+def test_a_pr_whose_next_pr_in_its_github_stack_is_approved_too_is_left_to_its_lead(
+    tmp_path: Path, answer: str | GitHubError, block: str | None
+) -> None:
+    conn = setup_with_child(tmp_path)
+    with mock.patch("bridge.review_github.run_gh", side_effect=[answer, answer]) as gh:
+        with mock.patch("bridge.auto_merge.read_live_merge_facts", return_value=LIVE):
+            assert map_db_to_dry_run(conn, ON)[0] == (REF, block)
+        assert len(run(conn).merges) == (0 if block else 1)
+    assert gh.call_args.args[0] == ["api", "repos/Org/app/stacks?pull_request=7"]
+    assert (row(conn)["auto_merge_oid"] is None) == bool(block), "a block is no attempt: the next poll looks again"
+
+
+def test_a_pr_with_no_approved_open_pr_on_it_merges_and_costs_no_stack_read(tmp_path: Path) -> None:
+    closed = setup_with_child(tmp_path / "closed")
+    with transaction(closed):
+        closed.execute("UPDATE review_prs SET closed_at = 900 WHERE number = 8")
+    only_the_bot = setup_with_child(tmp_path / "bot", approved_by=(), bot_approved=True)
+    for conn in (closed, only_the_bot):
+        with mock.patch("bridge.review_github.run_gh") as gh:
+            assert len(run(conn).merges) == 1
+        gh.assert_not_called()
+
+
+def test_each_message_naming_gh_pr_merge_says_how_to_land_a_stack_only_when_an_approved_pr_is_on_it(
+    tmp_path: Path,
+) -> None:
+    in_review = setup_with_child(tmp_path / "b", approved_by=())
+    for conn, noted in ((setup_with_child(tmp_path / "a"), True), (in_review, False)):
+        with transaction(conn):
+            conn.execute("UPDATE review_prs SET merge_path = 'ready' WHERE ref = ?", (REF,))
+            tell_ready_to_merge(conn, ON, 1000)
+            conn.execute("UPDATE review_prs SET reviewed_at = NULL WHERE ref = ?", (REF,))
+            record_merge_ok(conn, ON, REF, "a1", "theo", 1000)
+        bodies = [str(m["body"]) for m in conn.execute("SELECT body FROM messages")]
+        _, unblock, _ = _reason_ready(conn, ON, Waiting(row(conn), "stall:ready", None), 2000, None)
+        assert len(bodies) == 2 and not unblock.endswith(".")
+        for text in (*bodies, unblock):
+            assert "gh pr merge" in text and ("land them together with gh stack merge" in text) is noted

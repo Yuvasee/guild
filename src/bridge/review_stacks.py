@@ -145,6 +145,26 @@ def list_stacked_on(children: dict[str, list[str]], ref: str) -> set[str]:
     return {child.removeprefix("pr:") for child in _reach({k: set(v) for k, v in children.items()}, ref)}
 
 
+def list_approved_prs_stacked_on(conn: sqlite3.Connection, ref: str) -> list[int]:
+    """The open PRs directly on top of it that a colleague approved; the review bot's approval or a waiver does not
+    count, as for the PR itself."""
+    rows = conn.execute(
+        "SELECT number, approved_by FROM review_prs WHERE closed_at IS NULL AND lower(stack_parent) = lower(?)", (ref,)
+    ).fetchall()
+    return [int(row["number"]) for row in rows if json.loads(str(row["approved_by"] or "[]"))]
+
+
+def map_ref_to_stack_note(conn: sqlite3.Connection, ref: str) -> str:
+    """Added to a message that names gh pr merge, the wrong command once a GitHub stack is to land together; empty
+    while no PR on top of it is approved."""
+    if not list_approved_prs_stacked_on(conn, ref):
+        return ""
+    return (
+        " An approved PR is stacked on it. If they are one GitHub stack, bridge does not merge it by itself and "
+        "gh pr merge is not for it: land them together with gh stack merge <the last PR to merge>."
+    )
+
+
 def store_dependencies(conn: sqlite3.Connection, dependencies: dict[str, Dependencies]) -> None:
     conn.executemany(
         "UPDATE review_prs SET dep_blockers = ?, sibling_waits = ?, siblings = ?, sibling_quotes = ? WHERE ref = ?",

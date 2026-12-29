@@ -30,6 +30,7 @@ from bridge.guard import (
 )
 from bridge.review_classify import AGENT, AGENT_PREFIX, COLLEAGUE, HIS, HOUR_MS, REVIEWER, is_his_account
 from bridge.review_owner import find_owner
+from bridge.review_stacks import map_ref_to_stack_note
 from bridge.review_worktree import DOC_SHA_CHARS
 
 QUOTE_MAX_CHARS = 140
@@ -395,7 +396,7 @@ def record_merge_ok(
         )
     except AddressError as exc:
         raise MergeOkRefused(f"no session owns {ref}, and {config.assistant_handle} cannot be reached: {exc}") from exc
-    text = map_merge_ok_to_text(config, row, owner is None)
+    text = map_merge_ok_to_text(config, row, owner is None) + map_ref_to_stack_note(conn, ref)
     result = send_message(conn, Party(SYSTEM_CONVERSATION, "bridge"), [recipient], "info", text, now)
     conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (REVIEW_QUEUE, result.message_id))
     conn.execute(
