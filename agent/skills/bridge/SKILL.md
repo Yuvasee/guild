@@ -206,7 +206,8 @@ press Publish there. They comment on GitHub; bridge types the comments into the 
 - A draft stays off the owner's table: `gh pr ready <n>` when it is ready. A superseded PR goes back to draft
   (`gh pr ready --undo`) with a comment naming its replacement.
 - `guild review hold <pr> "why"` when the owner wants to review it themselves: no pushes, no merge until they comment,
-  review or Publish; `guild review unhold <pr>` lifts it.
+  review or Publish; `guild review unhold <pr>` lifts it. A release or a date holds no merge: put half a feature behind
+  a flag or a stub and merge. `--breaks "<what breaks>"` is for what merging now really breaks.
 - The owner's Publish is the permission to do what its message names, not before. It is none to request a review or
   ping a colleague: that needs the owner's direct words for that PR. A ` - direct` post asks for an approval only.
 - Colleagues' comments are the owner's to answer: a small one you handle, then `guild comment small <link> "what you

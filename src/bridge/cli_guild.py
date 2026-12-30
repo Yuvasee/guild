@@ -493,6 +493,7 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     )
     p.add_argument("pr")
     p.add_argument("why")
+    p.add_argument("--breaks", default="", help="what breaks if it merges now: needed to wait for a release or a date")
     p.set_defaults(func=cmd_review_hold)
     p = review_sub.add_parser("unhold", help="lift a hold before the review ends it (its lead or the assistant)")
     p.add_argument("pr")
@@ -1978,7 +1979,7 @@ def cmd_review_hold(args: argparse.Namespace, conn: sqlite3.Connection, config: 
     ref = map_arg_to_ref(conn, str(args.pr))
     me = _check_may_hold(conn, config, ref)
     with transaction(conn):
-        record_hold(conn, config, ref, str(args.why), me, now_ms())
+        record_hold(conn, config, ref, str(args.why), me, now_ms(), str(args.breaks))
     print(
         f"{ref}: held for {config.owner_name}'s review; its merge and pushes to it are refused until "
         f"{config.owner_name} comments or reviews on GitHub or publishes it after the hold, or guild review unhold "

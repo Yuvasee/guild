@@ -1640,14 +1640,16 @@ options:
 keep a PR for the owner's own review, never ready to merge (its lead or the assistant)
 
 ```text
-usage: guild review hold [-h] pr why
+usage: guild review hold [-h] [--breaks BREAKS] pr why
 
 positional arguments:
   pr
   why
 
 options:
-  -h, --help  show this help message and exit
+  -h, --help       show this help message and exit
+  --breaks BREAKS  what breaks if it merges now: needed to wait for a release
+                   or a date
 ```
 
 ### guild review unhold

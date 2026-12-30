@@ -63,6 +63,12 @@ FAILED = "failed"
 INTERRUPTED = "interrupted"
 EXTERNAL = "external"
 _PUBLISH_FILLERS = frozenset({"", "it", "this", "the", "pr", "now", "as", "is"})
+_RELEASE_WAIT_RE = re.compile(
+    r"\b(?:after|until|before|до|после)\b(?:[^.;]|\.(?=\d)){0,45}"
+    r"\b(?:releas\w*|versions?|launch\w*|roll-?out|релиз\w*|верси\w*|выкатк\w*)\b"
+    r"|\b\d{1,2} (?:january|february|march|april|may|june|july|august|september|october|november|december)\b",
+    re.I,
+)
 _ANY_NUMBER_RE = re.compile(r"(?:#|/pull/|\bPRs?\s+)(?P<number>\d+)", re.I)
 _WAITING = (None, WAITING_SENTENCE, WAITING_STACK, WAITING_DRAFT)
 _DONE = (POSTED, POSTED_NO_LINK, DRY_RUN)
@@ -294,13 +300,22 @@ def _is_publish_answer(answer: str, publish_words: tuple[str, ...]) -> bool:
     return first in {word.casefold() for word in publish_words} and set(rest) <= _PUBLISH_FILLERS
 
 
-def record_hold(conn: sqlite3.Connection, config: Config, ref: str, why: str, by: str, now: int) -> None:
+def record_hold(
+    conn: sqlite3.Connection, config: Config, ref: str, why: str, by: str, now: int, breaks: str = ""
+) -> None:
     """Its lead keeps it for the owner's own review, a published PR too: bridge refuses its merge, the automatic one
     and the Merge button's too, until the owner comments, reviews or publishes it after the hold, or it is lifted.
     Holding it again only changes why."""
     text = " ".join(why.split())
     if not text:
         raise ReviewError(f"say why {config.owner_name} reviews it")
+    if breaks := " ".join(breaks.split()):
+        text = f"{text} (merged now, it breaks: {breaks})"
+    elif _RELEASE_WAIT_RE.search(text):
+        raise ReviewError(
+            "a release or a date holds no merge: merge it; if half a feature would break the app, put it behind a flag "
+            'or a stub; if something really breaks, say it with --breaks "<what breaks>"'
+        )
     if len(text) > HOLD_WHY_MAX_CHARS:
         raise ReviewError(f"at most {HOLD_WHY_MAX_CHARS} characters; this has {len(text)}")
     row = conn.execute("SELECT * FROM review_prs WHERE ref = ? AND closed_at IS NULL", (ref,)).fetchone()
