@@ -257,10 +257,6 @@ from bridge.review_worktree import (
 from bridge.reviews import ReviewNoticesFailed, add_owner_label, poll_review_queue, read_github_failure
 from bridge.rewake_marks import prune_rewake_marks
 from bridge.sandbox_card import SandboxCard, probe_sandboxes, read_card, render_card
-from bridge.shadow_filter import EVERY_S as SHADOW_EVERY_S
-from bridge.shadow_filter import ask_model as ask_shadow_model
-from bridge.shadow_filter import find_start_id as find_shadow_start_id
-from bridge.shadow_filter import run_shadow_tick
 from bridge.share import (
     SHARED_PATH,
     SHARES_LOG,
@@ -403,8 +399,6 @@ def serve(config: Config, port: int) -> None:
     if config.remotes:
         state.start_loop("collect_remotes_forever", state.collect_remotes_once, REMOTE_EVERY_S)
     state.start_loop("collect_usage_forever", lambda: state.collect_usage_once(now_ms()), USAGE_EVERY_S)
-    if config.shadow_filter:
-        state.start_loop("shadow_filter_forever", state.shadow_filter_once, SHADOW_EVERY_S)
     if config.stats_from_daily_stats:
         state.start_loop("record_stats_forever", state.record_stats_once, STATS_EVERY_S)
     if config.worker_host:
@@ -464,7 +458,6 @@ LOOP_STALL_AFTER_MIN = {
     "scan_transcripts_forever": 10,
     # Every 90 s, a screen read per tab, and agterm is slow under load.
     "watch_context_forever": 15,
-    "shadow_filter_forever": 15,
     "signal_capacity_forever": 20,
     # Every 90 s; its GitHub reads stop at 5 min a round (ROUND_LIMIT_S).
     "poll_reviews_forever": 15,
@@ -551,7 +544,6 @@ class DashboardState:
         self._inspected_transcripts: Inspected = {}
         self._weekly_failure: str | None = None
         self._account_prompt_answers: dict[str, int] = {}
-        self._shadow_after: int | None = None
         self._slack_team_url: str | None = None
         self._night_started: int | None = None
         self._night_failure: str | None = None
@@ -1000,18 +992,6 @@ class DashboardState:
                     failed |= {notice.item_id}
                     with transaction(conn):
                         release_urgent_notice(conn, notice.item_id)
-
-    def shadow_filter_once(self) -> None:
-        """Its own thread: a slow or failing model call holds up nothing else. It only logs."""
-        url, key_file = self.config.shadow_filter_url, self.config.shadow_filter_key_file
-        # None until the tick returns: a failed round starts over from the log, which says how far it got.
-        after, self._shadow_after = self._shadow_after, None
-        with self._connection() as conn:
-            if after is None:
-                after = find_shadow_start_id(conn)
-            self._shadow_after = run_shadow_tick(
-                conn, self.config, after, now_ms(), lambda state: ask_shadow_model(url, key_file, state)
-            )
 
     def start_queued_workers_once(self) -> None:
         """Workers queued by the laptop cap start, oldest first, as slots free; the lead that asked is told."""

@@ -215,7 +215,7 @@ def test_process_age_is_the_time_since_it_started() -> None:
 def test_hook_start_loads_no_module_only_other_paths_use() -> None:
     # Each of these once reached every hook's start through a single import line, adding milliseconds to each prompt.
     only_on_their_paths = {
-        "bridge.title_guard", "bridge.reviews", "bridge.review_github", "bridge.backport", "bridge.shadow_filter",
+        "bridge.title_guard", "bridge.reviews", "bridge.review_github", "bridge.backport",
         "bridge.classifier", "bridge.pages", "bridge.pins", "bridge.dream", "bridge.rewake", "urllib.request",
     }  # fmt: skip
     code = "import sys, bridge.hooks; print(' '.join(sys.modules))"

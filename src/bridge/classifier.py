@@ -1,5 +1,4 @@
-"""The hosted yes/no and choice classifier both the shadow filter and the review-doc screen call, and the scrubbing
-of what is sent to it."""
+"""The hosted yes/no and choice classifier the review-doc screen calls, and the scrubbing of what is sent to it."""
 
 import http.client
 import itertools

@@ -225,7 +225,7 @@ press Publish there. They comment on GitHub; bridge types the comments into the 
 ## Other commands
 
 Mostly for the owner and the assistant: `guild day` (the owner is back), `guild dream`, `guild stats`, `guild assistant`;
-`bridge issue-sync`, `bridge auto-merge` (dry run of the merger), `bridge shadow-report`, `bridge deploy-check`,
+`bridge issue-sync`, `bridge auto-merge` (dry run of the merger), `bridge deploy-check`,
 `bridge sync-rules`, `bridge remove-hand-made-worktrees`; setup: `bridge install-hooks`, `bridge install-codex-hooks`,
 `bridge uninstall-hooks`, `bridge serve`, `bridge install-service`, `bridge uninstall-service`,
 `bridge restart-service`. Each has `-h`.

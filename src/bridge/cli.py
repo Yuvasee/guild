@@ -99,8 +99,6 @@ from bridge.review_worktree import remove_hand_made_review_worktrees, run_next_w
 from bridge.rewake_marks import install_waiter_script
 from bridge.serve import serve
 from bridge.service import install_service, restart_service, uninstall_service
-from bridge.shadow_filter import map_rows_to_report
-from bridge.shadow_filter import read_rows as read_shadow_rows
 from bridge.tabinput import is_tab_selected, map_box_to_quote, type_when_idle
 from bridge.watcher import read_tree
 from bridge.worker_api import WORKER_API_PORT, convert_bridge_commands_to_gbridge
@@ -200,10 +198,6 @@ def build_parser(config: Config) -> argparse.ArgumentParser:
     )
     p.add_argument("--dry-run", action="store_true", required=True, help="read GitHub, merge and write nothing")
     p.set_defaults(func=cmd_auto_merge)
-
-    p = sub.add_parser("shadow-report", help="what the shadow wake-up filter decided for messages to leads")
-    p.add_argument("--days", type=float, default=7)
-    p.set_defaults(func=cmd_shadow_report)
 
     p = sub.add_parser("serve", help="run the dashboard web server")
     p.add_argument("--port", type=int, default=config.dashboard_port)
@@ -405,12 +399,6 @@ def cmd_auto_merge(args: argparse.Namespace, conn: sqlite3.Connection, config: C
         mode = config.autonomy_for("auto_merge", rows.get(ref))
         own = f" [{mode} in its repo]" if mode != config.autonomy_for("auto_merge") else ""
         print(f"{ref.removeprefix('pr:')}: {'would merge' if block is None else f'blocked by {block}'}{own}")
-    return 0
-
-
-def cmd_shadow_report(args: argparse.Namespace, conn: sqlite3.Connection, config: Config) -> int:
-    for line in map_rows_to_report(read_shadow_rows(), now_ms() - round(float(args.days) * 86_400_000)):
-        print(line)
     return 0
 
 

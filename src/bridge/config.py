@@ -401,15 +401,10 @@ class Config:
     """The longest such a message waits for its batch; 0 wakes for each message at once."""
     batch_on_age_min: float = 0.0
     """The last batch_age_min that was on, kept by `guild batch off` for `guild batch on`; 0 means none."""
-    shadow_filter: bool = False
-    """Judges each message to a team lead after delivery, as a wake-up filter would, and only logs the verdict."""
     shadow_filter_url: str = "https://api.typesafe.ai/v1/systemone"
-    shadow_filter_threshold: float = 0.2
-    """A message the model gives at least this chance of needing the lead now would go at once."""
+    """The classifier doc_screen asks."""
     shadow_filter_key_file: str = ""
-    """File holding the classifier's API key (~ allowed); read for each call, never copied; doc_screen uses it too."""
-    shadow_filter_refusal_phrases: tuple[str, ...] = ("Live now:", "is refused unless", "now refuses")
-    """A message to a lead containing one of these (any case) announces a new refusal or rule and goes at once."""
+    """File holding the classifier's API key (~ allowed); read for each call, never copied."""
     ask_autoclose_decision: str = ""
     """The owner's decision that verified asks close (e.g. "Q#12"), cited in each close on verification."""
     verifier_lead: str = ""
@@ -743,13 +738,8 @@ def map_toml_to_config(raw: dict[str, object]) -> Config:
         batch_count=_positive(raw, "batch_count", defaults.batch_count),
         batch_age_min=_batch_minutes(raw, "batch_age_min", defaults.batch_age_min),
         batch_on_age_min=_batch_minutes(raw, "batch_on_age_min", defaults.batch_on_age_min),
-        shadow_filter=_bool(raw, "shadow_filter", defaults.shadow_filter),
         shadow_filter_url=_str(raw, "shadow_filter_url", defaults.shadow_filter_url),
-        shadow_filter_threshold=_fraction(raw, "shadow_filter_threshold", defaults.shadow_filter_threshold),
         shadow_filter_key_file=_str(raw, "shadow_filter_key_file", defaults.shadow_filter_key_file),
-        shadow_filter_refusal_phrases=_str_list(
-            raw, "shadow_filter_refusal_phrases", defaults.shadow_filter_refusal_phrases
-        ),
         ask_autoclose_decision=_str(raw, "ask_autoclose_decision", defaults.ask_autoclose_decision),
         verifier_lead=_str(raw, "verifier_lead", defaults.verifier_lead).strip().lower(),
         doc_screen=_bool(raw, "doc_screen", defaults.doc_screen),
@@ -848,13 +838,6 @@ def _non_negative(raw: dict[str, object], key: str, default: float) -> float:
     value = raw.get(key, default)
     if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
         raise ValueError(f"{key} must be a number of at least 0")
-    return float(value)
-
-
-def _fraction(raw: dict[str, object], key: str, default: float) -> float:
-    value = raw.get(key, default)
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 <= value <= 1:
-        raise ValueError(f"{key} must be a number from 0 to 1")
     return float(value)
 
 
