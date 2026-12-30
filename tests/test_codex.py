@@ -19,7 +19,7 @@ from bridge.codex import (
     read_turn_end,
 )
 from bridge.config import Config
-from bridge.db import now_ms
+from bridge.db import map_ms_to_local_time, now_ms
 from bridge.feed import TURN_CUT, deliver_typed, take_oldest_typable, take_ripe_batches
 from bridge.install import CODEX_HOOK_EVENTS, convert_event_to_command, install_codex_hooks
 from bridge.procinfo import process_start_ms
@@ -294,13 +294,20 @@ def test_a_codex_turn_cut_by_a_lost_stream_is_resumed_once_per_cut(
     assert len(alerts) == 1 and "bridge types no more resumes" in alerts[0]["body"]
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "You've hit your usage limit.",
+        "stream disconnected before completion: Incomplete response returned, reason: content_filter",
+    ],
+)
 def test_a_codex_turn_ended_by_an_error_a_resume_cannot_fix_is_not_resumed(
-    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path, error: str
 ) -> None:
     team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
     rollout = _rollout(home, "conv-a")
     _start_turn(bridge_env, team, rollout)
-    _write_cut_turn(rollout, now_ms(), now_ms(), "You've hit your usage limit.")
+    _write_cut_turn(rollout, now_ms(), now_ms(), error)
 
     with bridge_env.connect() as conn:
         mark_ended_codex_turns_idle(conn, Config(), now_ms())
@@ -314,28 +321,33 @@ def test_mail_waiting_at_a_cut_codex_tab_and_its_resume_are_typed_as_one_text(
     message_id = _overdue_message_to(bridge_env, "alex", team.b)
     rollout = _rollout(home, "conv-a")
     _start_turn(bridge_env, team, rollout)
-    _write_cut_turn(rollout, now_ms(), now_ms())
+    ended_at = now_ms()
+    _write_cut_turn(rollout, ended_at, ended_at)
 
     with bridge_env.connect() as conn:
         conn.execute(
             "UPDATE message_recipients SET offered_at = NULL, acked_at = NULL WHERE message_id = ?", (message_id,)
         )
-        mark_ended_codex_turns_idle(conn, Config(), now_ms())
+        # Found an hour late, as after the computer's sleep: the text gives the cut's own time.
+        mark_ended_codex_turns_idle(conn, Config(), now_ms() + 3_600_000)
+        assert f" at {map_ms_to_local_time(ended_at, '%H:%M')}. " in _cut_messages(conn)[0]
         resume_id = conn.execute("SELECT id FROM messages WHERE post_type = ?", (TURN_CUT,)).fetchone()[0]
         ripe = take_ripe_batches(conn, Config(), now_ms(), {})
         assert [(m, tab.handle) for m, tab in ripe] == [(message_id, "alex")]
         assert take_oldest_typable(conn, Config(), resume_id, "conv-a") == message_id
+        wanted = conn.execute("SELECT typing_wanted_at FROM message_recipients WHERE message_id = ?", (resume_id,))
+        assert wanted.fetchone()[0] is not None, "the undelivered alert counts the resume and names the cut"
 
 
 def test_a_rollouts_turn_end_is_read_only_when_its_last_turn_is_over(tmp_path: Path) -> None:
     rollout = _rollout(tmp_path, "t-1")
     assert read_turn_end(Path(rollout)) is None
     _write_turn_events(rollout, ("task_started", 1_000), ("turn_aborted", 2_000))
-    assert read_turn_end(Path(rollout)) == CodexTurnEnd(2_000, None, None)
+    assert read_turn_end(Path(rollout)) == CodexTurnEnd(2_000, False, None)
     with Path(rollout).open("a") as f:
         f.write(json.dumps({"type": "response_item", "payload": {"text": 'grep "task_started" src'}}) + "\n")
         f.write('{"type": "event_msg", "payload": {"type": "task_started"')
-    assert read_turn_end(Path(rollout)) == CodexTurnEnd(2_000, None, None)
+    assert read_turn_end(Path(rollout)) == CodexTurnEnd(2_000, False, None)
     with Path(rollout).open("a") as f:
         f.write("\n" + "x" * ROLLOUT_TAIL_BYTES)
     assert read_turn_end(Path(rollout)) is None

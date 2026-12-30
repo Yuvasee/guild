@@ -16,7 +16,7 @@ from bridge.board import (
     resolve_handle,
     send_message,
 )
-from bridge.codex import CODEX, read_turn_end
+from bridge.codex import CODEX, STREAM_CUT, read_turn_end
 from bridge.compaction import TOO_LONG_TEXT, TrailingFailure, is_context_full, read_trailing_failure
 from bridge.config import Config
 from bridge.db import map_ms_to_local_time, transaction
@@ -54,10 +54,12 @@ def take_turn_cut(
     text: str | None,
     answered_at: int | None,
     at_ms: int,
+    cut_at: int | None = None,
 ) -> list[tuple[int, Recipient]]:
     """The messages to type: the tab's resume, or, when the turn its resume started failed too, the assistant's alert.
 
     answered_at: the model's newest real answer, from the transcript; one since the last resume makes this a new cut.
+    cut_at: when it was cut, if that is not at_ms.
     Only a lead's or a worker's tab, never a locked one; a context over its window is compaction's to cure.
     """
     if (
@@ -88,14 +90,14 @@ def take_turn_cut(
     # The transcript's answers stop at a compaction boundary; a compaction since the resume is progress too.
     progress = max(answered_at or 0, int(compacted["compacted_at"] or 0) if compacted else 0)
     if last is None or progress > int(last["created_at"]):
-        return [_send_resume(conn, conversation_id, str(tab["handle"]), cause, at_ms, at_ms)]
+        return [_send_resume(conn, conversation_id, str(tab["handle"]), cause, cut_at or at_ms, at_ms)]
     if last["cancelled_at"] is not None:
         return []
     # Told once: cancelled, this resume is never typed after the alert, whatever holds it now.
     conn.execute("UPDATE messages SET cancelled_at = ? WHERE id = ?", (at_ms, last["id"]))
     name = f"{tab['handle']}'s tab" + (f" ({tab['tab_name']})" if tab["tab_name"] else "")
     body = (
-        f"{name} was cut again by {cause} at {_clock(at_ms)}, after bridge resumed it once (#{last['id']} at "
+        f"{name} was cut again by {cause} at {_clock(cut_at or at_ms)}, after bridge resumed it once (#{last['id']} at "
         f"{_clock(int(last['created_at']))}). {_map_cut_to_next_step(conn, conversation_id, error, at_ms)} Look: "
         f"agtermctl session text --target {tab['agterm_session']} --pane-id {surface}."
     )
@@ -127,9 +129,16 @@ def mark_ended_codex_turns_idle(conn: sqlite3.Connection, config: Config, at_ms:
             continue
         with transaction(conn):
             ended = record_activity(conn, str(row["instance_id"]), "idle", end.at_ms * 1_000_000)
-            if ended and end.cut:
-                conversation_id = str(row["conversation_id"])
-                take_turn_cut(conn, config, conversation_id, row["surface"], end.cut, None, end.answered_at, at_ms)
+            if not (ended and end.is_stream_cut):
+                continue
+            conversation_id, surface = str(row["conversation_id"]), row["surface"]
+            for message_id, _ in take_turn_cut(
+                conn, config, conversation_id, surface, STREAM_CUT, None, end.answered_at, at_ms, end.at_ms
+            ):
+                # No typer of its own marks it so, and the undelivered alert counts only what is meant to be typed.
+                conn.execute(
+                    "UPDATE message_recipients SET typing_wanted_at = ? WHERE message_id = ?", (at_ms, message_id)
+                )
 
 
 def take_safety_stop(

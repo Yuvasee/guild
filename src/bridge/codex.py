@@ -151,6 +151,8 @@ _TURN_ENDS = ("task_complete", "turn_aborted")
 STREAM_CUT = "stream disconnected"
 """How the error of a turn cut by a lost connection starts. A usage limit, a full context or a login needs more than a
 resume."""
+_INCOMPLETE_ANSWER = "Incomplete response returned"
+"""The same start, but the model's side ended the answer, as a content filter does."""
 
 
 @dataclass(frozen=True)
@@ -196,8 +198,8 @@ def _map_event_to_ms(event: dict[str, Any]) -> int:
 @dataclass(frozen=True)
 class CodexTurnEnd:
     at_ms: int
-    cut: str | None
-    """The error that cut it, when a resume can go on from there."""
+    is_stream_cut: bool
+    """Cut by a lost connection: a resume can go on from there."""
     answered_at: int | None
     """The model's newest answer before the end."""
 
@@ -219,8 +221,9 @@ def read_turn_end(path: Path) -> CodexTurnEnd | None:
                 return None
             if kind in _TURN_ENDS:
                 error = cast(dict[str, object], event["payload"].get("error") or {})
-                is_cut = str(error.get("message")).startswith(STREAM_CUT)
-                end = CodexTurnEnd(_map_event_to_ms(event), STREAM_CUT if is_cut else None, None)
+                message = str(error.get("message"))
+                is_stream_cut = message.startswith(STREAM_CUT) and _INCOMPLETE_ANSWER not in message
+                end = CodexTurnEnd(_map_event_to_ms(event), is_stream_cut, None)
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
     return end
