@@ -76,7 +76,7 @@ def find_restricted_block(
         elif not _has_assistant_ok(conn, assistant, body, branch, author_surface):
             missing = (
                 f"its body has no 'OK: #N', N {assistant}'s bridge message saying OK to its author's team or naming "
-                "its branch"
+                f"its branch{_find_cited_ok_problem(conn, assistant, body)}"
             )
         else:
             continue
@@ -108,10 +108,37 @@ def _read_why(body: str, label: str) -> list[str] | None:
 
 
 def is_ok_message(text: str) -> bool:
-    """An OK no word turns around: 'not OK', or 'no', 'not yet' or 'hold' anywhere makes it none."""
-    if _REFUSAL_RE.search(text):
-        return False
-    return any(not NEGATED_RE.search(text[: m.start()]) for m in _OK_WORD_RE.finditer(text))
+    return find_ok_problem(text) is None
+
+
+def find_ok_problem(text: str) -> str | None:
+    """Why the message is no OK; None for one no word turns around: 'not OK', or 'no', 'not yet' or 'hold' anywhere
+    does."""
+    if refused := _REFUSAL_RE.search(text):
+        return (
+            f"a message with '{refused.group(0)}' anywhere is never an OK, so ask for a message that says only the OK"
+        )
+    if any(not NEGATED_RE.search(text[: m.start()]) for m in _OK_WORD_RE.finditer(text)):
+        return None
+    return "it doesn't say OK"
+
+
+def _find_cited_ok_problem(conn: sqlite3.Connection, assistant: str, body: str) -> str:
+    """The first cited message of the assistant whose words make it no OK, and why; empty when there is none."""
+    for number in _OK_LINE_RE.findall(body):
+        text = _read_assistant_message(conn, assistant, int(number))
+        if text is not None and (problem := find_ok_problem(text)):
+            return f" (#{number} doesn't count: {problem})"
+    return ""
+
+
+def _read_assistant_message(conn: sqlite3.Connection, assistant: str, message_id: int) -> str | None:
+    row = conn.execute(
+        "SELECT from_handle, body FROM messages WHERE id = ? AND cancelled_at IS NULL", (message_id,)
+    ).fetchone()
+    if row is None or str(row["from_handle"]).casefold() != assistant.casefold():
+        return None
+    return str(row["body"])
 
 
 def _has_assistant_ok(
@@ -121,13 +148,8 @@ def _has_assistant_ok(
     or sent to its author's team: the author's tab, the lead above it, or any tab under that lead."""
     team: set[str] | None = None
     for number in _OK_LINE_RE.findall(body):
-        row = conn.execute(
-            "SELECT from_handle, body FROM messages WHERE id = ? AND cancelled_at IS NULL", (int(number),)
-        ).fetchone()
-        if row is None or str(row["from_handle"]).casefold() != assistant.casefold():
-            continue
-        text = str(row["body"])
-        if not is_ok_message(text):
+        text = _read_assistant_message(conn, assistant, int(number))
+        if text is None or not is_ok_message(text):
             continue
         if branch and re.search(rf"(?<![\w/.-]){re.escape(branch)}(?![\w/.-])", text):
             return True

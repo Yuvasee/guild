@@ -251,6 +251,23 @@ def test_a_negated_ok_does_not_open_the_pr(tmp_path: Path, checkout: Path) -> No
     assert refusal(conn, command, checkout) is not None
 
 
+def test_the_refusal_names_the_word_that_turned_an_ok_around(tmp_path: Path, checkout: Path) -> None:
+    conn = connect(tmp_path / "t.db")
+
+    def refuse(message_id: int) -> str:
+        command = f"gh pr create -t Round -F {body_file(tmp_path, WHY + f'OK: #{message_id}')}"
+        return refusal(conn, command, checkout) or ""
+
+    about_another = send(conn, "aide", "OK for dev/x. The other card is gone, so it no longer blocks this.", "worker")
+    assert f"#{about_another} doesn't count: a message with 'no' anywhere is never an OK" in refuse(about_another)
+    assert "a message that says only the OK" in refuse(about_another)
+    go = send(conn, "aide", "GO for dev/x", "worker")
+    assert f"#{go} doesn't count: it doesn't say OK" in refuse(go)
+    to_someone_else = send(conn, "aide", "OK", "nora")
+    assert "doesn't count" not in refuse(to_someone_else)
+    assert "doesn't count" not in refuse(send(conn, "eli", "no OK", "worker")), "only the assistant's words are quoted"
+
+
 MERGE_FACTS = (False, True, "SUCCESS", "CLEAN", 0, "a1", (), ())
 
 
