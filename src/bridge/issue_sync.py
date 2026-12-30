@@ -349,10 +349,10 @@ def is_terminal(state: TeamState) -> bool:
 def map_evidence_to_target(evidence: Evidence) -> tuple[str, list[str]] | None:
     """The state the real work puts the issue in, with what shows it; None when nothing does. Live work naming the
     issue holds Done back: a title or branch key is on every PR of an issue, the last one or not. A lead's work label
-    alone moves nothing forward: it names a plan, and an issue nobody works on is not In Progress."""
+    alone moves nothing forward: it names a plan, and an issue nobody works on is not In Progress. Nor do merged PRs
+    alone: whoever put the issue back after them knew the rest has nobody on it."""
     open_prs = [p for p in evidence.prs if p.state == "OPEN"]
-    merged = [p for p in evidence.prs if p.state == "MERGED"]
-    closing_merged = [p for p in merged if p.closes and p.into_default]
+    closing_merged = [p for p in evidence.prs if p.state == "MERGED" and p.closes and p.into_default]
     if not open_prs and closing_merged and not evidence.labels and not evidence.sessions:
         return DONE, [f"merged PR {p.url}" for p in closing_merged]
     ready = [p for p in open_prs if not p.draft]
@@ -360,7 +360,6 @@ def map_evidence_to_target(evidence: Evidence) -> tuple[str, list[str]] | None:
     if finishing := [p for p in ready if p.closes]:
         return IN_REVIEW, [f"open PR {p.url}" for p in finishing]
     started = [f"{'draft' if p.draft else 'open'} PR {p.url}" + ("" if p.closes else " (part of it)") for p in open_prs]
-    started += [f"merged PR {p.url}" + ("" if p.closes else " (part of it)") for p in merged]
     started += evidence.sessions
     return (IN_PROGRESS, started) if started else None
 

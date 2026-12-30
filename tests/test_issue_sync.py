@@ -153,14 +153,19 @@ def test_done_canceled_and_duplicate_issues_are_never_moved(name: str) -> None:
     )
 
 
-def test_merged_prs_that_are_only_part_of_it_do_not_make_it_done() -> None:
-    evidence = Evidence(prs=[pr_evidence("MERGED", closes=False), pr_evidence("CLOSED")])
-    assert target_of(decide_move(issue("Backlog"), evidence)) == "In Progress"
+def test_merged_prs_that_are_only_part_of_it_move_nothing_until_work_goes_on() -> None:
+    """An issue was set to Backlog by hand, two parts merged and nobody on the rest; the sweep put it back."""
+    merged = pr_evidence("MERGED", closes=False)
+    assert decide_move(issue("Backlog"), Evidence(prs=[merged, pr_evidence("CLOSED")])) is None
+    draft = Evidence(prs=[merged, pr_evidence("OPEN", draft=True)])
+    assert target_of(decide_move(issue("Backlog"), draft)) == "In Progress"
+    on_branch = Evidence(prs=[merged], sessions=["a live session on branch dev/proj-1"])
+    assert target_of(decide_move(issue("Backlog"), on_branch)) == "In Progress"
 
 
 def test_a_pr_merged_into_another_branch_does_not_make_it_done() -> None:
     evidence = Evidence(prs=[pr_evidence("MERGED", into_default=False)])
-    assert target_of(decide_move(issue("Todo"), evidence)) == "In Progress"
+    assert decide_move(issue("Todo"), evidence) is None
 
 
 def test_only_closed_unmerged_prs_move_nothing() -> None:
@@ -170,7 +175,7 @@ def test_only_closed_unmerged_prs_move_nothing() -> None:
 def test_a_work_label_or_a_live_branch_session_holds_done_back() -> None:
     labelled = Evidence(prs=[pr_evidence("MERGED")], labels=["alex's live work 'sizing'"])
     on_branch = Evidence(prs=[pr_evidence("MERGED")], sessions=["a live session on branch dev/proj-1"])
-    assert target_of(decide_move(issue("Todo"), labelled)) == "In Progress", "the merged closing PR started it"
+    assert decide_move(issue("Todo"), labelled) is None
     assert target_of(decide_move(issue("Todo"), on_branch)) == "In Progress"
     assert target_of(decide_move(issue("Todo"), Evidence(prs=[pr_evidence("MERGED")]))) == "Done"
 
