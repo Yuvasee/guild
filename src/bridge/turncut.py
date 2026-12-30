@@ -16,12 +16,14 @@ from bridge.board import (
     resolve_handle,
     send_message,
 )
+from bridge.codex import CODEX, read_turn_end
 from bridge.compaction import TOO_LONG_TEXT, TrailingFailure, is_context_full, read_trailing_failure
 from bridge.config import Config
 from bridge.db import map_ms_to_local_time, transaction
 from bridge.errlog import log_error
 from bridge.feed import TO_ASSISTANT, TURN_CUT, convert_cut_to_resume_text, resolve_tab
 from bridge.leads import find_lead_conversations, find_lead_of, is_conversation_locked, is_surface_locked
+from bridge.registry import record_activity
 from bridge.start_context import is_nested_tab
 
 SLEEP_TEXT = "went to sleep"
@@ -105,6 +107,29 @@ def take_turn_cut(
     result = send_message(conn, bridge, [assistant], "info", body, at_ms)
     conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (TO_ASSISTANT, result.message_id))
     return [(result.message_id, assistant)]
+
+
+def mark_ended_codex_turns_idle(conn: sqlite3.Connection, config: Config, at_ms: int) -> None:
+    """A Codex tab has no session file to correct its status: with its Stop hook lost it would stay active, and get no
+    mail, until someone typed into it. A turn cut by a lost stream ran no Stop either: its resume joins the tab's
+    waiting mail, which maintenance types as one text."""
+    rows = conn.execute(
+        """
+        SELECT i.instance_id, i.conversation_id, i.surface, c.transcript_path FROM instances i
+        JOIN conversations c ON c.conversation_id = i.conversation_id
+        WHERE i.ended_at IS NULL AND i.agent = ? AND i.status = 'active' AND c.transcript_path IS NOT NULL
+        """,
+        (CODEX,),
+    ).fetchall()
+    for row in rows:
+        end = read_turn_end(Path(str(row["transcript_path"])))
+        if end is None:
+            continue
+        with transaction(conn):
+            ended = record_activity(conn, str(row["instance_id"]), "idle", end.at_ms * 1_000_000)
+            if ended and end.cut:
+                conversation_id = str(row["conversation_id"])
+                take_turn_cut(conn, config, conversation_id, row["surface"], end.cut, None, end.answered_at, at_ms)
 
 
 def take_safety_stop(

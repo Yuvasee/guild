@@ -13,17 +13,18 @@ from test_typing import _overdue_message_to  # pyright: ignore[reportPrivateUsag
 
 from bridge.codex import (
     ROLLOUT_TAIL_BYTES,
+    CodexTurnEnd,
     map_transcript_to_agent,
     map_transcript_to_codex_home,
-    mark_ended_codex_turns_idle,
     read_turn_end,
 )
 from bridge.config import Config
 from bridge.db import now_ms
-from bridge.feed import deliver_typed
+from bridge.feed import TURN_CUT, deliver_typed, take_oldest_typable, take_ripe_batches
 from bridge.install import CODEX_HOOK_EVENTS, convert_event_to_command, install_codex_hooks
 from bridge.procinfo import process_start_ms
 from bridge.serve import DashboardState
+from bridge.turncut import mark_ended_codex_turns_idle
 
 
 def _rollout(codex_home: Path, thread: str) -> str:
@@ -184,7 +185,7 @@ def test_a_codex_lead_whose_stop_hook_was_lost_gets_its_mail_once_its_turn_is_ov
         )
         started = now_ms()
         _write_turn_events(rollout, ("task_started", started))
-        mark_ended_codex_turns_idle(conn)
+        mark_ended_codex_turns_idle(conn, Config(), now_ms())
         during = _status(conn, team.a)
         _write_turn_events(
             rollout, ("task_started", started), ("task_complete", started + 1), ("token_count", started + 2)
@@ -209,7 +210,7 @@ def test_a_turn_end_older_than_the_last_prompt_leaves_the_codex_tab_active(
     bridge_env.hook("UserPromptSubmit", {**turn, "prompt": "check it"}, team.a)
 
     with bridge_env.connect() as conn:
-        mark_ended_codex_turns_idle(conn)
+        mark_ended_codex_turns_idle(conn, Config(), now_ms())
         assert _status(conn, team.a) == "active"
 
 
@@ -226,20 +227,115 @@ def test_a_subagent_that_ends_leaves_its_running_codex_tab_active(
     _write_turn_events(child_rollout, ("task_complete", now_ms()))
 
     with bridge_env.connect() as conn:
-        mark_ended_codex_turns_idle(conn)
+        mark_ended_codex_turns_idle(conn, Config(), now_ms())
         stored = conn.execute("SELECT transcript_path FROM conversations WHERE conversation_id = 'conv-a'").fetchone()
         assert (_status(conn, team.a), stored[0]) == ("active", rollout)
+
+
+DISCONNECTED = "stream disconnected before completion: Transport error: network error"
+
+
+def _write_cut_turn(rollout: str, answered_at: int, ended_at: int, message: str = DISCONNECTED) -> None:
+    def entry(kind: str, at_ms: int, payload: dict[str, object]) -> str:
+        return json.dumps(
+            {"timestamp": datetime.fromtimestamp(at_ms / 1000, UTC).isoformat(), "type": kind, "payload": payload}
+        )
+
+    error = {"message": message, "codex_error_info": "other"}
+    path = Path(rollout)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        entry("token_usage_record", answered_at, {})
+        + "\n"
+        + entry("event_msg", ended_at, {"type": "task_complete", "last_agent_message": None, "error": error})
+        + "\n"
+    )
+
+
+def _cut_messages(conn: sqlite3.Connection) -> list[str]:
+    return [
+        str(r["body"]) for r in conn.execute("SELECT body FROM messages WHERE post_type = ? ORDER BY id", (TURN_CUT,))
+    ]
+
+
+def _start_turn(bridge_env: BridgeEnv, team: Team, rollout: str) -> None:
+    turn = {"session_id": "conv-a", "cwd": str(bridge_env.root), "transcript_path": rollout}
+    bridge_env.hook("UserPromptSubmit", {**turn, "prompt": "go on"}, team.a)
+
+
+def test_a_codex_turn_cut_by_a_lost_stream_is_resumed_once_per_cut(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+    rollout = _rollout(home, "conv-a")
+    config = Config(assistant_handle="old-b")
+
+    def cut(answered_at: int | None) -> int:
+        _start_turn(bridge_env, team, rollout)
+        ended_at = now_ms()
+        _write_cut_turn(rollout, answered_at or ended_at, ended_at)
+        with bridge_env.connect() as conn:
+            mark_ended_codex_turns_idle(conn, config, now_ms())
+            mark_ended_codex_turns_idle(conn, config, now_ms())
+            assert _status(conn, team.a) == "idle"
+            return len(_cut_messages(conn))
+
+    first_answer = now_ms()
+    assert cut(first_answer) == 1
+    with bridge_env.connect() as conn:
+        assert _cut_messages(conn)[0].startswith(
+            "[bridge] Your last turn was cut by an API error (stream disconnected)"
+        )
+        assert [tab.handle for _, tab in take_ripe_batches(conn, config, now_ms(), {})] == ["alex"]
+    assert cut(None) == 2, "the model answered since the resume: a new cut"
+    assert cut(first_answer) == 2, "the resumed turn got no answer: no second resume"
+    with bridge_env.connect() as conn:
+        alerts = conn.execute("SELECT body FROM messages WHERE body LIKE '%was cut again by%'").fetchall()
+    assert len(alerts) == 1 and "bridge types no more resumes" in alerts[0]["body"]
+
+
+def test_a_codex_turn_ended_by_an_error_a_resume_cannot_fix_is_not_resumed(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+    rollout = _rollout(home, "conv-a")
+    _start_turn(bridge_env, team, rollout)
+    _write_cut_turn(rollout, now_ms(), now_ms(), "You've hit your usage limit.")
+
+    with bridge_env.connect() as conn:
+        mark_ended_codex_turns_idle(conn, Config(), now_ms())
+        assert (_status(conn, team.a), _cut_messages(conn)) == ("idle", [])
+
+
+def test_mail_waiting_at_a_cut_codex_tab_and_its_resume_are_typed_as_one_text(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+    message_id = _overdue_message_to(bridge_env, "alex", team.b)
+    rollout = _rollout(home, "conv-a")
+    _start_turn(bridge_env, team, rollout)
+    _write_cut_turn(rollout, now_ms(), now_ms())
+
+    with bridge_env.connect() as conn:
+        conn.execute(
+            "UPDATE message_recipients SET offered_at = NULL, acked_at = NULL WHERE message_id = ?", (message_id,)
+        )
+        mark_ended_codex_turns_idle(conn, Config(), now_ms())
+        resume_id = conn.execute("SELECT id FROM messages WHERE post_type = ?", (TURN_CUT,)).fetchone()[0]
+        ripe = take_ripe_batches(conn, Config(), now_ms(), {})
+        assert [(m, tab.handle) for m, tab in ripe] == [(message_id, "alex")]
+        assert take_oldest_typable(conn, Config(), resume_id, "conv-a") == message_id
 
 
 def test_a_rollouts_turn_end_is_read_only_when_its_last_turn_is_over(tmp_path: Path) -> None:
     rollout = _rollout(tmp_path, "t-1")
     assert read_turn_end(Path(rollout)) is None
     _write_turn_events(rollout, ("task_started", 1_000), ("turn_aborted", 2_000))
-    assert read_turn_end(Path(rollout)) == 2_000
+    assert read_turn_end(Path(rollout)) == CodexTurnEnd(2_000, None, None)
     with Path(rollout).open("a") as f:
         f.write(json.dumps({"type": "response_item", "payload": {"text": 'grep "task_started" src'}}) + "\n")
         f.write('{"type": "event_msg", "payload": {"type": "task_started"')
-    assert read_turn_end(Path(rollout)) == 2_000
+    assert read_turn_end(Path(rollout)) == CodexTurnEnd(2_000, None, None)
     with Path(rollout).open("a") as f:
         f.write("\n" + "x" * ROLLOUT_TAIL_BYTES)
     assert read_turn_end(Path(rollout)) is None

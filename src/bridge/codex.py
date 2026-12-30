@@ -5,17 +5,15 @@ import hashlib
 import json
 import os
 import shlex
-import sqlite3
 import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from bridge.db import map_ms_to_local_time, transaction
-from bridge.registry import record_activity
+from bridge.db import map_ms_to_local_time
 from bridge.tabinput import TypeResult
 
 CODEX = "codex"
@@ -148,8 +146,11 @@ exec codex {flags} -c "$trust" "$@"
 ROLLOUT_TAIL_BYTES = 256 * 1024
 USAGE_ROLLOUTS_READ = 5
 _RATE_LIMITS_MARK = b'"rate_limits"'
-_TURN_EVENT_MARKS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"')
+_TURN_EVENT_MARKS = (b'"task_started"', b'"task_complete"', b'"turn_aborted"', b'"token_usage_record"')
 _TURN_ENDS = ("task_complete", "turn_aborted")
+STREAM_CUT = "stream disconnected"
+"""How the error of a turn cut by a lost connection starts. A usage limit, a full context or a login needs more than a
+resume."""
 
 
 @dataclass(frozen=True)
@@ -192,39 +193,37 @@ def _map_event_to_ms(event: dict[str, Any]) -> int:
     return int(datetime.fromisoformat(str(event["timestamp"]).replace("Z", "+00:00")).timestamp() * 1000)
 
 
-def read_turn_end(path: Path) -> int | None:
-    """When the thread's last turn ended; None while one runs, or when the rollout's tail shows neither."""
+@dataclass(frozen=True)
+class CodexTurnEnd:
+    at_ms: int
+    cut: str | None
+    """The error that cut it, when a resume can go on from there."""
+    answered_at: int | None
+    """The model's newest answer before the end."""
+
+
+def read_turn_end(path: Path) -> CodexTurnEnd | None:
+    """The thread's last turn's end; None while one runs, or when the rollout's tail shows neither."""
+    end: CodexTurnEnd | None = None
     for line in reversed(_read_rollout_tail(path)):
         if not any(mark in line for mark in _TURN_EVENT_MARKS):
             continue
         try:
             event = cast(dict[str, Any], json.loads(line))
+            if end is not None:
+                if event["type"] == "token_usage_record":
+                    return replace(end, answered_at=_map_event_to_ms(event))
+                continue
             kind = event["payload"].get("type") if event["type"] == "event_msg" else None
             if kind == "task_started":
                 return None
             if kind in _TURN_ENDS:
-                return _map_event_to_ms(event)
+                error = cast(dict[str, object], event["payload"].get("error") or {})
+                is_cut = str(error.get("message")).startswith(STREAM_CUT)
+                end = CodexTurnEnd(_map_event_to_ms(event), STREAM_CUT if is_cut else None, None)
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
-    return None
-
-
-def mark_ended_codex_turns_idle(conn: sqlite3.Connection) -> None:
-    """A Codex tab has no session file to correct its status: with its Stop hook lost it would stay active, and get no
-    mail, until someone typed into it."""
-    rows = conn.execute(
-        """
-        SELECT i.instance_id, c.transcript_path FROM instances i
-        JOIN conversations c ON c.conversation_id = i.conversation_id
-        WHERE i.ended_at IS NULL AND i.agent = ? AND i.status = 'active' AND c.transcript_path IS NOT NULL
-        """,
-        (CODEX,),
-    ).fetchall()
-    for row in rows:
-        ended_at = read_turn_end(Path(str(row["transcript_path"])))
-        if ended_at is not None:
-            with transaction(conn):
-                record_activity(conn, str(row["instance_id"]), "idle", ended_at * 1_000_000)
+    return end
 
 
 def _read_rollout_usage(path: Path) -> CodexUsage | None:

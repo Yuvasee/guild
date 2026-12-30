@@ -69,7 +69,7 @@ from bridge.capacity import (
     send_waiting_mail_notices,
 )
 from bridge.claims import list_claims
-from bridge.codex import CodexUsage, mark_ended_codex_turns_idle, read_codex_usage
+from bridge.codex import CodexUsage, read_codex_usage
 from bridge.colleague_comments import (
     HIMSELF,
     claim_choice,
@@ -286,7 +286,7 @@ from bridge.subscriptions import (
 )
 from bridge.tabinput import map_tree_to_pane_session, run_agterm
 from bridge.turncut import SWEEP_EVERY_S as TURN_CUT_SWEEP_EVERY_S
-from bridge.turncut import Inspected, sweep_turn_cuts
+from bridge.turncut import Inspected, mark_ended_codex_turns_idle, sweep_turn_cuts
 from bridge.wake import WakeWatch
 from bridge.watcher import (
     answer_account_prompt,
@@ -1867,7 +1867,7 @@ class DashboardState:
                 return
             self._reconciled_at = time.monotonic()
         reconcile(conn, self.config, now_ms())
-        mark_ended_codex_turns_idle(conn)
+        mark_ended_codex_turns_idle(conn, self.config, now_ms())
 
 
 class _Closing:
