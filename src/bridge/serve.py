@@ -69,7 +69,7 @@ from bridge.capacity import (
     send_waiting_mail_notices,
 )
 from bridge.claims import list_claims
-from bridge.codex import CodexUsage, read_codex_usage
+from bridge.codex import CodexUsage, mark_ended_codex_turns_idle, read_codex_usage
 from bridge.colleague_comments import (
     HIMSELF,
     claim_choice,
@@ -1887,6 +1887,7 @@ class DashboardState:
                 return
             self._reconciled_at = time.monotonic()
         reconcile(conn, self.config, now_ms())
+        mark_ended_codex_turns_idle(conn)
 
 
 class _Closing:

@@ -2,18 +2,28 @@ import json
 import sqlite3
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
+from unittest import mock
 
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess, wait_for
 from test_leads import Team
 from test_typing import _overdue_message_to  # pyright: ignore[reportPrivateUsage]
 
-from bridge.codex import map_transcript_to_agent, map_transcript_to_codex_home
+from bridge.codex import (
+    ROLLOUT_TAIL_BYTES,
+    map_transcript_to_agent,
+    map_transcript_to_codex_home,
+    mark_ended_codex_turns_idle,
+    read_turn_end,
+)
 from bridge.config import Config
+from bridge.db import now_ms
 from bridge.feed import deliver_typed
 from bridge.install import CODEX_HOOK_EVENTS, convert_event_to_command, install_codex_hooks
 from bridge.procinfo import process_start_ms
+from bridge.serve import DashboardState
 
 
 def _rollout(codex_home: Path, thread: str) -> str:
@@ -138,6 +148,83 @@ def test_a_codex_lead_stopped_by_esc_is_idle_and_gets_its_mail_queued(
         f"CODEX_HOME={home} queue --thread conv-a"
     ]
     assert f"Peer message #{message_id}" in _codex_log(tmp_path)[0]
+
+
+def _write_turn_events(rollout: str, *events: tuple[str, int]) -> None:
+    path = Path(rollout)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        json.dumps(
+            {
+                "timestamp": datetime.fromtimestamp(at_ms / 1000, UTC).isoformat().replace("+00:00", "Z"),
+                "type": "event_msg",
+                "payload": {"type": kind},
+            }
+        )
+        for kind, at_ms in events
+    ]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def test_a_codex_lead_whose_stop_hook_was_lost_gets_its_mail_once_its_turn_is_over(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+    message_id = _overdue_message_to(bridge_env, "alex", team.b)
+    rollout = _rollout(home, "conv-a")
+    turn = {"session_id": "conv-a", "cwd": str(bridge_env.root), "transcript_path": rollout}
+    bridge_env.hook("UserPromptSubmit", {**turn, "prompt": "check it"}, team.a)
+    monkeypatch.setenv("PATH", bridge_env.env["PATH"])
+    monkeypatch.setenv("BRIDGE_STATE_DIR", str(bridge_env.state_dir))
+    (tmp_path / "codex.log").unlink()
+
+    with bridge_env.connect() as conn:
+        conn.execute(
+            "UPDATE message_recipients SET offered_at = NULL, acked_at = NULL WHERE message_id = ?", (message_id,)
+        )
+        started = now_ms()
+        _write_turn_events(rollout, ("task_started", started))
+        mark_ended_codex_turns_idle(conn)
+        during = _status(conn, team.a)
+        _write_turn_events(
+            rollout, ("task_started", started), ("task_complete", started + 1), ("token_count", started + 2)
+        )
+        with mock.patch("bridge.serve.reconcile"):
+            DashboardState(Config())._maybe_reconcile(conn)  # pyright: ignore[reportPrivateUsage]
+        after = _status(conn, team.a)
+        result = deliver_typed(conn, Config(agtermctl=str(bridge_env.root / "agtermctl")), message_id, "conv-a")
+
+    assert (during, after, result) == ("active", "idle", "typed")
+    assert f"Peer message #{message_id}" in _codex_log(tmp_path)[0]
+
+
+def test_a_turn_end_older_than_the_last_prompt_leaves_the_codex_tab_active(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+    rollout = _rollout(home, "conv-a")
+    # The prompt's hook can run before Codex writes that the turn started.
+    _write_turn_events(rollout, ("task_complete", now_ms()))
+    turn = {"session_id": "conv-a", "cwd": str(bridge_env.root), "transcript_path": rollout}
+    bridge_env.hook("UserPromptSubmit", {**turn, "prompt": "check it"}, team.a)
+
+    with bridge_env.connect() as conn:
+        mark_ended_codex_turns_idle(conn)
+        assert _status(conn, team.a) == "active"
+
+
+def test_a_rollouts_turn_end_is_read_only_when_its_last_turn_is_over(tmp_path: Path) -> None:
+    rollout = _rollout(tmp_path, "t-1")
+    assert read_turn_end(Path(rollout)) is None
+    _write_turn_events(rollout, ("task_started", 1_000), ("turn_aborted", 2_000))
+    assert read_turn_end(Path(rollout)) == 2_000
+    with Path(rollout).open("a") as f:
+        f.write(json.dumps({"type": "response_item", "payload": {"text": 'grep "task_started" src'}}) + "\n")
+        f.write('{"type": "event_msg", "payload": {"type": "task_started"')
+    assert read_turn_end(Path(rollout)) == 2_000
+    with Path(rollout).open("a") as f:
+        f.write("\n" + "x" * ROLLOUT_TAIL_BYTES)
+    assert read_turn_end(Path(rollout)) is None
 
 
 def test_a_codex_exec_run_inside_a_codex_tab_leaves_the_tabs_instance_alone(

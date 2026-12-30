@@ -131,6 +131,17 @@ def test_the_alert_for_two_unsent_bridge_messages_names_bridges_own_text() -> No
     assert reason is not None and "bridge's own text of #54" in reason
 
 
+def test_the_alert_calls_a_tab_busy_only_when_its_screen_shows_a_turn() -> None:
+    tab = UndeliveredTab("c", "denis", "S", "P", None, 54, 0, 2, None, False, True, False)
+    at_rest = "\n".join([EDGE, f"{PROMPT} ", EDGE, "  -- INSERT --"])
+
+    shown = convert_screen_to_hold_reason(tab, at_rest)
+    in_turn = convert_screen_to_hold_reason(tab, f"Working (12s • esc to interrupt)\n{at_rest}")
+
+    assert shown == "Bridge has it as busy in a turn, but its screen shows none: check the tab"
+    assert in_turn == "It is busy in a turn"
+
+
 def test_a_wait_that_spans_a_night_ends_right_after_wake(tmp_path: Path) -> None:
     clock = MacClock()
     clock.night_at = clock.mono + 10

@@ -1846,8 +1846,10 @@ def _convert_screen_to_held_reason(tab: UndeliveredTab, screen: str | None, unre
             f"Its input box holds bridge's own text{which}, typed but not submitted: press Enter there. "
             "Later messages wait behind it"
         )
-    if tab.busy or map_screen_to_busy(screen):
+    if map_screen_to_busy(screen):
         return "It is busy in a turn"
+    if tab.busy:
+        return "Bridge has it as busy in a turn, but its screen shows none: check the tab"
     if box is None:
         return "Bridge cannot read its input box"
     return "It looks idle with an empty input box, so bridge should have typed them: check the tab"
