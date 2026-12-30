@@ -72,6 +72,11 @@ def test_a_held_approved_green_pr_waits_for_the_owner_and_its_lead_hears_once_th
         "Merge after the 2.1 release",
         "не мерджим до выкатки",
         "Lands on Sunday 3 January",
+        "Lands on January 3",
+        "wait for release 1.15",
+        "Waits for the next release",
+        "ждём релиза",
+        "держим до 3 января",
     ],
 )
 def test_a_hold_that_waits_for_a_release_or_a_date_must_say_what_breaks(tmp_path: Path, why: str) -> None:
@@ -91,6 +96,8 @@ def test_a_hold_that_waits_for_a_release_or_a_date_must_say_what_breaks(tmp_path
         "Lands after #12, bottom up",
         "Main stands still until about 17:50, then it merges",
         "Merge after CI is green on the latest head",
+        "Waits for Theo's decision",
+        "ждём ответа дизайнера",
         "Theo decides first: it changes exports in the next release",
         "Merges together with #12, so no release ships keys that fail",
     ],

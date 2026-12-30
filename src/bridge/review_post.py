@@ -64,9 +64,11 @@ INTERRUPTED = "interrupted"
 EXTERNAL = "external"
 _PUBLISH_FILLERS = frozenset({"", "it", "this", "the", "pr", "now", "as", "is"})
 _RELEASE_WAIT_RE = re.compile(
-    r"\b(?:after|until|before|до|после)\b(?:[^.;]|\.(?=\d)){0,45}"
+    r"\b(?:after|until|before|wait(?:s|ing)? for|до|после|жд[её]\w*|ждать)\b(?:[^.;]|\.(?=\d)){0,45}"
     r"\b(?:releas\w*|versions?|launch\w*|roll-?out|релиз\w*|верси\w*|выкатк\w*)\b"
-    r"|\b\d{1,2} (?:january|february|march|april|may|june|july|august|september|october|november|december)\b",
+    r"|\b\d{1,2} (?:january|february|march|april|may|june|july|august|september|october|november|december)\b"
+    r"|\b(?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}\b"
+    r"|\b\d{1,2} (?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\b",
     re.I,
 )
 _ANY_NUMBER_RE = re.compile(r"(?:#|/pull/|\bPRs?\s+)(?P<number>\d+)", re.I)
