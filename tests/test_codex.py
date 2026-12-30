@@ -213,6 +213,24 @@ def test_a_turn_end_older_than_the_last_prompt_leaves_the_codex_tab_active(
         assert _status(conn, team.a) == "active"
 
 
+def test_a_subagent_that_ends_leaves_its_running_codex_tab_active(
+    bridge_env: BridgeEnv, spawn_process: SpawnProcess, tmp_path: Path
+) -> None:
+    team, home = _codex_lead(bridge_env, spawn_process, tmp_path)
+    rollout, child_rollout = _rollout(home, "conv-a"), _rollout(home, "conv-child")
+    turn = {"session_id": "conv-a", "cwd": str(bridge_env.root), "transcript_path": rollout}
+    bridge_env.hook("UserPromptSubmit", {**turn, "prompt": "check it"}, team.a)
+    _write_turn_events(rollout, ("task_started", now_ms()))
+    # Codex gives a subagent's hooks the tab's session id with the subagent's own rollout.
+    bridge_env.hook("PostToolUse", {**turn, "transcript_path": child_rollout, "tool_name": "Bash"}, team.a)
+    _write_turn_events(child_rollout, ("task_complete", now_ms()))
+
+    with bridge_env.connect() as conn:
+        mark_ended_codex_turns_idle(conn)
+        stored = conn.execute("SELECT transcript_path FROM conversations WHERE conversation_id = 'conv-a'").fetchone()
+        assert (_status(conn, team.a), stored[0]) == ("active", rollout)
+
+
 def test_a_rollouts_turn_end_is_read_only_when_its_last_turn_is_over(tmp_path: Path) -> None:
     rollout = _rollout(tmp_path, "t-1")
     assert read_turn_end(Path(rollout)) is None

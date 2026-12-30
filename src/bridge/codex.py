@@ -54,6 +54,14 @@ def map_transcript_to_codex_home(transcript_path: str | None) -> Path | None:
     return path.parents[4]
 
 
+def is_codex_subagent_rollout(transcript_path: str | None, session_id: str | None) -> bool:
+    """Codex runs a subagent's hooks with its tab's session id but the subagent's own rollout, and names the subagent
+    only for some kinds of them."""
+    if transcript_path is None or map_transcript_to_codex_home(transcript_path) is None:
+        return False
+    return session_id is not None and not Path(transcript_path).stem.endswith(f"-{session_id}")
+
+
 def queue_codex_message(codex_home: Path, thread_id: str, text: str) -> str | None:
     """None once Codex took it; else what went wrong. The queue lives in the Codex home the tab runs with."""
     try:

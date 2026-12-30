@@ -39,7 +39,7 @@ from bridge.board import (
 )
 from bridge.claims import take_expired_claim_reminder
 from bridge.claude import read_session_file
-from bridge.codex import CODEX_INTERRUPT, is_nested_codex_hook, map_transcript_to_agent
+from bridge.codex import CODEX_INTERRUPT, is_codex_subagent_rollout, is_nested_codex_hook, map_transcript_to_agent
 from bridge.codex_reads import find_codex_read_refusal
 from bridge.command_rules import (
     CONFIRM_ENV,
@@ -2667,7 +2667,7 @@ def handle_hook(
         peer_name=session_file.name if session_file else None,
         version=session_file.version if session_file else None,
         peer_messaging=session_file.peer_messaging if session_file else None,
-        transcript_path=transcript_path,
+        transcript_path=None if is_codex_subagent_rollout(transcript_path, conversation_id) else transcript_path,
         git=git,
         may_switch_conversation=event in ("SessionStart", "UserPromptSubmit"),
         agent=map_transcript_to_agent(transcript_path),
