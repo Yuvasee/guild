@@ -643,9 +643,11 @@ def add_worker(conn: sqlite3.Connection, handle: str, lead: str, pid: int) -> Pa
     return Party(f"conv-{handle}", handle)
 
 
-def send_and_wake(conn: sqlite3.Connection, sender: Party, to: str, fellows: bool = True) -> tuple[int, list[int]]:
+def send_and_wake(
+    conn: sqlite3.Connection, sender: Party, to: str, fellows: bool = True, kind: str = "info"
+) -> tuple[int, list[int]]:
     recipient = resolve_handle(conn, to)
-    message_id = send_message(conn, sender, [recipient], "info", "production error", WORKDAY_NOON).message_id
+    message_id = send_message(conn, sender, [recipient], kind, "production error", WORKDAY_NOON).message_id
     with (
         mock.patch("bridge.cli_board.read_tree", return_value=None),
         mock.patch("bridge.cli_board.spawn_typed_delivery") as spawn,
@@ -694,6 +696,43 @@ def test_mail_to_another_leads_worker_is_not_typed_and_the_sender_is_told(
     assert spawned == []
     assert take_ripe_batches(conn, Config(batch_age_min=0), WORKDAY_NOON, {}) == []
     assert capsys.readouterr().out == "finch reads this at its next turn; bridge does not wake it for your messages.\n"
+
+
+@pytest.mark.parametrize("lead", ["alex", "boris"])
+def test_a_request_wakes_a_worker_the_sender_has_no_tie_to(
+    conn: sqlite3.Connection, capsys: pytest.CaptureFixture[str], lead: str
+) -> None:
+    add_lead(conn, "alex", [])
+    add_lead(conn, "boris", [])
+    wren = add_worker(conn, "wren", "alex", pid=300)
+    add_worker(conn, "finch", lead, pid=301)
+
+    message_id, spawned = send_and_wake(conn, wren, "finch", fellows=False, kind="request")
+
+    assert spawned == [message_id]
+    assert [m for m, _ in take_ripe_batches(conn, Config(batch_age_min=0), WORKDAY_NOON, {})] == [message_id]
+    assert capsys.readouterr().out == "finch is asked to answer: this is typed into its tab as soon as it is idle.\n"
+
+
+def test_a_request_held_for_its_batch_tells_the_sender_so(
+    conn: sqlite3.Connection, capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_lead(conn, "alex", [])
+    add_lead(conn, "boris", [])
+    wren = add_worker(conn, "wren", "alex", pid=300)
+    add_worker(conn, "finch", "boris", pid=301)
+    finch = resolve_handle(conn, "finch")
+    message_id = send_message(conn, wren, [finch], "request", "which branch?", WORKDAY_NOON).message_id
+    config = Config(batch_count=10, batch_age_min=5)
+
+    with (
+        mock.patch("bridge.cli_board.now_ms", return_value=WORKDAY_NOON),
+        mock.patch("bridge.cli_board.spawn_typed_delivery") as spawn,
+    ):
+        print_wake_lines(conn, config, wren, message_id, [finch])
+
+    assert not spawn.called
+    assert capsys.readouterr().out == "finch gets this with its next batch (10 waiting or 5 min).\n"
 
 
 def test_the_lead_hears_once_of_mail_waiting_in_its_idle_workers_tab(conn: sqlite3.Connection) -> None:

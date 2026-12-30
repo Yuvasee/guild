@@ -51,7 +51,7 @@ def test_request_reply_round_trip(bridge_env: BridgeEnv, spawn_process: SpawnPro
 
     assert sent.returncode == 0, sent.stderr
     assert sent.stdout.startswith("#1 request → b")
-    assert "b reads this at its next turn; bridge does not wake it for your messages." in sent.stdout
+    assert "b is asked to answer: this is typed into its tab " in sent.stdout
     assert "SendMessage" not in sent.stdout
     assert "#1 REQUEST from a, respond within 14m" in delivered or "#1 REQUEST from a, respond within 15m" in delivered
     assert "not from the user" in delivered
@@ -60,6 +60,19 @@ def test_request_reply_round_trip(bridge_env: BridgeEnv, spawn_process: SpawnPro
     assert '#2 reply to #1 from b: "yes, release it by 18:00"' in to_sender
     assert inbox_b.stdout.strip() == "inbox empty"
     assert " IST from a → b" in bridge_env.cli("show", "1").stdout
+
+
+def test_a_locked_tab_sends_no_request_to_wake_anyone(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:
+    pair = Pair(bridge_env, spawn_process)
+    tree = bridge_env.stub_tree.read_text().replace('"name": "A"', '"name": "\\ud83d\\udd12 A"')
+    bridge_env.stub_tree.write_text(tree)
+    bridge_env.cli("sessions")
+
+    sent = bridge_env.cli("send", "b", "can I take staging?", "--request", pid=pair.a)
+
+    assert sent.returncode != 0
+    assert "locked" in sent.stderr
+    assert bridge_env.cli("inbox", pid=pair.b).stdout.strip() == "inbox empty"
 
 
 def test_mid_turn_delivery_through_shell_guard(bridge_env: BridgeEnv, spawn_process: SpawnProcess) -> None:

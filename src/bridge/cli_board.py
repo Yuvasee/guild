@@ -797,9 +797,11 @@ def print_wake_lines(
     # A locked tab is out of the team: its message waits for the next hook, and it is told of no way to wake anyone.
     if is_conversation_locked(conn, config, sender.conversation_id):
         return
-    leads, workers, siblings, assistants, held = wake_typed_recipients(conn, config, sender, message_id, recipients)
+    leads, workers, siblings, assistants, asked, held = wake_typed_recipients(
+        conn, config, sender, message_id, recipients
+    )
     roles = ((leads, "a team lead"), (workers, "your worker"), (siblings, "a fellow worker"))
-    for recipients_of, role in (*roles, (assistants, "the assistant")):
+    for recipients_of, role in (*roles, (assistants, "the assistant"), (asked, "asked to answer")):
         for recipient in recipients_of:
             if recipient in held:
                 print(
@@ -809,7 +811,7 @@ def print_wake_lines(
             else:
                 print(f"{recipient.handle} is {role}: this is typed into its tab as soon as it is idle.")
     # A delivery mark admits every recipient of the message, so only an unmarked one is certain to wake nobody.
-    if not (leads or workers or siblings or assistants):
+    if not (leads or workers or siblings or assistants or asked):
         print_unwoken_lines(conn, config, sender, recipients)
 
 
@@ -826,9 +828,9 @@ def print_unwoken_lines(conn: sqlite3.Connection, config: Config, sender: Party,
 
 def wake_typed_recipients(
     conn: sqlite3.Connection, config: Config, sender: Party, message_id: int, recipients: list[Recipient]
-) -> tuple[list[Recipient], list[Recipient], list[Recipient], list[Recipient], list[Recipient]]:
-    """Runs after the commit: what is not typed still waits for the recipient's next hook. Last come the typed
-    recipients whose batch holds it."""
+) -> tuple[list[Recipient], list[Recipient], list[Recipient], list[Recipient], list[Recipient], list[Recipient]]:
+    """Runs after the commit: what is not typed still waits for the recipient's next hook. Before the last come those
+    typed only because the message is a request; last, the typed recipients whose batch holds it."""
     workers = find_worker_recipients(conn, config, sender, recipients)
     assistants = [r for r in find_assistant_recipients(conn, config, sender, recipients) if r not in workers]
     leads = [
@@ -837,15 +839,32 @@ def wake_typed_recipients(
     siblings = [
         r for r in find_sibling_recipients(conn, config, sender, recipients) if r not in leads and r not in assistants
     ]
-    typed = [*leads, *workers, *siblings, *assistants]
-    if typed:
+    marked = [*leads, *workers, *siblings, *assistants]
+    if marked:
         # deliver_typed admits a lead by any mark and the others only by their own, and it admits both of those.
         post_type = (
             LEAD_TO_WORKER if workers else WORKER_TO_WORKER if siblings else TO_ASSISTANT if assistants else TO_LEAD
         )
         with transaction(conn):
             conn.execute("UPDATE messages SET post_type = ? WHERE id = ?", (post_type, message_id))
-    return leads, workers, siblings, assistants, spawn_when_ripe(conn, config, message_id, typed)
+    asked = [r for r in find_request_recipients(conn, config, sender, message_id, recipients) if r not in marked]
+    held = spawn_when_ripe(conn, config, message_id, [*marked, *asked])
+    return leads, workers, siblings, assistants, asked, held
+
+
+def find_request_recipients(
+    conn: sqlite3.Connection, config: Config, sender: Party, message_id: int, recipients: list[Recipient]
+) -> list[Recipient]:
+    """The live tabs a direct request wakes, whoever sent it."""
+    if conn.execute("SELECT kind FROM messages WHERE id = ?", (message_id,)).fetchone()["kind"] != "request":
+        return []
+    return [
+        r
+        for r in recipients
+        if r.pid
+        and r.conversation_id != sender.conversation_id
+        and not is_conversation_locked(conn, config, r.conversation_id)
+    ]
 
 
 def spawn_when_ripe(
