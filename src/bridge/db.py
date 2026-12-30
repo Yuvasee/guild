@@ -1152,7 +1152,10 @@ def connect(path: Path, busy_timeout_ms: int = CLI_BUSY_TIMEOUT_MS) -> sqlite3.C
     conn.setconfig(sqlite3.SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
+    # The first read may meet another connection's exclusive lock while it opens or closes the WAL.
+    conn.execute(f"PRAGMA busy_timeout = {max(busy_timeout_ms, HOOK_RETRY_BUSY_TIMEOUT_MS)}")
     conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute(f"PRAGMA busy_timeout = {busy_timeout_ms}")
     migrate(conn)
     return conn
 

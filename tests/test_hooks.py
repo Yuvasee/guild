@@ -337,7 +337,9 @@ def test_hook_gives_up_quickly_when_database_is_locked(bridge_env: BridgeEnv, sp
         blocker.close()
     assert (result.returncode, result.stdout) == (0, "")
     assert elapsed_ms < 3000
-    assert "database is locked" in (bridge_env.state_dir / "errors.log").read_text()
+    errors = (bridge_env.state_dir / "errors.log").read_text()
+    assert "hook UserPromptSubmit\nconversation conv-lock\n" in errors
+    assert "database is locked" in errors
 
 
 def test_hook_outlasts_a_lock_held_past_its_first_wait(

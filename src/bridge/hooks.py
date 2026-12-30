@@ -288,7 +288,7 @@ def run_hook(event: str) -> int:
                 try:
                     result = handle_hook(conn, event, payload, os.environ, config, event_ns, measure=True)
                 except Exception:
-                    log_error(f"hook {event}", traceback.format_exc())
+                    _log_hook_error(event, payload)
                     result = handle_failed_start(conn, payload, os.environ, config, event_ns)
             else:
                 result = handle_hook(conn, event, payload, os.environ, config, event_ns, measure=True)
@@ -300,17 +300,22 @@ def run_hook(event: str) -> int:
         if result.pin_conversation and result.instance_id:
             spawn_pin_restore(result.instance_id, result.pin_conversation)
     except Exception:
-        log_error(f"hook {event}", traceback.format_exc())
+        _log_hook_error(event, payload)
         try:
             if event == "PreToolUse" and config:
                 output = find_text_denial(None, payload, config, env=os.environ)
         except Exception:
-            log_error(f"hook {event}", traceback.format_exc())
+            _log_hook_error(event, payload)
     if event == "PostToolUse":
         output = hide_sandbox_logins(payload, output, log_error)
     if output:
         sys.stdout.write(output)
     return 0
+
+
+def _log_hook_error(event: str, payload: dict[str, object]) -> None:
+    # Not in the context: repeats of one error are counted per context, over all tabs.
+    log_error(f"hook {event}", f"conversation {payload.get('session_id')}\n{traceback.format_exc()}")
 
 
 def run_artifact_hook() -> int:

@@ -37,6 +37,22 @@ def test_a_hook_waits_for_a_migration_another_process_holds(tmp_path: Path) -> N
     conn.close()
 
 
+def test_a_hook_opening_the_database_waits_longer_than_its_writes_do(tmp_path: Path) -> None:
+    path = tmp_path / "bridge.db"
+    connect(path).close()
+    holder = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+    holder.execute("PRAGMA locking_mode = EXCLUSIVE")
+    holder.execute("BEGIN EXCLUSIVE")
+    release = threading.Timer(HOOK_BUSY_TIMEOUT_MS / 1000 * 2, holder.close)
+    release.start()
+    try:
+        conn = connect(path, HOOK_BUSY_TIMEOUT_MS)
+    finally:
+        release.join()
+    assert int(conn.execute("PRAGMA busy_timeout").fetchone()[0]) == HOOK_BUSY_TIMEOUT_MS
+    conn.close()
+
+
 def test_a_new_database_waits_for_the_lock_to_switch_to_wal(tmp_path: Path) -> None:
     conn, waited = _hold_and_connect(tmp_path / "bridge.db", wal=False)
 

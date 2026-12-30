@@ -6,6 +6,8 @@ from pathlib import Path
 import pytest
 from conftest import VENV_BIN, BridgeEnv, SpawnProcess
 
+from bridge.board import flag_overdue
+from bridge.db import now_ms
 from bridge.install import convert_event_to_command
 
 
@@ -104,8 +106,8 @@ def test_overdue_request_escalates_and_resolves(bridge_env: BridgeEnv, spawn_pro
     pair = Pair(bridge_env, spawn_process)
     bridge_env.cli("send", "b", "need review of #12", "--request", "--respond-within", "1s", pid=pair.a)
     time.sleep(1.2)
-    bridge_env.cli("inbox", pid=pair.a)
     with bridge_env.connect() as conn:
+        flag_overdue(conn, now_ms())
         opened = conn.execute("SELECT text, source, resolved_at FROM user_items").fetchall()
     bridge_env.cli("decline", "1", pid=pair.b)
     with bridge_env.connect() as conn:

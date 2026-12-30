@@ -22,7 +22,6 @@ from bridge.board import (
     Recipient,
     convert_answer_ref_to_item_id,
     convert_item_id_to_answer_ref,
-    flag_overdue,
     list_board,
     list_inbox,
     mark_seen_in_inbox,
@@ -49,7 +48,6 @@ from bridge.feed import (
     WORKER_TO_WORKER,
     add_post,
     add_reply_to_answer_card,
-    batch_grace_ms,
     build_decision_body,
     check_correction_and_fyi,
     convert_command_to_waiver_text,
@@ -302,7 +300,6 @@ def cmd_send(args: argparse.Namespace, conn: sqlite3.Connection, config: Config)
             reject_locked_recipients(conn, config, recipients)
             if any(r.conversation_id == me.conversation_id for r in recipients):
                 raise MessageStateError("you cannot message yourself")
-            flag_overdue(conn, at, batch_grace_ms(config))
             result = send_message(
                 conn,
                 me,
@@ -387,7 +384,6 @@ def cmd_inbox(args: argparse.Namespace, conn: sqlite3.Connection, config: Config
     me = current_party(conn)
     at = now_ms()
     with transaction(conn):
-        flag_overdue(conn, at, batch_grace_ms(config))
         rows = list_inbox(conn, me.conversation_id, bool(args.all))
         session = conn.execute(
             "SELECT status FROM instances WHERE conversation_id = ? AND ended_at IS NULL"

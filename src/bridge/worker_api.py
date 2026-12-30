@@ -360,7 +360,7 @@ class WorkerApiHandler(BaseHTTPRequestHandler):
             else:
                 self._json(404, {"stderr": "not found"})
         except Exception:
-            log_error(f"worker api {self.path}", traceback.format_exc())
+            log_error(f"worker api {self.path}", f"worker {record.worker}\n{traceback.format_exc()}")
             self._json(500, {"stderr": "bridge failed; see its error log on the Mac"})
 
     def _read_json(self) -> dict[str, object] | None:
