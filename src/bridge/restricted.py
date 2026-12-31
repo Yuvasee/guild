@@ -8,8 +8,8 @@ from bridge.leads import find_lead_of
 from bridge.review_deps import NEGATED_RE
 
 WHY_LINES_MAX = 5
-_OK_LINE_RE = re.compile(r"^\s*OK:\s*#(\d{1,15})\s*$", re.MULTILINE)
-_AREA_WAIVER_RE = re.compile(r"^\s*Area waiver:\s*Q?#(\d{1,15})\s*$", re.MULTILINE | re.IGNORECASE)
+_OK_LINE_RE = re.compile(r"^\s*\**OK\**:\**\s*#(\d{1,15})\**\s*$", re.MULTILINE)
+_AREA_WAIVER_RE = re.compile(r"^\s*\**Area waiver\**:\**\s*Q?#(\d{1,15})\**\s*$", re.MULTILINE | re.IGNORECASE)
 _OK_WORD_RE = re.compile(r"\bOK\b", re.IGNORECASE)
 _REFUSAL_RE = re.compile(r"\b(?:no|not\s+yet|hold)\b", re.IGNORECASE)
 _SECTION_END_RE = re.compile(r"^\s*(#{1,6}\s|\*\*.*\*\*\s*$|<details|---|[^\n:]{1,80}:\s*why\s*:?\s*$)", re.IGNORECASE)

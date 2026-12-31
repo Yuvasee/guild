@@ -112,6 +112,8 @@ def test_a_why_of_six_lines_is_refused(tmp_path: Path, checkout: Path) -> None:
     assert refused is not None and "'Pricing service: why' has 6 lines, more than 5" in refused
     five = "## Pricing service: why\n" + "".join(f"line {n}\n" for n in range(5)) + "<details>\nlong\n</details>\n"
     assert refusal(conn, f"gh pr create -t Round -F {body_file(tmp_path, five + f'OK: #{ok}')}", checkout) is None
+    for bold in (f"**OK:** #{ok}", f"**OK**: #{ok}", f"**OK: #{ok}**"):
+        assert refusal(conn, f"gh pr create -t Round -F {body_file(tmp_path, five + bold)}", checkout) is None, bold
     empty = refusal(
         conn, f"gh pr create -t Round -F {body_file(tmp_path, f'## Pricing service: why\nOK: #{ok}')}", checkout
     )
@@ -383,6 +385,7 @@ def test_a_create_into_a_closed_area_needs_an_area_waiver_naming_an_answered_dec
         assert closed_refusal(conn, f"gh pr create -t Round -b 'Area waiver: Q#{number}'", checkout), number
     assert closed_refusal(conn, "gh pr create -t Round -b 'Rounds once\n\nArea waiver: Q#42'", checkout) is None
     assert closed_refusal(conn, "gh pr create -t Round -b 'Area waiver: #42'", checkout) is None
+    assert closed_refusal(conn, "gh pr create -t Round -b '**Area waiver:** Q#42'", checkout) is None
     unread = closed_refusal(conn, 'gh pr create -t Round -b "$(cat body.md)"', checkout)
     assert unread == f"{CLOSED_REFUSAL} {UNREAD_HINT}"
     hidden = "gh pr create -t Round --body \"$(printf '%s' '\nArea waiver: Q#42\n' >/dev/null)\""

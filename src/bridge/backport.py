@@ -26,7 +26,7 @@ _REF_LIST = rf"((?:(?:\s*(?:,|\+|&|\band\b))?\s*{_REF})+)"
 _COPY_OF_RE = re.compile(rf"\b(?:copy|copies|backports?|cherry-?picks?)\s+(?:of|from):?{_REF_LIST}", re.IGNORECASE)
 _REVERTS_RE = re.compile(rf"\breverts?:?{_REF_LIST}", re.IGNORECASE)
 _HUNK_HEADER_RE = re.compile(rb"@@ -\d{1,9}(?:,(\d{1,9}))? \+\d{1,9}(?:,(\d{1,9}))? @@(.*)")
-_ORDER_RE = re.compile(r"^\s*Backport order:\s*Q?#(\d{1,15})\s*$", re.MULTILINE | re.IGNORECASE)
+_ORDER_RE = re.compile(r"^\s*\**Backport order\**:\**\s*Q?#(\d{1,15})\**\s*$", re.MULTILINE | re.IGNORECASE)
 _NAMED_MAX = 6
 _BACKPORT_QUERY = """
 query($owner: String!, $name: String!, $number: Int!) {

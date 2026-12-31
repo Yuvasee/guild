@@ -331,6 +331,7 @@ def test_a_backport_needs_the_owners_answered_order_for_the_prs_it_copies(tmp_pa
     merged = {7: ("PullRequest", True, "main"), 10: ("PullRequest", True, "main")}
     for item in (50, 56):
         assert order_block(conn, merged, "Fix it (#7)", order=f"Backport order: Q#{item}") is None
+    assert order_block(conn, merged, "Fix it (#7)", order="**Backport order:** Q#50") is None
     # Not answered yet, a general yes, no decision, another PR's, another repo's.
     for order in ("", *(f"Backport order: Q#{item}" for item in (51, 52, 53, 54, 55))):
         assert "Ann did not order it" in str(order_block(conn, merged, "Fix it (#7)", order=order)), order
