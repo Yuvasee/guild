@@ -10,7 +10,7 @@
 #
 # Encrypted to the age recipients in ~/.guild/backup-recipient.txt; the identity lives in the keychain:
 #   security add-generic-password -s guild-backup -a "$USER" -w "$(cat key.txt)"
-# Restore by hand: age -d -i key.txt <file>.tar.age | tar -x   (gives .guild/ and bridge.db)
+# Restore by hand: age -d -i key.txt <file>.tar.age | tar -xz   (gives .guild/ and bridge.db)
 set -Eeuo pipefail
 umask 077
 
@@ -79,7 +79,7 @@ run_backup() {
   partial=$out.part
   # Caches the tools fill again by themselves.
   tar -C "$HOME" --exclude .guild/backups --exclude '.guild/codex-home/*/cache' --exclude '.guild/work/*/.cache' \
-    --exclude __pycache__ -cf - .guild -C "$work" bridge.db | age -R "$recipients" -o "$partial"
+    --exclude __pycache__ -czf - .guild -C "$work" bridge.db | age -R "$recipients" -o "$partial"
   mv -f "$partial" "$out"
   partial=
 

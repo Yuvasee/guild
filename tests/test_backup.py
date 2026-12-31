@@ -46,8 +46,8 @@ class Backup:
         key.write_text(self.identity + "\n")
         into.mkdir()
         plain = subprocess.run([AGE, "-d", "-i", str(key), str(archive)], capture_output=True, check=True).stdout
-        subprocess.run(["tar", "-x", "-C", str(into)], input=plain, check=True)
-        names = subprocess.run(["tar", "-t"], input=plain, capture_output=True, check=True).stdout.decode()
+        subprocess.run(["tar", "-xz", "-C", str(into)], input=plain, check=True)
+        names = subprocess.run(["tar", "-tz"], input=plain, capture_output=True, check=True).stdout.decode()
         return names.split()
 
 
